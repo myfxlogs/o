@@ -87,7 +87,7 @@ func (w *Warden) emergencyScan(ctx context.Context, maxAtt int64) {
 		FROM fin_position p
 		LEFT JOIN fin_guard_close g ON g.position_id = p.id
 		LEFT JOIN fin_strategy s ON s.id = p.strategy_ref
-		WHERE p.state<>'closed'
+		WHERE p.state<>'closed' `+w.posScope(true)+`
 		  AND COALESCE(g.state,'open') <> 'closed'`)
 	if err != nil {
 		w.rej.Inc("write_err")

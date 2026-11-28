@@ -13,11 +13,13 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"o/internal/platform/legset"
 	"o/internal/trading/okxexec"
 )
 
@@ -122,7 +124,56 @@ func venuePosOnce(ctx context.Context, pool *pgxpool.Pool,
 		acctID, seen); err != nil {
 		return err
 	}
-	return nil
+	return venueFlatOrphans(ctx, pool, poss, own)
+}
+
+// venueFlatOrphans 外结翻牌探测（O-根修——O 在持 SWAP 乐器 venue 实读零仓
+// =带外平仓/清算/外部轧平实据:实现盈亏已由 bill 守恒径入账,仓态翻牌归
+// 本件——落 'orphaned' 可见态,guard 下拍收编走外结平仓恢复径。
+// 生产实证:warden 误平事件后仓行晾 open 7h+零探测)。宽限=开仓 90s
+// 防 venue 枚举与 O 开仓传播竞态;simdrill 行除外（演习账域不评）;
+// 仅 SWAP 乐器——DCD/期货不在 positions 枚举面,入集=误判）。
+func venueFlatOrphans(ctx context.Context, pool *pgxpool.Pool,
+	poss []okxexec.Position, own map[string]bool) error {
+	venueHas := map[string]bool{}
+	for _, p := range poss {
+		if v, err := strconv.ParseFloat(p.Pos, 64); err == nil && v != 0 {
+			venueHas[p.InstID] = true
+		}
+	}
+	var flat []string
+	for inst := range own {
+		if legset.IsSwapInst(inst) && !venueHas[inst] {
+			flat = append(flat, inst)
+		}
+	}
+	if len(flat) == 0 {
+		return nil
+	}
+	rows, err := pool.Query(ctx, `UPDATE fin_position p SET state='orphaned'
+		FROM fin_strategy s
+		WHERE p.strategy_ref=s.id AND p.state='open' AND s.venue='okx'
+		  AND s.template_ref NOT LIKE 'simdrill%'
+		  AND p.inst_id = ANY($1)
+		  AND p.opened_at < now()-interval '90 seconds'
+		RETURNING p.id, p.inst_id`, flat)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var inst string
+		if rows.Scan(&id, &inst) != nil {
+			continue
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO ops_event(seat,event,note)
+			VALUES('仓巡','外结',$1)`,
+			fmt.Sprintf("仓#%d %s venue实读零仓→orphaned（带外平仓显形——实现已入bill,态归guard收编）", id, inst)); err != nil {
+			log.Printf("[venue-pos] 外结载明写败 pos=%d: %v", id, err)
+		}
+	}
+	return rows.Err()
 }
 
 // msTime venue ms 串→time（空/坏=零值——open_ts 可空列容忍）。

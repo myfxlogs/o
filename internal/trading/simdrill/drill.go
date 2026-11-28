@@ -227,6 +227,7 @@ func (d *Drill) leggedDrill(ctx context.Context, res Result, inst string, notion
 	openBalanced := d.balanced(long, deriv)
 	// 哨戒平仓（产线径：Warden→execwiring 装配缝→Runner——sizer=venue 现读）。
 	w := guard.NewWarden(d.Pool, d.Cfg, d.Gate, execwiring.CloseExec{R: runner})
+	w.OnlyStrategy(drillStrat) // 仓域收窄己行——专仓哨戒不扫全表他仓（生产双向隔离）
 	w.AttachSizer(d.Venue)
 	w.AttachCtVal(func(_ context.Context, _, instID string) (float64, bool) {
 		return d.Venue.CtValOf(instID)

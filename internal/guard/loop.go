@@ -54,7 +54,7 @@ func (w *Warden) loopProbe(ctx context.Context) {
 	if _, err := w.pool.Exec(ctx, `UPDATE fin_position p SET state='orphaned'
 		FROM fin_execution e
 		WHERE p.execution_id=e.id AND p.state IN ('open','closing')
-		  AND e.state IN ('closed','failed','rolled_back','rollback_failed')`); err != nil {
+		  AND e.state IN ('closed','failed','rolled_back','rollback_failed') `+w.posScope(false)); err != nil {
 		w.rej.Inc("write_err")
 		log.Printf("WARN [guard] FSM 对账孤儿标写败: %v", err)
 	}

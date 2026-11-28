@@ -70,6 +70,7 @@ type Warden struct {
 	emg           emergencyState                             // 末路只减仓出口态（工单#22247——exec缝/受令去重/节流）
 	anomalyMarked map[int64]bool                             // 腿形态异常定性行已落集（工单#22845——进程内去重,重启幂等重写）
 	equity        func(ctx context.Context) (float64, error) // 净权益现读件（dd 硬线判定时点实读）
+	onlyStrat     int64                                      // 仓域收窄（0=生产域滤演习仓;>0=只照护该 strategy 仓行——演习/专仓哨戒双向隔离，生产实证:simdrill 仓行混入全表扫被幻影触发真平误杀活仓）
 	ddFacts       map[string]any                             // 本拍回撤实况载荷（dd/阈/peak/cur——T-0415 平仓决策行携实况）
 	// 以下三件由 events.ListenLoop 单 goroutine 串行驱动（scanOnce）——不加锁同前提。
 	now         func() time.Time // 时钟缝（nil=time.Now；取用走 w.clock()）
@@ -158,8 +159,10 @@ type posRow struct {
 // 再扫在仓行（close_failed 按 guard.retry_* 节拍重试、超上限不再扫=升级留痕不沉默），
 // 逐仓判触发→close intent 过闸→执行缝→状态迁移。
 func (w *Warden) scanOnce(ctx context.Context) error {
-	w.ddScan(ctx)
-	w.dirScan(ctx)   // 方向族亏损预算熔断（业主令⑧——dd 线后族级闸）
+	if w.onlyStrat == 0 { // 账户级全局扫归生产域独占——专仓哨戒不评他仓不触账户闸
+		w.ddScan(ctx)
+		w.dirScan(ctx) // 方向族亏损预算熔断（业主令⑧——dd 线后族级闸）
+	}
 	w.loopProbe(ctx) // T-0423 自残探针——closing 滞留/超次升件+熔断（阈键独立缺件不阻主扫描）
 	backoff, maxAtt, err := w.retryKeys()
 	if err != nil {
@@ -171,7 +174,7 @@ func (w *Warden) scanOnce(ctx context.Context) error {
 		FROM fin_position p
 		LEFT JOIN fin_guard_close g ON g.position_id = p.id
 		LEFT JOIN fin_strategy s ON s.id = p.strategy_ref
-		WHERE p.state<>'closed'
+		WHERE p.state<>'closed' `+w.posScope(true)+`
 		  AND COALESCE(g.state,'open') <> 'closed'
 		  AND COALESCE(g.attempts,0) < $1
 		  AND (g.last_try_at IS NULL OR now() - g.last_try_at >= make_interval(secs => $2))`,
@@ -196,7 +199,9 @@ func (w *Warden) scanOnce(ctx context.Context) error {
 	for _, p := range batch {
 		w.tend(ctx, p, maxAtt, w.evaluate(ctx, p, w.legs(ctx, p.execID)))
 	}
-	w.emergencyScan(ctx, maxAtt) // 工单#22247：末路只减仓出口（attempts 耗尽+受令）
+	if w.onlyStrat == 0 {
+		w.emergencyScan(ctx, maxAtt) // 工单#22247：末路只减仓出口（attempts 耗尽+受令）
+	}
 	return nil
 }
 

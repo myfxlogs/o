@@ -102,6 +102,7 @@ func (m *Matrix) execCFDSingleLeg(ctx context.Context, res *CellResult, c excell
 	// 哨戒强平（产线径同 execSingleLeg——单腿仓 CloseSpec.Legs[1] 空→ExecuteDir；
 	// sizer venue 路由现读=mt5sim 仿真册直读）。
 	w := guard.NewWarden(m.Pool, m.Cfg, m.Gate, execwiring.CloseExec{R: runner})
+	w.OnlyStrategy(stratID) // 仓域收窄己行——专仓哨戒不扫全表他仓（生产双向隔离）
 	w.AttachVenueSizer(cfdVenue, mt)
 	w.AttachSizer(mt)
 	w.AttachCtVal(func(_ context.Context, venue, instID string) (float64, bool) {

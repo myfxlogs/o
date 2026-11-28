@@ -25,19 +25,20 @@ func setup(t *testing.T) (context.Context, *Warden, *fakeExec) {
 		t.Fatal(err)
 	}
 	// 测试面隔离：只清本包自有面（fin_position 系 fixture 行按 guard-test 策略打标
-	// 级联清——lifecycle/execution 等包并发共用库，无差别清=撞他包在途行）。
+	// 级联清——lifecycle/execution 等包并发共用库，无差别清=撞他包在途行；
+	// simdrill% 同清——演习隔离锚测 fixture 打标域）。
 	for _, stmt := range []string{
 		`DELETE FROM fin_guard_close WHERE position_id IN
 		   (SELECT id FROM fin_position WHERE strategy_ref IN
-		     (SELECT id FROM fin_strategy WHERE template_ref='guard-test'))`,
+		     (SELECT id FROM fin_strategy WHERE template_ref='guard-test' OR template_ref LIKE 'simdrill%'))`,
 		`DELETE FROM fin_position WHERE strategy_ref IN
-		   (SELECT id FROM fin_strategy WHERE template_ref='guard-test')`,
+		   (SELECT id FROM fin_strategy WHERE template_ref='guard-test' OR template_ref LIKE 'simdrill%')`,
 		`DELETE FROM fin_order_leg WHERE execution_id IN
 		   (SELECT id FROM fin_execution WHERE strategy_ref IN
-		     (SELECT id FROM fin_strategy WHERE template_ref='guard-test'))`,
+		     (SELECT id FROM fin_strategy WHERE template_ref='guard-test' OR template_ref LIKE 'simdrill%'))`,
 		`DELETE FROM fin_execution WHERE strategy_ref IN
-		   (SELECT id FROM fin_strategy WHERE template_ref='guard-test')`,
-		"DELETE FROM fin_strategy WHERE template_ref='guard-test'",
+		   (SELECT id FROM fin_strategy WHERE template_ref='guard-test' OR template_ref LIKE 'simdrill%')`,
+		"DELETE FROM fin_strategy WHERE template_ref='guard-test' OR template_ref LIKE 'simdrill%'",
 		// T-0355：迁移种子 dcd_baseline 入 exposure_cap 闸后须配价——本包
 		// 测面不涉产品仓，清场免无价 fail-closed 干扰闸语义断言。
 		`DELETE FROM fin_risk_decision WHERE intent->>'op'='dcd_baseline'`,
