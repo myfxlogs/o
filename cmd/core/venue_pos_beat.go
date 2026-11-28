@@ -57,7 +57,7 @@ func ownInsts(ctx context.Context, pool *pgxpool.Pool) (map[string]bool, error) 
 // venuePosOnce 单拍：positionsFn 枚举→排除 O 单→upsert+stale 清场
 // （函数缝=桩测可注——生产径=okcli.Positions 包一层）。
 func venuePosOnce(ctx context.Context, pool *pgxpool.Pool,
-	positionsFn func(context.Context) ([]okxexec.Position, error)) error {
+	positionsFn func(context.Context) ([]okxexec.Position, error), flatSeen map[string]bool) error {
 	poss, err := positionsFn(ctx)
 	if err != nil {
 		return err
@@ -124,30 +124,46 @@ func venuePosOnce(ctx context.Context, pool *pgxpool.Pool,
 		acctID, seen); err != nil {
 		return err
 	}
-	return venueFlatOrphans(ctx, pool, poss, own)
+	return venueFlatOrphans(ctx, pool, poss, own, flatSeen)
 }
 
 // venueFlatOrphans 外结翻牌探测（O-根修——O 在持 SWAP 乐器 venue 实读零仓
 // =带外平仓/清算/外部轧平实据:实现盈亏已由 bill 守恒径入账,仓态翻牌归
 // 本件——落 'orphaned' 可见态,guard 下拍收编走外结平仓恢复径。
-// 生产实证:warden 误平事件后仓行晾 open 7h+零探测)。宽限=开仓 90s
-// 防 venue 枚举与 O 开仓传播竞态;simdrill 行除外（演习账域不评）;
-// 仅 SWAP 乐器——DCD/期货不在 positions 枚举面,入集=误判）。
+// 生产实证:warden 误平事件后仓行晾 open 7h+零探测)。连拍确认=flatSeen
+// 上拍已见过才翻（空枚举「真平∨瞬读毛刺」不可分,单拍毛刺翻全谱面太
+// 大——真平下拍仍在,60s 延迟可承;复审观察①收）。开仓 90s 宽限防
+// venue 枚举与 O 开仓传播竞态;同 inst 多开仓行免翻(对敲净额边例,
+// 观察②);simdrill 行除外（演习账域不评）;仅 SWAP 乐器——DCD/期货
+// 不在 positions 枚举面,入集=误判）。
 func venueFlatOrphans(ctx context.Context, pool *pgxpool.Pool,
-	poss []okxexec.Position, own map[string]bool) error {
+	poss []okxexec.Position, own map[string]bool, flatSeen map[string]bool) error {
 	venueHas := map[string]bool{}
 	for _, p := range poss {
 		if v, err := strconv.ParseFloat(p.Pos, 64); err == nil && v != 0 {
 			venueHas[p.InstID] = true
 		}
 	}
-	var flat []string
+	flat := map[string]bool{}
 	for inst := range own {
 		if legset.IsSwapInst(inst) && !venueHas[inst] {
-			flat = append(flat, inst)
+			flat[inst] = true
 		}
 	}
-	if len(flat) == 0 {
+	var confirm []string
+	for inst := range flat {
+		if flatSeen[inst] {
+			confirm = append(confirm, inst)
+		} else {
+			flatSeen[inst] = true
+		}
+	}
+	for inst := range flatSeen {
+		if !flat[inst] || !own[inst] {
+			delete(flatSeen, inst)
+		}
+	}
+	if len(confirm) == 0 {
 		return nil
 	}
 	rows, err := pool.Query(ctx, `UPDATE fin_position p SET state='orphaned'
@@ -156,7 +172,9 @@ func venueFlatOrphans(ctx context.Context, pool *pgxpool.Pool,
 		  AND s.template_ref NOT LIKE 'simdrill%'
 		  AND p.inst_id = ANY($1)
 		  AND p.opened_at < now()-interval '90 seconds'
-		RETURNING p.id, p.inst_id`, flat)
+		  AND NOT EXISTS (SELECT 1 FROM fin_position p2
+		    WHERE p2.inst_id=p.inst_id AND p2.state='open' AND p2.id<>p.id)
+		RETURNING p.id, p.inst_id`, confirm)
 	if err != nil {
 		return err
 	}
@@ -195,8 +213,9 @@ func venuePosBeat(ctx context.Context, pool *pgxpool.Pool, okcli *okxexec.Client
 	fn := func(ctx context.Context) ([]okxexec.Position, error) {
 		return okcli.Positions(ctx)
 	}
+	flatSeen := map[string]bool{} // 外结连拍确认态（跨拍持——瞬读毛刺单拍不翻）
 	for {
-		if err := venuePosOnce(ctx, pool, fn); err != nil && ctx.Err() == nil {
+		if err := venuePosOnce(ctx, pool, fn, flatSeen); err != nil && ctx.Err() == nil {
 			log.Printf("[venue-pos] okx 在仓快照轮询败（下拍重试）: %v", err)
 		}
 		select {
