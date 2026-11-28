@@ -35,10 +35,11 @@ type Runner struct {
 	alert  *notify.Alerter
 	lastAt time.Time // 最小间隔节流（T-0102 修补7——ev_account 每 ~5s 触发曾
 	// 致产品面 429 风暴；research.dcd.scan_interval_min 热启，缺=30min 底）。
-	watch      *armwatch.Watch // 臂活性看门（T-0117 返修——四臂共用件非 dcd 独份）
-	failStreak int             // T-0353 件③：连败计数（成功扫描拍清零）
-	lastOK     time.Time       // 节流空拍不冒充成功；只用真实完成的扫描拍清连败
-	retired    bool            // 条件请求盒持久闸命中（待业主明确 fulfilled 才复扫）
+	watch         *armwatch.Watch // 臂活性看门（T-0117 返修——四臂共用件非 dcd 独份）
+	failStreak    int             // T-0353 件③：连败计数（成功扫描拍清零）
+	timeoutStreak int             // 工单#45761：期界超时连击计数（拍距指数退避档——不入 failStreak 判死账）
+	lastOK        time.Time       // 节流空拍不冒充成功；只用真实完成的扫描拍清连败
+	retired       bool            // 条件请求盒持久闸命中（待业主明确 fulfilled 才复扫）
 }
 
 func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
@@ -107,6 +108,15 @@ func (r *Runner) scan(ctx context.Context) error {
 	if v, err := r.cfg.GetFloat("research.dcd.scan_interval_min"); err == nil && v > 0 {
 		iv = time.Duration(v) * time.Minute
 	}
+	// 工单#45761：期界超时连击=端点慢非臂死——拍距指数退避减突发压
+	// （iv×2^timeoutStreak，封顶 ×8=默认 30min→4h；成功/真败拍清零）。
+	if r.timeoutStreak > 0 {
+		shift := r.timeoutStreak
+		if shift > 3 {
+			shift = 3
+		}
+		iv *= 1 << shift
+	}
 	if time.Since(r.lastAt) < iv {
 		return nil // 节流窗内让位（事件风暴≠扫描风暴）
 	}
@@ -136,8 +146,9 @@ func (r *Runner) scan(ctx context.Context) error {
 		}
 		ps, err := r.feed(ctx, s)
 		if err != nil {
-			if ctx.Err() != nil { // 期界触达显形（驳回修①——超时专用计数非通用败）
+			if ctx.Err() == context.DeadlineExceeded { // 期界触达显形（驳回修①——超时专用计数非通用败；工单#45761 超时分型上抛判死账外）
 				r.rej.Inc("dcd_scan_timeout")
+				return scanTimeoutError{surface: s.Surface, err: err}
 			}
 			r.rej.Inc("dcd_feed_failed")
 			return fmt.Errorf("面 %s 读败 fail-closed（不造零快照）: %w", s.Surface, err)
@@ -152,6 +163,19 @@ func (r *Runner) scan(ctx context.Context) error {
 	r.lastOK = time.Now()
 	return nil
 }
+
+// scanTimeoutError 期界包络超时分型（工单#45761——scanTracked 凭此把
+// 「端点慢」与「臂真败」分账：超时不入 failStreak 判死账，拍距走
+// timeoutStreak 指数退避；真 venue 败/读败照旧连败计）。
+type scanTimeoutError struct {
+	surface string
+	err     error
+}
+
+func (e scanTimeoutError) Error() string {
+	return fmt.Sprintf("面 %s 期界超时（端点慢非臂死）: %v", e.surface, e.err)
+}
+func (e scanTimeoutError) Unwrap() error { return e.err }
 
 // scanSurface 单面：快照留痕+评估落卡+阈闸提案。
 func (r *Runner) scanSurface(ctx context.Context, s Surface, ps []Product, p Params) error {
