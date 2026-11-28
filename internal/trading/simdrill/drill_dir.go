@@ -79,6 +79,7 @@ func (d *Drill) runDirDrill(ctx context.Context, res Result, inst, templateRef s
 		return res, fmt.Errorf("演习仓行缺（开仓事实不可读）: %v", err)
 	}
 	w := guard.NewWarden(d.Pool, d.Cfg, d.Gate, execwiring.CloseExec{R: runner})
+	w.OnlyStrategy(drillStrat) // 仓域收窄己行——专仓哨戒不扫全表他仓（生产双向隔离）
 	w.AttachSizer(d.Venue)
 	w.AttachCtVal(func(_ context.Context, _, instID string) (float64, bool) {
 		return d.Venue.CtValOf(instID)

@@ -98,6 +98,66 @@ func TestVenuePosOwnExcluded(t *testing.T) {
 	}
 }
 
+// TestVenueFlatOrphans 外结翻牌锚（根修对抗件——生产实证:warden 误平
+// 事件后仓行晾 open 7h+零探测）:O 在持 SWAP 乐器 venue 实读零仓→
+// orphaned+载明行;simdrill 行/venue 实持/新仓(<90s 宽限)/非 SWAP 免翻。
+func TestVenueFlatOrphans(t *testing.T) {
+	pool := venuePosPool(t)
+	ctx := context.Background()
+	mk := func(tpl, inst, state string, ageMin int) int64 {
+		var sid, eid, pid int64
+		if err := pool.QueryRow(ctx,
+			`INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,venue) VALUES($1,$2,'live',100,'okx') RETURNING id`,
+			inst, tpl).Scan(&sid); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(ctx,
+			`INSERT INTO fin_execution(strategy_ref,inst_id,notional_usd,state) VALUES($1,$2,100,'open') RETURNING id`,
+			sid, inst).Scan(&eid); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(ctx,
+			`INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,state,opened_at)
+			VALUES($1,$2,$3,100,$4,now()-$5*interval '1 minute') RETURNING id`,
+			eid, sid, inst, state, ageMin).Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		return pid
+	}
+	posFlat := mk("dir_perp_mom", "CRML-USDT-SWAP", "open", 10)     // venue 零仓→应翻
+	posDrill := mk("simdrill_dir", "PONS-USDT-SWAP", "open", 10)    // 演习行→免翻
+	posLive := mk("dir_perp_mom", "BTC-USDT-SWAP", "open", 10)      // venue 实持→免翻
+	posFresh := mk("dir_perp_mom", "CORE-USDT-SWAP", "open", 0)     // 宽限内→免翻
+	posOpt := mk("dircarry", "BTC-USDT-261204-66000-P", "open", 10) // 非 SWAP→免翻
+	fn := func(context.Context) ([]okxexec.Position, error) {
+		return []okxexec.Position{okxPos("BTC-USDT-SWAP", "net", "-0.5", "pos-x", "1.0")}, nil
+	}
+	if err := venuePosOnce(ctx, pool, fn); err != nil {
+		t.Fatal(err)
+	}
+	states := map[int64]string{}
+	for _, id := range []int64{posFlat, posDrill, posLive, posFresh, posOpt} {
+		var st string
+		if err := pool.QueryRow(ctx, `SELECT state FROM fin_position WHERE id=$1`, id).Scan(&st); err != nil {
+			t.Fatal(err)
+		}
+		states[id] = st
+	}
+	if states[posFlat] != "orphaned" {
+		t.Fatalf("外结仓应 orphaned，got %q", states[posFlat])
+	}
+	for id, want := range map[int64]string{posDrill: "open", posLive: "open", posFresh: "open", posOpt: "open"} {
+		if states[id] != want {
+			t.Fatalf("仓 %d 应 %s，got %q", id, want, states[id])
+		}
+	}
+	var ev int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM ops_event WHERE seat='仓巡' AND event='外结'`).Scan(&ev); err != nil || ev != 1 {
+		t.Fatalf("外结载明行应恰 1，got %d err=%v", ev, err)
+	}
+}
+
 // TestVenuePosStaleClear 快照消失→stale 清出 mtm；读败跳拍不清场。
 func TestVenuePosStaleClear(t *testing.T) {
 	pool := venuePosPool(t)

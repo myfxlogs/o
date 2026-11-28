@@ -146,6 +146,7 @@ func (m *Matrix) execTwoLeg(ctx context.Context, res *CellResult, vs *simvenue.S
 	// 哨戒强平（产线径：Warden→execwiring 装配缝→Runner——degraded 策略
 	// 联动必平；sizer venue 路由现读 AttachVenueSizer）。
 	w := guard.NewWarden(m.Pool, m.Cfg, m.Gate, execwiring.CloseExec{R: runner})
+	w.OnlyStrategy(stratID) // 仓域收窄己行——专仓哨戒不扫全表他仓（生产双向隔离）
 	w.AttachVenueSizer("okx", vs)
 	w.AttachSizer(vs)
 	if mt != nil {

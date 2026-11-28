@@ -84,6 +84,7 @@ func (m *Matrix) execSingleLeg(ctx context.Context, res *CellResult, vs *simvenu
 	}
 	// 哨戒强平（产线径同 execTwoLeg——单腿仓 CloseSpec.Legs[1] 空→ExecuteDir）。
 	w := guard.NewWarden(m.Pool, m.Cfg, m.Gate, execwiring.CloseExec{R: runner})
+	w.OnlyStrategy(stratID) // 仓域收窄己行——专仓哨戒不扫全表他仓（生产双向隔离）
 	w.AttachVenueSizer("okx", vs)
 	w.AttachSizer(vs)
 	w.AttachCtVal(func(_ context.Context, _, instID string) (float64, bool) {
