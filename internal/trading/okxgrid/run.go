@@ -255,7 +255,7 @@ func (r *Runner) launchGate(ctx context.Context) error {
 		algoID, err := r.ad.Launch(ctx, LaunchReq{
 			InstID: c.inst, MaxPx: ev.BandHi, MinPx: ev.BandLo,
 			GridNum: ev.NLines, QuoteSz: inv,
-			AlgoClID: fmt.Sprintf("og%d", c.sid), Tag: "okxgrid",
+			AlgoClID: fmt.Sprintf("og%d", c.sid),
 		})
 		if err != nil {
 			if launchDefinite(err) {

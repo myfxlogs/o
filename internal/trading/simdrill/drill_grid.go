@@ -36,7 +36,7 @@ func gridLaunchParams(inst string, sid int64, notional float64, ev json.RawMessa
 	return okxgrid.LaunchReq{
 		InstID: inst, MaxPx: e.BandHi, MinPx: e.BandLo,
 		GridNum: e.NLines, QuoteSz: inv,
-		AlgoClID: fmt.Sprintf("og%d", sid), Tag: "okxgrid",
+		AlgoClID: fmt.Sprintf("og%d", sid),
 	}, nil
 }
 
@@ -135,7 +135,7 @@ func (m *Matrix) execGridCell(ctx context.Context, res *CellResult,
 	req := okxgrid.LaunchReq{
 		InstID: inst, MinPx: px * 0.85, MaxPx: px * 1.15,
 		GridNum: 10, QuoteSz: t.Notional,
-		AlgoClID: fmt.Sprintf("og%d", stratID), Tag: "okxgrid",
+		AlgoClID: fmt.Sprintf("og%d", stratID),
 	}
 	v, det, _ := gridVenueDrill(ctx, req)
 	res.Verdict, res.Detail = v, det
