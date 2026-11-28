@@ -64,7 +64,7 @@ func (e *EventPush) push(ctx context.Context, key, text string) {
 
 func (e *EventPush) pushOpened(ctx context.Context) {
 	rows, err := e.pool.Query(ctx, `SELECT p.id,p.inst_id,p.notional_usd,p.opened_at,
-		s.template_ref FROM fin_position p LEFT JOIN fin_strategy s ON s.id=p.strategy_ref
+		s.template_ref,p.execution_id FROM fin_position p LEFT JOIN fin_strategy s ON s.id=p.strategy_ref
 		WHERE p.opened_at > now()-interval '10 minutes'
 		  AND COALESCE(s.template_ref,'') NOT LIKE 'simdrill%' ORDER BY p.id`)
 	if err != nil {
@@ -72,17 +72,17 @@ func (e *EventPush) pushOpened(ctx context.Context) {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id int64
+		var id, execID int64
 		var inst string
 		var notional float64
 		var at interface{}
 		var _tmpl *string
-		if err := rows.Scan(&id, &inst, &notional, &at, &_tmpl); err != nil {
+		if err := rows.Scan(&id, &inst, &notional, &at, &_tmpl, &execID); err != nil {
 			continue // 扫行败跳过非吞——行级病灶不阻余行
 		}
+		name, detail := e.posName(ctx, execID, inst)
 		e.push(ctx, fmt.Sprintf("opened:%d", id),
-			fmt.Sprintf("开仓：%s，投入本金 $%.2f（现货买入+永续卖出对冲）",
-				hedgeName(inst), notional))
+			fmt.Sprintf("开仓：%s，投入本金 $%.2f（%s）", name, notional, detail))
 	}
 }
 
@@ -106,14 +106,21 @@ func (e *EventPush) pushFunding(ctx context.Context) {
 		var amt float64
 		_ = rows.Scan(&id, &ccy, &amt, &posRef)
 		e.cursor["funding"] = id
+		var inst string
+		var execID int64
+		if err := e.pool.QueryRow(ctx,
+			`SELECT inst_id,execution_id FROM fin_position WHERE id=$1`, posRef).Scan(&inst, &execID); err != nil {
+			inst, execID = "", 0
+		}
+		name, _ := e.posName(ctx, execID, inst)
 		e.push(ctx, fmt.Sprintf("funding:%d", id),
-			fmt.Sprintf("资金费到账：%.4f %s（对冲仓#%d）", amt, ccy, posRef))
+			fmt.Sprintf("资金费到账：%.4f %s（%s#%d）", amt, ccy, name, posRef))
 	}
 }
 
 func (e *EventPush) pushClosed(ctx context.Context) {
 	rows, err := e.pool.Query(ctx, `SELECT p.id,p.inst_id,p.notional_usd,
-		COALESCE(p.settled_amount,0),COALESCE(p.settled_ccy,'USD') FROM fin_position p
+		COALESCE(p.settled_amount,0),COALESCE(p.settled_ccy,'USD'),p.execution_id FROM fin_position p
 		LEFT JOIN fin_strategy s ON s.id=p.strategy_ref
 		WHERE p.closed_at IS NOT NULL AND p.closed_at > now()-interval '10 minutes'
 		  AND COALESCE(s.template_ref,'') NOT LIKE 'simdrill%' ORDER BY p.id`)
@@ -122,17 +129,18 @@ func (e *EventPush) pushClosed(ctx context.Context) {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id int64
+		var id, execID int64
 		var inst string
 		var notional, pnl float64
 		var ccy string
-		_ = rows.Scan(&id, &inst, &notional, &pnl, &ccy)
+		_ = rows.Scan(&id, &inst, &notional, &pnl, &ccy, &execID)
 		sign := "+"
 		if pnl < 0 {
 			sign = "-"
 		}
+		name, _ := e.posName(ctx, execID, inst)
 		e.push(ctx, fmt.Sprintf("closed:%d", id),
-			fmt.Sprintf("平仓：%s，本轮净盈亏 %s%.4f %s", hedgeName(inst), sign, absf(pnl), ccy))
+			fmt.Sprintf("平仓：%s，本轮净盈亏 %s%.4f %s", name, sign, absf(pnl), ccy))
 	}
 }
 
@@ -192,13 +200,43 @@ func botBase(inst string) string {
 }
 
 // hedgeName inst_id→人话仓名（T-0065：ETH-USDT-SWAP→「ETH 期现对冲仓」；
-// 黑话 inst_id/notional/策略名不进业主文案——内部编号细节超需禁推）。
+// 黑话 inst_id/notional/策略名不进业主文案——内部编号细节超需禁推；
+// 只合双腿对冲形,单腿永续走 posName 方向支）。
 func hedgeName(inst string) string {
 	base := inst
 	if i := strings.IndexByte(inst, '-'); i > 0 {
 		base = inst[:i] // ETH-USDT-SWAP→ETH
 	}
 	return base + " 期现对冲仓"
+}
+
+// posName 仓名+仓形照实念——腿面实证分族:带现货腿=期现对冲仓(旧壳
+// 沿用);单腿永续=方向探针仓(dir族上线后被误贴对冲标——业主勘误
+// 实证:推送把 pos173 裸空 MET 报成「现货买入+永续卖出对冲」)。
+// 读败=不臆构,inst 原样退。
+func (e *EventPush) posName(ctx context.Context, execID int64, inst string) (name, detail string) {
+	var spotLegs int
+	var swapSide string
+	if err := e.pool.QueryRow(ctx, `SELECT
+		count(*) FILTER (WHERE inst_id NOT LIKE '%-SWAP'),
+		COALESCE(max(side) FILTER (WHERE inst_id LIKE '%-SWAP'),'')
+		FROM fin_order_leg WHERE execution_id=$1`, execID).Scan(&spotLegs, &swapSide); err != nil || inst == "" {
+		return inst, "仓"
+	}
+	if spotLegs > 0 {
+		return hedgeName(inst), "现货买入+永续卖出对冲"
+	}
+	sideCN := "永续单腿"
+	if swapSide == "sell" {
+		sideCN = "永续卖出单腿"
+	} else if swapSide == "buy" {
+		sideCN = "永续买入单腿"
+	}
+	base := inst
+	if i := strings.IndexByte(inst, '-'); i > 0 {
+		base = inst[:i]
+	}
+	return base + " 方向探针仓", sideCN + "·方向裸腿"
 }
 
 func absf(v float64) float64 {

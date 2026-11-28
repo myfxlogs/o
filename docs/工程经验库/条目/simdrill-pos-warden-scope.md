@@ -56,8 +56,14 @@ ContractPos=0 无外结腿可平——时运非免疫。
   专仓哨戒不评他仓不触账户闸。
 - 6 处 simdrill NewWarden 全部 `.OnlyStrategy(drillStrat)`。
 - `venuePosBeat` 挂 `venueFlatOrphans`：O 在持 SWAP 乐器 venue 实读零仓
-  → `orphaned`+ops_event 载明（90s 开仓宽限防传播竞态；simdrill 免评；
-  非 SWAP 乐器不在 positions 枚举面免评）。
+  → `orphaned`+ops_event 载明。**连拍确认**（flatSeen 跨拍态——空枚举
+  「真平∨瞬读毛刺」不可分，单拍不翻）；90s 开仓宽限；**同 inst 多开
+  仓行免翻**（对敲净额=0 边例不误杀，复审观察②）；simdrill/非 SWAP
+  免评。
+- loopProbe 三段同滤（首版漏滞留扫+reconcile——suspendOpen=策略开仓
+  权熔断，漏滤则 scoped 域跨域熔断生产策略，审计驳回实证；posScope
+  NOT IN 形对 strategy_ref NULL 行=保护向偏严,JOIN 形随仓扫——
+  现网 0 行潜伏注记,观察③）。
 
 ## 证据
 

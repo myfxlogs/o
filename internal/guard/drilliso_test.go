@@ -94,3 +94,32 @@ func TestDrillScopedWardenOnlyOwn(t *testing.T) {
 		t.Fatalf("生产仓不应被 scoped warden 触，got closed=%v state=%q", closed, state)
 	}
 }
+
+// 锚③：loopProbe 三段同域收窄（审计驳回件实证——滞留扫漏滤则 scoped
+// 演习 warden 对生产策略 suspendOpen=开仓权跨域熔断,与误杀同杀类）:
+// 生产滞留 closing 行不挂起,己域滞留行照挂;FSM孤儿/reconcile同滤。
+func TestDrillScopedLoopProbe(t *testing.T) {
+	ctx, w, _ := setup(t)
+	attachFakeAlerter(w)
+	drillPos, drillStrat := mkPositionTpl(t, ctx, w, "simdrill_dir", "live", 1, time.Now())
+	prodPos, prodStrat := mkPositionTpl(t, ctx, w, "guard-test", "live", 1, time.Now())
+	for _, pid := range []int64{drillPos, prodPos} {
+		if _, err := w.pool.Exec(ctx, `INSERT INTO fin_guard_close(position_id,state,trigger_kind,attempts,last_try_at,last_attempt_at,updated_at)
+			VALUES($1,'closing','delta_drift',4,now(),now(),now())`, pid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.OnlyStrategy(drillStrat)
+	if err := w.scanOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM fin_guard_suspend
+		WHERE strategy_ref=$1 AND lifted_at IS NULL`, prodStrat).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("生产策略不应被 scoped warden 挂起 n=%d err=%v", n, err)
+	}
+	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM fin_guard_suspend
+		WHERE strategy_ref=$1 AND lifted_at IS NULL`, drillStrat).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("己域滞留策略应挂起 n=%d err=%v", n, err)
+	}
+}

@@ -40,7 +40,7 @@ func TestVenuePosManualUpsert(t *testing.T) {
 	fn := func(context.Context) ([]okxexec.Position, error) {
 		return []okxexec.Position{okxPos("BTC-USDT-SWAP", "net", "0.5", "pos-1", "12.5")}, nil
 	}
-	if err := venuePosOnce(ctx, pool, fn); err != nil {
+	if err := venuePosOnce(ctx, pool, fn, map[string]bool{}); err != nil {
 		t.Fatal(err)
 	}
 	var st, side, ccy string
@@ -58,7 +58,7 @@ func TestVenuePosManualUpsert(t *testing.T) {
 	fn2 := func(context.Context) ([]okxexec.Position, error) {
 		return []okxexec.Position{okxPos("BTC-USDT-SWAP", "net", "0.5", "pos-1", "-3.0")}, nil
 	}
-	if err := venuePosOnce(ctx, pool, fn2); err != nil {
+	if err := venuePosOnce(ctx, pool, fn2, map[string]bool{}); err != nil {
 		t.Fatal(err)
 	}
 	var n int
@@ -88,7 +88,7 @@ func TestVenuePosOwnExcluded(t *testing.T) {
 	fn := func(context.Context) ([]okxexec.Position, error) {
 		return []okxexec.Position{okxPos("BTC-USDT-SWAP", "net", "0.5", "pos-o", "9.9")}, nil
 	}
-	if err := venuePosOnce(ctx, pool, fn); err != nil {
+	if err := venuePosOnce(ctx, pool, fn, map[string]bool{}); err != nil {
 		t.Fatal(err)
 	}
 	var n int
@@ -129,14 +129,24 @@ func TestVenueFlatOrphans(t *testing.T) {
 	posLive := mk("dir_perp_mom", "BTC-USDT-SWAP", "open", 10)      // venue 实持→免翻
 	posFresh := mk("dir_perp_mom", "CORE-USDT-SWAP", "open", 0)     // 宽限内→免翻
 	posOpt := mk("dircarry", "BTC-USDT-261204-66000-P", "open", 10) // 非 SWAP→免翻
+	posTwin1 := mk("dir_perp_mom", "SHIB-USDT-SWAP", "open", 10)    // 同inst多行→对敲净额边例免翻
+	posTwin2 := mk("dircarry", "SHIB-USDT-SWAP", "open", 10)
 	fn := func(context.Context) ([]okxexec.Position, error) {
 		return []okxexec.Position{okxPos("BTC-USDT-SWAP", "net", "-0.5", "pos-x", "1.0")}, nil
 	}
-	if err := venuePosOnce(ctx, pool, fn); err != nil {
+	flatSeen := map[string]bool{}
+	if err := venuePosOnce(ctx, pool, fn, flatSeen); err != nil {
+		t.Fatal(err)
+	}
+	var st0 string // 首拍=瞬读毛刺嫌疑期——真外结也须等连拍,一律不翻
+	if err := pool.QueryRow(ctx, `SELECT state FROM fin_position WHERE id=$1`, posFlat).Scan(&st0); err != nil || st0 != "open" {
+		t.Fatalf("单拍即翻=毛刺易感 st=%s err=%v", st0, err)
+	}
+	if err := venuePosOnce(ctx, pool, fn, flatSeen); err != nil { // 二拍确认
 		t.Fatal(err)
 	}
 	states := map[int64]string{}
-	for _, id := range []int64{posFlat, posDrill, posLive, posFresh, posOpt} {
+	for _, id := range []int64{posFlat, posDrill, posLive, posFresh, posOpt, posTwin1, posTwin2} {
 		var st string
 		if err := pool.QueryRow(ctx, `SELECT state FROM fin_position WHERE id=$1`, id).Scan(&st); err != nil {
 			t.Fatal(err)
@@ -146,7 +156,8 @@ func TestVenueFlatOrphans(t *testing.T) {
 	if states[posFlat] != "orphaned" {
 		t.Fatalf("外结仓应 orphaned，got %q", states[posFlat])
 	}
-	for id, want := range map[int64]string{posDrill: "open", posLive: "open", posFresh: "open", posOpt: "open"} {
+	for id, want := range map[int64]string{posDrill: "open", posLive: "open", posFresh: "open",
+		posOpt: "open", posTwin1: "open", posTwin2: "open"} {
 		if states[id] != want {
 			t.Fatalf("仓 %d 应 %s，got %q", id, want, states[id])
 		}
@@ -167,12 +178,12 @@ func TestVenuePosStaleClear(t *testing.T) {
 			return []okxexec.Position{okxPos("ETH-USDT-SWAP", "net", "1", "pos-2", upl)}, nil
 		}
 	}
-	if err := venuePosOnce(ctx, pool, mk("1")); err != nil {
+	if err := venuePosOnce(ctx, pool, mk("1"), map[string]bool{}); err != nil {
 		t.Fatal(err)
 	}
 	// 空快照=全平→stale
 	empty := func(context.Context) ([]okxexec.Position, error) { return nil, nil }
-	if err := venuePosOnce(ctx, pool, empty); err != nil {
+	if err := venuePosOnce(ctx, pool, empty, map[string]bool{}); err != nil {
 		t.Fatal(err)
 	}
 	var st string
@@ -184,7 +195,7 @@ func TestVenuePosStaleClear(t *testing.T) {
 	bad := func(context.Context) ([]okxexec.Position, error) {
 		return nil, context.DeadlineExceeded
 	}
-	if err := venuePosOnce(ctx, pool, bad); err == nil {
+	if err := venuePosOnce(ctx, pool, bad, map[string]bool{}); err == nil {
 		t.Fatal("读败未上抛")
 	}
 }
