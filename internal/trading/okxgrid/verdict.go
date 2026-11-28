@@ -188,7 +188,7 @@ func (r *Runner) verdictBots(ctx context.Context) error {
 			algoID, err := r.ad.Launch(ctx, LaunchReq{
 				InstID: c.inst, MaxPx: p.MaxPx, MinPx: p.MinPx,
 				GridNum: p.GridNum, QuoteSz: vc.scaleSize,
-				AlgoClID: fmt.Sprintf("ogv%dx%d", c.id, par+1), Tag: "okxgrid-verdict",
+				AlgoClID: fmt.Sprintf("ogv%dx%d", c.id, par+1),
 			})
 			if err != nil {
 				if launchDefinite(err) {

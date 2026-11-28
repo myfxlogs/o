@@ -86,3 +86,40 @@ func TestThrottledNoopDoesNotClearFailureStreak(t *testing.T) {
 		t.Fatalf("throttled no-op falsely cleared failure streak: %d", r.failStreak)
 	}
 }
+
+// 工单#45761 钉：期界超时=端点慢非枚举败——scanTimeoutError 分型不入
+// failStreak 判死账（timeoutStreak 走指数退避档）；真 venue 败照旧连败计。
+func TestScanTimeoutClassifiedOutsideFailureStreak(t *testing.T) {
+	ctx, r := setup(t)
+	if _, err := r.pool.Exec(ctx, `INSERT INTO app_config(key,value)
+		VALUES('research.dcd.scan_timeout_s','1') ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.cfg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.AttachFeed(func(fctx context.Context, s Surface) ([]Product, error) {
+		<-fctx.Done()
+		return nil, fctx.Err()
+	})
+	if err := r.scanTracked(ctx); err == nil {
+		t.Fatal("期界超时应上抛 err")
+	}
+	if r.failStreak != 0 || r.timeoutStreak != 1 {
+		t.Fatalf("超时分型错账: failStreak=%d timeoutStreak=%d", r.failStreak, r.timeoutStreak)
+	}
+	if r.retired {
+		t.Fatal("超时不应触发判死")
+	}
+	// 真败照旧连败计（timeoutStreak 清零——拍距回 base 档）。
+	r.lastAt = time.Now().Add(-time.Hour) // sched-exempt-ok（节流窗让位——桩拟跨拍）
+	r.AttachFeed(func(context.Context, Surface) ([]Product, error) {
+		return nil, errors.New("venue 5xx")
+	})
+	if err := r.scanTracked(ctx); err == nil {
+		t.Fatal("真败应上抛 err")
+	}
+	if r.failStreak != 1 || r.timeoutStreak != 0 {
+		t.Fatalf("真败分账错: failStreak=%d timeoutStreak=%d", r.failStreak, r.timeoutStreak)
+	}
+}

@@ -115,7 +115,6 @@ func (s *SimGrid) Post(_ context.Context, path string, body []byte) (json.RawMes
 			QuoteSz  string `json:"quoteSz"`
 			RunType  string `json:"runType"`
 			AlgoClID string `json:"algoClOrdId"`
-			Tag      string `json:"tag"`
 		}
 		if err := json.Unmarshal(body, &r); err != nil {
 			return nil, err
@@ -130,7 +129,7 @@ func (s *SimGrid) Post(_ context.Context, path string, body []byte) (json.RawMes
 		s.seq++
 		b := &simBot{algoID: fmt.Sprintf("SIMGRID-%d", s.seq), instID: r.InstID,
 			state: "running", maxPx: maxPx, minPx: minPx, gridNum: gridNum,
-			quoteSz: quoteSz, runType: r.RunType, clOrdID: r.AlgoClID, tag: r.Tag,
+			quoteSz: quoteSz, runType: r.RunType, clOrdID: r.AlgoClID,
 			ct: time.Now()}
 		b.runPx = s.px
 		if b.runPx <= 0 || b.runPx < minPx || b.runPx > maxPx {

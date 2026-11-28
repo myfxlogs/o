@@ -26,15 +26,15 @@ type simOrder struct {
 }
 
 type simBot struct {
-	algoID, instID, state, runType, tag, clOrdID string
-	maxPx, minPx, runPx, quoteSz                 float64
-	gridNum                                      int
-	orders                                       []*simOrder
-	tradeNum, arbNum                             int
-	gridProfit, baseHeld, quoteSpent             float64
-	avgBuyPx                                     float64
-	buyQty                                       float64
-	ct                                           time.Time
+	algoID, instID, state, runType, clOrdID string
+	maxPx, minPx, runPx, quoteSz            float64
+	gridNum                                 int
+	orders                                  []*simOrder
+	tradeNum, arbNum                        int
+	gridProfit, baseHeld, quoteSpent        float64
+	avgBuyPx                                float64
+	buyQty                                  float64
+	ct                                      time.Time
 }
 
 // levels 算术网格档位价（gridNum 档→gridNum+1 价点——OKX 算术型同形）。

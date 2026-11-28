@@ -33,7 +33,7 @@ func TestGridSpotDrillable(t *testing.T) {
 func TestGridVenueDrillPass(t *testing.T) {
 	v, det, trg := gridVenueDrill(context.Background(), okxgrid.LaunchReq{
 		InstID: "BTC-USDT", MinPx: 80000, MaxPx: 100000,
-		GridNum: 10, QuoteSz: 100, AlgoClID: "ogtest", Tag: "okxgrid"})
+		GridNum: 10, QuoteSz: 100, AlgoClID: "ogtest"})
 	if v != "pass" {
 		t.Fatalf("grid bot 全径应绿: %s %s", v, det)
 	}

@@ -14,6 +14,7 @@ package dcd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 
@@ -86,6 +87,7 @@ func autoRetired(ctx context.Context, fin *pgxpool.Pool) (bool, error) {
 func (r *Runner) scanTracked(ctx context.Context) error {
 	if enabled, err := r.cfg.GetBool("research.dcd.enabled"); err == nil && !enabled {
 		r.failStreak = 0
+		r.timeoutStreak = 0
 		r.retired = false
 		return nil
 	}
@@ -102,16 +104,27 @@ func (r *Runner) scanTracked(ctx context.Context) error {
 		// 条件请求已由业主 fulfilled：新一轮从零计败，旧窗口不带入复役后。
 		r.retired = false
 		r.failStreak = 0
+		r.timeoutStreak = 0
 	}
 	before := r.lastOK
 	err = r.scan(ctx)
 	if err == nil && r.lastOK.After(before) {
 		r.failStreak = 0
+		r.timeoutStreak = 0
 		return nil
 	}
 	if err == nil {
 		return nil // 节流空拍/缺读件不算自愈成功，不清 streak
 	}
+	var te scanTimeoutError
+	if errors.As(err, &te) {
+		// 工单#45761：期界超时=端点慢非枚举败——不计连败不判死
+		// （三连停实证瞬态判二次败：超时病灶被当臂死烧复役税）；
+		// 拍距指数退避在 scan() iv×2^timeoutStreak 减压。
+		r.timeoutStreak++
+		return err
+	}
+	r.timeoutStreak = 0
 	r.failStreak++
 	if retireErr := r.maybeAutoRetire(ctx, err); retireErr != nil {
 		return fmt.Errorf("dcd scan failed (%v); auto-retire persistence failed: %w", err, retireErr)

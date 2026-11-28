@@ -41,7 +41,6 @@ type LaunchReq struct {
 	QuoteSz  float64 `json:"-"`           // 报价币投入额（与 baseSz 二选一——本族恒 quote）
 	RunType  string  `json:"runType"`     // "1"算术/"2"几何——缺省算术
 	AlgoClID string  `json:"algoClOrdId"` // O 侧追溯键（英数≤32）
-	Tag      string  `json:"tag"`
 }
 
 // Launch POST /tradingBot/grid/order-algo → algoId（限速 20/2s UID+instId；
@@ -56,7 +55,9 @@ func (a *Adapter) Launch(ctx context.Context, r LaunchReq) (string, error) {
 		"runType":     orDef(r.RunType, "1"),
 		"quoteSz":     fmtNum(r.QuoteSz),
 		"algoClOrdId": r.AlgoClID,
-		"tag":         r.Tag,
+		// tag 不传——可选参零信息损失（追溯全归 algoClOrdId）；实证教训：
+		// "okxgrid-verdict" 连字符串被 venue 51000「Parameter tag error」
+		// 连拒 50 次（工单#45760——判加径每拍重试+赎回簇烧钱）。
 	})
 	var out []struct {
 		AlgoID string `json:"algoId"`

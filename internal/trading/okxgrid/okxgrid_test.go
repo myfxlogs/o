@@ -33,7 +33,7 @@ func TestLaunchBodyShape(t *testing.T) {
 	ad := NewAdapter(st)
 	id, err := ad.Launch(context.Background(), LaunchReq{
 		InstID: "BTC-USDT", MaxPx: 70946.7, MinPx: 52351.4,
-		GridNum: 20, QuoteSz: 50, AlgoClID: "og7", Tag: "okxgrid",
+		GridNum: 20, QuoteSz: 50, AlgoClID: "og7",
 	})
 	if err != nil || id != "447053782921515008" {
 		t.Fatalf("launch: id=%q err=%v", id, err)
@@ -53,6 +53,11 @@ func TestLaunchBodyShape(t *testing.T) {
 		if body[k] != want {
 			t.Fatalf("body[%s]=%v want %q", k, body[k], want)
 		}
+	}
+	// 工单#45760 钉：tag 不发——venue 51000「Parameter tag error」实证
+	// （连字符串被拒 50 连），追溯全归 algoClOrdId。
+	if _, has := body["tag"]; has {
+		t.Fatalf("body 不应携 tag: %v", body["tag"])
 	}
 }
 
