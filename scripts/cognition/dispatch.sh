@@ -344,7 +344,7 @@ UNIT="o-cognition-$(date +%s)"
 WON=$(psql "$DSN" -qAt <<SQL
 SELECT pg_advisory_lock(7969);
 INSERT INTO ops_event(seat,event,ticket,note)
-SELECT '唤知机','唤起','','unit=$UNIT host=$(hostname) trigger=$TRIGGER'
+SELECT '唤知机','唤起','','unit=$UNIT host=$(hostname) trigger=$TRIGGER pend=$N'
 WHERE NOT EXISTS (
 	SELECT 1 FROM ops_event e
 	WHERE e.seat='唤知机' AND e.event='唤起' AND e.ts>now()-interval '30 minutes'
