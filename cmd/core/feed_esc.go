@@ -186,24 +186,23 @@ func (c coreService) escalateUnresolved(ctx context.Context, class, scope, fp, n
 			AND e.ts>now()-interval '30 days'
 			ORDER BY e.id DESC LIMIT 1`, class, scope).
 			Scan(&lastID, &last); err == nil && strings.HasPrefix(last, "v="+fp+" ") {
-			// 销票破纹：末行升件后存在本 scope 票已终（非挂起销票∨
-			// 挂票过期）——票终而条件存=抑撤复验，指纹失效照火
+			// 销票破纹：末行升件后存在本 scope 票已终（销票∨挂票过期）
+			// ——票终而条件存=抑撤复验，指纹失效照火
 			// （销票复岗安全网不破——TestTicketScopeSuppress 契约）。
+			// O-46780：判据改查 ops_event_act(act=close/suspend)与 desk
+			// 语义层同源——旧轨处置note裸regex把散文引证「工单#X」
+			// 误判销记（#46747引#46745→票抑死→#46755穿透火实证）。
 			var tickEnded bool
 			if err := c.pool.QueryRow(ctx, `SELECT EXISTS(
 				SELECT 1 FROM ops_event t
 				WHERE t.event='工单' AND t.id>$1 AND t.ts>now()-interval '30 days'
 					AND t.note ~ ('(^|[^a-zA-Z0-9_])scope='||$2||'([^a-zA-Z0-9_]|$)')
-					AND (EXISTS (SELECT 1 FROM ops_event d
-							WHERE d.event='处置' AND d.id>t.id
-								AND d.note ~ ('工单#'||t.id||'([^0-9]|$)')
-								AND d.note NOT LIKE '%挂起条件=%' AND d.note !~ ('工单#'||t.id||' ?接续'))
+					AND (EXISTS (SELECT 1 FROM ops_event_act a
+							WHERE a.rel=t.id AND a.act='close' AND a.ts>t.ts)
 						OR (t.ts + COALESCE((substring(t.note from '期限=([0-9]+)h'))::int,24)
 								*interval '1 hour' < now()
-							AND EXISTS (SELECT 1 FROM ops_event d
-								WHERE d.event='处置' AND d.id>t.id
-									AND d.note ~ ('工单#'||t.id||'([^0-9]|$)')
-									AND d.note LIKE '%挂起条件=%'))))`,
+							AND EXISTS (SELECT 1 FROM ops_event_act s
+								WHERE s.rel=t.id AND s.ts>t.ts AND s.act='suspend'))))`,
 				lastID, scope).Scan(&tickEnded); err == nil && !tickEnded {
 				return
 			}
@@ -228,21 +227,24 @@ func (c coreService) escalateUnresolved(ctx context.Context, class, scope, fp, n
 }
 
 // escInsert 升件落账行（escalateUnresolved 末段）。
-// 票抑:同 scope 有开工单(无处置引「工单#id」∨挂起在期限内)静默让位——
+// 票抑:同 scope 有开工单(未销票∨挂起在期限内)静默让位——
 // 持续条件转票后探针不再重火同一问题,票自载期限管催(挂票亦抑:
 // 「票开着但不该干」≠「没人管」,过期抑撤自然复验)。销票/挂票过期
 // =抑撤,条件还在探针自然复岗(escalateUnresolved 未销才抑=抑撤即重火)。
+// O-46780：票态判据改查 ops_event_act 与 desk 语义层同源——act='close'
+// 销票/act='suspend' 挂起+票期限过期=抑撤;处置note散文引证「工单#X」
+// 不再误判销记（旧裸regex双轨脱层——#46747引#46745→46745票抑死→
+// #46755穿透火实证）。回执/记注/接续 act 均非 close——待验票照抑。
 func (c coreService) escInsert(ctx context.Context, class, scope, note string) {
 	var tick int
 	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event t
 		WHERE t.event='工单' AND t.ts>now()-interval '30 days'
 		AND t.note ~ ('(^|[^a-zA-Z0-9_])scope='||$1||'([^a-zA-Z0-9_]|$)')
-		AND (NOT EXISTS (SELECT 1 FROM ops_event d WHERE d.event='处置'
-				AND d.id>t.id AND d.note ~ ('工单#'||t.id||'([^0-9]|$)') AND d.note !~ ('工单#'||t.id||' ?接续'))
-			OR (t.ts + COALESCE((substring(t.note from '期限=([0-9]+)h'))::int,24)*interval '1 hour' > now()
-				AND EXISTS (SELECT 1 FROM ops_event d WHERE d.event='处置'
-					AND d.id>t.id AND d.note ~ ('工单#'||t.id||'([^0-9]|$)')
-					AND d.note LIKE '%挂起条件=%')))`,
+		AND NOT EXISTS (SELECT 1 FROM ops_event_act a
+				WHERE a.rel=t.id AND a.act='close' AND a.ts>t.ts)
+		AND (t.ts + COALESCE((substring(t.note from '期限=([0-9]+)h'))::int,24)*interval '1 hour' > now()
+			OR NOT EXISTS (SELECT 1 FROM ops_event_act s
+				WHERE s.rel=t.id AND s.ts>t.ts AND s.act='suspend'))`,
 		scope).Scan(&tick); err == nil && tick > 0 {
 		return // 开工单在案——票管催,探针静默(读败不抑=fail-open升件优先)
 	}
