@@ -195,6 +195,51 @@ func TestPostInterest(t *testing.T) {
 	}
 }
 
+// O-46776 锚：earnings 复位（venue 归零重累——大赎兑付应计）→高水位重锚
+// cur 本拍零入账，次拍 delta 自新水位正常簿记。旧径 cur-last<0.005 恒
+// continue 吞负 delta→水位钉死高位息簿记静默死（11-22 大赎 ~$10k 后
+// earnings 85.94→4.03 断流 8 天实证）根修。
+func TestPostInterestReset(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "TRUNCATE fin_cashflow"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM md_account_events WHERE channel='earn_interest'"); err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(pool, config.New(pool))
+	ens := map[string]float64{"USDT": 85.94} // 大赎前累计高水位
+	r.earnings = func(ctx context.Context) (map[string]float64, error) { return ens, nil }
+	r.postInterest(ctx) // bootstrap 播种
+	ens["USDT"] = 4.03  // venue 归零重累（复位）
+	r.postInterest(ctx)
+	var wm float64
+	if err := pool.QueryRow(ctx, `SELECT (data->>'earnings')::numeric FROM md_account_events
+		WHERE venue='okx' AND channel='earn_interest' AND ccy='USDT'`).Scan(&wm); err != nil {
+		t.Fatal(err)
+	}
+	if wm != 4.03 {
+		t.Fatalf("复位后水位应重锚 4.03 got=%v", wm)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM fin_cashflow WHERE kind='interest'").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("复位拍应零入账: n=%d err=%v", n, err)
+	}
+	ens["USDT"] = 4.036 // 次拍正常累计 delta=0.006>0.005
+	r.postInterest(ctx)
+	var amt float64
+	if err := pool.QueryRow(ctx, `SELECT amount FROM fin_cashflow WHERE kind='interest'`).Scan(&amt); err != nil {
+		t.Fatalf("复位次拍应恢复簿记: %v", err)
+	}
+	if amt < 0.005 || amt > 0.007 {
+		t.Fatalf("复位次拍 delta 应≈0.006 got=%v", amt)
+	}
+}
+
 // T-0055 锚②：kind 闭集含 interest/recon_adjust（迁移 0030 后语义）。
 func TestInterestKindsInClosedSet(t *testing.T) {
 	if !kinds["interest"] || !kinds["recon_adjust"] {
