@@ -112,6 +112,11 @@ FIN_DSN=$(grep '^FIN_PG_DSN=' /opt/o-research/env | cut -d= -f2- | tr -d '"')
 psql "$FIN_DSN" -c "
 SELECT id,ts,esc_class,esc_scope,valence,age_s,note FROM ops_esc_pending
 ORDER BY valence DESC, id"
+# 读径可用性自证（工单#48898）：唤起行 note 携 pend=<dispatch拍算
+# ops_esc_pending计数>——本拍 count(*) 对拍：读超时/读败/返零而
+# pend>0=读径断非真零（轮285三连>20s超时案），按读败类处置写升件/
+# 处置行（证=唤起行pend值vs本拍读数），不把「读不出」当「没有」。
+# pend=0 时本拍见到新件=正常（拍间新升），不构成读败证据。
 # 经营状况一眼面（ops_state——减法B批 fin_0202:持久况为行非事件,
 # 钦定类不升件不唤醒,变了才更新一行;况消其 pending 升件由 dispatch 自闭）:
 psql "$FIN_DSN" -c "SELECT kind,scope,valence,detail FROM ops_state
