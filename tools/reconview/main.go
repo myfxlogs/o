@@ -246,7 +246,7 @@ func main() {
 	}
 }
 
-// mtmOf 盯市偏移（mtmReader 同口径简版——开仓腿 sign×qty×现价）：
+// mtmOf 盯市偏移（mtmReader 同口径简版+simdrill 演习腿排除 O-46790①）：
 // SWAP 腿按 qty_base/币量,现货腿禁推算——仅 qty_base>0 或 sz_unit=base 者计入。
 func mtmOf(ctx context.Context, pool *pgxpool.Pool, cli *okxexec.Client, k [2]string) float64 {
 	if k[1] != "USDT" {
@@ -254,7 +254,8 @@ func mtmOf(ctx context.Context, pool *pgxpool.Pool, cli *okxexec.Client, k [2]st
 	}
 	rows, err := pool.Query(ctx, `SELECT l.venue,l.inst_id,l.side,l.sz,l.px,l.sz_unit,l.qty_base
 		FROM fin_order_leg l JOIN fin_position p ON p.execution_id=l.execution_id
-		WHERE p.state<>'closed' AND l.state='filled' AND l.px IS NOT NULL`)
+		LEFT JOIN fin_strategy s ON s.id=p.strategy_ref
+		WHERE p.state<>'closed' AND l.state='filled' AND l.px IS NOT NULL AND (s.template_ref IS NULL OR s.template_ref NOT LIKE 'simdrill%')`)
 	if err != nil {
 		return 0
 	}
