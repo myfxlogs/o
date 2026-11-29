@@ -237,6 +237,11 @@ func attachVenueReaders(riskGate *risk.Gate, wd *guard.Warden, ledgerR *ledger.R
 			}
 			out[[2]string{ra.accountID, "USD"}] = a.Equity
 			parts[[2]string{ra.accountID, "USD"}] = []ledger.BalPart{{Name: "account", Amount: a.Equity}}
+			// O-47356：新开户首读 equity 落 owner_in 开张立账（幂等——账户零
+			// 簿记行才落一次；写败只记日志不拖垮对账读面）。
+			if err := ledger.EnsureOpening(ctx, pool, ra.accountID, a.Equity); err != nil {
+				log.Printf("WARN [ledger] 开张立账 %s 败: %v", ra.accountID, err)
+			}
 		}
 		return out, parts, nil
 	})
