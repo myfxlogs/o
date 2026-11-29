@@ -16,9 +16,17 @@ func mtmReader(pool *pgxpool.Pool,
 ) func(ctx context.Context) (map[[2]string]float64, error) {
 	return func(ctx context.Context) (map[[2]string]float64, error) {
 		out := map[[2]string]float64{}
+		// O-46573：simdrill 演习仓腿排除——演习单元 open→closed<1s 窗内以
+		// 真 venue 键+造数 px 的 filled 腿入偏移集产幻影差（esc#46545
+		// recon 拍 mtm −43,420→brief 拍 −3,569,059 同键异值实证）。
+		// LEFT JOIN 保 strategy_ref NULL 仓（手工/外仓）不误杀；
+		// template_ref NOT LIKE 'simdrill%' 同 postmortem/hunger_esc/
+		// venue_pos_beat 三先例谓词。
 		rows, err := pool.Query(ctx, `SELECT l.venue,l.inst_id,l.side,l.sz,l.px,l.sz_unit,l.qty_base
 			FROM fin_order_leg l JOIN fin_position p ON p.execution_id=l.execution_id
-			WHERE p.state<>'closed' AND l.state='filled' AND l.px IS NOT NULL`)
+			LEFT JOIN fin_strategy s ON s.id=p.strategy_ref
+			WHERE p.state<>'closed' AND l.state='filled' AND l.px IS NOT NULL
+			  AND (s.template_ref IS NULL OR s.template_ref NOT LIKE 'simdrill%')`)
 		if err != nil {
 			return nil, err
 		}

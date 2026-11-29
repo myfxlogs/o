@@ -86,3 +86,54 @@ func TestMTMReaderSpotFullValueAndSwapIncrement(t *testing.T) {
 		t.Fatalf("closed 仓应零偏移: %v", mv)
 	}
 }
+
+// O-46573 锚：simdrill 演习仓 filled 腿（真 venue 键+造数 px）不入 recon
+// mtm 偏移集——esc#46545 幻影差根修；对照组非 simdrill 策略仓腿照计。
+func TestMTMReaderExcludesSimdrillLegs(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	var drillSid, liveSid int64
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,venue)
+		VALUES('drill-i','simdrill:cell:t','live',1,'okx') RETURNING id`).Scan(&drillSid); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,venue)
+		VALUES('live-i','trend-x','live',1,'okx') RETURNING id`).Scan(&liveSid); err != nil {
+		t.Fatal(err)
+	}
+	mkPos := func(sid int64, tag string) {
+		var xid, pid int64
+		if err := pool.QueryRow(ctx, `INSERT INTO fin_execution(inst_id,notional_usd,state)
+			VALUES($1,1,'open') RETURNING id`, "ETH-USDT-SWAP-"+tag).Scan(&xid); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(ctx, `INSERT INTO fin_position(execution_id,inst_id,notional_usd,strategy_ref)
+			VALUES($1,'ETH-USDT-SWAP',1,$2) RETURNING id`, xid, sid).Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO fin_order_leg(execution_id,leg_no,cl_ord_id,venue,side,inst_id,sz,px,state,sz_unit)
+			VALUES($1,1,$2,'okx','buy','ETH-USDT-SWAP',1,9999,'filled','contract')`,
+			xid, "cl-"+tag); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mkPos(drillSid, "drill")
+	mkPos(liveSid, "live")
+	if _, err := pool.Exec(ctx, `INSERT INTO md_ticks(ts,venue,inst_id,last)
+		VALUES(now(),'okx','ETH-USDT-SWAP',2100)`); err != nil {
+		t.Fatal(err)
+	}
+	ctv := func(ctx context.Context, venue, inst string) (float64, bool) { return 0.1, true }
+	mv, err := mtmReader(pool, ctv)(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 仅 live 仓腿入偏移：1×0.1×(2100−9999)=−789.9；drill 腿 px=9999 同
+	// 构若泄漏会再叠 −789.9=−1579.8——断言恰为单份即排除实证。
+	if d := mv[[2]string{"okx", "USDT"}]; d < -790 || d > -789 {
+		t.Fatalf("USDT 偏移=%v 应仅 live 腿 −789.9（drill 腿已排）", d)
+	}
+}
