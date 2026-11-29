@@ -174,21 +174,32 @@ func (c coreService) SubmitBrokerCred(ctx context.Context,
 		}
 		note = fmt.Sprintf("venue=%s proto=mt5 login=%s server=%s %s", venue, req.GetLogin(), server, verifyNote)
 	case "cex":
-		if _, ok := okxpriv.CexVenueFor(venue); !ok {
+		ad, ok := okxpriv.CexVenueFor(venue)
+		if !ok {
 			return nil, connect.NewError(connect.CodeInvalidArgument,
 				"venue 册未收——CexVenue adapter 无此族（他所见 venue 册再扩，fail-closed 不猜端点）")
 		}
 		apiKey, apiSecret, passphrase := req.GetApiKey(), req.GetApiSecret(), req.GetPassphrase()
-		if apiKey == "" || apiSecret == "" || passphrase == "" {
+		// O-47514：凭据族形闸按 venue 分件——okx 三件必携（passphrase
+		// 概念），binance 两件（api_key/api_secret 无 passphrase——spec
+		// 钦定非强三件；NeedsPassphrase=adapter 册同源判据）。
+		if apiKey == "" || apiSecret == "" || (ad.NeedsPassphrase() && passphrase == "") {
+			need := "api_key/api_secret/passphrase 三件"
+			if !ad.NeedsPassphrase() {
+				need = "api_key/api_secret 两件"
+			}
 			return nil, connect.NewError(connect.CodeInvalidArgument,
-				"api_key/api_secret/passphrase 三件必携——CEX 凭据族形闸")
+				need+"必携——CEX 凭据族形闸（venue="+venue+"）")
 		}
 		vn, err := c.verifyCEX(ctx, venue, apiKey, apiSecret, passphrase)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, "验连败——凭据未落库: "+err.Error())
 		}
 		verifyNote = vn
-		fields = map[string]string{"api_key": apiKey, "api_secret": apiSecret, "passphrase": passphrase}
+		fields = map[string]string{"api_key": apiKey, "api_secret": apiSecret}
+		if passphrase != "" {
+			fields["passphrase"] = passphrase // 非必携族携带即落（前向兼容零害）
+		}
 		note = fmt.Sprintf("venue=%s proto=cex %s", venue, verifyNote)
 	}
 	if nb := strings.TrimSpace(req.GetNote()); nb != "" {

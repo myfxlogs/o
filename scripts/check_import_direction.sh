@@ -24,6 +24,8 @@ internal/data/okxws -> internal/platform/legset
 internal/data/okxws -> internal/platform/notify
 internal/data/okxws -> internal/platform/scanwm
 internal/trading/okxexec -> internal/platform/httpread
+# O-47514：binanceexec=okxexec 同形姊妹包——同 platform 边合法。
+internal/trading/binanceexec -> internal/platform/httpread
 internal/ledger -> internal/platform/config
 internal/ledger -> internal/platform/rejects
 internal/ledger/holding -> internal/platform/rejects
@@ -246,6 +248,7 @@ internal/earn -> internal/platform/rejects
 internal/earn -> internal/platform/roster
 internal/earn -> internal/trading/okxexec
 internal/trading/okxexec -> internal/platform/signutil
+internal/trading/binanceexec -> internal/platform/signutil
 # O-41383：instId 族判 -SWAP 尾收编 legset.IsSwapInst。
 internal/trading/okxexec -> internal/platform/legset
 internal/gen/dashboardv1/dashboardv1connect -> internal/gen/dashboardv1

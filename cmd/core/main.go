@@ -137,7 +137,7 @@ func run() error {
 	// O-37449 xvenueFleet 名册驱动执行路由（'mt5'=Exness 存量三件预挂；余户 depsFor 懒建——ro 只读件亦注）。
 	xfleet, xprim := wireXvenueFleet(pool, cfg, okxexec.Credentials{})
 	priv := okxpriv.NewSupervisor(pool, false)
-	okxpriv.RegisterCexVerify("okx", okxVerifyNote) // O-37450 CexVenue verify 面（桩测走 cexBalance seam）
+	cexVerifyWire() // O-37450/O-47514 CexVenue verify 面（cexverify.go——行数棘轮拆件）
 	if creds, err := priv.Credentials(ctx); err != nil {
 		log.Printf("WARN: 私流守主户凭据缺席（%v）——凭据落位后重启即上岗", err)
 	} else {
@@ -242,8 +242,7 @@ func run() error {
 	// 采集观测源束（T-0170——collector/meter 方法值闭包，GetSystemHealth 供数）。
 	md := &mdStats{frames: collector.FrameCount, lastFrame: collector.LastFrame,
 		rejects: collector.Stats.Snapshot, netKbps: meter.RateKbps, netChannels: meter.Channels}
-	svc, navFn := assemble(ctx, pool, cfg, fundingLiveFor(okcli), earnLiveFor(okcli),
-		mt5LiveFor(pool, cfg), dcdLiveFor(okcli), posLiveFor(okcli), trxW, md, indexPxFor(okcli))
+	svc, navFn := assemble(ctx, pool, cfg, fundingLiveFor(okcli), earnLiveFor(okcli), mt5LiveFor(pool, cfg), dcdLiveFor(okcli), posLiveFor(okcli), binanceLiveFor(pool), trxW, md, indexPxFor(okcli))
 	ledgerR := wireLedgerReport(ctx, errc, pool, cfg, navFn, alerter)
 	go venuePosBeat(ctx, pool, okcli)    // O-33207：OKX 手动仓在仓快照环（fin_venue_position——upl 直给 mtm 偏移）
 	go marginBeat(ctx, pool, cfg, okcli) // O-40707：margin-short 采集+息腿+负债健康闸（okcli=nil 整环让位）

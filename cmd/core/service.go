@@ -41,6 +41,9 @@ type coreService struct {
 	// T-0327：OKX 账户持仓活读件（/account/positions 全枚举——残仓面 venue
 	// 实拍源；nil=面缺席残仓臂跳过，读败=残仓面显「读件缺」）。
 	posLive func(ctx context.Context) ([]okxexec.Position, error)
+	// O-47514：binance 现货余额活读件（/api/v3/account——归属=全额−应付
+	// 在 moneyRows 折算；nil/未接入=零行让位，读败=显「读件缺」不假零）。
+	binanceLive func(ctx context.Context) (map[string]float64, error)
 	// T-0156：TRX 自营盘读面同源装配（采集臂单例——读面/刷新踢同源）。
 	trx *trxWiring
 	// T-0170：采集进程内指标源（okxws collector+netmeter 闭包——GetSystemHealth
@@ -275,12 +278,18 @@ func assemble(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client,
 	earnLive func(context.Context) (map[string]float64, error),
 	mt5Live func(context.Context) ([]mt5Acct, error),
 	dcdLive func(context.Context) ([]okxexec.DcdOrder, error),
-	posLive func(context.Context) ([]okxexec.Position, error), trxW *trxWiring,
+	posLive func(context.Context) ([]okxexec.Position, error),
+	binanceLive func(context.Context) (map[string]float64, error),
+	trxW *trxWiring,
 	md *mdStats, idxPx func(context.Context, string) (float64, time.Time, error)) (coreService, func(context.Context) (map[string]float64, error)) {
 	ccyIdxPx.Store(idxPx)          // O-41395 件① index 价件注入（nil→absent 桩=DB-only 现语义）
 	go valuationCcyBeat(ctx, pool) // O-41395 件②估值需求币发布器
+	if binanceLive != nil {
+		go binanceLedgerBeat(ctx, pool)
+	} // O-47514 挖矿簿记独立拍（REST 面 venue 隔离不挂 OKX 帧；nil=测试径零拍）
 	svc := coreService{pool: pool, cfg: cfg, fundingLive: fundingLive, earnLive: earnLive,
-		mt5Live: mt5Live, dcdLive: dcdLive, posLive: posLive, trx: trxW, md: md}
+		mt5Live: mt5Live, dcdLive: dcdLive, posLive: posLive, binanceLive: binanceLive,
+		trx: trxW, md: md}
 	return svc, func(ctx context.Context) (map[string]float64, error) {
 		o := &dashboardv1.OverviewResponse{}
 		svc.moneyRows(ctx, o)

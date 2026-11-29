@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"strconv"
 
@@ -12,6 +13,7 @@ import (
 
 	"o/internal/gen/dashboardv1"
 	"o/internal/ledger"
+	legfunding "o/internal/ledger/funding"
 )
 
 // moneyRow 组装（T-0095 v2：零遗留概念——集合外托管行不组装不返不渲染；
@@ -154,6 +156,8 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 				Venue: "okx", Section: "Earn", Label: "读件缺", Note: "读件缺"})
 		}
 	}
+	// O-47514：binance 现货区（归属折算见 binanceMoneyRows——行棘轮拆件）。
+	c.binanceMoneyRows(ctx, o)
 	// T-0096：MT5 入户（专属券商户全计）——逐真实账号一行；读件缺/读败
 	// =「读件缺」行不藏（禁假零）；nav_total += MT5 净值合计。
 	miss := &dashboardv1.MoneyRow{Venue: "exness", Section: "户", Label: "读件缺", Note: "读件缺"}
@@ -182,4 +186,56 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 	// T-0101：结构性持仓区（dcd LIVE 单=已部署产品持仓=基金的钱第三类别，
 	// 行组装见 money_card.go dcdRows——区 0 行不误导，读件缺显形不假零）。
 	c.dcdRows(ctx, o)
+}
+
+// binanceMoneyRows binance 现货区行组装（O-47514——/api/v3/account 全额
+// 余额活读；业主归属=全额−应付份额 fin_partner_payable 有符号合计折算
+// ——合伙人 2/3 不入 NAV 业主钦定口径；凭据缺席=venue 未接入零行让位，
+// 读败/应付读败=「读件缺」显形不假零不藏——note 非空=navBy 缺腿闸
+// 照挡 NAV 本拍不写，与 funding/Earn/MT5 腿同律）。
+func (c coreService) binanceMoneyRows(ctx context.Context, o *dashboardv1.OverviewResponse) {
+	if c.binanceLive == nil {
+		return
+	}
+	bb, err := c.binanceLive(ctx)
+	if err != nil {
+		log.Printf("WARN: binance 余额活读败（钱在哪卡显读件缺）: %v", err)
+		o.Money = append(o.Money, &dashboardv1.MoneyRow{
+			Venue: "binance", Section: "现货", Label: "读件缺", Note: "读件缺"})
+		return
+	}
+	missBin := false
+	for ccy, full := range bb {
+		if full == 0 {
+			continue
+		}
+		// 本 venue 面钦定域=BTC（挖矿收入币——spec「BTC 余额→money
+		// tree」；他币余额/空投尘非本票面不显形，扩面另票）。
+		if ccy != "BTC" {
+			continue
+		}
+		payable, perr := legfunding.PartnerPayable(ctx, c.pool, "binance", ccy)
+		if perr != nil {
+			log.Printf("WARN: binance 应付读败（归属折算不可得——显读件缺）: %v", perr)
+			missBin = true
+			break
+		}
+		// NAV 归属=全额−应付（spec 钦定）；应付<0=核销超计提（出金超
+		// 累计 2/3——合伙人预付/非分成出金歧义 reconcile 面显形），
+		// 负应付非「合伙人钱在场内」——归属折算按 0 下限防幻影 NAV
+		// （台账仍记有符号真值，PartnerPayable 读件不动）。
+		payAdj := payable
+		if payAdj < 0 {
+			payAdj = 0
+		}
+		owner := full - payAdj
+		u := valCcy(ctx, c.pool, ccy, owner)
+		o.NavTotal += u
+		o.Money = append(o.Money, moneyRow("binance", "现货", ccy,
+			fmt.Sprintf("%s 全额%.8f·应付%.8f", ccy, full, payable), owner, u))
+	}
+	if missBin {
+		o.Money = append(o.Money, &dashboardv1.MoneyRow{
+			Venue: "binance", Section: "现货", Label: "读件缺", Note: "读件缺"})
+	}
 }

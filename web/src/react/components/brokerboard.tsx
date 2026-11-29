@@ -46,7 +46,11 @@ export type BrokerForm = {
 };
 
 const STEP_CN = ["①venue", "②凭据", "③确认", "④符号映射"];
-const CEX_VENUES = ["okx"]; // 首档枚举（他所见 venue 册再扩——后端册闸同源）
+const CEX_VENUES = ["okx", "binance"]; // O-47514 扩 binance（后端 CexVenue 册同源闸）
+// O-47514：凭据族形闸按 venue 分件——无 passphrase 概念的所列此集
+// （缺省=需 passphrase 保守向；后端 NeedsPassphrase 册同源判据）。
+const CEX_NO_PASSPHRASE = new Set(["binance"]);
+const cexNeedsPass = (v?: string) => !CEX_NO_PASSPHRASE.has(v ?? "");
 
 // BrokerOnboardView 纯渲件（DOM 桩测面——容器喂行+回调；向导步进=纯 UI 态，
 // initial* props=domtest 注面——生产调用零携带）。
@@ -77,7 +81,8 @@ export function BrokerOnboardView(props: {
 			: step === 2
 				? kind === "mt5"
 					? Boolean(draft.login && draft.password && draft.server)
-					: Boolean(draft.apiKey && draft.apiSecret && draft.passphrase)
+					: Boolean(draft.apiKey && draft.apiSecret &&
+						(!cexNeedsPass(draft.venue) || Boolean(draft.passphrase)))
 				: true;
 	const maxStep = kind === "mt5" ? 4 : 3;
 	const submit = async (e: FormEvent<HTMLFormElement>) => {
@@ -148,7 +153,7 @@ export function BrokerOnboardView(props: {
 									</select>
 								)}
 								<span className="ink-3">
-									{kind === "mt5" ? "broker 搜索面待补——venue token 手填" : "首档 okx——他所候册再扩"}
+									{kind === "mt5" ? "broker 搜索面待补——venue token 手填" : "okx/binance 在册——他所候册再扩"}
 								</span>
 							</div>
 						)}
@@ -176,9 +181,11 @@ export function BrokerOnboardView(props: {
 								<input className="modal-input" value={draft.apiSecret ?? ""} onChange={set("apiSecret")}
 									required type="password" autoComplete="new-password" placeholder="API Secret"
 									style={{ width: 200 }} title="凭据明文只进请求体——提交即弃不回显不落持久面" />
-								<input className="modal-input" value={draft.passphrase ?? ""} onChange={set("passphrase")}
-									required type="password" autoComplete="new-password" placeholder="Passphrase"
-									style={{ width: 160 }} title="凭据明文只进请求体——提交即弃不回显不落持久面" />
+								{cexNeedsPass(draft.venue) && (
+									<input className="modal-input" value={draft.passphrase ?? ""} onChange={set("passphrase")}
+										required type="password" autoComplete="new-password" placeholder="Passphrase"
+										style={{ width: 160 }} title="凭据明文只进请求体——提交即弃不回显不落持久面" />
+								)}
 							</div>
 						)}
 						{step === 3 && (
@@ -197,7 +204,7 @@ export function BrokerOnboardView(props: {
 										<>
 											<tr><td>API Key</td><td>{mask(draft.apiKey)}</td></tr>
 											<tr><td>API Secret</td><td>{mask(draft.apiSecret)}</td></tr>
-											<tr><td>Passphrase</td><td>{mask(draft.passphrase)}</td></tr>
+											{draft.passphrase ? <tr><td>Passphrase</td><td>{mask(draft.passphrase)}</td></tr> : null}
 										</>
 									)}
 									<tr>
