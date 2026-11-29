@@ -132,6 +132,10 @@ internal/research/grammar -> internal/platform/events
 internal/research/dcd -> internal/platform/notify
 internal/research/dcd -> internal/platform/rejects
 internal/research/grammar -> internal/platform/rejects
+# O-46775：dcd/volsell 复役请托与 holding 分流并入 condreq 盒件——
+# 新 pending 行同事务落 Act 条件请求榜行（孤儿坑根修，RequestTx 变体）。
+internal/research/dcd -> internal/platform/condreq
+internal/research/grammar -> internal/platform/condreq
 internal/research/grammar -> internal/research/dcd
 internal/research/dcd -> internal/research/armwatch
 internal/research/grammar -> internal/research/armwatch

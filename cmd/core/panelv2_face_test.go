@@ -204,3 +204,61 @@ func TestFaceEvalBoundaries(t *testing.T) {
 		t.Fatalf("dead 支: st=%d note=%q", st, note)
 	}
 }
+
+// TestDecisionTrailCondreqGapLink O-46775：链行（note 引 fin_condition_gap#N）
+// open=gap pending 真态——引证行不单独销链行（防「引了≠结了」孤儿复发），
+// gap 结案（fulfilled）榜行自闭。
+func TestDecisionTrailCondreqGapLink(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.Pool(t)
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM fin_condition_gap WHERE venue='tpv2gap'`); err != nil {
+		t.Fatalf("clean gap: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM ops_event WHERE event='条件请求' AND note LIKE '%tpv2gap%'`); err != nil {
+		t.Fatalf("clean evt: %v", err)
+	}
+	var gapID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_condition_gap(kind,venue,surface,payload)
+		VALUES('permission','tpv2gap','tpv2-surface','{"ask":"请批"}'::jsonb) RETURNING id`).Scan(&gapID); err != nil {
+		t.Fatalf("gap: %v", err)
+	}
+	var evtID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO ops_event(seat,event,note)
+		VALUES('condreq','条件请求',$1) RETURNING id`,
+		fmt.Sprintf("fin_condition_gap#%d permission venue=tpv2gap surface=tpv2-surface——请批", gapID)).Scan(&evtID); err != nil {
+		t.Fatalf("evt: %v", err)
+	}
+	// 引证行：链行不认引证销（open 仍真）。
+	if _, err := pool.Exec(ctx, `INSERT INTO ops_event(seat,event,note)
+		VALUES('处置席','处置',$1)`,
+		fmt.Sprintf("条件请求#%d 销——tpv2 引证", evtID)); err != nil {
+		t.Fatalf("cite: %v", err)
+	}
+	svc := coreService{pool: pool}
+	openOf := func() bool {
+		tr, err := svc.GetDecisionTrail(ctx, &dashboardv1.GetDecisionTrailRequest{Limit: 50})
+		if err != nil {
+			t.Fatalf("trail: %v", err)
+		}
+		for _, r := range tr.Condreqs {
+			if r.Id == evtID {
+				return r.Open
+			}
+		}
+		t.Fatalf("榜漏链行 evt=%d", evtID)
+		return false
+	}
+	if !openOf() {
+		t.Fatal("gap pending 时链行应 open（引证不销链行）")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE fin_condition_gap SET state='fulfilled',resolved_at=now()
+		WHERE id=$1`, gapID); err != nil {
+		t.Fatalf("fulfill: %v", err)
+	}
+	if openOf() {
+		t.Fatal("gap fulfilled 后链行应自闭")
+	}
+}
