@@ -36,6 +36,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // breedStallEscClass 升件类（fin_0253 迁移固化——ops_esc_valence
@@ -93,7 +95,7 @@ func (s *Sensor) ProbeBreedStall(ctx context.Context) error {
 
 // breedStallOne 单族卡判别+升件。归一名=replace(_→-)——eval 侧连字符
 // 方言（'stake-carry'）与 roster 下划线方言（'stake_carry'）双向归一
-// 硬条款，三处同用（eval/strategy/hypothesis）。
+// 硬条款，三处同用（eval/strategy/hypothesis/pulse）。
 func (s *Sensor) breedStallOne(ctx context.Context, c breedCandCard, days int64) error {
 	norm := strings.ReplaceAll(c.template, "_", "-")
 	var evals, strats, props int
@@ -104,7 +106,25 @@ func (s *Sensor) breedStallOne(ctx context.Context, c breedCandCard, days int64)
 		 WHERE replace(e.template,'_','-')=$1)`, norm).Scan(&evals, &strats, &props); err != nil {
 		return fmt.Errorf("族卡产出面读败 template=%s: %w", c.template, err)
 	}
-	if evals > 0 || strats > 0 {
+	// O-48087：evals 产出判据加 md_eval_pulse 面——fin_opp_eval SG 镜像
+	// 带 qEvalFresh 投影谓词（proposal∨active strategy 引用才投，
+	// O-36961），pre-strategy 评估臂产出结构性恒零镜像=breed_stall
+	// 误火真凶（funding-extreme-fade OCI 正本1440行 vs SG零投影实证，
+	// 升件#48037-39）。md_eval_pulse=fin_0148 T-0485 脉冲桥=谓词城外
+	// 全量面（pulse.go 头注明载族沉默探针本为本表设计消费面）；
+	// 行存在=eval 曾产出。pulse 读败=err 上抛不静默（fail-closed）。
+	var pulseHit bool
+	var pulse24 int
+	var pulseLast *time.Time
+	switch err := s.pool.QueryRow(ctx,
+		`SELECT eval_n_24h,last_eval_ts FROM md_eval_pulse
+		 WHERE replace(template,'_','-')=$1`, norm).Scan(&pulse24, &pulseLast); {
+	case err == nil:
+		pulseHit = true
+	case err != pgx.ErrNoRows:
+		return fmt.Errorf("族卡脉冲面读败 template=%s: %w", c.template, err)
+	}
+	if pulseHit || evals > 0 || strats > 0 {
 		return nil // 产出已立——评估臂转换发生过，不查
 	}
 	var hypTs *time.Time

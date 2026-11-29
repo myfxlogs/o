@@ -239,3 +239,26 @@ func TestBreedStallKeyMissing(t *testing.T) {
 		t.Fatalf("fail-closed 仍升件 n=%d", n)
 	}
 }
+
+// O-48087 回归锚：md_eval_pulse 行存在（md 正本 eval 曾产出）而 SG
+// 镜像 fin_opp_eval 零行（qEvalFresh 投影谓词滤 pre-strategy 产出）
+// →产出已立不升件——funding-extreme-fade 1440行OCI正本 vs SG零投影
+// 误火实证（升件#48037-39）。
+func TestBreedStallPulseMirrorBlind(t *testing.T) {
+	s, pool := breedStallFixture(t)
+	ctx := context.Background()
+	seedBreedTemplate(t, pool, "pulse_card", "okx", "pulse-card", "candidate", false)
+	seedBreedHypothesis(t, pool, "pulse_card", 3) // 超 2d 阈
+	// 镜像面零 eval（投影谓词滤）+脉冲面在册=曾产出——修前误火。
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO md_eval_pulse(template,last_eval_ts,eval_n_24h)
+		 VALUES('pulse-card',now(),5)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ProbeBreedStall(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := breedEscCount(t, pool, "pulse_card"); n != 0 {
+		t.Fatalf("脉冲在册仍误报 n=%d", n)
+	}
+}
