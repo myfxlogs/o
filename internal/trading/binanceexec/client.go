@@ -91,6 +91,7 @@ func (c *Client) Get(ctx context.Context, path string, params url.Values) (json.
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("X-MBX-APIKEY", c.creds.Key)
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("httpStatusError: %w", err)
