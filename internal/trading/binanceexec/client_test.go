@@ -24,6 +24,23 @@ func testClient(t *testing.T, handler http.HandlerFunc) (*Client, *httptest.Serv
 	return c, srv
 }
 
+// 锚：X-MBX-APIKEY 头必发——缺头=venue -2014 API-key format invalid
+// 拒（47514 外派漏头实证：签名对但 key 从未上路）。
+func TestAPIKeyHeaderSent(t *testing.T) {
+	var gotKey string
+	c, srv := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		gotKey = r.Header.Get("X-MBX-APIKEY")
+		w.Write([]byte(`{}`))
+	})
+	defer srv.Close()
+	if _, err := c.Get(context.Background(), "/api/v3/account", nil); err != nil {
+		t.Fatal(err)
+	}
+	if gotKey != "k" {
+		t.Fatalf("X-MBX-APIKEY 头=%q 期望 k（缺头=-2014）", gotKey)
+	}
+}
+
 // 锚：签名串=排序 query+timestamp+recvWindow，HMAC-SHA256 hex——
 // 重算独立径对拍（签名错=venue 401 拒，簿记面静默死）。
 func TestSignQueryShape(t *testing.T) {
