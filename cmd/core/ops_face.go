@@ -26,10 +26,11 @@ type compBeat struct {
 	host              string
 	exch, cat         string // 交易所/域分组 + 卡面归类（collect/trade——业主④）
 	warn, dead        time.Duration
-	zeroState         int32  // 零行态（语义空态组件=0 绿非红）
-	zeroNote          string // 零行旁注（空行≠死的面在此显形）
-	fix               string // 黄/红处理建议
-	root              string // 同根面簇键（簇判据=同连接同死域；空=不簇）
+	zeroState         int32         // 零行态（语义空态组件=0 绿非红）
+	zeroNote          string        // 零行旁注（空行≠死的面在此显形）
+	fix               string        // 黄/红处理建议
+	root              string        // 同根面簇键（簇判据=同连接同死域；空=不簇）
+	deployGrace       time.Duration // 部署重建窗豁免（O-46745：DEPLOY rc=0 后窗内死判本拍让位；0=无豁免）
 }
 
 // healthComps 采集组件全集（13 件——足迹表+channel 谓词逐件钉死；增组件=增行）。
@@ -71,7 +72,11 @@ func healthComps() []compBeat {
 			zeroState: 0, zeroNote: "4h 慢拍设计（SymbolParams 日级变量）"},
 		{name: "MT5 桥行情", host: "oci", exch: "MT5", cat: "collect", fact: "md_ticks venue=mt5", warn: 30 * time.Second, dead: 2 * time.Minute,
 			fix:   "查 OCI 桥共享会话复挂（mt5.session_token 行/SG 汇市巡 owner 活性）与 MT5 gateway 连通",
-			query: `SELECT max(ts) FROM md_ticks WHERE venue='mt5'`},
+			query: `SELECT max(ts) FROM md_ticks WHERE venue='mt5'`,
+			// O-46745：o-core 部署 recreate→桥会话重连~4min 超 dead 阈 2m0s，
+			// 每部署必升一件瞬态自复（同形6发全销实证）——DEPLOY rc=0 后
+			// 10min 重连上限窗内死判本拍让位，窗外真断照升。
+			deployGrace: 10 * time.Minute},
 		{name: "MT5 利润流", host: "sg", exch: "MT5", cat: "trade", fact: "md_account_events order_profit", warn: 5 * time.Minute, dead: 30 * time.Minute,
 			fix:       "查 SG o-core mt5 会话（OnOrderProfit 推送流）",
 			query:     `SELECT max(ts) FROM md_account_events WHERE channel='order_profit'`,

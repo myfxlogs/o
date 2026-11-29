@@ -48,6 +48,59 @@ func TestFeedEscLifecycle(t *testing.T) {
 	}
 }
 
+// O-46745 锚：MT5 桥行情面死判遇窗内 DEPLOY rc=0=本拍让位不升件；
+// 窗外（部署陈>10min）真断照升——部署重建瞬态噪声根修实证。
+func TestFeedEscDeployGrace(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.Pool(t)
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	// append-only 锁权下测试径 DELETE 先例在案（audit_1110_probe_test 同式）——
+	// 全清本面升件账+DEPLOY 部署账+mt5 ticks，防他测行污染 max(ts) 判面。
+	if _, err := pool.Exec(ctx, `DELETE FROM ops_event WHERE esc_scope='MT5 桥行情' OR seat='DEPLOY'`); err != nil {
+		t.Fatalf("clean ops_event: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM md_ticks WHERE venue='mt5'`); err != nil {
+		t.Fatalf("clean ticks: %v", err)
+	}
+	// mt5 行情末鲜陈 5min（>dead 阈 2m0s=死判成立面）。
+	if _, err := pool.Exec(ctx, `INSERT INTO md_ticks(ts,venue,inst_id,last)
+		VALUES(now()-interval '5 minutes','mt5','XAUUSD',2000)`); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	svc := coreService{pool: pool}
+	deadSince := map[string]time.Time{}
+	escN := func() int {
+		var n int
+		_ = pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+			WHERE event='升件' AND esc_class='断流' AND esc_scope='MT5 桥行情'`).Scan(&n)
+		return n
+	}
+	// 窗内部署（3min 前 rc=0 < 10min grace）→本拍不判不升。
+	if _, err := pool.Exec(ctx, `INSERT INTO ops_event(seat,event,note,ts)
+		VALUES('DEPLOY','部署','deploy t_grace rc=0 image=o-core:t',now()-interval '3 minutes')`); err != nil {
+		t.Fatalf("deploy: %v", err)
+	}
+	svc.feedEscCheck(ctx, deadSince)
+	if n := escN(); n != 0 {
+		t.Fatalf("窗内死判应让位 n=%d", n)
+	}
+	// 窗外部署（15min 前 > 10min grace）→真断照升。append-only 禁 UPDATE
+	// 径=删旧插新（测试 DELETE 先例在案）。
+	if _, err := pool.Exec(ctx, `DELETE FROM ops_event WHERE seat='DEPLOY'`); err != nil {
+		t.Fatalf("deploy 删: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO ops_event(seat,event,note,ts)
+		VALUES('DEPLOY','部署','deploy t_grace rc=0 image=o-core:t',now()-interval '15 minutes')`); err != nil {
+		t.Fatalf("deploy 陈: %v", err)
+	}
+	svc.feedEscCheck(ctx, deadSince)
+	if n := escN(); n != 1 {
+		t.Fatalf("窗外真断应升 n=%d", n)
+	}
+}
+
 // escalateUnresolved 值指纹闸（计量类边缘触发）：销案后同值复报不火
 // （「销=此量值已阅」——常设态建模根修 2026-11-11）；异值=新现实重火；
 // 空指纹=事件类语义不变（销后复报仍火）。

@@ -28,7 +28,7 @@ func (c coreService) feedEscCheck(ctx context.Context, deadSince map[string]time
 		b       compBeat
 		dead    bool
 		lastTxt string
-		skip    bool // 读件败本拍让位——非死证据不误报
+		skip    bool // 本拍让位（读件败/部署窗豁免）——不判不误报
 	}
 	evals := make([]faceEval, 0, len(comps))
 	for _, b := range comps {
@@ -43,6 +43,13 @@ func (c coreService) feedEscCheck(ctx context.Context, deadSince map[string]time
 		} else {
 			e.dead = time.Since(*ts) > b.dead
 			e.lastTxt = fmt.Sprintf("末鲜 %s（陈 %s）", ts.UTC().Format("01-02 15:04Z"), time.Since(*ts).Round(time.Second))
+		}
+		// O-46745 部署重建窗豁免：deployGrace>0 面死判遇窗内 DEPLOY rc=0
+		// =本拍让位不判（inflightActive debounce 同构——不降阈只跳过；
+		// 让位非复绿：窗内既死态续记不误销既有升件，窗外真断照升）。
+		if e.dead && b.deployGrace > 0 && c.deployGraceActive(ctx, b.deployGrace) {
+			evals = append(evals, faceEval{b: b, skip: true})
+			continue
 		}
 		evals = append(evals, e)
 	}
@@ -87,4 +94,16 @@ func (c coreService) feedEscCheck(ctx context.Context, deadSince map[string]time
 			return fmt.Sprintf("面断流 %s：%s——超 dead 阈 %s。%s", e.b.name, e.lastTxt, e.b.dead, e.b.fix)
 		})
 	}
+}
+
+// deployGraceActive 部署重建窗探测（O-46745）：最近 DEPLOY rc=0 落地
+// 时刻距今 < grace=窗内真。谓词同 selfstate_beat 最近成功部署口径；
+// 读败=窗外（fail-closed 照判——部署账读不到不豁免，宁可误报不漏报）。
+func (c coreService) deployGraceActive(ctx context.Context, grace time.Duration) bool {
+	var ts *time.Time
+	if err := c.pool.QueryRow(ctx, `SELECT max(ts) FROM ops_event
+		WHERE seat='DEPLOY' AND event='部署' AND note LIKE '%rc=0%'`).Scan(&ts); err != nil {
+		return false
+	}
+	return ts != nil && time.Since(*ts) < grace
 }
