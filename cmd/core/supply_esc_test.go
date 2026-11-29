@@ -102,6 +102,60 @@ func TestTicketScopeSuppress(t *testing.T) {
 	}
 }
 
+// O-46780 锚：处置行散文引证「工单#X」≠销记——票抑不被穿透;
+// 真销记(act=close)才抑撤重火。旧轨裸regex双轨脱层根修实证
+// （#46747引#46745→46745票抑死→#46755穿透火案）。
+func TestTicketScopeCitationNotClose(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.Pool(t)
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM ops_event
+		WHERE esc_scope='t_cite' OR note LIKE '%t-cite%'`); err != nil {
+		t.Fatalf("clean: %v", err)
+	}
+	svc := coreService{pool: pool}
+	fire := func() { svc.escalateUnresolved(ctx, "断流", "t_cite", "", "t-cite 升件") }
+	cnt := func() int {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+			WHERE event='升件' AND esc_scope='t_cite'`).Scan(&n); err != nil {
+			t.Fatalf("cnt: %v", err)
+		}
+		return n
+	}
+	var tid int64
+	if err := pool.QueryRow(ctx, `INSERT INTO ops_event(seat,event,note)
+		VALUES('唤知席','工单','工单/cite: t-cite 修复面 ——期限=24h,scope=t_cite') RETURNING id`).Scan(&tid); err != nil {
+		t.Fatalf("ticket: %v", err)
+	}
+	// 散文引证处置行：rel=首引证票(tid+1000)，对 tid 零 act——
+	// 旧轨 note~'工单#tid' 裸regex会误判本票已处置→票抑死。
+	if _, err := pool.Exec(ctx, `INSERT INTO ops_event(seat,event,note)
+		VALUES('处置席','处置',$1)`,
+		fmt.Sprintf("工单#%d 完工回执——引工单#%d 同根参照（散文引证非销记）", tid+1000, tid)); err != nil {
+		t.Fatalf("cite: %v", err)
+	}
+	var acts int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event_act WHERE rel=$1`, tid).Scan(&acts); err != nil || acts != 0 {
+		t.Fatalf("引证行不应产本票 act: acts=%d err=%v", acts, err)
+	}
+	fire()
+	if n := cnt(); n != 0 {
+		t.Fatalf("散文引证穿透票抑 n=%d（应 0——票仍管催）", n)
+	}
+	// 真销记(act=close)→抑撤重火——票终语义不破。
+	if _, err := pool.Exec(ctx, `INSERT INTO ops_event(seat,event,note)
+		VALUES('处置席','处置',$1)`, fmt.Sprintf("工单#%d 销——验收过实修在案", tid)); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	fire()
+	if n := cnt(); n != 1 {
+		t.Fatalf("销票抑撤 n=%d（应 1——重火复岗）", n)
+	}
+}
+
 // TestLessonBacklogEsc 矿积压探（降级契约#22578①）——pending≥5 且最陈
 // >24h=死态日计一火不落升件;清矿=复绿清态零恢复行。
 func TestLessonBacklogEsc(t *testing.T) {
