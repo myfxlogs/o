@@ -316,6 +316,90 @@ func TestDesklifeAnchoredVenueAliveAndMissing(t *testing.T) {
 	}
 }
 
+// O-45759：candidate 面缺席回退 fin_venue_roster——venue∨platform 键
+// 命中 active/registered=前提活不升件（fin_0257 platform 改名后
+// venue:mt5 类锚恒假缺席、裁定后 24h 复火 #42509 实证）；双面皆
+// 缺席仍交裁不直杀。
+func TestDesklifePremiseRosterFallback(t *testing.T) {
+	s, pool := desklifeFixture(t)
+	ctx := context.Background()
+	// roster platform 命中（candidate 无 'mt5' 行=改名缺席形）
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO fin_venue_roster(venue,proto,platform,cred_ns,state)
+		 VALUES('rost-ex','cfd','mt5','rost-ex.mt5','active')`); err != nil {
+		t.Fatal(err)
+	}
+	// roster venue 键命中（registered=活态同救）
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO fin_venue_roster(venue,proto,cred_ns,state)
+		 VALUES('rost-reg','cex','rost-reg.x','registered')`); err != nil {
+		t.Fatal(err)
+	}
+	plat := seedAnchoredTicket(t, pool, "工单/anchored-plat", "premise", "venue:mt5", 1)
+	reg := seedAnchoredTicket(t, pool, "工单/anchored-reg", "premise", "venue:rost-reg", 1)
+	ghost := seedAnchoredTicket(t, pool, "工单/anchored-ghost2", "premise", "venue:no-such-v2", 1)
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{plat, reg} {
+		if n := desklifeEscCount(t, pool, deskPremiseEscClass, itoa(id)); n != 0 {
+			t.Fatalf("roster 活态锚 id=%d 误升 premise_dead=%d want 0", id, n)
+		}
+		if n := desklifeCloseRows(t, pool, id); n != 0 {
+			t.Fatalf("roster 活态锚 id=%d 误销=%d want 0", id, n)
+		}
+	}
+	if n := desklifeEscCount(t, pool, deskPremiseEscClass, itoa(ghost)); n != 1 {
+		t.Fatalf("双面缺席锚升件=%d want 1", n)
+	}
+}
+
+// roster 面有行但非活态（disabled/removed/connecting/degraded）不救——
+// 前提存疑仍交裁（active/registered 外不顶替判词）。
+func TestDesklifePremiseRosterInactiveStillEscalates(t *testing.T) {
+	s, pool := desklifeFixture(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO fin_venue_roster(venue,proto,cred_ns,state)
+		 VALUES('rost-off','cex','rost-off.x','disabled')`); err != nil {
+		t.Fatal(err)
+	}
+	id := seedAnchoredTicket(t, pool, "工单/anchored-off", "premise", "venue:rost-off", 1)
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := desklifeEscCount(t, pool, deskPremiseEscClass, itoa(id)); n != 1 {
+		t.Fatalf("roster 非活态锚升件=%d want 1（交裁不直杀）", n)
+	}
+	if n := desklifeCloseRows(t, pool, id); n != 0 {
+		t.Fatalf("roster 非活态锚误销=%d want 0", n)
+	}
+}
+
+// candidate 面有行=state 恒赢不回退——rejected 直销径不被 roster
+// 活态覆盖（验收硬闸：既有直销径语义不动）。
+func TestDesklifePremiseCandidateRejectedBeatsRoster(t *testing.T) {
+	s, pool := desklifeFixture(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO fin_venue_candidate(venue,kind,state,kyc_ok)
+		 VALUES('rv-dead','cex-perp','rejected',false)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO fin_venue_roster(venue,proto,cred_ns,state)
+		 VALUES('rv-dead','cex','rv-dead.x','active')`); err != nil {
+		t.Fatal(err)
+	}
+	id := seedAnchoredTicket(t, pool, "工单/anchored-rv", "premise", "venue:rv-dead", 1)
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := desklifeCloseRows(t, pool, id); n != 1 {
+		t.Fatalf("candidate rejected 直销行=%d want 1（roster 不得翻案）", n)
+	}
+}
+
 // 无锚票兜底：manual 锚+note venue=rejected→只升件不直销（②）。
 func TestDesklifeUnanchoredVenueEscalatesOnly(t *testing.T) {
 	s, pool := desklifeFixture(t)
