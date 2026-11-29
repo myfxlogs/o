@@ -146,6 +146,27 @@ func TestDesklifePremisePartialRetiredNoEsc(t *testing.T) {
 	}
 }
 
+// TestDesklifePremiseCrossNotationNoEsc O-46378 锚：跨记号同族——
+// 'xn-bar' 全退役但 'xn_bar' 有活员（归一键同族）→NOT EXISTS 活员排他
+// 双侧归一比下不判族死不误升（raw 比会漏活员=防御性边界锚）。
+func TestDesklifePremiseCrossNotationNoEsc(t *testing.T) {
+	s, pool := desklifeFixture(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd)
+		 VALUES('X1-USDT-SWAP','xn-bar','retired',100),
+		       ('X2-USDT-SWAP','xn_bar','live',100)`); err != nil {
+		t.Fatal(err)
+	}
+	id := seedDesklifeTicket(t, pool, "工单/foo-xnref: xn-bar 族复活评审", 1)
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := desklifeEscCount(t, pool, deskPremiseEscClass, itoa(id)); n != 0 {
+		t.Fatalf("跨记号同族误升 premise_dead=%d want 0（活员排他归一比缺=病灶回潮）", n)
+	}
+}
+
 func TestDesklifeDecayOnce(t *testing.T) {
 	s, pool := desklifeFixture(t)
 	ctx := context.Background()

@@ -19,7 +19,8 @@ import (
 // compBeat 组件节拍判据：黄/红阈（秒级面 30s/2min 沿 venues.go 同律；事件型
 // 面按其拍节钦定——mt5_swap=4h 拍、earn 现率时级、dcd 枚举低频）。host=机位
 // （dev 采集机/sg 生产机）；fix=黄/红时的处理建议（runbook 指针，规则化
-// 诊断非臆测）。
+// 诊断非臆测）。root=同根面簇键兼簇升件 scope（O-46378 修三——同连接
+// 同死域面同死并一升件防 flap 簇逐件浪费唤知拍；空=独立面不簇）。
 type compBeat struct {
 	name, fact, query string
 	host              string
@@ -28,6 +29,7 @@ type compBeat struct {
 	zeroState         int32  // 零行态（语义空态组件=0 绿非红）
 	zeroNote          string // 零行旁注（空行≠死的面在此显形）
 	fix               string // 黄/红处理建议
+	root              string // 同根面簇键（簇判据=同连接同死域；空=不簇）
 }
 
 // healthComps 采集组件全集（13 件——足迹表+channel 谓词逐件钉死；增组件=增行）。
@@ -35,15 +37,18 @@ func healthComps() []compBeat {
 	return []compBeat{
 		{name: "okxws WS 行情", host: "oci", exch: "OKX", cat: "collect", fact: "md_mark_index mark-price|index-tickers", warn: 30 * time.Second, dead: 2 * time.Minute,
 			fix:   "查 OCI 盒: systemctl --user status o-collecto；恢复后镜像自愈回绿",
-			query: `SELECT max(recv_ts) FROM md_mark_index WHERE channel IN ('mark-price','index-tickers')`},
+			query: `SELECT max(recv_ts) FROM md_mark_index WHERE channel IN ('mark-price','index-tickers')`,
+			root:  "OKX公共WS簇"},
 		// T-0171 快照价格全面退役：spotpoll REST 两健康面（spot_last/mark_price）
 		// 随写径同撤——mark/index 行唯一来源=WS（桥全量+活跃集 tickers）。
 		{name: "funding WS", host: "oci", exch: "OKX", cat: "collect", fact: "md_funding", warn: 30 * time.Minute, dead: 2 * time.Hour,
 			fix:   "查 OCI o-collecto funding 订阅段；结算窗 8h 内静默可容忍",
-			query: `SELECT max(recv_ts) FROM md_funding`},
+			query: `SELECT max(recv_ts) FROM md_funding`,
+			root:  "OKX公共WS簇"}, // O-46378：同 o-collecto 公共 WS 单连接——连接死全簇同死
 		{name: "买五档 depth5", host: "oci", exch: "OKX", cat: "collect", fact: "md_signal kind=depth5", warn: 30 * time.Second, dead: 2 * time.Minute,
 			fix:   "查 OCI o-collecto books5 订阅段——断连重订阅会自愈",
-			query: `SELECT max(ts) FROM md_signal WHERE kind='depth5'`},
+			query: `SELECT max(ts) FROM md_signal WHERE kind='depth5'`,
+			root:  "OKX公共WS簇"},
 		{name: "蒸馏 basis_ann", host: "oci", exch: "蒸馏", cat: "collect", fact: "md_signal kind=basis_ann", warn: 10 * time.Minute, dead: 30 * time.Minute,
 			fix:       "查 OCI o-collecto sigdist 日志 basisAnn 段",
 			query:     `SELECT max(ts) FROM md_signal WHERE kind='basis_ann'`,
@@ -79,7 +84,8 @@ func healthComps() []compBeat {
 			query: `SELECT max(ts) FROM md_earn_rate`},
 		{name: "行情 ticks(OKX)", host: "oci", exch: "OKX", cat: "collect", fact: "md_ticks venue<>mt5", warn: 30 * time.Second, dead: 2 * time.Minute,
 			fix:   "查 OCI o-collecto tickers 订阅段（T-0132 分级面）",
-			query: `SELECT max(ts) FROM md_ticks WHERE coalesce(venue,'okx')<>'mt5'`},
+			query: `SELECT max(ts) FROM md_ticks WHERE coalesce(venue,'okx')<>'mt5'`,
+			root:  "OKX公共WS簇"},
 	}
 }
 
