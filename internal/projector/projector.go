@@ -147,6 +147,7 @@ func (r *Runner) Run(ctx context.Context, errc chan<- error) {
 // （fin_proposed/fin_armed）同入集——独键提案无策略/position 罩，缺臂=
 // armed 提案鲜度闸无源可喂（升件#12229）；臂面引 legset.ProposalArm
 // 同源件禁复制字面量（active-set-dual-owner-arm-drift 判例）。
+// O-48691 估值币臂补齐（bridge-predicate 判例族第三发——collector∪ValuationCcyArm 双端同集，O-41395 半修）。
 func (r *Runner) refreshSets(ctx context.Context) error {
 	rows, err := r.sg.Query(ctx, `SELECT inst_id FROM fin_position WHERE state<>'closed'
 		UNION SELECT inst_id FROM fin_strategy WHERE state<>'retired'
@@ -154,7 +155,7 @@ func (r *Runner) refreshSets(ctx context.Context) error {
 		UNION `+legset.BasisSpotArm(`s.state<>'retired'`)+`
 		UNION `+legset.DCDSpotArm(`s.state<>'retired'`)+`
 		UNION `+legset.FundingHedgeSpotArm(`s.state<>'retired'`)+`
-		UNION `+legset.SubRequestArm)
+		UNION `+legset.SubRequestArm+` UNION `+legset.ValuationCcyArm)
 	if err != nil {
 		return fmt.Errorf("活跃集自算: %w", err)
 	}
