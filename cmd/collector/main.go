@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"o/internal/data/btcwatch"
 	"o/internal/data/okxws"
 	"o/internal/mt5"
 	"o/internal/platform/config"
@@ -44,10 +45,12 @@ func main() {
 	defer pool.Close()
 	// T-0169 分域：席位台账归 SG 册（fin_employee_registry）——ROSTER_PG_DSN 钉
 	// 隧道径池（D-0030 §五直 beat）；业务写面=本池（PG-md 正本）。
+	var rpool *pgxpool.Pool
 	if rp := os.Getenv("ROSTER_PG_DSN"); rp != "" {
-		rpool, err := pgxpool.New(ctx, rp)
-		if err != nil {
-			log.Fatalf("roster 池连接败: %v", err)
+		var rerr error
+		rpool, rerr = pgxpool.New(ctx, rp)
+		if rerr != nil {
+			log.Fatalf("roster 池连接败: %v", rerr)
 		}
 		defer rpool.Close()
 		// T-0173 主机自报 30s 拍；T-0434 一体装配对机停拍探针（o-core 死本侧代吼）。
@@ -99,6 +102,14 @@ func main() {
 	// bridge.<venue>.symbols 键枚举（app_config 桥域——PG-md 可读零 roster
 	// 依赖；键增删 60s 重扫即拍即起停——加户零码同汇市巡径）。
 	go bridgeLegs(ctx, pool, cfg, errc)
+	// O-47513 BTC 链上入金盯——esplora 零凭据证据链（证据面=ops_event SG
+	// 侧，rpool=ROSTER_PG_DSN 隧道径 roster_rw INSERT+SELECT 在案实测；
+	// 池缺=SG 不可达本件无处落证据，守位不起拍不装死）。
+	if store := btcwatch.NewPGStore(rpool); store != nil {
+		go btcwatch.New(store).Run(ctx, errc)
+	} else {
+		log.Printf("[collector] BTC 链上盯守位——ROSTER_PG_DSN 缺（ops_event 无落点）")
+	}
 	log.Printf("[collector] 采集桥起——全宇宙蒸馏写 SG（共写语义：同键最新 ts 赢）")
 	for {
 		select {
