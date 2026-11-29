@@ -76,10 +76,18 @@ func (c coreService) GetDecisionTrail(ctx context.Context,
 		return nil, err
 	}
 
-	// 条件请求榜：近 30d 行+open=无引证行（同升件引证谓词但键=条件请求#id）。
+	// 条件请求榜：近 30d 行。open 双轨——链行（note 引 fin_condition_gap#N，
+	// O-46775 起 condreq 落榜件）open=gap 仍 pending（请托真态=盒 state，
+	// 引证行不单独销链行防「引了≠结了」孤儿复发）；无链旧行沿用引证谓词
+	// （条件请求#<ops_event_id> 后行即销，同升件引证惯例）。
 	if crs, err := c.pool.Query(ctx, `SELECT e.id, e.ts, left(e.note,200),
-		NOT EXISTS (SELECT 1 FROM ops_event x WHERE x.ts>e.ts
-			AND x.note ~ ('条件请求#'||e.id::text||'([^0-9]|$)')) AS open
+		CASE WHEN e.note ~ 'fin_condition_gap#[0-9]+'
+			THEN EXISTS (SELECT 1 FROM fin_condition_gap g
+				WHERE g.id = substring(e.note from 'fin_condition_gap#([0-9]+)')::bigint
+				  AND g.state='pending')
+			ELSE NOT EXISTS (SELECT 1 FROM ops_event x WHERE x.ts>e.ts
+				AND x.note ~ ('条件请求#'||e.id::text||'([^0-9]|$)'))
+		END AS open
 		FROM ops_event e WHERE e.event='条件请求' AND e.ts>now()-interval '30 days'
 		ORDER BY e.id DESC LIMIT 8`); err == nil {
 		for crs.Next() {

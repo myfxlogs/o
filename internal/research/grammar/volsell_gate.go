@@ -8,6 +8,8 @@ import (
 	"log"
 
 	"github.com/jackc/pgx/v5"
+
+	"o/internal/platform/condreq"
 )
 
 // scanTracked 仅统计 vol-sell 自己的目录/数据/凭据读败；其他 grammar 族故障
@@ -91,10 +93,7 @@ func (r *Runner) maybeRetireVolSell(ctx context.Context) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('T-0356:volsell-fail-streak'))`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO fin_condition_gap(kind,venue,surface,payload)
-		VALUES('permission','okx','volsell-fail-streak',$1::jsonb)
-		ON CONFLICT (venue,surface,kind) WHERE state='pending'
-		DO UPDATE SET requested_at=now(),payload=EXCLUDED.payload`, string(payload)); err != nil {
+	if err := condreq.RequestTx(ctx, tx, "permission", "okx", "volsell-fail-streak", string(payload)); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note)

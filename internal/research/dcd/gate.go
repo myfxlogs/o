@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"o/internal/platform/condreq"
 	"o/internal/platform/rejects"
 )
 
@@ -49,10 +50,7 @@ func RequestOwnerDomain(ctx context.Context, fin *pgxpool.Pool, e Eval,
 		"locked_ccy": locked,
 		"apr":        e.APR,
 	})
-	_, err := fin.Exec(ctx, `INSERT INTO fin_condition_gap(kind,venue,surface,payload)
-		VALUES('holding','okx','dcd',$1::jsonb)
-		ON CONFLICT (venue,surface,kind) WHERE state='pending'
-		DO UPDATE SET requested_at=now(),payload=EXCLUDED.payload`, string(payload))
+	err := condreq.Request(ctx, fin, "holding", "okx", "dcd", string(payload))
 	if err != nil {
 		rej.Inc("gap_write_err")
 		return err
@@ -177,10 +175,7 @@ func (r *Runner) maybeAutoRetire(ctx context.Context, last error) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('T-0353:dcd-fail-streak'))`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO fin_condition_gap(kind,venue,surface,payload)
-		VALUES('permission','okx','dcd-fail-streak',$1::jsonb)
-		ON CONFLICT (venue,surface,kind) WHERE state='pending'
-		DO UPDATE SET requested_at=now(),payload=EXCLUDED.payload`, string(payload)); err != nil {
+	if err := condreq.RequestTx(ctx, tx, "permission", "okx", "dcd-fail-streak", string(payload)); err != nil {
 		return fmt.Errorf("dcd retire condition request: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note)
