@@ -1,5 +1,6 @@
 // ProfitKpiStrip.tsx —— 首页核心指标条（O-41386 仿 TrxKpiStrip：
-// 30d净/年化率/部署率——大数字+StateDot 伴随灯；NAV/今日盈亏归 hero 不复读）。
+// 今日盈亏/30d净/年化率/部署率——大数字+StateDot 伴随灯；O-46304 业主
+// 点破「日盈利」要还——今日盈亏卡复渲，NAV 仍归 hero 不复读）。
 // 读面直挂禁新口径：NAV/今日盈亏=Overview；30d净=ListReports daily
 // metrics.net 近30行合计（实现盈亏口径同报告）；年化率=monthly
 // metrics.annualized（缺回退 weekly）；部署率=GetCockpit money.exposure
@@ -114,6 +115,13 @@ export function ProfitKpiStrip() {
   const pos = (v: number) => v > 0;
   return (
     <div className="profit-kpi-strip">
+      <Kpi
+        label="今日盈亏"
+        value={fmtSigned(kpi.today)}
+        cls={pos(kpi.today) ? "u-good" : kpi.today < 0 ? "u-bad" : ""}
+        dot={{ state: pos(kpi.today) ? 0 : 1, breathe: pos(kpi.today) }}
+        dotTitle="当日实现盈亏（Overview.pnlToday——日报同口径）"
+      />
       <Kpi
         label="30d净"
         value={kpi.net30Days > 0 ? fmtSigned(kpi.net30) : "—"}

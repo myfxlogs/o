@@ -17,6 +17,25 @@ export const DIRECTION_CN: Record<string, string> = {
 	short_perp_long_spot: "永续空·现货多",
 	long_perp_short_cfd: "永续多·CFD空",
 	short_perp_long_cfd: "永续空·CFD多",
+	// —— 持仓方向全谱补（fin_strategy.direction 单腿向+dcd 期权族——
+	//    O-46304 在持表去黑话；未列值走 cn()「未识别」兜底不裸透）——
+	short_perp: "永续做空",
+	long_perp: "永续做多",
+	dcd_put: "买入看跌期权",
+	dcd_call: "买入看涨期权",
+};
+
+// —— 策略族（fin_strategy.template_ref 真值枚举——O-46304 在持表
+//    「族」列人话化；simdrill:cell:* 合成 ref 与未列值走 cn() 兜底）——
+export const TEMPLATE_CN: Record<string, string> = {
+	dir_perp_mom: "方向动量·探针",
+	mt5_dir_mom: "MT5方向动量",
+	"funding-hedge": "资金费对冲",
+	dcd_put: "DCD看跌",
+	dcd_call: "DCD看涨",
+	grid_spot: "现货网格",
+	perp_quarter_spread: "永续季差",
+	quarter_basis_long: "季度基差多",
 };
 
 // —— 驾驶舱平台分列（CockpitPlatformRow.platform）——

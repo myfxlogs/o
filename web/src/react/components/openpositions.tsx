@@ -8,7 +8,7 @@ import { client } from "../api";
 import { useLive } from "../hooks";
 import { Card, EmptyState, ErrorState, Skeleton, UtcClock } from "./ui";
 import { pbDate } from "./fmt";
-import { DIRECTION_CN } from "./labels";
+import { cn, DIRECTION_CN, TEMPLATE_CN } from "./labels";
 import type { DoingItem } from "../../gen/dashboardv1/core_pb";
 
 // OpenPositionsCard 在持订单卡（业主令「持仓订单+详细内容」）：open 持仓
@@ -57,21 +57,18 @@ export function OpenPositionsCard({ doing }: { doing?: DoingItem[] }) {
           ) : (
             <>
               {ps.length > 0 && (
+            <div className="table-scroll">
             <table className="rows">
               <thead>
                 <tr>
                   <th>合约</th>
-                  <th>族</th>
+                  <th>策略</th>
                   <th>方向</th>
                   <th className="num">名义</th>
-                  <th>开仓</th>
-                  <th>已持</th>
-                  <th className="num">腿</th>
-                  <th className="num">mark</th>
-                  <th className="num">浮盈%</th>
-                  <th className="num">浮盈$</th>
-                  <th className="num">费</th>
-                  <th className="num">资费</th>
+                  <th>开仓·已持</th>
+                  <th className="num">现价</th>
+                  <th className="num">浮盈</th>
+                  <th className="num">费用</th>
                   <th className="num">净</th>
                 </tr>
               </thead>
@@ -82,16 +79,19 @@ export function OpenPositionsCard({ doing }: { doing?: DoingItem[] }) {
                       className="rowlink"
                       onClick={() => setOpen((o) => ({ ...o, [Number(p.id)]: !o[Number(p.id)] }))}
                     >
-                      <td>{p.instId}</td>
-                      <td className="ink-3">{p.template || "—"}</td>
-                      <td>{DIRECTION_CN[p.direction] ?? (p.direction || "—")}</td>
+                      <td>
+                        {p.instId}
+                        {p.legs.length > 0 && (
+                          <span className="ink-3"> {open[Number(p.id)] ? "▾" : "▸"}{p.legs.length}</span>
+                        )}
+                      </td>
+                      <td title={p.template || undefined}>{cn(TEMPLATE_CN, p.template)}</td>
+                      <td title={p.direction || undefined}>{cn(DIRECTION_CN, p.direction)}</td>
                       <td className="num mono">
                         ${p.notionalUsd.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}
                       </td>
-                      <td className="mono">{fmtTs(p.openedAt)}</td>
-                      <td className="mono">{held(p.openedAt)}</td>
-                      <td className="num mono">
-                        {p.legs.length === 0 ? "—" : `${open[Number(p.id)] ? "▾" : "▸"}${p.legs.length}`}
+                      <td className="mono">
+                        {p.openedAt ? `${fmtTs(p.openedAt)} · 持${held(p.openedAt)}` : "—"}
                       </td>
                       <td className="num mono">
                         {p.markPx > 0 ? (
@@ -102,26 +102,34 @@ export function OpenPositionsCard({ doing }: { doing?: DoingItem[] }) {
                           "—"
                         )}
                       </td>
-                      <td className={`num mono ${p.markPx > 0 ? pnlCls(p.uplFrac) : ""}`}>
-                        {p.markPx > 0 ? `${p.uplFrac >= 0 ? "+" : ""}${(p.uplFrac * 100).toFixed(2)}%` : "—"}
+                      <td className="num mono">
+                        {p.markPx > 0 ? (
+                          <>
+                            <div className={pnlCls(p.uplUsd)}>{fmtUsd(p.uplUsd)}</div>
+                            <div className={"ink-3 " + pnlCls(p.uplFrac)}>
+                              {p.uplFrac >= 0 ? "+" : ""}{(p.uplFrac * 100).toFixed(2)}%
+                            </div>
+                          </>
+                        ) : (
+                          "—"
+                        )}
                       </td>
-                      <td className={`num mono ${p.markPx > 0 ? pnlCls(p.uplUsd) : ""}`}>
-                        {p.markPx > 0 ? fmtUsd(p.uplUsd) : "—"}
+                      <td className="num mono" title="上行=手续费 下行=资金费">
+                        <div className={pnlCls(p.feesUsd)}>{fmtUsd(p.feesUsd)}</div>
+                        <div className={pnlCls(p.fundingUsd)}>{fmtUsd(p.fundingUsd)}</div>
                       </td>
-                      <td className={`num mono ${pnlCls(p.feesUsd)}`}>{fmtUsd(p.feesUsd)}</td>
-                      <td className={`num mono ${pnlCls(p.fundingUsd)}`}>{fmtUsd(p.fundingUsd)}</td>
                       <td className={`num mono ${pnlCls(p.netPnlUsd)}`}>{fmtUsd(p.netPnlUsd)}</td>
                     </tr>
                     {open[Number(p.id)] &&
                       (p.legs.length === 0 ? (
                         <tr key={String(p.id) + ":e"}>
-                          <td colSpan={13} className="ink-3">
+                          <td colSpan={9} className="ink-3">
                             产品仓无订单腿（DCD/结构仓——订阅明细走 venue 产品面）
                           </td>
                         </tr>
                       ) : (
                         <tr key={String(p.id) + ":l"}>
-                          <td colSpan={13}>
+                          <td colSpan={9}>
                             <table className="rows sub">
                               <thead>
                                 <tr>
@@ -156,22 +164,23 @@ export function OpenPositionsCard({ doing }: { doing?: DoingItem[] }) {
               </tbody>
               <tfoot>
                 <tr>
-                  <td colSpan={7} className="ink-3">
+                  <td colSpan={6} className="ink-3">
                     合计（{ps.length} 仓）
                   </td>
-                  <td className="num mono">—</td>
-                  <td />
                   <td className={`num mono ${pnlCls(lv.data?.totalUplUsd ?? 0)}`}>
                     {fmtUsd(lv.data?.totalUplUsd ?? 0)}
                   </td>
-                  <td className={`num mono ${pnlCls(feeSum)}`}>{fmtUsd(feeSum)}</td>
-                  <td className={`num mono ${pnlCls(fundSum)}`}>{fmtUsd(fundSum)}</td>
+                  <td className="num mono" title="上行=手续费合 下行=资金费合">
+                    <div className={pnlCls(feeSum)}>{fmtUsd(feeSum)}</div>
+                    <div className={pnlCls(fundSum)}>{fmtUsd(fundSum)}</div>
+                  </td>
                   <td className={`num mono ${pnlCls(lv.data?.totalNetUsd ?? 0)}`}>
                     {fmtUsd(lv.data?.totalNetUsd ?? 0)}
                   </td>
                 </tr>
               </tfoot>
             </table>
+            </div>
               )}
               {extra.length > 0 && (
                 <div className="feed">
