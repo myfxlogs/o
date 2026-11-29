@@ -31,6 +31,23 @@ func (s billsSrc) Bills(ctx context.Context, instType, after string) ([]legfundi
 	return out, nil
 }
 
+// assetBillsSrc funding 户账单源（O-46391——/asset/bills 姊妹端点适配，
+// 装配层转件：okxexec.AssetBill→ledger AssetBill）。
+type assetBillsSrc struct{ c *okxexec.Client }
+
+func (s assetBillsSrc) AssetBills(ctx context.Context, after string) ([]legfunding.AssetBill, error) {
+	rows, err := s.c.AssetBills(ctx, after)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]legfunding.AssetBill, len(rows))
+	for i, r := range rows {
+		out[i] = legfunding.AssetBill{BillID: r.BillID, Ccy: r.Ccy, TsMs: r.TsMs,
+			BalChg: r.BalChg, Type: r.Type, Raw: r.Raw}
+	}
+	return out, nil
+}
+
 // depSrc 充币史源（T-0149——装配层转件：okxexec RawMessage→ledger DepositRow）。
 type depSrc struct{ c *okxexec.Client }
 
@@ -61,6 +78,7 @@ func (s wdSrc) WithdrawalHistory(ctx context.Context) ([]legfunding.WithdrawalRo
 func ledgerHook(pool *pgxpool.Pool, mk func() *okxexec.Client) func(context.Context) {
 	return func(ctx context.Context) {
 		legfunding.NewIngester(pool, billsSrc{mk()}).Hook()(ctx)
+		legfunding.NewAssetBillIngester(pool, assetBillsSrc{mk()}).Hook()(ctx)
 		if n, err := legfunding.NewDepositScanner(pool,
 			depSrc{mk()}).Scan(ctx); err != nil {
 			log.Printf("[ledger] 入金巡检败（下帧重试）: %v", err)

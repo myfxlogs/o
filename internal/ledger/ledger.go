@@ -41,6 +41,11 @@ var kinds = map[string]bool{
 	// 硬条款承续，成本必进 net 不入假正收益；position_ref=fin_margin_loan
 	// 挂接位）。
 	"borrow_interest": true,
+	// O-46391：acct_transfer=funding 户 /asset/bills 内部划转腿（earn
+	// 申购/赎回+trading↔funding+DCD funding 侧现金守恒——class=transfer
+	// counted，earn_* 排除面外照入账户粒度对拍；显式 account_id=okx:funding
+	// 直通归户）。
+	"acct_transfer": true,
 }
 
 // ccyRE 原生币种形（O-34287「各币各域」——OKX 原生币全收：BTC/DOGE/
