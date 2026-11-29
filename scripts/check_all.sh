@@ -35,6 +35,23 @@ mkdir -p "$GOCACHE" 2>/dev/null || true # tolerate: 建败=go 自建/报错—�
 # 工单#20165：分家尸清——wt 删/冷 >7d 的 gocache-* 尸目收（T-0466 分家留尸
 # 65GB 实证；内容寻址可弃，尸清=本拍顺手不另设 unit）。mtime>7d 界保
 # 活 wt 缓存不误删（每跑必触 mtime）。
+# 工单#47344 孤儿即收：7d 界收速<wt 吞吐（300 目 237GB 实证盘满三连
+# merge 红）——keep 集=git worktree list 全活 checkout 的 TOPKEY（与
+# :33 同式 sha256 pwd -P 前16），集外=gocache 孤儿立删不等 7d。防竞态
+# 双闸：mtime<1h 豁免（go build 写中/在跑缓存）+fuser 活占用不删；
+# 尽力件败不 fail（tolerate 语义同前）。
+_gokeep=$(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{print $2}' | while IFS= read -r _w; do
+	[ -d "$_w" ] && (cd "$_w" 2>/dev/null && pwd -P | sha256sum | cut -c1-16)
+done | sort -u) # tolerate: worktree 枚举败=空集→全目按孤儿判——下闸 mtime/fuser 仍兜，且 7d 旧律不受影响
+for _gd in /tmp/gocache-*; do
+	[ -d "$_gd" ] || continue
+	_gk=${_gd##*gocache-}
+	printf '%s\n' "$_gokeep" | grep -qx "$_gk" && continue
+	find "$_gd" -maxdepth 0 -mmin -60 2>/dev/null | grep -q . && continue
+	fuser "$_gd" >/dev/null 2>&1 && continue
+	rm -rf "$_gd" 2>/dev/null || true # tolerate: 孤儿删败下拍补
+done
+unset _gokeep _gd _gk _w
 find /tmp -maxdepth 1 -name 'gocache-*' -type d -mtime +7 -exec rm -rf {} + 2>/dev/null || true # tolerate: 尸清尽力件——败下拍补
 LOCK="/tmp/o-check_all-${TOPKEY}.lock"
 
