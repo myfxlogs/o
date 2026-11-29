@@ -443,6 +443,31 @@
   还票（处置「工单#N 挂起条件=<因>」）；认领本身系误领/假完工
   →裁定销票∨工单回炉重派；探针只报不修，补回执/还票/裁定归
   本档处置。
+- **live_drought**（esc_class=live_drought scope=live_drought——
+  hunger ProbeLiveDrought 终局断流探针升件（工单O-35729）：
+  fin_strategy state='live' 在册=0 持续≥dm.hunger.live_drought_days，
+  note 自带归因卡=末次涉live迁移龄/提案流鲜度/eval拒谱top/
+  paper·probe池计数与最陈/漏斗30d断点/退役因top/责任归位行；
+  24h 同窗去重 esc_class+esc_scope 等值键）→ 处置三择一（升件行
+  钦定口径+判词质量闸必备字段在案）：①证伪销——归因卡证断流系
+  供给枯/市场数学对（提案在∧全拒因net_apr系、venue结算史近零）
+  =定性销「供给枯非断供」记案；②挂起——断点在上游数据面/采集面
+  要码修未就=挂起条件=<缺的码修件>，卡面责任归位行照抄不判；
+  ③立目标票——live=0 系终局段真空非中段噪音=立「恢复live在册」
+  目标票归唤知/业主裁面。「有理闲置」判词必备三字段（idle_verdict_
+  gate 在案）：停泊基线值（fin_park_baseline）+无候选过线原因
+  （net_apr≥停泊earn_apy+annualized.risk_premium 0.04）+到期日；
+  **禁裸销**——归因卡未读不判，卡=起点非终点。
+- **desk_stale**（esc_class=desk_stale scope=<票id>——hunger
+  desklife ③陈腐衰减阀升件：未销∧未认领∧未挂起∧未rulable票
+  deadline+dm.hunger.desk_decay_days 零活动（last_active<deadline），
+  单次升件无窗去重不刷屏，note 载「工单#N(tkind) deadline+Nd
+  零活动」）→ 票滞留销案径三径：①续期——票仍有效窗口不够=处置
+  「工单#N 续期/改期」或挂起条件=<新期限依据>；②销案——票面目标
+  已被他径达成（ops_event 完工回执/落地件落地行/部署行佐证在案）
+  =处置「工单#N 销——<达成证据>」；③回炉——票面失效/重复/判级错
+  =处置「工单#N 销——<失效理由>」或改写票面重派。claimed/rulable/
+  susp 票探针不碰不在本档；本件只报不修，销案/续期/回炉裁定归本档。
 - **落地滞留**（esc_class=部署 scope=landq_starved——land_queue
   扫支七件闸未过支集升件：note 列滞留支名+标缀（面外/依赖未合）；
   逐支跳因已分立（O-35491⑤）：戳缺/戳陈、无DSN、完工回执缺/作者席
@@ -561,3 +586,14 @@
   非断供」+记案；④原升件曾被审计行引证词面误销
   （#30461——销件正则缺陷已另案）——复升按本弹目重判不
   受旧销词拖累。销词载「断供<属实/查无/供给枯>+<据>」。
+- **unexploited_opp**（esc_class=unexploited_opp scope=opp_census——
+  hunger ProbeOppCensus 机会面普查眼升件（O-39480细胞B「桌上有菜
+  没点」）：md_funding(okx)∪md_ticks(okx) inst×四机制族（funding/
+  grid/basis/momentum）枚举 upsert fin_opp_map，升件只挑
+  executable∧净估>阈∧eval臂未评格，单拍≤census_esc_max；拍距门
+  census_ivl_h 窗内静默）→ 机会普查未掘径：读升件 note 列格逐格
+  判——①eval臂未评=真盲区→立评估工单/令 evalgate 拾格（掘不掘
+  归唤知立案面非本席直派）；②净估近阈/样本薄=观察格→挂起条件
+  =<补样本判据>或定性销「边际不达」；③executable 翻假（借币率/
+  价差回落）=普查陈值→查 fin_opp_map.stale 标等刷新拍非病灶。
+  普查只述事实不修——处置三径=立案/挂起/定性销载据。
