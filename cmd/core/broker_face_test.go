@@ -147,8 +147,10 @@ func TestSubmitBrokerCredShapeGate(t *testing.T) {
 		{"login 非数字", `{"venue":"exness","login":"abc","password":"p","server":"s"}`},
 		{"password 空", `{"venue":"exness","login":"1","password":"","server":"s"}`},
 		{"server 空", `{"venue":"exness","login":"1","password":"p","server":""}`},
-		{"cex venue 册外", `{"venue":"binance","proto":"cex","api_key":"k","api_secret":"s","passphrase":"p"}`},
+		{"cex venue 册外", `{"venue":"bybit","proto":"cex","api_key":"k","api_secret":"s","passphrase":"p"}`},
 		{"cex 缺件", `{"venue":"okx","proto":"cex","api_key":"k"}`},
+		{"cex okx 缺 passphrase", `{"venue":"okx","proto":"cex","api_key":"k","api_secret":"s"}`},
+		{"cex binance 缺 api_secret", `{"venue":"binance","proto":"cex","api_key":"k"}`},
 	}
 	for _, b := range bad {
 		if rec := subPost(t, mux, b.body, "http://ui.local"); rec.Code != http.StatusBadRequest {
@@ -188,6 +190,11 @@ func TestSubmitBrokerCredVerifyFailRedStake(t *testing.T) {
 			func(context.Context, signutil.Credentials) (map[string]float64, error) {
 				return nil, errors.New("50111 权限不足")
 			}, "50111"},
+		{"CEX binance 两件假 key", `{"venue":"binance","proto":"cex","api_key":"k","api_secret":"s"}`,
+			nil,
+			func(context.Context, signutil.Credentials) (map[string]float64, error) {
+				return nil, errors.New("binance code=-2015 Invalid API-key")
+			}, "-2015"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -371,6 +378,59 @@ func TestSubmitBrokerCredCEX(t *testing.T) {
 		if r.Venue == "okx" && (r.Proto != "cex" || r.Phase != "connecting") {
 			t.Fatalf("okx 行应 cex/connecting（O-37450 roster 新真源）: %+v", r)
 		}
+	}
+}
+
+// TestSubmitBrokerCredBinance CEX binance 桩（O-47514）：两件形闸过——
+// api_key+api_secret 必携 passphrase 零件→落 <venue>.cex.* 二件（无
+// passphrase 键行）+verified；省略 passphrase 不触发三件式闸。
+func TestSubmitBrokerCredBinance(t *testing.T) {
+	mux, _, pool, ctx := brokerFaceMux(t, nil,
+		func(context.Context, signutil.Credentials) (map[string]float64, error) {
+			return map[string]float64{"BTC": 0.5, "USDT": 10}, nil
+		})
+	mk := brokerMk(t)
+	rec := subPost(t, mux,
+		`{"venue":"binance","proto":"cex","api_key":"bk-桩","api_secret":"bs-桩","note":"binance 桩"}`,
+		"http://ui.local")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("binance 提交应 200: code=%d body=%s", rec.Code, rec.Body)
+	}
+	var out struct {
+		Venue         string `json:"venue"`
+		FieldsWritten int    `json:"fieldsWritten"`
+		Verified      bool   `json:"verified"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Venue != "binance" || out.FieldsWritten != 2 || !out.Verified {
+		t.Fatalf("binance 回包应 fields=2 verified: %+v", out)
+	}
+	want := map[string]string{
+		"binance.cex.api_key":    "bk-桩",
+		"binance.cex.api_secret": "bs-桩",
+	}
+	for k, w := range want {
+		var ct []byte
+		if err := pool.QueryRow(ctx, `SELECT ciphertext FROM app_secrets WHERE key=$1`, k).Scan(&ct); err != nil {
+			t.Fatalf("%s 行缺: %v", k, err)
+		}
+		if pt, err := cryptoutil.Open([]byte(mk), ct); err != nil || pt != w {
+			t.Fatalf("%s 回解应 %q: pt=%q err=%v", k, w, pt, err)
+		}
+	}
+	// passphrase 零件→零落行（binance 无该字段非空串入库）。
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM app_secrets WHERE key='binance.cex.passphrase'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("binance passphrase 应零行: n=%d", n)
+	}
+	var note string
+	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event WHERE event='venue凭据提交'`).Scan(&note); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(note, "bk-桩") || strings.Contains(note, "bs-桩") {
+		t.Fatalf("审计注禁含凭据件: %q", note)
 	}
 }
 
