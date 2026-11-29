@@ -10,6 +10,9 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
+
+	"o/internal/platform/escpost"
 )
 
 func ledgerDiffBrief(ctx context.Context, r *Runner, acct, venue, ccy string) string {
@@ -167,18 +170,10 @@ func (r *Runner) alertLedgerDiff(ctx context.Context, acct, venue, ccy string,
 	// 机读进水口：账实差=对账类升件（原径仅 Feishu 人推——
 	// 「探针只上 UI 不落 ops_event=病灶」同病）。dedup=未销才抑：
 	// 同窗内有未销升件不暴,销案后差仍在/新差=新事证重升。
-	var open int
-	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event e
-		WHERE e.event='升件' AND e.esc_class='对账' AND e.esc_scope=$1
-		AND e.ts>now()-interval '24 hours'
-		AND NOT EXISTS (SELECT 1 FROM ops_event x2 WHERE x2.ts>e.ts
-			AND x2.note LIKE '%升件#%'
-			AND (x2.note ~ ('升件#'||e.id::text||'([^0-9]|$)')
-				OR EXISTS (SELECT 1 FROM regexp_matches(x2.note,'升件#(\d+)-(\d+)','g') AS m(mm)
-					WHERE e.id BETWEEN mm[1]::bigint AND mm[2]::bigint)))`, scope).Scan(&open); err == nil && open == 0 {
-		_, _ = r.pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)
-			VALUES('探测席','升件','',$1,'对账',$2)`,
-			fmt.Sprintf("对账/%s: %s——%s", scope, human, tail), scope)
-	}
+	// O-47357：写径归 escpost.Insert 统一件——票抑闸补建（原裸 INSERT
+	// 漏过工单抑闸致对账类升件不认开工单，#47358/#43866 同根实证），
+	// 窗内未销去重=dedupWindow=24h。
+	_, _ = escpost.Insert(ctx, r.pool, "对账", scope,
+		fmt.Sprintf("对账/%s: %s——%s", scope, human, tail), 24*time.Hour)
 	log.Printf("ALERT [ledger] 对账差 %s/%s venue=%.4f ledger=%.4f（容差 %.2f）", venue, ccy, eq, net, tol)
 }

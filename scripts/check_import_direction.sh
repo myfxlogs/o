@@ -45,6 +45,7 @@ internal/trading/mtexec -> internal/trading/execution
 internal/earn -> internal/platform/events
 internal/guard -> internal/platform/events
 internal/ledger -> internal/platform/events
+internal/ledger -> internal/platform/escpost
 internal/ledger/holding -> internal/platform/events
 internal/portfolio/lifecycle -> internal/platform/events
 internal/research/funding -> internal/platform/events

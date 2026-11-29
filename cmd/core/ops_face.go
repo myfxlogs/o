@@ -70,9 +70,15 @@ func healthComps() []compBeat {
 			fix:       "4h 慢拍设计；超 9h 查 OCI MT5 桥 swapLoop（凭据/gateway）",
 			query:     `SELECT max(ts) FROM md_signal WHERE kind='mt5_swap'`,
 			zeroState: 0, zeroNote: "4h 慢拍设计（SymbolParams 日级变量）"},
-		{name: "MT5 桥行情", host: "oci", exch: "MT5", cat: "collect", fact: "md_ticks venue=mt5", warn: 30 * time.Second, dead: 2 * time.Minute,
-			fix:   "查 OCI 桥共享会话复挂（mt5.session_token 行/SG 汇市巡 owner 活性）与 MT5 gateway 连通",
-			query: `SELECT max(ts) FROM md_ticks WHERE venue='mt5'`,
+		{name: "MT5 桥行情", host: "oci", exch: "MT5", cat: "collect", fact: "md_ticks venue∈roster cfd户", warn: 30 * time.Second, dead: 2 * time.Minute,
+			fix: "查 OCI 桥共享会话复挂（mt5.session_token 行/SG 汇市巡 owner 活性）与 MT5 gateway 连通",
+			// O-47405：venue='mt5' 死键——fin_0257 后 md_ticks 真域=
+			// 桥户 token（exness/xmglobal…），真域枚举=fin_venue_roster
+			// proto='cfd' 活跃行（同 mt5RosterAccounts NOT IN disabled/
+			// removed 口径；新 MT5 经纪商插行自动入面零码改）。
+			query: `SELECT max(ts) FROM md_ticks WHERE venue IN
+				(SELECT venue FROM fin_venue_roster
+				 WHERE proto='cfd' AND state NOT IN ('disabled','removed'))`,
 			// O-46745：o-core 部署 recreate→桥会话重连~4min 超 dead 阈 2m0s，
 			// 每部署必升一件瞬态自复（同形6发全销实证）——DEPLOY rc=0 后
 			// 10min 重连上限窗内死判本拍让位，窗外真断照升。
@@ -87,9 +93,12 @@ func healthComps() []compBeat {
 		{name: "earn 现率采样", host: "sg", exch: "OKX", cat: "collect", fact: "md_earn_rate", warn: 2 * time.Hour, dead: 6 * time.Hour,
 			fix:   "查 SG core earn worker pollRate 段（OKX 公开读限流自愈）",
 			query: `SELECT max(ts) FROM md_earn_rate`},
-		{name: "行情 ticks(OKX)", host: "oci", exch: "OKX", cat: "collect", fact: "md_ticks venue<>mt5", warn: 30 * time.Second, dead: 2 * time.Minute,
-			fix:   "查 OCI o-collecto tickers 订阅段（T-0132 分级面）",
-			query: `SELECT max(ts) FROM md_ticks WHERE coalesce(venue,'okx')<>'mt5'`,
+		{name: "行情 ticks(OKX)", host: "oci", exch: "OKX", cat: "collect", fact: "md_ticks venue=okx", warn: 30 * time.Second, dead: 2 * time.Minute,
+			fix: "查 OCI o-collecto tickers 订阅段（T-0132 分级面）",
+			// O-47405：venue<>'mt5' 收窄 venue='okx'——MT5 户行
+			// （exness/xmglobal 真域键）原被 <>'mt5' 谓词吞进 OKX 面，
+			// 桥真死时 OKX 面仍绿=盲叠盲；coalesce 保 NULL 旧行=okx 语义。
+			query: `SELECT max(ts) FROM md_ticks WHERE coalesce(venue,'okx')='okx'`,
 			root:  "OKX公共WS簇"},
 	}
 }

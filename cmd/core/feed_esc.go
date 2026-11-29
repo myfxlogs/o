@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"o/internal/platform/escpost"
 	"o/internal/platform/notify"
 )
 
@@ -236,26 +237,16 @@ func (c coreService) escalateUnresolved(ctx context.Context, class, scope, fp, n
 // 不再误判销记（旧裸regex双轨脱层——#46747引#46745→46745票抑死→
 // #46755穿透火实证）。回执/记注/接续 act 均非 close——待验票照抑。
 func (c coreService) escInsert(ctx context.Context, class, scope, note string) {
-	var tick int
-	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event t
-		WHERE t.event='工单' AND t.ts>now()-interval '30 days'
-		AND t.note ~ ('(^|[^a-zA-Z0-9_])scope='||$1||'([^a-zA-Z0-9_]|$)')
-		AND NOT EXISTS (SELECT 1 FROM ops_event_act a
-				WHERE a.rel=t.id AND a.act='close' AND a.ts>t.ts)
-		AND (t.ts + COALESCE((substring(t.note from '期限=([0-9]+)h'))::int,24)*interval '1 hour' > now()
-			OR NOT EXISTS (SELECT 1 FROM ops_event_act s
-				WHERE s.rel=t.id AND s.ts>t.ts AND s.act='suspend'))`,
-		scope).Scan(&tick); err == nil && tick > 0 {
-		return // 开工单在案——票管催,探针静默(读败不抑=fail-open升件优先)
-	}
-	if _, err := c.pool.Exec(ctx,
-		`INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)
-		VALUES('探测席','升件','',$1,$2,$3)`,
-		note, class, scope); err != nil {
+	// O-47357：升件写径统一件 escpost.Insert——票抑闸+INSERT 单源
+	// （dedupWindow=0=本径原行为：只票抑无窗内去重）。
+	inserted, err := escpost.Insert(ctx, c.pool, class, scope, note, 0)
+	if err != nil {
 		log.Printf("[esc] 升件写败 %s/%s: %v", class, scope, err)
 		return
 	}
-	log.Printf("[esc] 升件 %s/%s——%s", class, scope, note)
+	if inserted {
+		log.Printf("[esc] 升件 %s/%s——%s", class, scope, note)
+	}
 }
 
 // recoverNote 复绿恢复行：引 升件#<最近同窗未销 id> 自闭。
