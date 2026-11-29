@@ -206,7 +206,14 @@ func (r *Runner) postInterest(ctx context.Context) {
 		var last *float64
 		_ = r.pool.QueryRow(ctx, `SELECT (data->>'earnings')::numeric FROM md_account_events
 			WHERE venue='okx' AND channel='earn_interest' AND ccy=$1 ORDER BY ts DESC LIMIT 1`, ccy).Scan(&last)
-		if last != nil && cur-*last < 0.005 {
+		// O-46776 复位检测：venue earnings 累计字段单调不减——cur<last 只可能
+		// 是 venue 归零重累（大赎兑付应计入资金户=transfer 守恒腿非新收入，
+		// 已 accrue 息此前逐拍已簿，复位非损失）。旧径 cur-last<0.005 恒
+		// continue 吞掉负 delta→水位钉死高位息簿记静默死（11-22 业主大赎
+		// ~$10k 后 earnings 85.94→4.03 实证断流 8 天）。复位=重锚 cur 本拍
+		// 不簿，次拍起 delta 自新水位正常累计。
+		reset := last != nil && cur < *last
+		if last != nil && !reset && cur-*last < 0.005 {
 			continue // 应计不足半分不入账（逐拍对拍不放大 REST/写面）
 		}
 		// md_account_events 状态表化（T-0123）——source_ref=行 ts 毫秒
@@ -223,6 +230,10 @@ func (r *Runner) postInterest(ctx context.Context) {
 		}
 		if last == nil {
 			continue // bootstrap 播种：高水位立起，零入账
+		}
+		if reset {
+			log.Printf("[ledger] earn_interest 水位复位 %s %.4f→%.4f（venue earnings 归零重累=兑付应计守恒腿非新收入，本拍不簿）", ccy, *last, cur)
+			continue
 		}
 		if delta := cur - *last; delta > 0 {
 			if _, err := Post(ctx, r.pool, Entry{Kind: "interest", Venue: "okx", Ccy: ccy,
