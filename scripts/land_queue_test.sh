@@ -598,5 +598,30 @@ _sumcsv2=$(grep '落成自动销 支=' "$T/psql.log" | grep -oE '票=[0-9,]+' | 
 case "$_sumcsv2" in *9201*9202*|*9202*9201*) ok "全放行csv双票俱在" ;; *) bad "全放行csv异常: $_sumcsv2" ;; esac
 ! grep -q 'ops_esc' "$T/psql.log" && ok "全放行零升件" || bad "全放行竟升件"
 
+# ═══ 正例3：迁移重号自动修（工单#43867②）═══
+# 夹具仓 master 已有 fin_0001_old.sql——支带入 fin_0001_new.sql 同链
+# 同号（git 净合掩不住的语义撞）+ fin_0003_user.sql depends_on 引用。
+# 期望：落成且撞号件 amend 重编 fin_0002_new.sql、引用件引修新名。
+echo "== 正例 迁移重号自动修=="
+new_case
+(cd "$T/o" && git checkout -q -b fix/migdup master \
+  && printf -- '-- 夹具迁移（重号支带入）\nSELECT 1;\n' > migrations/fin_0001_new.sql \
+  && printf -- '-- depends_on: fin_0001_new.sql\nSELECT 2;\n' > migrations/fin_0003_user.sql \
+  && git add -A && git commit -qm "wip migdup" \
+  && git push -qu origin fix/migdup && git checkout -q master)
+TIP=$(tip_of "$T/o" fix/migdup); stamp "$T/o" "$TIP"
+run_lq T_REVIEW_OK=1
+if landed "$T/o" "$TIP"; then ok "重号支落成"; else bad "重号支未落"; fi
+git -C "$T/o" fetch -q origin
+_migs=$(git -C "$T/o" ls-tree --name-only origin/master migrations/)
+printf '%s\n' "$_migs" | grep -q 'fin_0002_new.sql' \
+  && ok "撞号件重编 fin_0002_new.sql 在 master" || bad "重号未修: $_migs"
+printf '%s\n' "$_migs" | grep -q 'fin_0001_new.sql' \
+  && bad "旧名残留" || ok "旧名已迁"
+git -C "$T/o" show "origin/master:migrations/fin_0003_user.sql" 2>/dev/null \
+  | grep -q 'depends_on: fin_0002_new.sql' \
+  && ok "depends_on 引修到新名" || bad "depends_on 引修缺"
+grep -q '落地重号修' "$T/psql.log" && ok "重号修事实行在账" || bad "无重号修事实行"
+
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]
