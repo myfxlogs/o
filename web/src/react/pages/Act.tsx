@@ -1,53 +1,106 @@
-// Decision.tsx —— 决策径页（dashboard-spec v2 三径③：升件→处置链尾流+
-// 条件请求榜+教训矿面——「它怎么想」可见；每行指回 ops_event 事实 id，
-// 判词 open/age 全后端出）。
+// Act.tsx —— 要我办啥（前端重构 v3 行动面：Cockpit+Decision 合一——待开仓批件
+// +上报处理流+条件请求+行情提醒+工作流管道+教训矿，一页答「要我动什么/它怎么
+// 想」；判态全服务端派生，前端零判据）。
+import { useEffect, useState, Component, type ReactNode } from "react";
 import { client } from "../api";
 import { useLive } from "../hooks";
-import { EmptyState, ErrorState, Skeleton, StateDot } from "../components/ui";
+import { onLive } from "../stream";
+import { applyPipeline, hydrate } from "../store";
+import { EmptyState, Skeleton, StateDot } from "../components/ui";
+import { PipelineTile } from "../components/pipeline";
+import { QuoteBoard } from "../components/QuoteBoard";
 import { AGE } from "../components/panel";
 import { pbDate } from "../components/fmt";
 import { PagerBar, usePager } from "../components/pager";
 import { plainKind, plainText } from "../components/plain";
+import { DIRECTION_CN, cn } from "../components/labels";
+import type { GetCockpitResponse, CockpitArmed } from "../../gen/dashboardv1/core_pb";
 
-// ageTxt 秒级龄人话（<120min→Nm / <48h→N.Nh / else→N.Nd——审计 P2：裸分钟不可读）。
+const ts = (t?: { seconds: bigint }) =>
+  t ? new Date(Number(t.seconds) * 1000).toLocaleString("zh-CN", { hour12: false }) : "—";
+
 const ageTxt = (s: number) =>
   s < 7200 ? `${Math.floor(s / 60)}m` : s < 172800 ? `${(s / 3600).toFixed(1)}h` : `${(s / 86400).toFixed(1)}d`;
 
-export function DecisionPage() {
-  // 业主令 11-11：分页防撑高——取数窗 20→100 行,前端切片每页 10
+export function ActPage() {
+  const [d, setD] = useState<GetCockpitResponse | null>(null);
   const t = useLive(["ev_pipeline"], () => client.getDecisionTrail({ limit: 100 }));
-
   const trailPager = usePager(t.data?.trail ?? [], 10);
   const reqPager = usePager(t.data?.condreqs ?? [], 10);
 
-  if (t.loading && !t.data) return <Skeleton rows={6} />;
-  if (t.err && !t.data) return <ErrorState msg={t.err} onRetry={t.reload} />;
-  const d = t.data!;
-  const openN = (d.trail ?? []).filter((r) => r.open).length;
-  const m = d.mine;
+  useEffect(() => {
+    hydrate("pipeline", () => client.getPipeline({}));
+    let replayed = false;
+    return onLive((v?: unknown) => {
+      if (!replayed) { replayed = true; return; }
+      if (v === true) client.getPipeline({}).then(applyPipeline).catch(() => {});
+    });
+  }, []);
+  useEffect(() => {
+    client.getCockpit({})
+      .then((r) => {
+        if (r.pipeline) applyPipeline(r.pipeline);
+        setD(r);
+      })
+      .catch(() => setD(null));
+  }, []);
+
+  if (!d) return (
+    <div className="page v2">
+      <section className="v2-hero">
+        <div className="v2-eyebrow">
+          <span className="v2-livedot" />
+          要我办啥 · LIVE
+        </div>
+        <h1 className="v2-title">—</h1>
+      </section>
+      <div className="v2-panel"><div className="v2-panel-head"><h2 className="v2-panel-title">待开仓</h2></div><Skeleton rows={3} /></div>
+      <PipelineTile />
+      <QuoteBoard />
+    </div>
+  );
+  const miss = new Set(d.missing);
+  const sec = (name: string, el: ReactNode) =>
+    miss.has(name) ? <p className="dim">该段数据缺（查询败——不冒零）</p> :
+      <SecBoundary>{el}</SecBoundary>;
+  const armedMiss = miss.has("armed");
+  const openN = (t.data?.trail ?? []).filter((r) => r.open).length;
+  const reqN = (t.data?.condreqs ?? []).filter((r) => r.open).length;
+  const m = t.data?.mine;
 
   return (
     <div className="page v2">
       <section className="v2-hero">
         <div className="v2-eyebrow">
           <span className="v2-livedot" />
-          何事要裁 · LIVE
+          要我办啥 · LIVE
         </div>
         <h1 className="v2-title">
-          {openN === 0 ? "都处理完了" : `最近 ${(d.trail ?? []).length} 条上报，${openN} 条待处理`}
+          {armedMiss ? "读件缺" : `${d.armed.length} 件待开仓 · ${openN} 条上报待办 · ${reqN} 条请求`}
         </h1>
-        <p className="v2-lede">
-          教训矿 {Number(m?.engPending ?? 0n) + Number(m?.econPending ?? 0n)} 条候选待裁定
-        </p>
+        <p className="v2-lede">更新 {ts(d.asOf)} · 钱面见 <a href="/">机赚如何</a> · 席位见 <a href="/sys">它怎样</a></p>
       </section>
 
-      {/* 升件→处置链——unified panel：open 行灯黄，已销行灯绿 */}
+      {/* 待开仓——要我批的单（首段） */}
+      <div className="v2-panel">
+        <div className="v2-panel-head">
+          <h2 className="v2-panel-title">待开仓</h2>
+          <span className="ink-3">{armedMiss ? "—" : `${d.armed.length} 单`}</span>
+        </div>
+        {sec("armed",
+          d.armed.length === 0 ? <EmptyState title="无待开仓" hint="待开仓队列为空——当前没有待处理事项" /> :
+          <div className="tile-scroll"><table className="tile-table"><thead><tr><th>#</th><th>标的</th><th>方向</th><th>建时</th><th>TTL余(h)</th></tr></thead>
+            <tbody>{d.armed.map((a: CockpitArmed) => <tr key={a.id}><td>{a.id}</td><td>{a.instId}</td>
+              <td title={a.direction}>{cn(DIRECTION_CN, a.direction, "对冲方向未识别")}</td><td>{ts(a.created)}</td><td>{a.ttlHoursLeft.toFixed(1)}</td></tr>)}</tbody></table></div>)}
+      </div>
+
+      {/* 上报·处理记录——open 行灯黄，已销行灯绿 */}
       <div className="v2-panel">
         <div className="v2-panel-head">
           <h2 className="v2-panel-title">上报 · 处理记录</h2>
           <PagerBar {...trailPager} onPage={trailPager.setPage} />
         </div>
-        {(d.trail ?? []).length === 0 ? (
+        {(t.data?.trail ?? []).length === 0 ? (
           <EmptyState title="暂无上报" hint="系统上报落账后在此显示" />
         ) : (
           <div className="v2-rows">
@@ -83,7 +136,7 @@ export function DecisionPage() {
           <h2 className="v2-panel-title">条件请求</h2>
           <PagerBar {...reqPager} onPage={reqPager.setPage} />
         </div>
-        {(d.condreqs ?? []).length === 0 ? (
+        {(t.data?.condreqs ?? []).length === 0 ? (
           <EmptyState title="暂无待办请求" hint="你设的条件请求会在此显示" />
         ) : (
           <div className="v2-rows">
@@ -105,7 +158,13 @@ export function DecisionPage() {
         )}
       </div>
 
-      {/* 教训矿面——canon 入库数=产出主数，裁定/待审作副数 */}
+      {/* 行情·价格提醒——观测面（单向告警非条件单） */}
+      <QuoteBoard />
+
+      {/* 工作流管道——机器在干什么/卡哪（1 票 1 行,流推 ≤10s） */}
+      <PipelineTile />
+
+      {/* 教训矿面——canon 入库数=产出主数 */}
       <div className="v2-panel">
         <div className="v2-panel-head">
           <h2 className="v2-panel-title">教训矿</h2>
@@ -132,4 +191,13 @@ export function DecisionPage() {
       </div>
     </div>
   );
+}
+
+// SecBoundary 块级 error boundary（一块抛错不掀全页，显缺注占位）。
+class SecBoundary extends Component<{ children: ReactNode }, { err: boolean }> {
+  state = { err: false };
+  static getDerivedStateFromError() { return { err: true }; }
+  render() {
+    return this.state.err ? <p className="dim">该段数据缺（渲染败）</p> : this.props.children;
+  }
 }

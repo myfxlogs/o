@@ -1,5 +1,6 @@
-// Review.tsx —— 复盘页（T-0170：报告三粒度+净值曲线+现金流全量下钻——
-// 数据全走 Connect 新契约 ListReports/GetEquityCurve/ListCashflows）。
+// Book.tsx —— 账怎么走的（前端重构 v3 审计面：净值曲线→平台对账→期报→流水→
+// 已平仓——读序自上而下；原 Review 页平移，Profit 页复读的曲线/流水/venue 卡
+// 全撤归本页唯一渲）。
 import { useState } from "react";
 import { client } from "../api";
 import { useLive } from "../hooks";
@@ -16,7 +17,6 @@ const PERIODS: { k: string; label: string }[] = [
   { k: "monthly", label: "月报" },
 ];
 
-// T-0441：指标/类目/平台词表归一 labels.ts——未知键人话兜底不裸出机读枚举。
 const metricTxt = (k: string) => cn(METRIC_CN, k, METRIC_FALLBACK);
 
 function ReportsCard() {
@@ -62,7 +62,7 @@ function ReportsCard() {
           {(r.data?.reports ?? []).map((rep) => (
             <details key={rep.period + String(rep.periodStart?.seconds)} className="rep">
               <summary>
-                {(pbDate(rep.periodStart)?.toISOString().slice(0, 10) ?? '—')}
+                {(pbDate(rep.periodStart)?.toISOString().slice(0, 10) ?? "—")}
                 {rep.metrics.find((m) => m.k === "net")
                   ? ` — 净 ${fmtUsd(rep.metrics.find((m) => m.k === "net")!.v)}`
                   : ""}
@@ -97,13 +97,13 @@ function ReportsCard() {
   );
 }
 
-export function ReviewPage() {
+export function BookPage() {
   return (
     <div className="page v2">
       <section className="v2-hero">
         <div className="v2-eyebrow">
           <span className="v2-livedot" />
-          钱怎么走的 · LIVE
+          账怎么走的 · LIVE
         </div>
         <h1 className="v2-title">收支复盘</h1>
         <p className="v2-lede">净值曲线→平台对账→期报→流水→已平仓——读序自上而下</p>

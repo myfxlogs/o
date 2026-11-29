@@ -231,11 +231,12 @@ const vphtml = render(rows, allSyms, {
 });
 check("⑩源感知 pending=晋升中", vphtml.includes("晋升中…"));
 
-// ⑧T-0406②：UtcClock 共享件渲 UTC 时标+Cockpit 待开仓卡接线在案。
+// ⑧T-0406②：UtcClock 共享件渲 UTC 时标+Act 待开仓页 hero lede 载更新戳
+// （O-46130 改锚——Cockpit.tsx 已删，待开仓面迁 Act.tsx）。
 const ck = renderToStaticMarkup(h(UtcClock));
 check("⑧UtcClock 渲 HH:MM:SS UTC", /\d{2}:\d{2}:\d{2} UTC/.test(ck));
-const cockpitSrc = readFileSync(join(webRoot, "src/react/pages/Cockpit.tsx"), "utf8");
-check("⑧Cockpit hero lede 载更新戳", /v2-lede[\s\S]{0,200}更新 \{ts\(d\.asOf\)\}/.test(cockpitSrc));
+const actSrc = readFileSync(join(webRoot, "src/react/pages/Act.tsx"), "utf8");
+check("⑧Act hero lede 载更新戳", /v2-lede[\s\S]{0,200}更新 \{ts\(d\.asOf\)\}/.test(actSrc));
 
 console.log(`\n${n - fail}/${n} PASS`);
 process.exit(fail ? 1 : 0);

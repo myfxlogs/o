@@ -67,7 +67,7 @@ export function Shell(props: { routes: RouteDef[]; children: ReactNode }) {
           O <LiveDot />
         </div>
         <nav>
-          {props.routes.map((r) => (
+          {props.routes.filter((r) => r.nav !== false).map((r) => (
             <a
               key={r.path}
               href={r.path}
@@ -79,6 +79,7 @@ export function Shell(props: { routes: RouteDef[]; children: ReactNode }) {
           ))}
         </nav>
         <div className="side-f">
+          <a className="aux-link" href="/onboard" onClick={nav("/onboard")}>怎么接进来</a>
           <Clock />
           <ThemeButton />
         </div>
@@ -88,13 +89,14 @@ export function Shell(props: { routes: RouteDef[]; children: ReactNode }) {
           O <LiveDot />
         </span>
         <span className="top-f">
+          <a className="aux-link" href="/onboard" onClick={nav("/onboard")}>接入</a>
           <Clock />
           <ThemeButton />
         </span>
       </header>
       <main className="main">{props.children}</main>
       <nav className="tabbar">
-        {props.routes.map((r) => (
+        {props.routes.filter((r) => r.nav !== false).map((r) => (
           <a
             key={r.path}
             href={r.path}

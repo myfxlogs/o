@@ -154,11 +154,12 @@ const empty = render([]);
 check("⑧空态=在册 broker 空", empty.includes("在册 broker 空"));
 check("⑧空态向导仍在", empty.includes("①venue"));
 
-// ⑤卡位断言（源码 fs——复盘页第三卡已撤/顶导航「接入」路由/Onboard 页挂卡）
-const reviewSrc = readFileSync(join(reactRoot, "pages", "Review.tsx"), "utf8");
-check("⑤复盘页不再挂 broker 接入卡", !reviewSrc.includes("BrokerOnboardCard"));
-const mainSrc = readFileSync(join(reactRoot, "main.tsx"), "utf8");
-check("⑤顶导航「接入」路由注册（/onboard）", mainSrc.includes('"/onboard"') && mainSrc.includes('"怎么接进来"'));
+// ⑤卡位断言（源码 fs——复盘页（O-46130 改名 Book.tsx）第三卡已撤/顶导航
+// 「接入」路由 nav:false/Onboard 页挂卡）
+const bookSrc = readFileSync(join(reactRoot, "pages", "Book.tsx"), "utf8");
+check("⑤复盘页不再挂 broker 接入卡", !bookSrc.includes("BrokerOnboardCard"));
+const routesSrc = readFileSync(join(reactRoot, "routes.tsx"), "utf8");
+check("⑤顶导航「接入」路由注册（/onboard，nav:false 隐藏链）", routesSrc.includes('"/onboard"') && routesSrc.includes('"怎么接进来"') && routesSrc.includes("nav: false"));
 const onboardSrc = readFileSync(join(reactRoot, "pages", "Onboard.tsx"), "utf8");
 check("⑤Onboard 页挂 broker 接入卡", onboardSrc.includes("BrokerOnboardCard"));
 
