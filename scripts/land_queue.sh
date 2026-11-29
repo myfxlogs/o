@@ -191,6 +191,132 @@ mig_dep_gate() { # $1=br名 $2=tip [$3=provides文件] → rc0=依赖序合法�
 	return 1
 }
 
+# ── 迁移重号自动修（工单#43867②）──
+# 合并树 migrations/ 同链同版本号撞=deriveMigrationTable 撞号即炸
+# （O-41367 派生化后目录=唯一清单）。git 层净合掩不住语义撞——支尖
+# 两支并行各取同号 fin_NNNN_* 是常态。修法=合并提交内 amend 重编
+# 撞号支新增件版本号+depends_on 引修：支尖 sha 不动（戳/复审要件
+# 不受影响），落地树版本链唯一。依赖序约束保守判：新号必须大于
+# 撞号位（已合面先占）且小于一切直接引用件版本（depends_on 序）；
+# 引用件/依赖件自身亦在撞号集（版本未定）=rc1 交人工——宁可不修
+# 不静默错序。
+mig_parse_name() { # $1=basename → "chain ver width slug"；非法 rc1
+	[[ $1 =~ ^(fin|md)_([0-9]+)_(.*)\.sql$ ]] || return 1
+	printf '%s %d %d %s\n' "${BASH_REMATCH[1]}" \
+		"$((10#${BASH_REMATCH[2]}))" "${#BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+}
+_mig_used_vers() { # $1=wt $2=chain → 该链已用版本号逐行（升序）
+	local wt="$1" chain="$2" f p
+	for f in "$wt"/migrations/"$chain"_*.sql; do
+		[ -e "$f" ] || continue
+		p=$(mig_parse_name "${f##*/}") || continue
+		read -r _c v _w _s <<< "$p"; printf '%s\n' "$v"
+	done | sort -n
+}
+_mig_renum_scan() { # $1=wt → 撞号 "chain ver" 键逐行
+	local wt="$1" f p
+	for f in "$wt"/migrations/*.sql; do
+		[ -e "$f" ] || continue
+		p=$(mig_parse_name "${f##*/}") || continue
+		read -r c v _w _s <<< "$p"; printf '%s %s\n' "$c" "$v"
+	done | sort | uniq -d
+}
+mig_renumber_fix() { # $1=wt $2=支名 $3=尖 —— rc0=无撞或已修净; rc1=须人工回滚
+	local wt="$1" br="$2" tip="$3" iter=0 changed=0 dups c v b p w slug \
+		newb olde nv used lo mincv fv dep dp dv fp mincv0
+	[ -f "$wt/scripts/mig_dep_lib.sh" ] && . "$wt/scripts/mig_dep_lib.sh" \
+		|| return 1 # 解析件缺=依赖序不可判——fail-closed 交人工
+	while :; do
+		iter=$((iter+1)); [ "$iter" -le 8 ] || return 1
+		dups=$(_mig_renum_scan "$wt")
+		[ -n "$dups" ] || break
+		# 逐撞号键：入件=合并前(HEAD^1)树无此件（支尖带入）；多入件
+		# 同撞/零入件（已合面自撞）=不可机械判→rc1。每键处理一入件
+		# 即重扫（改名后撞号集即变）。
+		while read -r c v; do
+			[ -n "$c" ] || continue
+			local files=() inp="" keeper="" cnt=0
+			for f in "$wt"/migrations/"$c"_*.sql; do
+				[ -e "$f" ] || continue
+				p=$(mig_parse_name "${f##*/}") || continue
+				read -r pc pv _pw _ps <<< "$p"
+				[ "$pc" = "$c" ] && [ "$pv" = "$v" ] || continue
+				files+=("${f##*/}")
+			done
+			for b in ${files[@]+"${files[@]}"}; do
+				if git -C "$wt" cat-file -e "HEAD^1:migrations/$b" 2>/dev/null; then
+					keeper="$b"
+				else
+					cnt=$((cnt+1)); inp="$b"
+				fi
+			done
+			[ "$cnt" -eq 1 ] && [ -n "$inp" ] && [ -n "$keeper" ] || return 1
+			b="$inp"; p=$(mig_parse_name "$b") || return 1
+			read -r c v w slug <<< "$p"
+			# 下界 lo：新号须>撞号位∧>一切直接依赖件版本；依赖件若
+			# 本身亦在撞号集（版本未定）→rc1。
+			lo=$v
+			while IFS= read -r dep; do
+				[ -n "$dep" ] || continue
+				[ -f "$wt/migrations/$dep" ] || return 1
+				dp=$(mig_parse_name "$dep") || return 1
+				read -r dc dv _dw _ds <<< "$dp"
+				# 依赖件=支尖侧带入且其键仍撞=版本未定→交人工
+				if ! git -C "$wt" cat-file -e "HEAD^1:migrations/$dep" 2>/dev/null; then
+					printf '%s %s\n' "$dc" "$dv" | grep -qxF -f <(printf '%s\n' "$dups") \
+						&& return 1
+				fi
+				[ "$dv" -gt "$lo" ] && lo=$dv
+			done < <(cd "$wt" && mig_dep_parse < "migrations/$b")
+			# 上界 mincv：一切直接引用件（depends_on 点名本件）版本须>新号；
+			# 引用件支尖侧带入且其键仍撞=版本未定→rc1。
+			mincv=0
+			for f in "$wt"/migrations/*.sql; do
+				[ -e "$f" ] || continue
+				[ "${f##*/}" = "$b" ] && continue
+				hit=""
+				while IFS= read -r dep; do
+					[ "$dep" = "$b" ] && { hit=1; break; }
+				done < <(cd "$wt" && mig_dep_parse < "migrations/${f##*/}")
+				[ -n "$hit" ] || continue
+				fp=$(mig_parse_name "${f##*/}") || return 1
+				read -r fc fv _fw _fs <<< "$fp"
+				if ! git -C "$wt" cat-file -e "HEAD^1:migrations/${f##*/}" 2>/dev/null; then
+					printf '%s %s\n' "$fc" "$fv" | grep -qxF -f <(printf '%s\n' "$dups") \
+						&& return 1
+				fi
+				{ [ "$mincv" -eq 0 ] || [ "$fv" -lt "$mincv" ]; } && mincv=$fv
+			done
+			# 最小未用号：lo<nv<mincv（mincv=0=无上界）
+			used=$(_mig_used_vers "$wt" "$c" | tr '\n' ' ')
+			nv=""
+			for ((fv=lo+1; fv<lo+10000; fv++)); do
+				[ "$mincv" -gt 0 ] && [ "$fv" -ge "$mincv" ] && break
+				case " $used " in *" $fv "*) continue;; esac
+				nv=$fv; break
+			done
+			[ -n "$nv" ] || return 1
+			newb=$(printf '%s_%0*d_%s.sql' "$c" "$w" "$nv" "$slug")
+			[ "$newb" != "$b" ] || return 1
+			git -C "$wt" mv "migrations/$b" "migrations/$newb" 2>/dev/null || return 1
+			olde=$(printf '%s' "$b" | sed 's/\./\\./g')
+			# 内部引修：全仓跟踪面旧 basename→新（depends_on+散文引用）。
+			# git grep 无命中 rc1=合法空集显式放行，>1 真错仍回 rc1 上抛；
+			# sed 须在 $wt 内跑——while 整段留 cd 子壳内。
+			(cd "$wt" && { git grep -l -F "$b" 2>/dev/null || [ $? -eq 1 ]; } \
+				| while IFS= read -r gf; do
+					sed -i "s/$olde/$newb/g" -- "$gf"
+				done) || return 1
+			fact "落地重号修 支=$br 尖=$tip——合并树迁移撞号自动重编：$b→$newb（依赖序判过：下界$lo 上界${mincv:-∞}）"
+			changed=1; break # 撞号集已变——重扫
+		done <<< "$dups"
+		_mig_renum_scan "$wt" | grep -q . || break
+	done
+	[ "$changed" -eq 1 ] || return 0
+	git -C "$wt" add -A 2>/dev/null \
+		&& git -C "$wt" commit -q --amend --no-edit 2>/dev/null
+}
+
 # ── 扫支：七日内未并支按尖龄升序，要件齐支入列车（上界 TRAIN_MAX）──
 # 审计断言载支面外集（工单#43861）：audit/* 断言支=RED 证据载支设计内
 # 有意滞留非候审——「审计」收口行分支=锚在案即标面外（产出拍即豁免,
@@ -367,6 +493,16 @@ $TRAILERS"
 		(cd "$WT/wt" && git merge --abort >/dev/null 2>&1) || true # tolerate: abort 败=本不在merge态——rc1兜底
 		fact "落地败 支=$br 尖=$tip 因=工树merge冲突(预检后竞动/列内互冲)——同尖冷却24h"
 		esc "landq_conflict_${br//\//_}" "部署/landq_merge_conflict: 支=$br 尖=$tip 工树merge冲突(列车内)——须人工裁决,支入24h冷却"
+		continue
+	fi
+	# 迁移重号自动修（工单#43867②）：合并树同链同版本号撞=净合掩不住
+	# 的语义炸（deriveMigrationTable 撞号 panic）——amend 重编支尖带入
+	# 件版本号+depends_on 引修，支尖 sha/戳/复审要件不受影响；修败=回滚
+	# 合并按冲突径剔支交人工（fail-closed 不静默错序）。
+	if ! mig_renumber_fix "$WT/wt" "$br" "$tip"; then
+		(cd "$WT/wt" && git reset --hard "$CUR_BASE" >/dev/null 2>&1) || true # tolerate: 败=残 merge 态——下支 merge 自清
+		fact "落地败 支=$br 尖=$tip 因=合并树迁移重号自动修败——须人工rebase重号,同尖冷却24h"
+		esc "landq_conflict_${br//\//_}" "部署/landq_merge_conflict: 支=$br 尖=$tip 合并树迁移版本撞号且自动重号修败——须人工rebase重号,支入24h冷却"
 		continue
 	fi
 	MSHA=$(git -C "$WT/wt" rev-parse HEAD 2>/dev/null) # tolerate: rev-parse 败=空串落下行戳验拒
