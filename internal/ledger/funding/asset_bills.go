@@ -92,9 +92,17 @@ func (i *AssetBillIngester) Ingest(ctx context.Context) (int, error) {
 		return 0, nil // 读件未挂（凭据缺席）——让位非误报（deposit/withdraw 同律）
 	}
 	// 账基线截止谓词（deposit.go T-0149 范式镜像）——账基线前 venue 史
-	// 内部移动=非基金时代流量不入账不留 bill。
+	// 内部移动=非基金时代流量不入账不留 bill。O-47224：基线须再抬过
+	// O-33206 业主令重锚锚行时点——重锚后旧账时代终结，锚前 venue 史腿
+	// 已被 recon_adjust 锚差吸收，回补再逐腿簿=双计（okx:funding USDT
+	// +1511.17757566 实证）。rebase_owner_decree 行=重锚簿记锚
+	// （source_table 钉死，occurred_at=锚时点；无锚行=-infinity 不抬）。
 	var baseline time.Time
-	_ = i.pool.QueryRow(ctx, `SELECT COALESCE(min(occurred_at),now()) FROM fin_cashflow`).Scan(&baseline)
+	_ = i.pool.QueryRow(ctx, `SELECT GREATEST(
+		COALESCE(min(occurred_at),now()),
+		COALESCE((SELECT max(occurred_at) FROM fin_cashflow
+			WHERE source_table='rebase_owner_decree'),'-infinity'::timestamptz))
+		FROM fin_cashflow`).Scan(&baseline)
 	after := ""
 	inserted := 0
 	for p := 0; p < maxPages; p++ {

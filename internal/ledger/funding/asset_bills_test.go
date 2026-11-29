@@ -108,6 +108,38 @@ func TestAssetBillsPreBaselineSkip(t *testing.T) {
 	}
 }
 
+// O-47224 锚：rebase_owner_decree 锚行时点抬基线——重锚后旧账时代腿
+// 回补跳过（occurred<锚=已被 recon_adjust 吸收的双计域），锚后新腿照簿。
+func TestAssetBillsRebaseAnchorSkip(t *testing.T) {
+	ctx, pool := setup(t)
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_cashflow
+		(kind,venue,ccy,amount,source_ref,source_table,occurred_at)
+		VALUES('deposit','okx','USDT',1000,1,'test',now()-interval '30 days')`); err != nil {
+		t.Fatal(err)
+	}
+	// 重锚簿记锚=1h 前（occurred_at=锚时点）
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_cashflow
+		(kind,venue,ccy,amount,source_ref,source_table,occurred_at,account_id)
+		VALUES('recon_adjust','okx','USDT',-1511.17,47221,'rebase_owner_decree',now()-interval '1 hour','okx:funding')`); err != nil {
+		t.Fatal(err)
+	}
+	preMs := time.Now().Add(-2 * time.Hour).UnixMilli()     // >min基线但<rebase锚——双计域
+	postMs := time.Now().Add(-30 * time.Minute).UnixMilli() // >rebase锚——新账时代
+	ing := NewAssetBillIngester(pool, fakeAssetSrc{pages: map[string][]AssetBill{"": {
+		{BillID: "rb-pre", Ccy: "USDT", TsMs: preMs, BalChg: 50, Type: "131", Raw: []byte(`{}`)},
+		{BillID: "rb-post", Ccy: "USDT", TsMs: postMs, BalChg: -50, Type: "131", Raw: []byte(`{}`)},
+	}}})
+	n, err := ing.Ingest(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("rebase锚前应跳过仅锚后行入账 got=%d err=%v", n, err)
+	}
+	var cnt int
+	pool.QueryRow(ctx, `SELECT count(*) FROM fin_venue_bill WHERE bill_id='ab-rb-pre'`).Scan(&cnt)
+	if cnt != 0 {
+		t.Fatalf("rebase锚前行不应留 bill 源行 got=%d", cnt)
+	}
+}
+
 // O-46391 锚：分页游标——首页满页（100 行）→after=末行 billId 拉次页。
 func TestAssetBillsPagination(t *testing.T) {
 	ctx, pool := setup(t)
