@@ -73,12 +73,16 @@ SELECT '唤知机','量表','regime_digest',
 WHERE NOT EXISTS (
   SELECT 1 FROM ops_event x WHERE x.event='量表' AND x.ticket='regime_digest'
     AND x.note LIKE '%regime=<同标签>%conf=<同置信>%'
+    AND x.note LIKE '%fp:<本fp前8位>;%'
     AND x.ts>now()-interval '24 hours');
 ```
 
 - `evid` 必载：`fp:<regime_due 标件 fp 前8位>`（对拍回指唤起因）+
   实读锚（如 `md_funding:7d@<last_ts>;md_klines:1D@<last_bar>;ops_event:24h#<id>;md_ctx_fact:7d@<last_ts>`）。
-- **去重窗=24h**：同标签+同置信 24h 内已落行→本拍不产（查询返回
-  空=正常收工，非失败）。标签或置信任一变=新读数可落。
+- **去重窗=24h（三元键=标签+置信+fp，工单#47126）**：三者全同
+  24h 内已落行→本拍不产（查询返回空=正常收工，非失败）。
+  标签、置信**或 fp** 任一变=新读数可落——fp 变=新唤起因，
+  同签稳态下 fp 漂移仍须落行喂 regime_score 对拍样本；
+  `fp:` 匹配带 `;` 右界防前缀误中。
 - 龄界自觉：你只产当下读数；horizon 满后由 regimedigest.sh 对拍段
   机械评分（regime_score 行）——你不写 score 行、不改旧读数。
