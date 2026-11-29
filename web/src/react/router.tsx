@@ -3,7 +3,7 @@
 // SPA fallback，深链直开可达）。
 import { useEffect, useState, type ReactNode } from "react";
 
-export type RouteDef = { path: string; label: string; el: ReactNode };
+export type RouteDef = { path: string; label: string; el: ReactNode; nav?: boolean };
 
 export function usePath(): string {
   const [path, setPath] = useState(() => window.location.pathname);

@@ -1,5 +1,5 @@
-// ProfitKpiStrip.tsx —— 赚钱页核心指标条（O-41386 仿 TrxKpiStrip 三档首档：
-// NAV/今日盈亏/30d净/年化率/部署率——大数字+StateDot 伴随灯）。
+// ProfitKpiStrip.tsx —— 首页核心指标条（O-41386 仿 TrxKpiStrip：
+// 30d净/年化率/部署率——大数字+StateDot 伴随灯；NAV/今日盈亏归 hero 不复读）。
 // 读面直挂禁新口径：NAV/今日盈亏=Overview；30d净=ListReports daily
 // metrics.net 近30行合计（实现盈亏口径同报告）；年化率=monthly
 // metrics.annualized（缺回退 weekly）；部署率=GetCockpit money.exposure
@@ -9,7 +9,6 @@ import { useCallback, useEffect, useState } from "react";
 import { client } from "../api";
 import { onData } from "../stream";
 import { StateDot } from "./ui";
-import { fmtUsd } from "./fmt";
 
 type KpiState = {
   nav: number;
@@ -115,19 +114,6 @@ export function ProfitKpiStrip() {
   const pos = (v: number) => v > 0;
   return (
     <div className="profit-kpi-strip">
-      <Kpi
-        label="NAV"
-        value={fmtUsd(kpi.nav)}
-        dot={{ state: 0, breathe: false }}
-        dotTitle="基金净值（Overview moneyRows 口径）"
-      />
-      <Kpi
-        label="今日盈亏"
-        value={fmtSigned(kpi.today)}
-        cls={pos(kpi.today) ? "u-good" : kpi.today < 0 ? "u-bad" : ""}
-        dot={{ state: pos(kpi.today) ? 0 : 1, breathe: pos(kpi.today) }}
-        dotTitle="今日实现盈亏（Overview 口径）"
-      />
       <Kpi
         label="30d净"
         value={kpi.net30Days > 0 ? fmtSigned(kpi.net30) : "—"}

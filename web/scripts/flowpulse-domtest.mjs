@@ -1,5 +1,5 @@
-// flowpulse-domtest.mjs —— T-0362 活水段流动骨架 DOM 断言（范式同
-// metaseats-domtest.mjs：renderToStaticMarkup+esbuild 捆扎，零新依赖）。
+// flowpulse-domtest.mjs —— T-0362 活水段流动骨架 DOM 断言（范式：
+// renderToStaticMarkup+esbuild 捆扎，零新依赖）。
 // 断言锚：①管道形（pipe-link 连接线+▸ 箭头数=段数−1，态点四色 s0~s3 齐档）；
 // ②滞后全人话档（无裸 m/h 小数）；③判词行实出且断点定位正确（灰中性段跳过）；
 // ④饿殍期分支（eval 态标派生）；⑤数据零新增（只渲 FlowStage 现字段）；

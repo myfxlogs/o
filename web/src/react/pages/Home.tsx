@@ -1,6 +1,6 @@
-// Overview.tsx —— 总览（T-0170 第一性首屏：30 秒答三问——赚亏多少/仓什么
-// 状态/系统活着没；2026-11-11 v2 骨架迁：hero 判词大字→健康条→在持→
-// 最近动作→钱在哪 线性读序，duo 双卡墙撤——数据全走 Connect）。
+// Home.tsx —— 机赚如何（前端重构 v3 首屏：三钱页归一的状态面——NAV hero→待办
+// /健康指路条→30d/年化/部署 KPI→在持→钱在哪→持仓盈亏→策略盈亏→链堵→最近
+// 动作；审计面（曲线/报告/流水/平台账）归「账怎么走的」不复读）。
 import { client } from "../api";
 import { useLive } from "../hooks";
 import { EmptyState, ErrorState, Skeleton, StateDot, UtcClock } from "../components/ui";
@@ -10,6 +10,9 @@ import { fmtUsd, pbDate } from "../components/fmt";
 import { AGE } from "../components/panel";
 import { PagerBar, usePager } from "../components/pager";
 import { MoneyTree } from "../components/moneytree";
+import { ProfitKpiStrip } from "../components/ProfitKpiStrip";
+import { StrategyPnlCard } from "../components/StrategyPnlCard";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 
 const money = (v: number) =>
   "$" +
@@ -17,12 +20,14 @@ const money = (v: number) =>
 
 const signed = (v: number) => (v >= 0 ? "+" : "−") + money(Math.abs(v));
 
-export function OverviewPage() {
+export function HomePage() {
   const ov = useLive(["ev_position", "ev_cashflow", "ev_account"], () =>
     client.overview({})
   );
   const health = useLive(["ev_account"], () => client.getSystemHealth({}));
-  // 链堵面（业主令 11-11：链在哪堵并入本页——漏斗+哑弹榜单源迁此，钱径页退役）
+  // 待办指路条——armed 待开仓+上报待办+条件请求待办合计（点进要我办啥）。
+  const cock = useLive(["ev_pipeline"], () => client.getCockpit({}));
+  const dec = useLive(["ev_pipeline"], () => client.getDecisionTrail({ limit: 100 }));
   const fn = useLive(["ev_pipeline", "ev_position"], () =>
     client.getFunnel({ windowDays: 30 })
   );
@@ -41,10 +46,14 @@ export function OverviewPage() {
   const doing = o.doing ?? [];
   const healthTxt =
     worst === 0 ? "系统全绿" : worst === 1 ? "有组件节拍偏慢" : "有组件断流";
+  const pend =
+    (cock.data?.armed?.length ?? 0) +
+    (dec.data?.trail ?? []).filter((r) => r.open).length +
+    (dec.data?.condreqs ?? []).filter((r) => r.open).length;
 
   return (
     <div className="page v2">
-      {/* Hero：三问之一——赚亏多少（判词大字=NAV,副注=今日/累计/健康） */}
+      {/* Hero——赚亏多少：判词大字=NAV,副注=今日/累计/健康 */}
       <section className="v2-hero">
         <div className="v2-eyebrow">
           <span className="v2-livedot" />
@@ -56,8 +65,17 @@ export function OverviewPage() {
         </p>
       </section>
 
-      {/* 三问之三——系统一句话健康（点进哪病了） */}
-      <a className="health-strip" href="/device">
+      {/* 要我办指路条——有待办才显形 */}
+      {pend > 0 && (
+        <a className="health-strip" href="/act">
+          <StateDot state={1} breathe />
+          <span>有 {pend} 件事等你办——点看明细</span>
+          <span className="ink-3">›</span>
+        </a>
+      )}
+
+      {/* 健康指路条——点进它怎样 */}
+      <a className="health-strip" href="/sys">
         <StateDot state={worst} />
         <span>
           {worst === 0
@@ -69,12 +87,21 @@ export function OverviewPage() {
         <span className="ink-3">›</span>
       </a>
 
-      {/* 三问之二——在持订单卡（业主令两瓦片合一+全宽：exec 持仓结构表+腿明细
-          +venue 直读补充行+待命部署折行；腿表九列要全宽，出瀑布单列） */}
+      {/* KPI 条——30d净/年化率/部署率（NAV/今日归 hero 不复读） */}
+      <ErrorBoundary label="核心指标">
+        <ProfitKpiStrip />
+      </ErrorBoundary>
+
+      {/* 在持——exec 持仓结构表+腿明细+venue 直读+待命部署 */}
       {ov.err ? <ErrorState msg={ov.err} onRetry={ov.reload} /> : null}
       <OpenPositionsCard doing={doing} />
 
-      {/* 链在哪堵（业主令 11-11 并入——评估漏斗吞吐+拒因+哑弹榜分页榜） */}
+      {/* 策略盈亏榜——族级实现盈亏 */}
+      <ErrorBoundary label="策略盈亏榜">
+        <StrategyPnlCard />
+      </ErrorBoundary>
+
+      {/* 链在哪堵——评估漏斗+哑弹榜 */}
       {f ? (
         <div className="v2-cols">
           <div className="v2-panel">
@@ -128,40 +155,38 @@ export function OverviewPage() {
         </div>
       ) : null}
 
-      {/* 最近动作+钱在哪 1行两列（业主令 11-11：v2-cols 自适应多列栅格） */}
+      {/* 最近动作+钱在哪 1行两列 */}
       <div className="v2-cols">
-      <div className="v2-panel">
-        <div className="v2-panel-head">
-          <h2 className="v2-panel-title">最近动作</h2>
-          <UtcClock />
-        </div>
-        {(o.recent ?? []).length === 0 ? (
-          <EmptyState title="账面平静" hint="现金流落地后在此亮行" />
-        ) : (
-          <div className="feed">
-            {(o.recent ?? []).map((s, i) => (
-              <div key={i} className="feed-row mono">
-                {s}
-              </div>
-            ))}
+        <div className="v2-panel">
+          <div className="v2-panel-head">
+            <h2 className="v2-panel-title">最近动作</h2>
+            <UtcClock />
           </div>
-        )}
-      </div>
-
-      {/* 钱在哪——venue 树（读序第五=证据层；Earn 开关贴展示处 T-0342） */}
-      <div className="v2-panel">
-        <div className="v2-panel-head">
-          <h2 className="v2-panel-title">钱在哪</h2>
-          <span className="ink-3">{fmtUsd(o.navTotal)}</span>
+          {(o.recent ?? []).length === 0 ? (
+            <EmptyState title="账面平静" hint="现金流落地后在此亮行" />
+          ) : (
+            <div className="feed">
+              {(o.recent ?? []).map((s, i) => (
+                <div key={i} className="feed-row mono">
+                  {s}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-        {(o.money ?? []).length === 0 ? (
-          <EmptyState title="读件缺——venue 行缺席" hint="账户面恢复后这里列出每一块钱" />
-        ) : (
-          <MoneyTree rows={o.money ?? []} />
-        )}
-        {/* T-0342：Earn 自动申购开关——贴 Earn 展示处（钱在哪卡） */}
-        <EarnToggle />
-      </div>
+
+        <div className="v2-panel">
+          <div className="v2-panel-head">
+            <h2 className="v2-panel-title">钱在哪</h2>
+            <span className="ink-3">{fmtUsd(o.navTotal)}</span>
+          </div>
+          {(o.money ?? []).length === 0 ? (
+            <EmptyState title="读件缺——venue 行缺席" hint="账户面恢复后这里列出每一块钱" />
+          ) : (
+            <MoneyTree rows={o.money ?? []} />
+          )}
+          <EarnToggle />
+        </div>
       </div>
     </div>
   );
