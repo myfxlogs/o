@@ -3,6 +3,7 @@ package dcd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -113,6 +114,36 @@ func TestScanTimeoutClassifiedOutsideFailureStreak(t *testing.T) {
 	}
 	// 真败照旧连败计（timeoutStreak 清零——拍距回 base 档）。
 	r.lastAt = time.Now().Add(-time.Hour) // sched-exempt-ok（节流窗让位——桩拟跨拍）
+	r.AttachFeed(func(context.Context, Surface) ([]Product, error) {
+		return nil, errors.New("venue 5xx")
+	})
+	if err := r.scanTracked(ctx); err == nil {
+		t.Fatal("真败应上抛 err")
+	}
+	if r.failStreak != 1 || r.timeoutStreak != 0 {
+		t.Fatalf("真败分账错: failStreak=%d timeoutStreak=%d", r.failStreak, r.timeoutStreak)
+	}
+}
+
+// 工单#46283 钉：内层 feed/http 死线先爆（err 链载 DeadlineExceeded 但外层
+// 包络未触）——同归 timeoutStreak 不入 failStreak 判死账（#45761 只盖外层
+// 判词，升件#46278 实证内层口同病灶再进）；非死线读败照旧连败计。
+func TestInnerDeadlineClassifiedAsTimeout(t *testing.T) {
+	ctx, r := setup(t)
+	r.AttachFeed(func(context.Context, Surface) ([]Product, error) {
+		return nil, fmt.Errorf("面内 http 死线先爆: %w", context.DeadlineExceeded)
+	})
+	if err := r.scanTracked(ctx); err == nil {
+		t.Fatal("内层死线应上抛 err")
+	}
+	if r.failStreak != 0 || r.timeoutStreak != 1 {
+		t.Fatalf("内层死线分账错: failStreak=%d timeoutStreak=%d", r.failStreak, r.timeoutStreak)
+	}
+	if r.retired {
+		t.Fatal("内层死线不应触发判死")
+	}
+	// 反例：非死线读败照旧连败计（timeoutStreak 清零——拍距回 base 档）。
+	r.lastAt = time.Now().Add(-2 * time.Hour) // sched-exempt-ok（节流窗让位——桩拟跨拍）
 	r.AttachFeed(func(context.Context, Surface) ([]Product, error) {
 		return nil, errors.New("venue 5xx")
 	})

@@ -124,6 +124,14 @@ func (r *Runner) scanTracked(ctx context.Context) error {
 		r.timeoutStreak++
 		return err
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		// 工单#46283：内层 feed/http 死线先爆——外层包络未触但 err 链
+		// 载 DeadlineExceeded=同型「端点慢非臂死」归 timeoutStreak
+		// （升件#46278 实证：内层死线走 dcd_feed_failed→failStreak
+		// →4连自停——#45761 只盖外层判词的另一个口）。
+		r.timeoutStreak++
+		return err
+	}
 	r.timeoutStreak = 0
 	r.failStreak++
 	if retireErr := r.maybeAutoRetire(ctx, err); retireErr != nil {
