@@ -61,12 +61,12 @@ func TestFeedEscDeployGrace(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DELETE FROM ops_event WHERE esc_scope='MT5 桥行情' OR seat='DEPLOY'`); err != nil {
 		t.Fatalf("clean ops_event: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM md_ticks WHERE venue='mt5'`); err != nil {
+	if _, err := pool.Exec(ctx, `DELETE FROM md_ticks WHERE venue IN ('exness','xmglobal','mt5')`); err != nil {
 		t.Fatalf("clean ticks: %v", err)
 	}
-	// mt5 行情末鲜陈 5min（>dead 阈 2m0s=死判成立面）。
+	// exness(cfd roster 户)行情末鲜陈 5min（>dead 阈 2m0s=死判成立面）。
 	if _, err := pool.Exec(ctx, `INSERT INTO md_ticks(ts,venue,inst_id,last)
-		VALUES(now()-interval '5 minutes','mt5','XAUUSD',2000)`); err != nil {
+		VALUES(now()-interval '5 minutes','exness','XAUUSD',2000)`); err != nil {
 		t.Fatalf("tick: %v", err)
 	}
 	svc := coreService{pool: pool}
@@ -717,8 +717,8 @@ func TestFeedEscCluster(t *testing.T) {
 		`INSERT INTO md_signal(kind,key,val,meta,ts) VALUES('funding_view','T-FV',1,'{"next_funding_ts":"2999-01-01T00:00:00Z"}',now())`,
 		// xvenue_spread 活（dead=30min 须鲜行）
 		`INSERT INTO md_signal(kind,key,val,meta,ts) VALUES('xvenue_spread','T-XS',1,'{}',now())`,
-		// MT5 桥行情活（md_ticks venue='mt5' ts 鲜）
-		`INSERT INTO md_ticks(ts,venue,inst_id,last) VALUES(now(),'mt5','T-MT5',1)`,
+		// MT5 桥行情活（md_ticks venue='exness' cfd roster 户 ts 鲜——O-47405 真域键）
+		`INSERT INTO md_ticks(ts,venue,inst_id,last) VALUES(now(),'exness','T-MT5',1)`,
 		// 行情 ticks(OKX) 活（簇成员——本场景不陪葬）
 		`INSERT INTO md_ticks(ts,venue,inst_id,last) VALUES(now(),'okx','T-OKX',1)`,
 		// OKX 私有 WS 活（dead=2min 须鲜行）

@@ -7,8 +7,10 @@
 // bridge.mt5.* 凭据键成历史遗留（腿不再消费，app_config 行留存无害）。
 // 零账户面：不 snapshot 不 profit 流——collector_rw
 // 零 fin_* 写权，账户帧撞权限墙（票面钦定 quote-only）；零 mutating（mt5
-// trading 面零触）。quote 流→md_ticks venue='mt5'——与 SG 汇市巡同键共写
-// （D-0018 共写语义：同键最新 ts 赢，桥写与 SG 本地采集零冲突）。
+// trading 面零触）。quote 流→md_ticks venue=桥户 token（exness/
+// xmglobal…——O-47405 同步修：旧注 'mt5' 死键系 fin_0257 改名前形）
+// ——与 SG 汇市巡同键共写（D-0018 共写语义：同键最新 ts 赢，桥写与
+// SG 本地采集零冲突）。
 package mt5
 
 import (
