@@ -28,6 +28,7 @@ export function StrategyPnlCard() {
           hint="窗内无挂仓账行——账外腿/现货转换不入策略榜（如实空）"
         />
       ) : (
+        <div className="table-scroll">
         <table className="rows">
           <thead>
             <tr>
@@ -56,6 +57,7 @@ export function StrategyPnlCard() {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </Card>
   );

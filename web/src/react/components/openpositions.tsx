@@ -204,6 +204,7 @@ export function OpenPositionsCard({ doing }: { doing?: DoingItem[] }) {
                 待命部署 {armed.length} 件（live 待信号——非僵尸）
               </button>
               {armedOpen && (
+                <div className="table-scroll">
                 <table className="rows sub">
                   <thead>
                     <tr>
@@ -226,6 +227,7 @@ export function OpenPositionsCard({ doing }: { doing?: DoingItem[] }) {
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
             </div>
           )}
