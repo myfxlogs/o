@@ -1,7 +1,8 @@
 // ProfitKpiStrip.tsx —— 首页核心指标条（O-41386 仿 TrxKpiStrip：
-// 今日盈亏/30d净/年化率/部署率——大数字+StateDot 伴随灯；O-46304 业主
-// 点破「日盈利」要还——今日盈亏卡复渲，NAV 仍归 hero 不复读）。
-// 读面直挂禁新口径：NAV/今日盈亏=Overview；30d净=ListReports daily
+// 今日盈亏/累计盈亏/30d净/年化率/部署率——大数字+StateDot 伴随灯；
+// O-46304 业主点破「日盈利」要还——今日盈亏卡复渲；O-47444 累计盈亏
+// 卡补扫面——Overview.pnlCum 与 hero 副注同源，NAV 仍归 hero 不复读）。
+// 读面直挂禁新口径：NAV/盈亏面（今日+累计）=Overview；30d净=ListReports daily
 // metrics.net 近30行合计（实现盈亏口径同报告）；年化率=monthly
 // metrics.annualized（缺回退 weekly）；部署率=GetCockpit money.exposure
 // /navTotal（敞口名义/净值——两字段皆服务端既有判态件）。
@@ -14,6 +15,7 @@ import { StateDot } from "./ui";
 type KpiState = {
   nav: number;
   today: number;
+  cum: number; // O-47444 累计盈亏（Overview.pnlCum——hero 副注同源）
   net30: number;
   net30Days: number; // 日报覆盖行数（合计口径披露——缺行不冒充30d）
   ann: number | null; // 年化率（小数——报告 metrics.annualized 原值）
@@ -84,6 +86,7 @@ export function ProfitKpiStrip() {
       setKpi({
         nav,
         today: ov.pnlToday,
+        cum: ov.pnlCum,
         net30,
         net30Days,
         ann,
@@ -121,6 +124,13 @@ export function ProfitKpiStrip() {
         cls={pos(kpi.today) ? "u-good" : kpi.today < 0 ? "u-bad" : ""}
         dot={{ state: pos(kpi.today) ? 0 : 1, breathe: pos(kpi.today) }}
         dotTitle="当日实现盈亏（Overview.pnlToday——日报同口径）"
+      />
+      <Kpi
+        label="累计盈亏"
+        value={fmtSigned(kpi.cum)}
+        cls={pos(kpi.cum) ? "u-good" : kpi.cum < 0 ? "u-bad" : ""}
+        dot={{ state: pos(kpi.cum) ? 0 : 1, breathe: pos(kpi.cum) }}
+        dotTitle="实现盈亏累计（Overview.pnlCum——hero 副注同口径）"
       />
       <Kpi
         label="30d净"
