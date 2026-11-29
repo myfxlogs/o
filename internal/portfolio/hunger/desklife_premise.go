@@ -142,11 +142,24 @@ func (s *Sensor) deskPremiseDeath(ctx context.Context) error {
 // 非退役员排他（审计1126-hunger实证：dir_perp_mom 209退/182活被
 // 「任一退役即中」误判族死，premise_dead 假报 #39747-40070 连环）。
 func (s *Sensor) deskRetiredRefs(ctx context.Context) (map[string]bool, error) {
+	return s.deadStrategyTemplates(ctx)
+}
+
+// deadStrategyTemplates 族死 template_ref 集（_ 归一键单源——O-46378
+// 修一/修二同根复用件：premise_dead 兜底径与 dep_blind 消费者族活性
+// 闸同吃本谓词，禁两处各写一套「族死」判据分叉）。族死=有退役行
+// ∧零非退役行（NOT EXISTS 活员排他——部分退役族不误中；零行族
+// （从未建仓的研究臂）不在集=不判死，dep_blind 对其失明照报）。
+// 活员排他同键归一比（replace 双侧——输出键已 -→_ 归一，raw 比会在
+// 「foo-bar 全退+foo_bar 有活」跨记号同族案误判族死；现网各族单记号
+// 未现分裂=防御性对齐非现患修）。
+func (s *Sensor) deadStrategyTemplates(ctx context.Context) (map[string]bool, error) {
 	rows, err := s.pool.Query(ctx, `SELECT DISTINCT replace(template_ref,'-','_')
 		FROM fin_strategy s WHERE s.state='retired' AND s.template_ref IS NOT NULL
 		  AND s.template_ref<>''
 		  AND NOT EXISTS (SELECT 1 FROM fin_strategy a
-		    WHERE a.template_ref=s.template_ref AND a.state<>'retired')`)
+		    WHERE replace(a.template_ref,'-','_')=replace(s.template_ref,'-','_')
+		      AND a.state<>'retired')`)
 	if err != nil {
 		return nil, fmt.Errorf("退役面读败: %w", err)
 	}

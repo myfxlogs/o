@@ -29,6 +29,8 @@ import (
 // escEvery 升件拍节（dead 阈最小 2min——60s 拍保证死不超拍级误报又不过频）。
 const escEvery = 60 * time.Second
 
+// escClusterMinFaces 同根面簇并阈见 feed_esc_faces.go（O-46378 修三随迁件）。
+
 // escDedupHours 同窗去重——同键 24h 至多一报（重启后 DB 同窗兜底内存丢忆）。
 const escDedupHours = 24
 
@@ -66,28 +68,8 @@ func (c coreService) escLoop(ctx context.Context, al *notify.Alerter) {
 	}
 }
 
-// feedEscCheck 鲜度面逐件判——面死转升件/复绿转自闭。
-func (c coreService) feedEscCheck(ctx context.Context, deadSince map[string]time.Time) {
-	for _, b := range healthComps() {
-		var ts *time.Time
-		if err := c.pool.QueryRow(ctx, b.query).Scan(&ts); err != nil {
-			continue // 读件败本拍让位——非死证据不误报
-		}
-		isDead := false
-		if ts == nil {
-			isDead = b.zeroNote == "" // 语义空态面（zeroNote 在案）零行非死
-		} else {
-			isDead = time.Since(*ts) > b.dead
-		}
-		c.escEdgeUV(ctx, deadSince, "断流", b.name, "@", isDead, func() string {
-			lastTxt := "零行"
-			if ts != nil {
-				lastTxt = fmt.Sprintf("末鲜 %s（陈 %s）", ts.UTC().Format("01-02 15:04Z"), time.Since(*ts).Round(time.Second))
-			}
-			return fmt.Sprintf("面断流 %s：%s——超 dead 阈 %s。%s", b.name, lastTxt, b.dead, b.fix)
-		})
-	}
-}
+// feedEscCheck 鲜度面逐件判见 feed_esc_faces.go（O-46378 修三同根面簇并
+// 随迁件——escLoop 调用点不动）。
 
 // deployEscCheck 部署面缺口探（业主令「资金分配归 RSI 决」进水口）：
 // ①cap_hit——live+probe 族需额 ≥90% 敞口闸（闸到顶=事实非判词）

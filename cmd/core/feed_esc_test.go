@@ -639,3 +639,121 @@ func TestAuditStallEsc(t *testing.T) {
 		t.Fatalf("降级件竟写恢复 n=%d err=%v", n, err)
 	}
 }
+
+// TestFeedEscCluster O-46378 修三锚（同根面簇并——okxws flap 簇逐件浪费
+// 唤知拍根修）：OKX公共WS簇四面（okxws WS 行情/funding WS/买五档
+// depth5/行情 ticks(OKX)=o-collecto 公共 WS 单连接同死域）同死≥2 面
+// →整簇并一升件（scope=簇键 note 列同死面）；未达阈/单面死逐面原判；
+// 簇死→活翻转复绿行不丢。夹具全 13 面活性钉死（Reset 清表后自种——
+// md_* 面 max() 全局判据须逐面控鲜）。
+func TestFeedEscCluster(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.Pool(t)
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM ops_event
+		WHERE esc_scope IN ('OKX公共WS簇','okxws WS 行情','买五档 depth5','行情 ticks(OKX)')`); err != nil {
+		t.Fatalf("clean: %v", err)
+	}
+	// 活面夹具（零行语义面 basis_ann/carry_diff/mt5_swap/MT5利润流 空表=活不种）
+	for _, q := range []string{
+		// funding WS 活（dead=2h）
+		`INSERT INTO md_funding(ts,venue,inst_id,recv_ts) VALUES(now(),'okx','T-F',now())`,
+		// funding_view 活（next_funding_ts 未来→查询返 now()）
+		`INSERT INTO md_signal(kind,key,val,meta,ts) VALUES('funding_view','T-FV',1,'{"next_funding_ts":"2999-01-01T00:00:00Z"}',now())`,
+		// xvenue_spread 活（dead=30min 须鲜行）
+		`INSERT INTO md_signal(kind,key,val,meta,ts) VALUES('xvenue_spread','T-XS',1,'{}',now())`,
+		// MT5 桥行情活（md_ticks venue='mt5' ts 鲜）
+		`INSERT INTO md_ticks(ts,venue,inst_id,last) VALUES(now(),'mt5','T-MT5',1)`,
+		// 行情 ticks(OKX) 活（簇成员——本场景不陪葬）
+		`INSERT INTO md_ticks(ts,venue,inst_id,last) VALUES(now(),'okx','T-OKX',1)`,
+		// OKX 私有 WS 活（dead=2min 须鲜行）
+		`INSERT INTO md_account_events(ts,venue,channel,ccy,inst_id,data) VALUES(now(),'okx','account','USDT','', '{}'::jsonb)`,
+		// earn 现率活（dead=6h 须鲜行）
+		`INSERT INTO md_earn_rate(ts,venue,ccy,rate) VALUES(now(),'okx','USDT',0.01)`,
+	} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatalf("活面夹具: %v\n%s", err, q)
+		}
+	}
+	svc := coreService{pool: pool}
+	deadSince := map[string]time.Time{}
+	escN := func(scope string) int {
+		var n int
+		_ = pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+			WHERE event='升件' AND esc_class='断流' AND esc_scope=$1`, scope).Scan(&n)
+		return n
+	}
+	stale := func() {
+		// okxws WS 行情+depth5 双死（recv_ts/ts 陈 10min>dead 2min）
+		if _, err := pool.Exec(ctx, `INSERT INTO md_mark_index(ts,venue,inst_id,channel,recv_ts,px)
+			VALUES(now(),'okx','T-MI','mark-price',now()-interval '10 minutes',1)
+			ON CONFLICT (venue,inst_id,channel) DO UPDATE SET recv_ts=EXCLUDED.recv_ts`); err != nil {
+			t.Fatalf("mark 陈: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO md_signal(kind,key,val,meta,ts)
+			VALUES('depth5','T-D5',1,'{}',now()-interval '10 minutes')
+			ON CONFLICT (kind,key) DO UPDATE SET ts=EXCLUDED.ts`); err != nil {
+			t.Fatalf("depth5 陈: %v", err)
+		}
+	}
+	fresh := func() {
+		if _, err := pool.Exec(ctx, `UPDATE md_mark_index SET recv_ts=now() WHERE inst_id='T-MI'`); err != nil {
+			t.Fatalf("mark 鲜: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE md_signal SET ts=now() WHERE kind='depth5'`); err != nil {
+			t.Fatalf("depth5 鲜: %v", err)
+		}
+	}
+
+	// 场景A：簇双死→并一升件（断流升件全谱恰 1=簇键，逐面零火）
+	stale()
+	svc.feedEscCheck(ctx, deadSince)
+	if n := escN("OKX公共WS簇"); n != 1 {
+		t.Fatalf("簇升件 n=%d want 1", n)
+	}
+	for _, scope := range []string{"okxws WS 行情", "买五档 depth5", "行情 ticks(OKX)", "funding WS"} {
+		if n := escN(scope); n != 0 {
+			t.Fatalf("簇活期逐面误火 %s n=%d", scope, n)
+		}
+	}
+	var note string
+	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
+		WHERE event='升件' AND esc_scope='OKX公共WS簇'`).Scan(&note); err != nil ||
+		!strings.Contains(note, "同死面 2/4") || !strings.Contains(note, "okxws WS 行情") ||
+		!strings.Contains(note, "买五档 depth5") {
+		t.Fatalf("簇升件 note 缺同死面载: %q err=%v", note, err)
+	}
+	svc.feedEscCheck(ctx, deadSince) // 持续死不重报（未销才抑+指纹闸）
+	if n := escN("OKX公共WS簇"); n != 1 {
+		t.Fatalf("簇升件重报 n=%d", n)
+	}
+
+	// 场景B：簇全活→复绿行携簇升件#id 自闭，逐面零火
+	fresh()
+	var escID int64
+	_ = pool.QueryRow(ctx, `SELECT id FROM ops_event
+		WHERE event='升件' AND esc_scope='OKX公共WS簇'`).Scan(&escID)
+	svc.feedEscCheck(ctx, deadSince)
+	var rec string
+	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
+		WHERE event='恢复' AND note LIKE '%OKX公共WS簇%'`).Scan(&rec); err != nil {
+		t.Fatalf("簇复绿行缺: %v", err)
+	}
+	if want := "升件#" + strconv.FormatInt(escID, 10); !strings.Contains(rec, want) {
+		t.Fatalf("簇复绿未携引: %s（望含 %s）", rec, want)
+	}
+
+	// 场景C：单面死（仅 okxws 陈，depth5 鲜）→未达阈逐面原判照升
+	if _, err := pool.Exec(ctx, `UPDATE md_mark_index SET recv_ts=now()-interval '10 minutes' WHERE inst_id='T-MI'`); err != nil {
+		t.Fatalf("单面陈: %v", err)
+	}
+	svc.feedEscCheck(ctx, deadSince)
+	if n := escN("okxws WS 行情"); n != 1 {
+		t.Fatalf("单面死逐件径失效 n=%d", n)
+	}
+	if n := escN("OKX公共WS簇"); n != 1 {
+		t.Fatalf("未达阈簇误火 n=%d", n)
+	}
+}

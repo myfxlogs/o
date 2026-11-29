@@ -1064,3 +1064,58 @@ func TestFaceRowDedupSameWindow(t *testing.T) {
 		t.Fatalf("face:table:ab 行数错: n=%d err=%v", n, err)
 	}
 }
+
+// TestProbeDepsRetiredFamilyExempt O-46378 修二锚（「族死≠眼瞎」lesson#97
+// canon）：signal 对产者鲜+消费者 eval 近窗零——消费者 template_ref 族
+// fin_strategy 零活员（全退役）→「依赖对豁免」行留账免报（实证形
+// #36198：signal:basis_ann→quarter_basis_long/perp_quarter_spread 双族
+// 各 6/6 全退役误报观测盲）；同形但族有活员（retired+live 混合）→
+// deadStrategyTemplates 死集不命中，失明+升件照报不误吞。
+func TestProbeDepsRetiredFamilyExempt(t *testing.T) {
+	s, pool := depFixture(t)
+	ctx := context.Background()
+	seedDepScan(t, pool, 0) // T-0401③：粗扫臂活（不种=scan 哨兵对失明噪音）
+	// 退役族形：ret-fam-x 两退役零活员——eval 近窗零+信号鲜=旧径必报盲
+	seedHypoNeeds(t, pool, "ret-fam-x", "ret_fam_x", []string{"deadfam_k"})
+	seedEvalAt(t, pool, "ret-fam-x", 10*24*time.Hour)
+	seedSignal(t, pool, "deadfam_k", "inst-x", 0)
+	seedDepStrategy(t, pool, "ZZZ1-USDT", "ret-fam-x", "retired")
+	seedDepStrategy(t, pool, "ZZZ2-USDT", "ret-fam-x", "retired")
+	// 活族形：live-fam-y 退役+live 混合——族死谓词（NOT EXISTS 活员）不命中
+	seedHypoNeeds(t, pool, "live-fam-y", "live_fam_y", []string{"livefam_k"})
+	seedEvalAt(t, pool, "live-fam-y", 10*24*time.Hour)
+	seedSignal(t, pool, "livefam_k", "inst-y", 0)
+	seedDepStrategy(t, pool, "ZZZ3-USDT", "live-fam-y", "retired")
+	seedDepStrategy(t, pool, "ZZZ4-USDT", "live-fam-y", "live")
+	if err := s.ProbeDeps(ctx); err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	var n int
+	// 退役族对：失明行+升件行双零（豁免非升件）
+	for _, q := range []string{
+		`SELECT count(*) FROM ops_event WHERE event='依赖对失明' AND note LIKE '%key=signal:deadfam_k→ret-fam-x %'`,
+		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_scope='signal:deadfam_k→ret-fam-x'`,
+	} {
+		if err := pool.QueryRow(ctx, q).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("退役族对误报 n=%d err=%v", n, err)
+		}
+	}
+	// 豁免留账行：key=对签名+理由键=consumer_family_retired 同窗一行
+	var note string
+	if err := pool.QueryRow(ctx, `SELECT count(*),COALESCE(max(note),'') FROM ops_event
+		WHERE event='依赖对豁免' AND note LIKE '%key=signal:deadfam_k→ret-fam-x %'`).Scan(&n, &note); err != nil || n != 1 {
+		t.Fatalf("退役族豁免行缺/重复: n=%d err=%v", n, err)
+	}
+	if !strings.Contains(note, "理由键=consumer_family_retired") {
+		t.Fatalf("豁免行理由键错: %s", note)
+	}
+	// 活族对：失明+升件照报（族死闸不误吞活族失明）
+	for _, q := range []string{
+		`SELECT count(*) FROM ops_event WHERE event='依赖对失明' AND note LIKE '%key=signal:livefam_k→live-fam-y %'`,
+		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_class='观测盲' AND esc_scope='signal:livefam_k→live-fam-y'`,
+	} {
+		if err := pool.QueryRow(ctx, q).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("活族失明未报 n=%d err=%v", n, err)
+		}
+	}
+}
