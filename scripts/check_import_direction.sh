@@ -53,6 +53,7 @@ internal/platform/config -> internal/platform/cryptoutil
 internal/data/collect -> internal/data/fact
 internal/data/trx -> internal/data/fact
 internal/data/trx -> internal/platform/safego
+internal/data/btcwatch -> internal/platform/httpread
 internal/data/trx -> internal/store/pgstore
 internal/data/cmc -> internal/data/fact
 internal/data/cmc -> internal/platform/safego
