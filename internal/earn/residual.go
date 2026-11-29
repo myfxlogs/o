@@ -108,7 +108,7 @@ func (w *Worker) custodyMarked(ctx context.Context, ccy string) bool {
 func (w *Worker) residualExempted(ctx context.Context, ccy string) bool {
 	var ok bool
 	if err := w.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM fin_known_residual
-		WHERE venue=$1 AND ccy=$2 AND expires_at>now())`, w.venue, ccy).Scan(&ok); err != nil {
+		WHERE venue=$1 AND ccy=$2 AND state='active' AND expires_at>now())`, w.venue, ccy).Scan(&ok); err != nil {
 		w.rej.Inc("write_err")
 		return false
 	}

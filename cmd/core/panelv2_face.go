@@ -34,19 +34,19 @@ func (c coreService) GetFunnel(ctx context.Context,
 			Key: key, Label: label, N: n, OpenN: openN, Note: note})
 	}
 	var n, openN int64
-	// ①eval 层：窗内评估行+verdict 分布（evalqueue 同源口径）。
-	var prop, rej, unev int64
+	// ①eval 层：窗内评估行+verdict 分布（evalqueue 同源口径）；O-46777 proposed=14d 鲜供给（行无 TTL 陈尸另列 note 不入 open_n）。
+	var prop, propStale, rej, unev int64
 	if err := c.pool.QueryRow(ctx, `SELECT count(*),
-		count(*) FILTER (WHERE verdict='proposed'),
+		count(*) FILTER (WHERE verdict='proposed' AND ts>now()-interval '14 days'),
+		count(*) FILTER (WHERE verdict='proposed' AND ts<=now()-interval '14 days'),
 		count(*) FILTER (WHERE verdict='rejected'),
 		count(*) FILTER (WHERE verdict='unevaluable')
 		FROM fin_opp_eval WHERE ts>now()-$1::interval`, iv).
-		Scan(&n, &prop, &rej, &unev); err != nil {
+		Scan(&n, &prop, &propStale, &rej, &unev); err != nil {
 		log.Printf("[funnel] eval 层查询败: %v", err)
 		lvl("eval", "评估", -1, -1, "读件缺")
 	} else {
-		lvl("eval", "评估", n, prop,
-			fmt.Sprintf("proposed %d · rejected %d · unevaluable %d", prop, rej, unev))
+		lvl("eval", "评估", n, prop, fmt.Sprintf("proposed %d(14d鲜)·陈尸%d·rejected %d·unevaluable %d", prop, propStale, rej, unev))
 	}
 	// ②提案层：窗内提案行+现态在册（proposed+armed）。
 	if err := c.pool.QueryRow(ctx, `SELECT count(*),

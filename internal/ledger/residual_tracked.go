@@ -54,7 +54,7 @@ var residualResolvers = map[string]residResolver{
 func (r *Runner) trackedExempt(ctx context.Context,
 	venue, ccy, acct string) (float64, []exemptPart, error) {
 	rows, err := r.pool.Query(ctx, `SELECT id, amount_usd, coalesce(resolver,''), reason
-		FROM fin_known_residual WHERE venue=$1 AND ccy=$2 AND expires_at>now()
+		FROM fin_known_residual WHERE venue=$1 AND ccy=$2 AND state='active' AND expires_at>now()
 		  AND coalesce(account_id,'')=$3
 		ORDER BY id`, venue, ccy, acct)
 	if err != nil {
@@ -124,7 +124,7 @@ func (r *Runner) qtyExempt(ctx context.Context, venue, ccy, acct string) (float6
 	var u float64
 	err := r.pool.QueryRow(ctx, `SELECT COALESCE(sum(u),0) FROM (
 		SELECT (split_part(resolver,':',2))::numeric u FROM fin_known_residual
-		WHERE venue=$1 AND ccy=$2 AND expires_at>now()
+		WHERE venue=$1 AND ccy=$2 AND state='active' AND expires_at>now()
 		  AND coalesce(account_id,'')=$3
 		  AND resolver LIKE 'qty:%'
 		  AND split_part(resolver,':',2) ~ '^-?[0-9]+(\.[0-9]+)?$') t`,

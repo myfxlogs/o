@@ -80,7 +80,7 @@ func ledgerDiffBrief(ctx context.Context, r *Runner, acct, venue, ccy string) st
 	_, exBrief := r.trackedExemptBrief(ctx, venue, ccy, acct)
 	var exN int
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM fin_known_residual
-		WHERE venue=$1 AND ccy=$2 AND expires_at>now() AND coalesce(account_id,'')=$3`,
+		WHERE venue=$1 AND ccy=$2 AND state='active' AND expires_at>now() AND coalesce(account_id,'')=$3`,
 		venue, ccy, acct).Scan(&exN)
 	if exN > 0 {
 		comp += "；" + exBrief

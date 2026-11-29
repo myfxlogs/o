@@ -28,7 +28,7 @@ func (w *Worker) exemptResidual(ctx context.Context, ccy string, amt, usd float6
 	res, err := w.pool.Exec(ctx, `INSERT INTO fin_known_residual(venue,ccy,amount_usd,reason,ticket_ref,expires_at)
 		SELECT $1,$2,$3,$4,'T-0439',now()+interval '30 days'
 		WHERE NOT EXISTS (SELECT 1 FROM fin_known_residual
-			WHERE venue=$1 AND ccy=$2 AND expires_at>now())`,
+			WHERE venue=$1 AND ccy=$2 AND state='active' AND expires_at>now())`,
 		w.venue, ccy, usd, reason)
 	if err != nil {
 		w.rej.Inc("write_err")

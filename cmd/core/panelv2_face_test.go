@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,7 +27,8 @@ func TestPanelV2ThreeFaces(t *testing.T) {
 		DELETE FROM ops_event WHERE event='条件请求' AND note LIKE 'T-PV2%'`); err != nil {
 		t.Fatalf("clean: %v", err)
 	}
-	// eval 层夹具：3 rejected + 1 proposed（窗内）。
+	// eval 层夹具：3 rejected + 1 proposed（窗内）+1 陈尸 proposed（20d——
+	// O-46777：龄>14d 不入 open_n 供给口径，入 N 窗内吞吐与陈尸列）。
 	for i, v := range []string{"rejected", "rejected", "rejected", "proposed"} {
 		// proposed 行 CHECK 强制 net_apr 非空（提案须携净年化判据）。
 		if _, err := pool.Exec(ctx, `INSERT INTO fin_opp_eval(inst_id,template,direction,verdict,legs,evidence,net_apr)
@@ -35,6 +37,10 @@ func TestPanelV2ThreeFaces(t *testing.T) {
 			fmt.Sprintf("T-PV2-%d", i), v); err != nil {
 			t.Fatalf("eval%d: %v", i, err)
 		}
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_opp_eval(inst_id,template,direction,verdict,legs,evidence,net_apr,ts)
+		VALUES('T-PV2-stale','t_pv2','dcd_put','proposed','[]','{}'::jsonb,0.1,now()-interval '20 days')`); err != nil {
+		t.Fatalf("eval stale: %v", err)
 	}
 	// 哑弹夹具：live+entered>7d+零仓位——该上榜。
 	var dudID int64
@@ -86,8 +92,26 @@ func TestPanelV2ThreeFaces(t *testing.T) {
 			t.Fatalf("%s 层读件缺（%s）——查询径断", l.Key, l.Note)
 		}
 	}
-	if f.Levels[0].N < 4 {
+	if f.Levels[0].N < 5 {
 		t.Fatalf("eval 层漏夹具: n=%d", f.Levels[0].N)
+	}
+	// O-46777：open_n=14d 鲜供给口径——期望值=同谓词全表直算（夹具外
+	// 存量行不污染——对拍面=谓词一致性非绝对计数）。
+	var wantProp, wantStale int64
+	if err := pool.QueryRow(ctx, `SELECT
+		count(*) FILTER (WHERE verdict='proposed' AND ts>now()-interval '14 days'),
+		count(*) FILTER (WHERE verdict='proposed' AND ts<=now()-interval '14 days')
+		FROM fin_opp_eval WHERE ts>now()-interval '30 days'`).Scan(&wantProp, &wantStale); err != nil {
+		t.Fatal(err)
+	}
+	if wantStale < 1 {
+		t.Fatalf("陈尸夹具缺席——stale 期望应≥1 got=%d", wantStale)
+	}
+	if f.Levels[0].OpenN != wantProp {
+		t.Fatalf("eval 层 open_n 口径错: got=%d want(14d鲜)=%d", f.Levels[0].OpenN, wantProp)
+	}
+	if !strings.Contains(f.Levels[0].Note, fmt.Sprintf("陈尸%d", wantStale)) {
+		t.Fatalf("eval 层 note 缺陈尸列(%d): %s", wantStale, f.Levels[0].Note)
 	}
 	var sawDud bool
 	for _, d := range f.Duds {
