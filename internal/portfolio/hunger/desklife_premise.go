@@ -20,29 +20,6 @@ type deskTicketRow struct {
 	note       string
 }
 
-// deskVenueStates venue 名→state 批量读面（锚径+兜底径共用——缺席
-// =对象不可判，按 spec 禁线升件不直杀）。
-func (s *Sensor) deskVenueStates(ctx context.Context, venues []string) (map[string]string, error) {
-	out := map[string]string{}
-	if len(venues) == 0 {
-		return out, nil
-	}
-	rows, err := s.pool.Query(ctx,
-		`SELECT venue,state FROM fin_venue_candidate WHERE venue=ANY($1)`, venues)
-	if err != nil {
-		return nil, fmt.Errorf("venue 态面读败: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var v, st string
-		if err := rows.Scan(&v, &st); err != nil {
-			return nil, fmt.Errorf("venue 态扫败: %w", err)
-		}
-		out[v] = st
-	}
-	return out, rows.Err()
-}
-
 // deskPremiseDeath ②前提死亡（O-39410 锚优先径）：
 // 锚径——anchor_type='premise'∧anchor_ref='venue:<v>' 结构化硬引用：
 //
@@ -108,7 +85,7 @@ func (s *Sensor) deskPremiseDeath(ctx context.Context) error {
 		if !ok {
 			if err := s.deskEscOnce(ctx, deskPremiseEscClass,
 				strconv.FormatInt(t.id, 10),
-				fmt.Sprintf("票桌前提锚指对象缺席：工单#%d anchor_ref=venue:%s——fin_venue_candidate 无此行=锚不可判——交裁不直杀",
+				fmt.Sprintf("票桌前提锚指对象缺席：工单#%d anchor_ref=venue:%s——fin_venue_candidate/fin_venue_roster 两面无活态=锚不可判——交裁不直杀",
 					t.id, v), droughtDedupHours); err != nil {
 				return err
 			}
