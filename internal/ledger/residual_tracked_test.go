@@ -129,3 +129,42 @@ func seedCash(t *testing.T, pool *pgxpool.Pool, venue, ccy, kind string, amt flo
 		t.Fatal(err)
 	}
 }
+
+// O-46777 件②锚桩：state='superseded' 作废行出聚合计径——未过期也不
+// 豁免（语义终态独立于 expires_at 自然寿元；反向锚=active 行恒计）。
+func TestTrackedExemptSupersededExcluded(t *testing.T) {
+	pool := trkFixture(t)
+	ctx := context.Background()
+	r := trkRunner(pool)
+	seedResid(t, pool, "tkv", "TKE", 10, "") // active 静态行
+	// superseded 行刻意未过期——证 state 谓词独立生效（非 expires_at 顺带滤）。
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO fin_known_residual(venue,ccy,amount_usd,reason,ticket_ref,expires_at,state)
+		 VALUES('tkv','TKE',999,'作废判词:test','t',now()+interval '30 days','superseded'),
+		        ('tkv','TKE',1,'作废判词:test','t',now()+interval '30 days','superseded')`); err != nil {
+		t.Fatal(err)
+	}
+	// qty 面同证：superseded qty: 行不计（active qty: 对照行计）。
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO fin_known_residual(venue,ccy,amount_usd,reason,ticket_ref,expires_at,resolver,state)
+		 VALUES('tkv','TKE',1,'test','t',now()+interval '30 days','qty:5.5','superseded'),
+		        ('tkv','TKE',1,'test','t',now()+interval '30 days','qty:2.5','active')`); err != nil {
+		t.Fatal(err)
+	}
+	total, parts, err := r.trackedExempt(ctx, "tkv", "TKE", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// USD 豁免额=静态 $10 单行（superseded 三行全滤）；active qty: 行
+	// Mode=qty Value=0 入 parts 不入 USD 额（O-38064 币量域分账）。
+	if total != 10 || len(parts) != 2 || parts[0].Mode != "static" || parts[1].Mode != "qty" {
+		t.Fatalf("superseded 行漏入豁免额: total=%.4f parts=%+v", total, parts)
+	}
+	q, err := r.qtyExempt(ctx, "tkv", "TKE", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !near(q, 2.5) {
+		t.Fatalf("qtyExempt 应只计 active qty:2.5 got=%.4f", q)
+	}
+}

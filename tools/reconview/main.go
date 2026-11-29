@@ -174,7 +174,7 @@ func main() {
 		_ = pool.QueryRow(ctx, `SELECT COALESCE(sum(amount),0) FROM fin_cashflow
 			WHERE venue=$1 AND ccy=$2 AND kind NOT IN ('earn_in','earn_out')`, k[0], k[1]).Scan(&cf)
 		_ = pool.QueryRow(ctx, `SELECT COALESCE(sum(amount_usd),0) FROM fin_known_residual
-			WHERE venue=$1 AND ccy=$2 AND expires_at>now()`, k[0], k[1]).Scan(&ex)
+			WHERE venue=$1 AND ccy=$2 AND state='active' AND expires_at>now()`, k[0], k[1]).Scan(&ex)
 		mtm := mtmOf(ctx, pool, cli, k)
 		net := cf + parked[k] + dcdBase[k] + nativeBase[k] + mtm
 		eq := ven[k]

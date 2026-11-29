@@ -132,9 +132,11 @@ func (r *Runner) rebaseDecree(ctx context.Context) {
 	// ⑦ 静态 USD 残差退役——旧差豁账（recon 判据已归零,豁免=负假差源
 	//    同 fin_0250#24/#26 判例）；限 active 账户域+USDT/USD 币+静态行
 	//    （resolver 空——跟踪型豁免的构性漂移差会再生必须保留）。
+	//    O-46777：state='superseded' 显式落（作废判词文案记号之外的机读态——
+	//    读面聚合径按 state 过滤不靠文案键）。
 	var retired int64
 	if res, err := r.pool.Exec(ctx,
-		`UPDATE fin_known_residual SET expires_at=now(),
+		`UPDATE fin_known_residual SET expires_at=now(), state='superseded',
 			reason=reason||'｜作废判词:O-33206——业主令重锚:venue实账为新基线,旧差豁账退役(resolver跟踪型保留)'
 			WHERE expires_at>now() AND ccy IN ('USDT','USD')
 			  AND (resolver IS NULL OR resolver='')
