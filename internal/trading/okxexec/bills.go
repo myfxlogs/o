@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // Bill /account/bills 行（venue 账单——funding 实收/手续费记账源，T-0044）。
@@ -76,6 +77,64 @@ func (c *Client) Bills(ctx context.Context, instType, afterBillID string) ([]Bil
 			Raw: rr}
 		if b.BillID == "" {
 			return nil, fmt.Errorf("bills 行缺 billId——禁无名账单入账")
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// AssetBill /asset/bills 行（funding 户账单——O-46391 采集面；响应形
+// {billId,ccy,bal,balChg,notes,ts,type}——无 instId/subType/ordId 域，
+// notes 人读标禁作机器判据分型只认 type）。type 真户实测枚举：
+// 1=Deposit/2=Withdrawal（deposit/withdraw 专属径已簿——本面显式排除）、
+// 75=Simple Earn subscription/76=Simple Earn redemption、
+// 130=Received from trading/131=Transferred to trading、
+// 160-163=Dual Investment 产品腿（dcdrecon 簿记面在 okx:dcd 户）。
+type AssetBill struct {
+	BillID string
+	Ccy    string
+	TsMs   int64
+	Bal    float64
+	BalChg float64
+	Type   string
+	Notes  string
+	Raw    json.RawMessage
+}
+
+// AssetBills GET /api/v5/asset/bills（新→旧序，limit=100/页；无 instType
+// 参——funding 户账单流唯一口）。afterBillID 非空=取该账单之前（更旧）一页。
+func (c *Client) AssetBills(ctx context.Context, afterBillID string) ([]AssetBill, error) {
+	q := "/api/v5/asset/bills?limit=100"
+	if afterBillID != "" {
+		q += "&after=" + afterBillID
+	}
+	raw, err := c.Get(ctx, q)
+	if err != nil {
+		return nil, fmt.Errorf("asset bills 拉取: %w", err)
+	}
+	var data []json.RawMessage
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, fmt.Errorf("asset bills 解析: %w", err)
+	}
+	out := make([]AssetBill, 0, len(data))
+	for _, rr := range data {
+		var r struct {
+			BillID string          `json:"billId"`
+			Ccy    string          `json:"ccy"`
+			Bal    string          `json:"bal"`
+			BalChg string          `json:"balChg"`
+			Ts     string          `json:"ts"`
+			Type   json.RawMessage `json:"type"`
+			Notes  string          `json:"notes"`
+		}
+		if err := json.Unmarshal(rr, &r); err != nil {
+			return nil, fmt.Errorf("asset bills 行解析: %w", err)
+		}
+		b := AssetBill{BillID: r.BillID, Ccy: r.Ccy, TsMs: int64(parseF(r.Ts)),
+			Bal: parseF(r.Bal), BalChg: parseF(r.BalChg),
+			Type: strings.Trim(string(r.Type), `"`), Notes: r.Notes, Raw: rr}
+		if b.BillID == "" {
+			return nil, fmt.Errorf("asset bills 行缺 billId——禁无名账单入账")
 		}
 		out = append(out, b)
 	}

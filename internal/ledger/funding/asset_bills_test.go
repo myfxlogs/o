@@ -1,0 +1,134 @@
+package funding
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+)
+
+// fakeAssetSrc 可编程 funding 户账单源（pages 逐页弹夹——after 游标推进）。
+type fakeAssetSrc struct{ pages map[string][]AssetBill }
+
+func (f fakeAssetSrc) AssetBills(ctx context.Context, after string) ([]AssetBill, error) {
+	return f.pages[after], nil
+}
+
+// O-46391 锚：type→kind 映射全谱——内部划转腿→acct_transfer@okx:funding、
+// deposit/withdraw 显式排除、未识别→unmapped_bill、bill_id=ab- 前缀、幂等。
+func TestAssetBillsTypeMapping(t *testing.T) {
+	ctx, pool := setup(t)
+	seedBaseline(t, ctx, pool)
+	nowMs := time.Now().Add(-time.Minute).UnixMilli()
+	bills := []AssetBill{
+		{BillID: "a75", Ccy: "USDT", TsMs: nowMs, BalChg: -100, Type: "75", Raw: []byte(`{"type":75}`)},
+		{BillID: "a76", Ccy: "USDT", TsMs: nowMs + 1, BalChg: 452.25, Type: "76", Raw: []byte(`{}`)},
+		{BillID: "a130", Ccy: "USDT", TsMs: nowMs + 2, BalChg: 50, Type: "130", Raw: []byte(`{}`)},
+		{BillID: "a131", Ccy: "USDT", TsMs: nowMs + 3, BalChg: -50, Type: "131", Raw: []byte(`{}`)},
+		{BillID: "a160", Ccy: "BTC", TsMs: nowMs + 4, BalChg: -0.02, Type: "160", Raw: []byte(`{}`)},
+		{BillID: "a1", Ccy: "USDT", TsMs: nowMs + 5, BalChg: 500, Type: "1", Raw: []byte(`{}`)},   // Deposit——专属径排除
+		{BillID: "a2", Ccy: "USDT", TsMs: nowMs + 6, BalChg: -30, Type: "2", Raw: []byte(`{}`)},   // Withdrawal——专属径排除
+		{BillID: "a999", Ccy: "USDT", TsMs: nowMs + 7, BalChg: 7, Type: "999", Raw: []byte(`{}`)}, // 未识别→unmapped_bill
+		{BillID: "a0", Ccy: "USDT", TsMs: nowMs + 8, BalChg: 0, Type: "76", Raw: []byte(`{}`)},    // 零变动不产现金行
+	}
+	ing := NewAssetBillIngester(pool, fakeAssetSrc{pages: map[string][]AssetBill{"": bills}})
+	n, err := ing.Ingest(ctx)
+	if err != nil {
+		t.Fatalf("Ingest 败: %v", err)
+	}
+	// cashflow 行=75/76/130/131/160 五笔 acct_transfer + 999 一笔 unmapped=6
+	if n != 6 {
+		t.Fatalf("首拉应记 6 现金行 got=%d", n)
+	}
+	// 幂等重放零新记
+	n, err = ing.Ingest(ctx)
+	if err != nil || n != 0 {
+		t.Fatalf("重放应 0 新记 got=%d err=%v", n, err)
+	}
+	// 断言：acct_transfer 五行全归 okx:funding+class=transfer+ab- 源行
+	var cnt int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow c
+		JOIN fin_venue_bill b ON c.source_ref=b.id
+		WHERE c.kind='acct_transfer' AND c.account_id='okx:funding'
+		  AND c.class='transfer' AND b.bill_id LIKE 'ab-%'`).Scan(&cnt); err != nil {
+		t.Fatal(err)
+	}
+	if cnt != 5 {
+		t.Fatalf("acct_transfer@okx:funding 应 5 行 got=%d", cnt)
+	}
+	// 排除面：type1/2 零现金行（bill 源行在）
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow c
+		JOIN fin_venue_bill b ON c.source_ref=b.id
+		WHERE b.bill_id IN ('ab-a1','ab-a2')`).Scan(&cnt); err != nil {
+		t.Fatal(err)
+	}
+	if cnt != 0 {
+		t.Fatalf("type1/2 不应产现金行 got=%d", cnt)
+	}
+	var bills1 int
+	pool.QueryRow(ctx, `SELECT count(*) FROM fin_venue_bill WHERE bill_id IN ('ab-a1','ab-a2')`).Scan(&bills1)
+	if bills1 != 2 {
+		t.Fatalf("type1/2 bill 源行应留档 got=%d", bills1)
+	}
+	// unmapped_bill 归户=触发器 okx:legacy
+	var acct string
+	if err := pool.QueryRow(ctx, `SELECT account_id FROM fin_cashflow c
+		JOIN fin_venue_bill b ON c.source_ref=b.id
+		WHERE c.kind='unmapped_bill' AND b.bill_id='ab-a999'`).Scan(&acct); err != nil {
+		t.Fatal(err)
+	}
+	if acct != "okx:legacy" {
+		t.Fatalf("unmapped_bill 归户应 okx:legacy got=%s", acct)
+	}
+}
+
+// O-46391 锚：账基线前史跳过（deposit.go T-0149 范式镜像）。
+func TestAssetBillsPreBaselineSkip(t *testing.T) {
+	ctx, pool := setup(t)
+	// 账基线=一行远古 cashflow（min(occurred_at) 锚）
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_cashflow
+		(kind,venue,ccy,amount,source_ref,source_table,occurred_at)
+		VALUES('deposit','okx','USDT',1000,1,'test',now()-interval '30 days')`); err != nil {
+		t.Fatal(err)
+	}
+	oldMs := time.Now().Add(-40 * 24 * time.Hour).UnixMilli() // 基线前
+	newMs := time.Now().Add(-time.Hour).UnixMilli()           // 基线后
+	ing := NewAssetBillIngester(pool, fakeAssetSrc{pages: map[string][]AssetBill{"": {
+		{BillID: "old1", Ccy: "USDT", TsMs: oldMs, BalChg: 50, Type: "131", Raw: []byte(`{}`)},
+		{BillID: "new1", Ccy: "USDT", TsMs: newMs, BalChg: -50, Type: "131", Raw: []byte(`{}`)},
+	}}})
+	n, err := ing.Ingest(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("基线前应跳过仅新行入账 got=%d err=%v", n, err)
+	}
+	var cnt int
+	pool.QueryRow(ctx, `SELECT count(*) FROM fin_venue_bill WHERE bill_id='ab-old1'`).Scan(&cnt)
+	if cnt != 0 {
+		t.Fatalf("基线前行不应留 bill 源行 got=%d", cnt)
+	}
+}
+
+// O-46391 锚：分页游标——首页满页（100 行）→after=末行 billId 拉次页。
+func TestAssetBillsPagination(t *testing.T) {
+	ctx, pool := setup(t)
+	seedBaseline(t, ctx, pool)
+	nowMs := time.Now().Add(-time.Minute).UnixMilli()
+	page1 := make([]AssetBill, 100)
+	for i := range page1 {
+		page1[i] = AssetBill{BillID: fmt.Sprintf("p1-%03d", i),
+			Ccy: "USDT", TsMs: nowMs + int64(i), BalChg: -1, Type: "131", Raw: []byte(`{}`)}
+	}
+	// 末行 billId 作 after 游标——页2 单行尾页
+	last := page1[99].BillID
+	ing := NewAssetBillIngester(pool, fakeAssetSrc{pages: map[string][]AssetBill{
+		"":   page1,
+		last: {{BillID: "p2x", Ccy: "USDT", TsMs: nowMs + 200, BalChg: 9, Type: "130", Raw: []byte(`{}`)}},
+	}})
+	n, err := ing.Ingest(ctx)
+	if err != nil {
+		t.Fatalf("分页 Ingest 败: %v", err)
+	}
+	if n != 101 {
+		t.Fatalf("两页应记 101 现金行 got=%d", n)
+	}
+}
