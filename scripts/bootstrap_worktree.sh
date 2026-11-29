@@ -14,6 +14,19 @@ set -euo pipefail
 WT="${1:-$(git rev-parse --show-toplevel)}"
 SRC="${BOOTSTRAP_SRC:-/opt/o}"
 
+# 无参默认当前树∧落到 SRC=部署树正本——操作面坑实证（工单#46242：
+# 部署树 cwd 无参跑给部署树报「gen×2+dist 齐」而目标 wt 仍裸，
+# #43890 预提交 staticcheck 四连 gen 包 not in std）。显式传参不拦
+# （有意重生部署树面合法径）；无参撞 SRC=八成指错树——硬拒给正解。
+if [ "$#" -eq 0 ]; then
+  _wt_real=$(cd "$WT" 2>/dev/null && pwd -P || printf '%s' "$WT")
+  _src_real=$(cd "$SRC" 2>/dev/null && pwd -P || printf '%s' "$SRC")
+  if [ "$_wt_real" = "$_src_real" ]; then
+    echo "[bootstrap] 拒：无参默认树=$WT 即 SRC=$SRC（部署树正本）——本件只服务 worktree；目标树请显式传路径：scripts/bootstrap_worktree.sh <worktree路径>" >&2
+    exit 2
+  fi
+fi
+
 # unit-PATH 无 ~/go/bin——buf 插件（protoc-gen-*）隐依赖前置补（O-35491③）
 export PATH="$(go env GOPATH)/bin:$PATH"
 
