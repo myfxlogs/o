@@ -73,11 +73,18 @@ func TestDesklifeDeliveredSweep(t *testing.T) {
 	s, pool := desklifeFixture(t)
 	ctx := context.Background()
 	id := seedDesklifeTicket(t, pool, "工单/foo-deliver: 某件交付", 1)
-	// 契形回执（完工回执词位+票号引用——CLOSESET 谓词同款）
+	// 契形回执（完工回执词位+票号引用——CLOSESET 谓词同款）+O-46996
+	// 落地祖先账：落成行尖=回执 sha 前缀（land_queue 净合实锤）。
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO ops_event(seat,event,ticket,note)
 		 VALUES('施工','完工','', $1)`,
-		"完工回执：支已推 O-"+itoa(id)+" @ sha=abcdef123456"); err != nil {
+		"完工回执：支已推 O-"+itoa(id)+" @ sha=abcdef1234567890abcdef1234567890abcdef12"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO ops_event(seat,event,ticket,note)
+		 VALUES('落地件','落地','', $1)`,
+		"落成 支=fix/x 尖=abcdef1234567890abcdef1234567890abcdef12 merge=ffff00001111——deploy_watch接力"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ProbeDeskLifecycle(ctx); err != nil {
@@ -85,6 +92,38 @@ func TestDesklifeDeliveredSweep(t *testing.T) {
 	}
 	if n := desklifeCloseRows(t, pool, id); n != 1 {
 		t.Fatalf("交付实据销行=%d want 1", n)
+	}
+}
+
+// O-46996 锚：契形回执在案但尖未落地（无落成/部署账）→不销；
+// 落成行尖=回执 sha 前缀补账后→销。过早销票孤儿化根修实证。
+func TestDesklifeCloseRequiresAncestor(t *testing.T) {
+	s, pool := desklifeFixture(t)
+	ctx := context.Background()
+	id := seedDesklifeTicket(t, pool, "工单/foo-ancestor: 某件交付", 1)
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO ops_event(seat,event,ticket,note)
+		 VALUES('施工','完工','', $1)`,
+		"完工回执：支已推 O-"+itoa(id)+" @ sha=aaaa1111bbbb2222cccc3333dddd4444eeee5555"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := desklifeCloseRows(t, pool, id); n != 0 {
+		t.Fatalf("未落地尖误销=%d want 0（回执在案≠已上线）", n)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO ops_event(seat,event,ticket,note)
+		 VALUES('落地件','落地','', $1)`,
+		"落成 支=fix/foo-ancestor 尖=aaaa1111bbbb2222cccc3333dddd4444eeee5555 merge=999988887777——deploy_watch接力"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := desklifeCloseRows(t, pool, id); n != 1 {
+		t.Fatalf("落成账后销行=%d want 1", n)
 	}
 }
 

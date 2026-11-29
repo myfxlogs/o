@@ -28,6 +28,8 @@ package hunger
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strconv"
 )
 
 const (
@@ -86,13 +88,69 @@ func (s *Sensor) deskDeliveredSweep(ctx context.Context) error {
 		return fmt.Errorf("交付实据迭代败: %w", err)
 	}
 	for _, id := range ids {
+		// O-46996 ancestor 闸：契形回执/处置@sha 在案≠已上线——销票行只在
+		// 尖为 master/部署祖先时落（desklife 06:51 连销 #46391/#46780 实证：
+		// 两票尖当时均非部署 sha 祖先，未落地工作出队成孤儿）。
+		if !s.ticketLanded(ctx, id) {
+			continue
+		}
 		if _, err := s.pool.Exec(ctx,
 			`INSERT INTO ops_event(seat,event,ticket,note)
 			 VALUES($1,'处置','工单',$2)`,
 			"落地件",
-			fmt.Sprintf("工单#%d 销——交付实据销（契形回执/处置@sha 在案——desklife全域版）", id)); err != nil {
+			fmt.Sprintf("工单#%d 销——交付实据销（契形回执/处置@sha 在案+尖为master/部署祖先——desklife全域版）", id)); err != nil {
 			return fmt.Errorf("交付实据销行写败 id=%d: %w", id, err)
 		}
 	}
 	return nil
+}
+
+// ticketLanded O-46996 落地祖先机检（DB 证据径——o-core 无 git 面）：
+// ①据行提 sha 指纹（[0-9a-f]{9,40}，含 @sha=/sha=/check-green 戳同件 sha）；
+// ②任一指纹前缀 12 在「落地件 event=落地 note~尖=/尖末=」（land_queue
+// 净合账——每支落成行尖=支尖全 sha）或「DEPLOY 部署 rc=0 o-core:<前缀>」
+// （FREE ff 合直部署——尖即部署件）在案=祖先实锤；
+// 无指纹/无落账=fail-closed 不销（票挂开归唤知验收/巡检——宁留不冤杀）。
+func (s *Sensor) ticketLanded(ctx context.Context, id int64) bool {
+	rows, err := s.pool.Query(ctx, `SELECT r.note FROM ops_event r
+		WHERE ((r.event ~ '完工|候审|施工收口|工单完工|回执'
+		  OR r.note ~ '^.{0,40}(完工回执|完工推支候审|候审回执|施工收口)'
+		  OR (r.event='处置' AND r.note ~ '^O-[0-9]+[^@]*@[0-9a-f]{9,40}'))
+		  AND r.note !~ '^复审过[[:space:]]*sha=' AND r.seat NOT IN ('复审席','落地件')
+		  AND (r.note ~ ('O-'||$1||'([^0-9]|$)') OR r.note ~ ('工单#'||$1||'([^0-9]|$)')
+		    OR r.ticket ~ ('^(O-|工单#)?'||$1||'$')))`, strconv.FormatInt(id, 10))
+	if err != nil {
+		return false // 读败 fail-closed 不销
+	}
+	defer rows.Close()
+	shaRe := regexp.MustCompile(`[0-9a-f]{9,40}`)
+	seen := map[string]bool{}
+	var prefs []string
+	for rows.Next() {
+		var note string
+		if rows.Scan(&note) != nil {
+			continue
+		}
+		for _, m := range shaRe.FindAllString(note, -1) {
+			p := m
+			if len(p) > 12 {
+				p = p[:12]
+			}
+			if !seen[p] {
+				seen[p] = true
+				prefs = append(prefs, p)
+			}
+		}
+	}
+	for _, p := range prefs {
+		var ok bool
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS(
+			SELECT 1 FROM ops_event l
+			WHERE (l.seat='落地件' AND l.event='落地' AND l.note ~ ('(尖=|尖末=)'||$1))
+			   OR (l.seat='DEPLOY' AND l.event='部署' AND l.note ~ 'rc=0' AND l.note ~ ('o-core:'||$1)))`,
+			p).Scan(&ok); err == nil && ok {
+			return true
+		}
+	}
+	return false
 }
