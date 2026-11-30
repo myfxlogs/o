@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -101,10 +102,16 @@ func TestBooksEscFingerprintLegDiff(t *testing.T) {
 	svc.booksBeat(ctx, dead)
 	fires(1, "拍1")
 	var fp1 string
-	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
+	var escID int64
+	if err := pool.QueryRow(ctx, `SELECT id,note FROM ops_event
 		WHERE event='升件' AND esc_scope='nav_residual' ORDER BY id DESC LIMIT 1`).
-		Scan(&fp1); err != nil || !strings.HasPrefix(fp1, "v=legs:-okx/USDT ") {
+		Scan(&escID, &fp1); err != nil || !strings.HasPrefix(fp1, "v=legs:-okx/USDT ") {
 		t.Fatalf("指纹应=腿差签名 note=%.80q err=%v", fp1, err)
+	}
+	// 首火被处置引证（票面落账同构——未销才抑闸按引证行判已决）。
+	if _, err := pool.Exec(ctx, `INSERT INTO ops_event(seat,event,note)
+		VALUES('处置席','处置',$1)`, fmt.Sprintf("升件#%d 同判词延续", escID)); err != nil {
+		t.Fatalf("处置引证行: %v", err)
 	}
 	// 拍2：latest=C(-22h)，prev 仍 A——resid=+1500 异值同签→抑火。
 	nav(22, 11500)
