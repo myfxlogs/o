@@ -193,8 +193,8 @@ func hedgeAdjust(ctx context.Context, pool *pgxpool.Pool, venue hedgeVenue,
 			hedgeExecRow(ctx, pool, instID, side, contracts*meta.ctVal, clOrdID, fmt.Sprintf("transport_err_but_%s", st))
 			return true
 		}
-		log.Printf("[hedge] %s 下单传输败 clOrdId=%s 定态=%v/%v——下拍按目标差自愈", side, clOrdID, st, rerr)
-		hedgeExecRow(ctx, pool, instID, side, contracts*meta.ctVal, clOrdID, fmt.Sprintf("transport_err_state_%s", st))
+		log.Printf("[hedge] %s 下单败 clOrdId=%s err=%v 定态=%v/%v——下拍按目标差自愈", side, clOrdID, err, st, rerr)
+		hedgeExecRow(ctx, pool, instID, side, contracts*meta.ctVal, clOrdID, fmt.Sprintf("order_rej err=%v state=%s", err, st))
 		return false
 	}
 	st, avgPx, fillSz, fee, feeCcy, rerr := venue.ResolveOrderDetail(ctx, instID, clOrdID)
