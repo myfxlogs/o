@@ -13,10 +13,14 @@ var deskTokenRe = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9_-]{4,}`)
 
 // deskTicketRow 前提死亡票面行（O-39410 锚投影列——sem 锚键经
 // desk 视图投影；manual/legacy=无锚票走 note 兜底只升件）。
+// tkind=fin_0193 票型列——兜底径限 '工单' 票行（工单#49841：desk
+// 视图含处置/销案等非票簿记行，note 永驻引名喂兜底扫=复火病灶；
+// 锚径不受限——premise/venue: 结构化锚自证票含无前缀真票如 #32815）。
 type deskTicketRow struct {
 	id         int64
 	anchorType string
 	anchorRef  string
+	tkind      string
 	note       string
 }
 
@@ -26,14 +30,16 @@ type deskTicketRow struct {
 //	candidate.state='rejected'=硬终态→直销；venue 行缺席=锚指对象
 //	读败→升件（spec 禁线）；余态=前提活不动作。
 //
-// 兜底径——无锚票（manual/legacy/非 venue 锚）note venue= 解析命中
+// 兜底径——无锚票（manual/legacy/非 venue 锚）∧tkind='工单' 票行
+// note venue= 解析命中（工单#49841：desk 视图含处置/销案簿记行，
+// 非票行 note 永驻引名喂兜底扫=每周期复火——兜底限票行根修）：
 //
 //	rejected→premise_dead 升件交裁（只升件不直销——判归席）；
 //	retired template_ref 命中→premise_dead 升件（退役≠死刑存疑）。
 //
 // claimed/rulable/susp 票不碰。
 func (s *Sensor) deskPremiseDeath(ctx context.Context) error {
-	rows, err := s.pool.Query(ctx, `SELECT id, anchor_type, anchor_ref, note
+	rows, err := s.pool.Query(ctx, `SELECT id, anchor_type, anchor_ref, COALESCE(tkind,''), note
 		FROM ops_ticket_desk
 		WHERE closed IS NOT TRUE AND claimed IS NOT TRUE
 		  AND susp_until IS NULL AND rulable IS NOT TRUE`)
@@ -43,7 +49,7 @@ func (s *Sensor) deskPremiseDeath(ctx context.Context) error {
 	var tickets []deskTicketRow
 	for rows.Next() {
 		var t deskTicketRow
-		if err := rows.Scan(&t.id, &t.anchorType, &t.anchorRef, &t.note); err != nil {
+		if err := rows.Scan(&t.id, &t.anchorType, &t.anchorRef, &t.tkind, &t.note); err != nil {
 			rows.Close()
 			return fmt.Errorf("前提死亡票面扫败: %w", err)
 		}
@@ -66,6 +72,9 @@ func (s *Sensor) deskPremiseDeath(ctx context.Context) error {
 		if t.anchorType == "premise" && strings.HasPrefix(t.anchorRef, "venue:") {
 			addV(strings.TrimPrefix(t.anchorRef, "venue:"))
 			continue // 锚票不走 note 兜底——锚=唯一判据
+		}
+		if t.tkind != "工单" {
+			continue // 兜底径限票行——非票簿记行不喂 note 解析（工单#49841）
 		}
 		for _, m := range deskVenueRe.FindAllStringSubmatch(t.note, -1) {
 			addV(m[1])
@@ -109,6 +118,10 @@ func (s *Sensor) deskPremiseDeath(ctx context.Context) error {
 		return err
 	}
 	for _, t := range tickets {
+		if t.tkind != "工单" {
+			continue // 兜底径限 tkind='工单' 票行——处置/销案簿记行 note
+			// 永驻引名（退役 template/venue=）不喂扫=复火病灶根修（工单#49841）
+		}
 		if !(t.anchorType == "premise" && strings.HasPrefix(t.anchorRef, "venue:")) {
 			for _, m := range deskVenueRe.FindAllStringSubmatch(t.note, -1) {
 				if states[m[1]] == "rejected" {
