@@ -15,6 +15,7 @@ import (
 	"o/internal/platform/rejects"
 	"o/internal/research/banrecheck"
 	"o/internal/research/dcd"
+	"o/internal/trading/binanceexec"
 	"o/internal/trading/okxexec"
 )
 
@@ -26,16 +27,17 @@ import (
 //	  余族 unknown 不产行）；
 //	owner_order/未识类=unknown 不产行（owner_order 另在臂内先拦——业主线
 //	  不归机器翻案仅龄报）。
-func banrecheckCheckFor(okcli authGetter, cfg *config.Client, rej *rejects.Door) banrecheck.CheckFunc {
+func banrecheckCheckFor(okcli authGetter, cfg *config.Client, rej *rejects.Door,
+	bcli *binanceexec.Client, bpairs []string) banrecheck.CheckFunc {
 	return func(ctx context.Context, r banrecheck.Row) (banrecheck.Result, error) {
-		if okcli == nil {
+		if okcli == nil && r.Venue != "binance" {
 			return banrecheck.Result{Verdict: "unknown", Detail: "凭据缺——okcli 缺席"}, nil
 		}
 		switch r.BanPremiseKind {
 		case "venue_capability":
 			return probeVenueCap(ctx, okcli, r)
 		case "apr_regime":
-			return probeAprRegime(ctx, okcli, cfg, rej, r)
+			return probeAprRegime(ctx, okcli, cfg, rej, r, bcli, bpairs)
 		default:
 			return banrecheck.Result{Verdict: "unknown",
 				Detail: "kind=" + r.BanPremiseKind + " 无派核径"}, nil
@@ -98,12 +100,13 @@ func probeVenueCap(ctx context.Context, okcli authGetter, r banrecheck.Row) (ban
 // APR 带对拍判据阈（research.dcd.min_apr——判据档沿用枚举臂同一配置
 // 键不另立判据）。仅 dual-investment 有判据件；余族 unknown。
 func probeAprRegime(ctx context.Context, okcli authGetter, cfg *config.Client,
-	rej *rejects.Door, r banrecheck.Row) (banrecheck.Result, error) {
+	rej *rejects.Door, r banrecheck.Row, bcli *binanceexec.Client,
+	bpairs []string) (banrecheck.Result, error) {
 	if r.ProductFamily != "dual-investment" || r.EndpointFamily == "" {
 		return banrecheck.Result{Verdict: "unknown",
 			Detail: "apr_regime 判据件仅 dual-investment 面在册"}, nil
 	}
-	feed := dcdFeedFor(okcli, rej)
+	feed := dcdFeedFor(okcli, rej, bcli, bpairs)
 	ps, err := feed(ctx, dcd.Surface{Venue: r.Venue, Surface: r.Surface,
 		EndpointFamily: r.EndpointFamily, ProductFamily: r.ProductFamily, Enabled: true})
 	if err != nil {

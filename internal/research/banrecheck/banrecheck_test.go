@@ -104,7 +104,7 @@ func TestFalsifiedEscalatesNoAutoUnban(t *testing.T) {
 	var enabled bool
 	var state string
 	if err := pool.QueryRow(ctx,
-		`SELECT enabled,state FROM fin_opp_template WHERE template='dcd_put'`).
+		`SELECT enabled,state FROM fin_opp_template WHERE template='dcd_put' AND venue='okx' AND surface='dcd'`).
 		Scan(&enabled, &state); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestFalsifiedEscalatesNoAutoUnban(t *testing.T) {
 	// 结论回写名册键——ban_last_verdict='falsified'（前提成不成立同答）。
 	var verdict *string
 	if err := pool.QueryRow(ctx,
-		`SELECT ban_last_verdict FROM fin_opp_template WHERE template='dcd_put'`).
+		`SELECT ban_last_verdict FROM fin_opp_template WHERE template='dcd_put' AND venue='okx' AND surface='dcd'`).
 		Scan(&verdict); err != nil {
 		t.Fatal(err)
 	}

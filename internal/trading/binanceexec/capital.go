@@ -68,6 +68,23 @@ type WithdrawRow struct {
 	Info           string          `json:"info"`
 }
 
+// UnmarshalJSON applyTime 方言 string|number 双态归一（生产实证 string
+// ——int64 钉死=withdraw 史解析连败 roster degraded、settle 行断账
+// 应付虚高；flexNum 收后回填 int64 保 cmd/core 消费面零改）。
+func (r *WithdrawRow) UnmarshalJSON(b []byte) error {
+	type plain WithdrawRow
+	var aux struct {
+		plain
+		ApplyTime flexNum `json:"applyTime"`
+	}
+	if err := json.Unmarshal(b, &aux); err != nil {
+		return err
+	}
+	*r = WithdrawRow(aux.plain)
+	r.ApplyTime = int64(aux.ApplyTime.Num())
+	return nil
+}
+
 // Amt 出金额（ParseF 双态）。
 func (r WithdrawRow) Amt() (float64, error) { return ParseF(r.Amount) }
 

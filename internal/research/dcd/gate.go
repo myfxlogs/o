@@ -50,7 +50,16 @@ func RequestOwnerDomain(ctx context.Context, fin *pgxpool.Pool, e Eval,
 		"locked_ccy": locked,
 		"apr":        e.APR,
 	})
-	err := condreq.Request(ctx, fin, "holding", "okx", "dcd", string(payload))
+	// O-49818：venue/surface 从产品面归属派生（scanSurface 盖章；grammar
+	// 等未盖章径回落 okx/dcd 旧值——condreq 键域不变）。
+	venue, surface := e.Product.Venue, e.Product.Surface
+	if venue == "" {
+		venue = "okx"
+	}
+	if surface == "" {
+		surface = "dcd"
+	}
+	err := condreq.Request(ctx, fin, "holding", venue, surface, string(payload))
 	if err != nil {
 		rej.Inc("gap_write_err")
 		return err

@@ -119,6 +119,7 @@ func Evaluate(p Product, spot, avail float64, params Params) Eval {
 func (e Eval) Evidence() map[string]any {
 	ev := map[string]any{
 		"productId": e.Product.ProductID, "uly": e.Product.Uly,
+		"venue": e.Product.Venue, "surface": e.Product.Surface,
 		"strike": e.Product.Strike, "term": e.TermDays,
 		"dist_pct": e.DistPct, "spot": e.Spot, "apr": e.APR,
 		"locked_ccy": e.lockedCcy, "avail": e.Avail,
@@ -163,13 +164,13 @@ func (r *Runner) spot(ctx context.Context, uly string) float64 {
 	return 0
 }
 
-// availOf 锁仓侧可动余量（C=基础币、P=计价币 quoteCcy）；读件缺=ok=false
-// （unevaluable）。
-func (r *Runner) availOf(ctx context.Context, p Product) (float64, bool) {
+// availOf 锁仓侧可动余量（C=基础币、P=计价币 quoteCcy）；venue 分派
+// 读件（O-49818——binance=全额−应付合计）；读件缺=ok=false（unevaluable）。
+func (r *Runner) availOf(ctx context.Context, venue string, p Product) (float64, bool) {
 	if r.coins == nil {
 		return 0, false
 	}
-	coins, err := r.coins(ctx)
+	coins, err := r.coins(ctx, venue)
 	if err != nil {
 		r.rej.Inc("dcd_coins_absent")
 		return 0, false
@@ -232,8 +233,8 @@ func (r *Runner) persistEval(ctx context.Context, e Eval, tplOn map[string]bool)
 	ev := e.Evidence()
 	if owner {
 		ev["proposal_path"] = "condition_gap_owner_domain"
-	}
-	if tmplOff {
+	} else if tmplOff { // O-49818：业主域分流先于模板态闸——owner 标记不被
+		// template_disabled 覆盖（实际路由=condreq 非模板缺位）。
 		ev["proposal_path"] = "template_disabled"
 	}
 	legs, _ := json.Marshal(e.Legs())

@@ -113,7 +113,7 @@ func TestProbeAprRegimeFalsified(t *testing.T) {
 	}}
 	cfg := config.New(nil) // 无池——GetFloat 键缺席走默认 0.04
 	res, err := probeAprRegime(context.Background(), g, cfg, rejects.New("research", "x"),
-		brRow("apr_regime", "/api/v5/finance/sfp/dcd"))
+		brRow("apr_regime", "/api/v5/finance/sfp/dcd"), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestProbeAprRegimeUpheld(t *testing.T) {
 			`{"products":[{"productId":"BTC-USDT-1-C","strike":"95000","expiry":"1735000000000","annualizedYield":"0.01","minSz":"0.1","maxSz":"5"}]}`),
 	}}
 	res, err := probeAprRegime(context.Background(), g, config.New(nil),
-		rejects.New("research", "x"), brRow("apr_regime", "/api/v5/finance/sfp/dcd"))
+		rejects.New("research", "x"), brRow("apr_regime", "/api/v5/finance/sfp/dcd"), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestProbeAprRegimeNonDualUnknown(t *testing.T) {
 	r := brRow("apr_regime", "/api/v5/finance/sfp/dcd")
 	r.ProductFamily = "symbols"
 	res, err := probeAprRegime(context.Background(), brGetter{}, config.New(nil),
-		rejects.New("research", "x"), r)
+		rejects.New("research", "x"), r, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

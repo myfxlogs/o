@@ -20,9 +20,9 @@ import (
 	"o/internal/research/armwatch"
 )
 
-// Coins 逐币可动余量读件（notional 闸判据源——cmd 装配注入；nil/缺币=闸缺位
-// unevaluable fail-closed 禁虚构判据）。
-type Coins func(ctx context.Context) (map[string]float64, error)
+// Coins 逐币可动余量读件（notional 闸判据源——cmd 装配注入按 venue 分派；
+// nil/缺币=闸缺位 unevaluable fail-closed 禁虚构判据）。
+type Coins func(ctx context.Context, venue string) (map[string]float64, error)
 
 // Runner dcd 枚举臂（feed 缺席=枚举让位 WARN——凭据落位重启即上岗）。
 type Runner struct {
@@ -75,33 +75,6 @@ func (r *Runner) Run(ctx context.Context, errc chan<- error) {
 	events.ListenLoop(ctx, r.pool, "research-dcd", []string{"ev_account", "ev_funding"}, r.scanTracked)
 }
 
-// surfaces 枚举面读表（注册表×模板适用声明 join——「注册+声明=探员即枚举」
-// 扩张机制唯一真源；关态面随全集返出——扩张自证断言面，scan 只取 enabled）。
-// O-33377：声明闸不挂 t.enabled——产品册=venue 真相目录非策略产出，模板
-// 禁用不该弄瞎传感器（287249 案禁因复核恰需新鲜目录证伪；提案闸在下游
-// 模板合格判据另闸，目录新鲜≠放行）。面级 kill-switch=cs.enabled 照旧。
-func (r *Runner) surfaces(ctx context.Context) ([]Surface, error) {
-	rows, err := r.pool.Query(ctx, `SELECT DISTINCT cs.venue,cs.surface,cs.endpoint_family,
-		cs.product_family,cs.enabled
-		FROM fin_capability_surface cs
-		JOIN fin_opp_template t ON t.venue=cs.venue AND t.surface=cs.surface
-		WHERE cs.rw_class='read' AND t.template IN ('dcd_call','dcd_put')
-		ORDER BY 1,2`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Surface
-	for rows.Next() {
-		var s Surface
-		if err := rows.Scan(&s.Venue, &s.Surface, &s.EndpointFamily, &s.ProductFamily, &s.Enabled); err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	return out, rows.Err()
-}
-
 // scan 一拍：判据→枚举面→逐面扫产品→快照+评估+闸。
 func (r *Runner) scan(ctx context.Context) error {
 	iv := 30 * time.Minute
@@ -140,6 +113,10 @@ func (r *Runner) scan(ctx context.Context) error {
 		log.Printf("WARN [research/dcd] 枚举读件缺席（凭据落位后重启即上岗）")
 		return nil
 	}
+	var firstErr error // O-49818 分源隔离：单面读败/写败不连坐他 venue 面
+	// （binance 凭据缺席/瞬断不该饿死 okx 枚举——首个败因末行归并上抛保
+	// failStreak 账；全灭才判臂败，部分败=warn+产出面照常）。
+	okN := 0
 	for _, s := range ss {
 		if !s.Enabled {
 			continue // 关态面不真探（扩张自证只到「注册即被枚举」可见层）
@@ -151,11 +128,24 @@ func (r *Runner) scan(ctx context.Context) error {
 				return scanTimeoutError{surface: s.Surface, err: err}
 			}
 			r.rej.Inc("dcd_feed_failed")
-			return fmt.Errorf("面 %s 读败 fail-closed（不造零快照）: %w", s.Surface, err)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("面 %s 读败 fail-closed（不造零快照）: %w", s.Surface, err)
+			}
+			continue
 		}
 		if err := r.scanSurface(ctx, s, ps, p); err != nil {
-			return err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
+		okN++
+	}
+	if firstErr != nil && okN == 0 {
+		return firstErr // 全灭=臂真败（failStreak/auto-retire 账不变）
+	}
+	if firstErr != nil {
+		log.Printf("WARN [research/dcd] 分源隔离：部分面败余面产出照常（%v）", firstErr)
 	}
 	if len(ss) > 0 {
 		r.watch.OK() // 成功产出拍（恢复清标——再静默可再报）
@@ -191,6 +181,7 @@ func (r *Runner) scanSurface(ctx context.Context, s Surface, ps []Product, p Par
 	// 行照留宇宙可见性保留）。
 	var items []scanItem // O-49274：USDT 计价集收集——yield 段复用 spot/avail 零重取
 	for _, prod := range ps {
+		prod.Venue, prod.Surface = s.Venue, s.Surface // O-49818：面归属盖章——evidence/分流/avail 分派判据
 		spot := r.spot(ctx, prod.Uly)
 		if prod.QuoteCcy != "" && prod.QuoteCcy != "USDT" {
 			skipCcy++
@@ -200,7 +191,7 @@ func (r *Runner) scanSurface(ctx context.Context, s Surface, ps []Product, p Par
 			}
 			continue // 行留痕不评估
 		}
-		avail, ok := r.availOf(ctx, prod)
+		avail, ok := r.availOf(ctx, s.Venue, prod)
 		e := Evaluate(prod, spot, avail, p)
 		if !ok {
 			e.Verdict, e.Reason = "unevaluable", "coins_absent"
@@ -238,26 +229,6 @@ func (r *Runner) scanSurface(ctx context.Context, s Surface, ps []Product, p Par
 		log.Printf("WARN [research/dcd] 面 %s feed 空集（products=0——OKX 面真空或上游断供，如实呈）", s.Surface)
 	}
 	return nil
-}
-
-// enabledTemplates 面级模板启用集（venue×surface×template 三键——禁用
-// 模板评估照跑、提案闸在 persistEval；读败上抛 fail-closed）。
-func (r *Runner) enabledTemplates(ctx context.Context, s Surface) (map[string]bool, error) {
-	rows, err := r.pool.Query(ctx, `SELECT template FROM fin_opp_template
-		WHERE venue=$1 AND surface=$2 AND enabled`, s.Venue, s.Surface)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var t string
-		if err := rows.Scan(&t); err != nil {
-			return nil, err
-		}
-		out[t] = true
-	}
-	return out, rows.Err()
 }
 
 // params 判据全 config 热启读（任一缺=fail-closed 不可评估）。

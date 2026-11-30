@@ -27,6 +27,8 @@ type Surface struct {
 // Product 在架产品行（feed 件产出——生产=REST products?uly=，测试=夹具）。
 type Product struct {
 	ProductID       string
+	Venue           string // O-49818：面归属 venue（scanSurface 盖章——evidence/分流判据；feed 不填也可）
+	Surface         string // 能力面名（同上盖章——condreq 分流键）
 	Uly             string
 	QuoteCcy        string // 计价/锁仓币（USDT/USDG/USDC/RLUSD 族；P 产品锁此币）
 	Direction       string // C=call / P=put

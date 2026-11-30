@@ -28,6 +28,11 @@ func setup(t *testing.T) (context.Context, *Runner) {
 	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
 		t.Fatal(err)
 	}
+	// O-49818：binance/dci 面注册种子（md_1115）在册会被 surfaces()
+	// 枚举——OKX 域旧断言面隔离删行（binance 面另测自持重种）。
+	if _, err := pool.Exec(ctx, `DELETE FROM fin_capability_surface WHERE venue='binance'`); err != nil {
+		t.Fatal(err)
+	}
 	cfg := config.New(pool)
 	if err := cfg.Load(ctx); err != nil {
 		t.Fatal(err)
@@ -91,7 +96,7 @@ func TestDCDEnumerateEvaluatePropose(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.AttachFeed(func(context.Context, Surface) ([]Product, error) { return fixtureProducts(), nil })
-	r.AttachCoins(func(context.Context) (map[string]float64, error) {
+	r.AttachCoins(func(context.Context, string) (map[string]float64, error) {
 		return map[string]float64{"BTC": 1, "USDT": 500}, nil
 	})
 	if err := r.ScanOnce(ctx); err != nil {
@@ -244,7 +249,7 @@ func TestUlyDialectNormalizedEvaluable(t *testing.T) {
 				MinSize: 100},
 		}, nil
 	})
-	r.AttachCoins(func(context.Context) (map[string]float64, error) {
+	r.AttachCoins(func(context.Context, string) (map[string]float64, error) {
 		return map[string]float64{"BTC": 1, "USDT": 420}, nil
 	})
 	if err := r.ScanOnce(ctx); err != nil {
@@ -289,7 +294,7 @@ func TestScopeCcyGateSkipsEval(t *testing.T) {
 				MinSize: 0.01},
 		}, nil
 	})
-	r.AttachCoins(func(context.Context) (map[string]float64, error) {
+	r.AttachCoins(func(context.Context, string) (map[string]float64, error) {
 		return map[string]float64{"USDT": 420}, nil
 	})
 	if err := r.ScanOnce(ctx); err != nil {

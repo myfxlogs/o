@@ -28,7 +28,7 @@ func (f dcdFakeGetter) Get(ctx context.Context, path string) (json.RawMessage, e
 
 func TestDcdFeedPairTolerance(t *testing.T) {
 	rej := rejects.New("research", "dcd_pair_429")
-	feed := dcdFeedFor(dcdFakeGetter{always429: map[string]bool{"ETH&quoteCcy=USDT&optType=C": true}}, rej)
+	feed := dcdFeedFor(dcdFakeGetter{always429: map[string]bool{"ETH&quoteCcy=USDT&optType=C": true}}, rej, nil, nil)
 	ps, err := feed(context.Background(), dcd.Surface{EndpointFamily: "/x"})
 	if err != nil {
 		t.Fatalf("单对 429 不应整面败: %v", err)
@@ -44,7 +44,7 @@ func TestDcdFeedPairTolerance(t *testing.T) {
 func TestDcdFeedHalfFailYields(t *testing.T) {
 	rej := rejects.New("research", "dcd_pair_429")
 	feed := dcdFeedFor(dcdFakeGetter{always429: map[string]bool{
-		"BTC&quoteCcy=USDT&optType=C": true, "ETH&quoteCcy=USDT&optType=C": true}}, rej)
+		"BTC&quoteCcy=USDT&optType=C": true, "ETH&quoteCcy=USDT&optType=C": true}}, rej, nil, nil)
 	if _, err := feed(context.Background(), dcd.Surface{EndpointFamily: "/x"}); err == nil {
 		t.Fatal(">50% 对败应整面让位")
 	}

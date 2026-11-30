@@ -38,6 +38,59 @@ func (f flexNum) Num() float64 {
 	return v
 }
 
+// DCIProduct 双币赢产品目录行（GET /sapi/v1/dci/product/list——可申购
+// 产品宇宙，与 positions 持仓面不同族：list 供评估臂扫货，positions 供
+// 结算承接簿记）。apr 方言=百分数串（"2.8853"=2.8853%——与 positions
+// 行注记的年化小数口径不同，消费侧换算按本字段为准）；optionType=
+// CALL/PUT 全称；canPurchase=venue 实时可申购旗。
+type DCIProduct struct {
+	ID              flexNum `json:"id"`
+	InvestCoin      string  `json:"investCoin"`    // 申购币（CALL=备兑币/exercised 侧定价标的换出）
+	ExercisedCoin   string  `json:"exercisedCoin"` // 备兑币
+	StrikePrice     flexNum `json:"strikePrice"`
+	Duration        flexNum `json:"duration"`        // 天
+	SettleDate      flexNum `json:"settleDate"`      // ms epoch 结算日
+	PurchaseEndTime flexNum `json:"purchaseEndTime"` // ms epoch 申购截止
+	CreateTimestamp flexNum `json:"createTimestamp"` // ms epoch 上架
+	APR             flexNum `json:"apr"`             // 百分数（2.8853=2.8853%）
+	OrderID         flexNum `json:"orderId"`
+	MinAmount       flexNum `json:"minAmount"`
+	MaxAmount       flexNum `json:"maxAmount"`
+	OptionType      string  `json:"optionType"` // CALL/PUT
+	CanPurchase     bool    `json:"canPurchase"`
+	PurchaseDecimal flexNum `json:"purchaseDecimal"`
+}
+
+// DCIProductList GET /sapi/v1/dci/product/list?optType=&exercisedCoin=&
+// investCoin=（O-49818 BTC 挖矿收益臂扫货面——签名只读，IP 白名单约束
+// 下仅 sg 源可达；pageSize 上限 100 翻页至 total 收齐）。
+func (c *Client) DCIProductList(ctx context.Context, optType, exercisedCoin, investCoin string) ([]DCIProduct, error) {
+	var out []DCIProduct
+	for page := 1; ; page++ {
+		raw, err := c.Get(ctx, "/sapi/v1/dci/product/list", url.Values{
+			"optType":       {optType},
+			"exercisedCoin": {exercisedCoin},
+			"investCoin":    {investCoin},
+			"pageSize":      {"100"},
+			"pageIndex":     {strconv.Itoa(page)},
+		})
+		if err != nil {
+			return nil, err
+		}
+		var env struct {
+			Total int          `json:"total"`
+			List  []DCIProduct `json:"list"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			return nil, fmt.Errorf("dci product list parse: %w", err)
+		}
+		out = append(out, env.List...)
+		if len(out) >= env.Total || len(env.List) == 0 {
+			return out, nil
+		}
+	}
+}
+
 // DCIPositions GET /sapi/v1/dci/product/positions（status 缺省=全态——
 // 结算承接须见全生命周期；pageSize=100 单页上限内——持仓面量级小）。
 func (c *Client) DCIPositions(ctx context.Context) ([]DCIPosition, error) {
