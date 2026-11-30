@@ -98,6 +98,7 @@ systemd-run --user --unit="$UNIT" --collect \
 	--property=RuntimeMaxSec=5400 \
 	--setenv=COG_UNIT="$UNIT" \
 	--setenv=COG_ROLE=audit \
+	--setenv=COG_RUN_MODEL=swe-2-1-max \
 	--setenv=COG_SCOPE="$SCOPE|$PATHS" \
 	--setenv=COG_RECALL_WORDS="$WORDS" \
 	--setenv=COG_RUNBOOK="$RUNBOOK" \

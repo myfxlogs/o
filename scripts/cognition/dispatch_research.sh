@@ -122,6 +122,7 @@ systemd-run --user --unit="$UNIT" --collect \
 	--property=RuntimeMaxSec=7200 \
 	--setenv=COG_UNIT="$UNIT" \
 	--setenv=COG_ROLE=research \
+	--setenv=COG_RUN_MODEL=swe-2-1-xhigh \
 	--setenv=COG_RUNBOOK="$SCRIPT_DIR/research_runbook.md" \
 	"$SCRIPT_DIR/run.sh" || {
 		psql "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)

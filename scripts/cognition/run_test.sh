@@ -35,6 +35,7 @@ chmod +x "$T/bin/psql"
 # STUB_DEFER=never 案不写=静默败。
 cat > "$T/bin/devin" <<'STUB'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >> "${DEVIN_ARGS_LOG:-/dev/null}"
 [ "${1:-}" = "list" ] && { echo '[]'; exit 0; }
 export_path=""; prev=""
 for a in "$@"; do [ "$prev" = "--export" ] && export_path="$a"; prev="$a"; done
@@ -53,10 +54,11 @@ printf '# stub runbook\n' > "$T/runbook.md"
 run_case() { # $1=tag $2=defer $3=wait_s
 	local tag=$1 defer=$2 wait=$3
 	rm -rf "$T/rt"; mkdir -p "$T/rt"
-	rm -f "$T/psql.log"
+	rm -f "$T/psql.log" "$T/devin-args.log"
 	env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T" \
 		O_WORKER_RUNTIME_DIR="$T/rt" O_WORKER_DEVIN_BIN="$T/bin/devin" \
 		REPORT_ENV_FILE="$T/env" COG_RUNBOOK="$T/runbook.md" \
+		COG_RUN_MODEL="${STUB_MODEL:-}" DEVIN_ARGS_LOG="$T/devin-args.log" \
 		COG_UNIT="test-$tag" COG_EXPORT_WAIT_S="$wait" \
 		STUB_DEFER="$defer" PSQL_LOG="$T/psql.log" \
 		COG_ROLE="${STUB_ROLE:-cognition}" STUB_CLOSEOUT_HAVE="${STUB_HAVE:-0}" \
@@ -116,6 +118,29 @@ if grep -q "'在办'" "$T/psql.log"; then
 else
 	bad "在办脉冲行缺"
 fi
+
+# 案⑤ 模型选择契——缺省=swe-2-1-max；显式 COG_RUN_MODEL 覆写；
+#    白名单外 fail-closed 回落 swe-2-1-max（防旧径静默退回 swe-2-max）。
+unset STUB_MODEL
+run_case model-default 0 5
+if grep -q -- '--model swe-2-1-max' "$T/devin-args.log"; then
+	ok "缺省模型=swe-2-1-max"
+else
+	bad "缺省模型非swe-2-1-max:$(cat "$T/devin-args.log" 2>/dev/null | head -1)"
+fi
+STUB_MODEL=swe-2-1-high run_case model-override 0 5
+if grep -q -- '--model swe-2-1-high' "$T/devin-args.log"; then
+	ok "COG_RUN_MODEL覆写=swe-2-1-high"
+else
+	bad "COG_RUN_MODEL覆写未生效"
+fi
+STUB_MODEL=not-a-model run_case model-invalid 0 5
+if grep -q -- '--model swe-2-1-max' "$T/devin-args.log"; then
+	ok "白名单外模型回落=swe-2-1-max"
+else
+	bad "白名单外模型未回落swe-2-1-max"
+fi
+unset STUB_MODEL
 
 echo "run_test: PASS=$PASS FAIL=$FAILN"
 [ "$FAILN" -eq 0 ]
