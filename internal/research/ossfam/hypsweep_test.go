@@ -167,7 +167,7 @@ func TestHypSweepParamsFailClosed(t *testing.T) {
 	pool := testutil.Pool(t)
 	ctx := context.Background()
 	migrateBoth(t, ctx, pool)
-	// 判据键缺位→fail-closed 报错不筛查（fin_0287 已种键——先删再载
+	// 判据键缺位→fail-closed 报错不筛查（fin_0288 已种键——先删再载
 	// cfg 快照，params 前置闸在 screen/commit 前返回）。
 	if _, err := pool.Exec(ctx,
 		"DELETE FROM app_config WHERE key LIKE 'research.hyp_sweep.%'"); err != nil {

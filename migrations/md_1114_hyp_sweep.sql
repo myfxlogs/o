@@ -1,11 +1,11 @@
--- md_1114 假想卡筛查臂 md 侧（工单O-49322——fin 侧对偶件=fin_0287
+-- md_1114 假想卡筛查臂 md 侧（工单O-49322——fin 侧对偶件=fin_0288
 -- 同改：direction 词表两链同改防镜像 eval/proposal 携 hyp_screen 落
 -- 对侧即 CHECK 拒=批毒丸重试环，0278/1112/0270 同型前案；两链 ALTER
 -- 归一化全等断言在案）：
 -- ① fin_opp_eval/fin_proposal direction 词表扩 'hyp_screen'
 --   （=ossfam hypsweep 筛查行 direction——假想卡覆盖筛查专用词，
---   与真臂策略方向词域分离不混判；22→23 词，与 fin_0287 全等）。
--- ② 判据键真值种在 fin 链 app_config（fin_0287）——SG 侧 app_config
+--   与真臂策略方向词域分离不混判；22→23 词，与 fin_0288 全等）。
+-- ② 判据键真值种在 fin 链 app_config（fin_0288）——SG 侧 app_config
 --   副本经 replica 径同步，本迁移不播种键（md_1112 同例）。
 --   两段式（#25799⑩）：DROP→ADD NOT VALID→VALIDATE 分离扫。
 
