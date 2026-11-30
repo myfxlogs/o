@@ -99,6 +99,84 @@ else
 	echo "[bridge-audit] 法证宣告面列: fin_0252 未迁移——grace 跳（部署窗）"
 fi
 
+# ── ①e 迁移授权全谱列（GRANTCOV-DYN——审计/1201-forensic 升件#51560：
+# 迁移 GRANT 声明对全谱枚举×实机特权对拍——漏授/回潮只在生产 WARN
+# 显形（fin_0294 判例第三发；fin_0295 修复实证 5 对象面授权被抹）。
+# 声明侧=迁移册唯一真源：SELECT 含谓行逐对钉——表级谓
+# has_table_privilege 逐谓核（GRANT A,B 复合行逐谓）、列级
+# SELECT (cols) 逐列 has_column_privilege 核；对象未部署/角色缺=
+# grace 跳（声明先于部署窗），钉对缺权=红。侧别=文件名链
+# （fin_*→SG/md_*→OCI）；批式一拍一 SQL 非逐对 SSH。
+# 显式豁免册=GRANTCOV_EXEMPT（键 obj|role——声明在而本不该表级
+# 核者注因列此；豁免≠销权，只销本列断言）。）───────────────────
+declare -A GRANTCOV_EXEMPT=()
+grant_decl_scan() { # $1=侧(fin|md) → 产 TSV 行 obj\trole\tpriv\tcols(空=表级)\tver
+	local side="$1" m line priv objs role o p cols ver
+	for m in migrations/${side}_*.sql; do
+		[ -f "$m" ] || continue
+		ver=$(basename "$m" | sed -E "s/^${side}_0*([0-9]+).*/\1/")
+		case "$ver" in ''|*[!0-9]*) ver=0;; esac # 文件名非标准→ver=0=恒断言(不享pending宽限)
+		cat "$m" | tr '\n\t' '  ' | sed 's/  */ /g' \
+			| grep -oE "GRANT +[A-Z(), a-z_]+ +ON +[A-Za-z_, ]+ +TO +[a-z_]+" \
+			| while IFS= read -r line; do
+				priv=$(printf '%s' "$line" | sed -E 's/.*GRANT +//I;s/ +ON .*//I')
+				case "$priv" in *SELECT*|*select*) ;; *) continue;; esac
+				objs=$(printf '%s' "$line" | sed -E 's/.* ON +//I;s/ +TO .*//I')
+				role=$(printf '%s' "$line" | sed -E 's/.* TO +//I;s/[; ].*//I' | tr -d "'\"")
+				for o in ${objs//,/ }; do
+					o=$(printf '%s' "$o" | tr -d " '\";")
+					case "$o" in SEQUENCE|FUNCTION|SCHEMA) continue;; esac
+					[ -n "$o" ] || continue
+					if printf '%s' "$priv" | grep -q '('; then
+						cols=$(printf '%s' "$priv" | sed -E 's/.*\(//;s/\).*//;s/ //g')
+						p=$(printf '%s' "$priv" | sed -E 's/ *\(.*//')
+						for c in ${cols//,/ }; do
+							[ -n "$c" ] && printf '%s\t%s\t%s\t%s\t%s\n' "$o" "$role" "$p" "$ver" "$c"
+						done
+					else
+						for p in ${priv//,/ }; do
+							p=$(printf '%s' "$p" | tr -d ' ')
+							[ -n "$p" ] && printf '%s\t%s\t%s\t%s\t\n' "$o" "$role" "$p" "$ver"
+						done
+					fi
+				done
+			done
+	done | awk -F'\t' '{k=$1 FS $2 FS $3 FS $5; if ($4+0 >= m[k]+0) m[k]=$4} END {for (k in m) {split(k,a,FS); print a[1] FS a[2] FS a[3] FS m[k] FS a[4]}}'
+}
+grant_check_side() { # $1=侧 $2=查询函数名(sg_q|md_q)
+	local side="$1" qfn="$2"
+	local vals="" o r p c ver res
+	while IFS=$'\t' read -r o r p ver c; do
+		[ -n "$o" ] || continue
+		vals+="('$o','$r','$p','$c',${ver:-0}),"
+	done < <(grant_decl_scan "$side")
+	[ -z "$vals" ] && { red "$side 侧迁移 GRANT 声明抽取空（闸失效 fail-closed）"; return; }
+	# 钉格判序：角色缺→对象未部署→末次声明迁移未施(pending 部署窗——
+	# 重申/新授迁移在飞,施后自归断言)→relkind=S 走 has_sequence_privilege→
+	# 列级走 has_column_privilege→表级 has_table_privilege。
+	res=$($qfn "SELECT o||'|'||r||'|'||p||'|'||c||'|'||ver||'|'||CASE WHEN to_regrole(r) IS NULL THEN 'norole' WHEN to_regclass('public.'||o) IS NULL THEN 'nodeploy' WHEN v.ver>0 AND NOT EXISTS (SELECT 1 FROM schema_migrations sm WHERE sm.version=v.ver) THEN 'pending' WHEN c<>'' THEN CASE WHEN has_column_privilege(r,o,c,p) THEN 't' ELSE 'f' END WHEN (SELECT relkind FROM pg_class WHERE oid=to_regclass('public.'||o))='S' THEN CASE WHEN has_sequence_privilege(r,o,p) THEN 't' ELSE 'f' END WHEN has_table_privilege(r,o,p) THEN 't' ELSE 'f' END FROM (VALUES ${vals%,}) v(o,r,p,c,ver)")
+	[ -n "$res" ] || { red "$side 侧迁移授权对拍读空（fail-closed）"; return; }
+	local checked=0 skipped=0
+	while IFS='|' read -r o r p c ver st; do
+		[ -n "$o" ] || continue
+		case "$st" in
+			t) checked=$((checked+1));;
+			nodeploy|norole) skipped=$((skipped+1)); echo "[bridge-audit] 迁移授权列: $o×$r $st——grace 跳";;
+			pending) skipped=$((skipped+1)); echo "[bridge-audit] 迁移授权列: $o×$r.$p 声明迁移 $side$ver 未施——部署窗 grace";;
+			f) if [ -n "${GRANTCOV_EXEMPT[$o|$r]:-}" ]; then
+					echo "[bridge-audit] 迁移授权列: $o×$r.$p 缺权——豁免册在案（${GRANTCOV_EXEMPT[$o|$r]}）"
+				elif [ -n "$c" ]; then
+					red "迁移授权缺: $side $r.$p($c) on $o（列级声明在而实机无——grant 回潮）"
+				else
+					red "迁移授权缺: $side $r.$p on $o（声明在而实机无——漏授静默读洞，fin_0294/0295 判例）"
+				fi;;
+		esac
+	done <<< "$res"
+	echo "OK[bridge-audit] 迁移授权列: $side 侧钉权核 $checked 格（grace 跳 $skipped）"
+}
+grant_check_side fin sg_q
+grant_check_side md md_q
+
 # ── ② 触发器存在性列 ─────────────────────────────────────
 # 迁移册派生：TRIGGER <name> ... ON <table>，按文件名链分侧（fin_*→SG，md_*→OCI）。
 # 清单空=红（抽取败静默过=闸失效同病灶）。

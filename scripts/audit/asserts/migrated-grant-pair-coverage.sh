@@ -41,6 +41,13 @@ done < <(awk '
   /for t in/ { for(i=3;i<=NF;i++) { t=$i; sub(/;.*/,"",t); os[t]=1 } }
   function emit(){ for(g in gs) for(o in os) if(o ~ /^(fin|ops|md)_/) print o"|"g }
   END { emit() }' $(ls scripts/check_*.sh scripts/audit/asserts/*.sh 2>/dev/null | grep -v "migrated-grant-pair-coverage.sh") | sort -u)
+# ②b 动态钉哨——check_*.sh 内 GRANTCOV-DYN 段在案=声明对全谱
+# 由动态枚举实查（check_bridge_registry ①e 形）覆,静态钉法免列;
+# 哨撤=回静态钉口径（修法退步=断言自重红）。
+if grep -l 'GRANTCOV-DYN' scripts/check_*.sh >/dev/null 2>&1; then
+  for k in "${!decl[@]}"; do cov["$k"]=1; done
+fi
+
 # ③ 声明对非机检=违例全列
 n=0
 for k in "${!decl[@]}"; do
