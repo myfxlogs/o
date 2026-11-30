@@ -25,7 +25,7 @@ func (c *Collector) staleWatch(ctx context.Context) {
 			}
 			var fresh int
 			if err := c.pool.QueryRow(ctx, `SELECT count(DISTINCT inst_id) FROM md_ticks
-				WHERE inst_id = ANY($1) AND ts>now()-interval '3 minutes'`,
+				WHERE inst_id = ANY($1) AND venue<>'sim' AND ts>now()-interval '3 minutes'`,
 				syms).Scan(&fresh); err != nil {
 				continue
 			}

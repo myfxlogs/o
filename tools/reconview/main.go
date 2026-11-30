@@ -182,7 +182,7 @@ func main() {
 		usdDiff := diff
 		if k[1] != "USDT" && k[1] != "USD" && diff != 0 {
 			var px float64
-			_ = pool.QueryRow(ctx, `SELECT v FROM (SELECT last v,ts FROM md_ticks WHERE inst_id=$1||'-USDT'
+			_ = pool.QueryRow(ctx, `SELECT v FROM (SELECT last v,ts FROM md_ticks WHERE inst_id=$1||'-USDT' AND venue<>'sim'
 				UNION ALL SELECT px,ts FROM md_mark_index WHERE inst_id=$1||'-USDT') q
 				ORDER BY ts DESC LIMIT 1`, k[1]).Scan(&px)
 			if px > 0 {
@@ -270,7 +270,7 @@ func mtmOf(ctx context.Context, pool *pgxpool.Pool, cli *okxexec.Client, k [2]st
 			continue
 		}
 		var now float64
-		if pool.QueryRow(ctx, `SELECT v FROM (SELECT last v,ts FROM md_ticks WHERE inst_id=$1
+		if pool.QueryRow(ctx, `SELECT v FROM (SELECT last v,ts FROM md_ticks WHERE inst_id=$1 AND venue<>'sim'
 			UNION ALL SELECT px,ts FROM md_mark_index WHERE inst_id=$1) q
 			ORDER BY ts DESC LIMIT 1`, inst).Scan(&now) != nil || now <= 0 {
 			continue
