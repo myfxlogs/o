@@ -36,7 +36,7 @@ func (f *flexNum) UnmarshalJSON(b []byte) error {
 // 6=credited/7=wrong deposit/8=awaiting confirm 非完成不入账；txId 空
 // =内部划转形，幂等键回退 hisrec 行 id——cmd 侧组 bill_id 前缀 bnd-）。
 type DepositRow struct {
-	ID         int64           `json:"id"`
+	ID         flexNum         `json:"id"` // venue 方言 string|number 双态（生产实证 string——int64 钉死=hisrec 解析连败零簿记）
 	Amount     json.RawMessage `json:"amount"`
 	Coin       string          `json:"coin"`
 	Network    string          `json:"network"`

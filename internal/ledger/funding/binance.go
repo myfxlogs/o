@@ -73,7 +73,8 @@ type BinanceScanner struct {
 func NewBinanceScanner(pool *pgxpool.Pool, src BinanceSrc) *BinanceScanner {
 	return &BinanceScanner{pool: pool, src: src,
 		rej: rejects.New("binance_deposit", "write_err", "bad_binance_ccy",
-			"bad_binance_amt", "pre_baseline", "dup_skip"),
+			"bad_binance_amt", "pre_baseline", "dup_skip",
+			"dci_read_err", "dci_write_err"),
 		venue: "binance", coin: "BTC", acctID: "binance:main"}
 }
 
@@ -116,6 +117,11 @@ func (s *BinanceScanner) Scan(ctx context.Context) (int, error) {
 		if ok {
 			n++
 		}
+	}
+	// O-49274：DCI 持仓段同拍挂尾（读件类型断言——源未实现 DCI 面=静默
+	// 让位；读败只 log 不炸入金主径）。
+	if ds, ok := s.src.(BinanceDCISrc); ok {
+		s.scanDCI(ctx, ds)
 	}
 	return n, nil
 }

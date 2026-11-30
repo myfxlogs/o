@@ -113,10 +113,12 @@ func TestDCDEnumerateEvaluatePropose(t *testing.T) {
 		t.Fatalf("BTC call 应有一条待处理条件请求: %d", n)
 	}
 	var strike, dist, spot, term float64
+	// O-49274：yield 臂同品另落 unevaluable 卡（earn_rate_absent——测试面
+	// 无 earn 率）——verdict='proposed' 消歧取主评估卡证据。
 	if err := r.pool.QueryRow(ctx, `SELECT (evidence->>'strike')::numeric,
 		(evidence->>'dist_pct')::numeric, (evidence->>'spot')::numeric,
 		(evidence->>'term')::numeric FROM fin_opp_eval
-		WHERE inst_id='BTC-USDT-261101-92000-C' LIMIT 1`).Scan(&strike, &dist, &spot, &term); err != nil {
+		WHERE inst_id='BTC-USDT-261101-92000-C' AND verdict='proposed' LIMIT 1`).Scan(&strike, &dist, &spot, &term); err != nil {
 		t.Fatal(err)
 	}
 	if spot != 80000 || strike != 92000 || dist < 14.9 || dist > 15.1 || term < 6 || term > 8 {

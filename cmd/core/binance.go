@@ -104,6 +104,28 @@ func binanceLiveFor(pool *pgxpool.Pool) func(context.Context) (map[string]float6
 // 不反向依赖交易域，cmd 装配层转换同 depSrc 律）。
 type binanceDepSrc struct{ c *binanceexec.Client }
 
+// DCIPositions O-49274 双币赢持仓读面适配（positions 全态——结算承接
+// 簿记源；数值字段 Num() 归一）。
+func (s binanceDepSrc) DCIPositions(ctx context.Context) ([]legfunding.BinanceDCIPosition, error) {
+	rows, err := s.c.DCIPositions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]legfunding.BinanceDCIPosition, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, legfunding.BinanceDCIPosition{
+			Ref: string(r.ID), InvestCoin: r.InvestCoin, ExercisedCoin: r.ExercisedCoin,
+			SubAmt: r.SubscriptionAmt.Num(), Strike: r.StrikePrice.Num(),
+			DurationDays: r.Duration.Num(), APR: r.APR.Num(),
+			Status:      r.PurchaseStatus,
+			OptionType:  r.OptionType,
+			SettleDate:  time.UnixMilli(int64(r.SettleDate.Num())).UTC(),
+			PurchaseEnd: time.UnixMilli(int64(r.PurchaseEndTime.Num())).UTC(),
+			Raw:         mustRaw(r)})
+	}
+	return out, nil
+}
+
 func (s binanceDepSrc) DepositHistory(ctx context.Context, coin string) ([]legfunding.BinanceDepositRow, error) {
 	rows, err := s.c.DepositHistory(ctx, coin)
 	if err != nil {
@@ -117,7 +139,7 @@ func (s binanceDepSrc) DepositHistory(ctx context.Context, coin string) ([]legfu
 		}
 		ref := r.TxID
 		if ref == "" {
-			ref = fmt.Sprintf("id%d", r.ID) // 内部划转形 txId 空——hisrec 行 id 幂等键
+			ref = fmt.Sprintf("id%s", string(r.ID)) // 内部划转形 txId 空——hisrec 行 id 幂等键
 		}
 		out = append(out, legfunding.BinanceDepositRow{
 			Ref: ref, Ccy: r.Coin, Amt: amt, Status: string(r.Status),
