@@ -1,8 +1,9 @@
 // yieldarm.go —— DCD 选品臂双条件放行律+报价排序面（O-49274，判词钦定
 // 不议——施工只造机械面）：
 //
-//	行权价=业主可接受卖价（默认=现价×anchor_mult 起步档，近档优先于远档；
-//	  业主报锚价=app_config research.dcd.yield_anchor_px>0 覆盖现价档）；
+//	行权价=业主可接受卖价（双层锚=max(底价锚 yield_anchor_px, 现价×
+//	  anchor_mult 浮动带)——px>0=「跌破不卖」绝价地板+带随价浮,
+//	  px=0=纯浮动带缺省；近档优先于远档）；
 //	年化息率 ≥ 活期 earn_apy×apr_mult（earn_apy=md_earn_rate 最新——
 //	  锁仓币无率回落 USDT 档；缺位=unevaluable fail-closed）；
 //	深虚值薄息档（95000-C 式）由 APR 条件自然滤——息率/被卖走概率同硬币。
@@ -28,7 +29,7 @@ import (
 type YieldParams struct {
 	AnchorMult float64 // 现价锚倍（默认 1.15——C 要求 strike≥spot×此值）
 	APRMul     float64 // 息率门槛倍（默认 3——APR≥earn_apy×此值）
-	AnchorPx   float64 // 业主报锚价（>0 覆盖现价×AnchorMult 档——C/P 同锚）
+	AnchorPx   float64 // 业主底价锚（>0=「跌破不卖」绝价——C 锚=max(px,spot×mult) 双层,P 同锚=可接受买价上限）
 }
 
 // QuoteRow 报价排序面行（产出面=ops_event 量表行+md_dcd_product 在册）。
@@ -46,13 +47,16 @@ type QuoteRow struct {
 	Reason    string // 未过拒因
 }
 
-// anchorOf 可接受价锚（业主报锚价优先；缺省=现价×mult——P 取倒数档
-// spot/mult=折扣买价律对称）。
+// anchorOf 可接受价锚——双层锚（业主令 11-30 浮动带裁）：
+// C 锚=max(底价锚 px, 现价×mult 浮动带)——px=「跌破不卖」绝价
+// （市崩锚不跟跌、行权价全不及格=持币等），浮动带跟涨
+// （市涨锚随价上,不拿陈锚低价卖飞）；px=0=纯浮动带缺省。
 func anchorOf(spot float64, yp YieldParams) float64 {
+	band := spot * yp.AnchorMult
 	if yp.AnchorPx > 0 {
-		return yp.AnchorPx
+		return math.Max(yp.AnchorPx, band)
 	}
-	return spot * yp.AnchorMult
+	return band
 }
 
 // floorOf 方向闸下限（C=strike≥anchor 卖高；P=strike≤spot/mult 折扣买

@@ -112,6 +112,24 @@ func TestDualConditionLaw(t *testing.T) {
 	if e.Verdict != "proposed" {
 		t.Fatalf("业主锚上产品应过: %s/%s", e.Verdict, e.Reason)
 	}
+	// 双层锚浮动带律（业主令11-30）：px=82000底价+市涨 spot×mult
+	// 上浮至103500——strike 100000 高于底价但低于浮带=拒（陈锚低价
+	// 卖飞防）；旧语义（px覆盖）此例必过=对抗锚。
+	ypF := YieldParams{AnchorMult: 1.15, APRMul: 3, AnchorPx: 82000}
+	e = EvaluateYield(Product{ProductID: "c10", Uly: "BTC-USD", Direction: "C",
+		Strike: 100000, Expiry: d7, AnnualizedYield: 0.30, MinSize: 0.001},
+		90000, 1.0, yTestAP, ypF, npTest)
+	if e.Verdict != "rejected" || e.Reason != "anchor_below" {
+		t.Fatalf("浮动带律失败(应拒陈锚下卖飞): %s/%s", e.Verdict, e.Reason)
+	}
+	// 同参市崩径：spot 50000→max(82000,57500)=82000 底价锚不跟跌——
+	// 82000 以下全拒=持币等（绝价地板律）。
+	e = EvaluateYield(Product{ProductID: "c11", Uly: "BTC-USD", Direction: "C",
+		Strike: 60000, Expiry: d7, AnnualizedYield: 0.30, MinSize: 0.001},
+		50000, 1.0, yTestAP, ypF, npTest)
+	if e.Verdict != "rejected" || e.Reason != "anchor_below" {
+		t.Fatalf("绝价地板律失败(市崩底价锚不跟跌): %s/%s", e.Verdict, e.Reason)
+	}
 }
 
 // TestRankQuotesOrder 报价排序面锚：过闸组锚档邻近升序排前（近档高息
