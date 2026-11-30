@@ -306,6 +306,19 @@ image_face_clean() {
 	done <<< "$files"
 	return 0
 }
+# 工单#51848 谱外件归树——证空跳部署≠谱外滞树：scripts/*类nondeploy
+# 「检出即生效」件归synced树靠deploy_sync（deploy_image尾步⑧），clean
+# 路径exit 0永不达=惰性滞留至凑巧real deploy（8fe99692 23:20合→/opt/o
+# dispatch仍Nov29实证）。deploy_sync幂等低风险——水位径两出（水位在案/
+# 水位新落）皆补跑；败=升件显形不翻跳部署（跳部署判据=谱系证空本身非
+# sync成败；水位在案径每拍重跑sync——败拍自愈于ssh/rsync复通日）。
+clean_sync() {
+	if bash scripts/deploy_sync.sh; then
+		say "谱外件归树 deploy_sync 已跑"
+	else
+		esc "deploy_sync_clean_fail" "部署/deploy_sync_clean_fail: 谱系证空路径 deploy_sync 败 rc=$?——谱外件滞树（scripts/*检出即生效类归不了synced树）,下拍自动重试,归唤知会话查 ssh/rsync 径"
+	fi
+}
 HEAD=$(git rev-parse master)
 DEPLOYED=$([ -n "$DSN" ] && psql "$DSN" -qAt -c "SELECT (regexp_match(note,'o-core:([0-9a-f]+)'))[1] FROM ops_event WHERE seat='DEPLOY' AND event='部署' AND note LIKE '%rc=0%' AND note LIKE '%o-core:%' ORDER BY id DESC LIMIT 1" 2>/dev/null) # T-13283：行类滤先——deploy-oci 臂行同 seat/event/rc=0 无 o-core: 标记，取最新行后 extract 必空(假滞差→多余部署)
 SHORT=${HEAD:0:12}
@@ -326,6 +339,7 @@ if [ -z "$DEPLOYED" ] || [ "${HEAD:0:${#DEPLOYED}}" != "$DEPLOYED" ]; then
 	CLEANWM=$([ -n "$DSN" ] && psql "$DSN" -qAt -c "SELECT (regexp_match(note,'o-core-clean:([0-9a-f]+)'))[1] FROM ops_event WHERE seat='DEPLOY' AND event='部署' AND note LIKE '%o-core-clean:%' ORDER BY id DESC LIMIT 1" 2>/dev/null) # tolerate: DSN缺=空——退正常滞差部署
 	if [ -n "$CLEANWM" ] && [ "${HEAD:0:${#CLEANWM}}" = "$CLEANWM" ]; then
 		HB_STATE=clean水位; say "谱系证空水位在案(o-core-clean:$CLEANWM)——跳部署"
+		clean_sync
 		exit 0
 	fi
 	if image_face_clean "$DEPLOYED"; then
@@ -333,6 +347,7 @@ if [ -z "$DEPLOYED" ] || [ "${HEAD:0:${#DEPLOYED}}" != "$DEPLOYED" ]; then
 			VALUES('DEPLOY','部署','','o-core-clean:$SHORT rc=0 base=$DEPLOYED 谱系证空——diff全件在cmd/core依赖闭包(go list -deps实算)∪构建输入外,镜像面零重启')" >/dev/null 2>&1 \
 			|| say "水位行写败（不阻断）" # tolerate: 水位写败=下拍重判重发同一跳，不翻部署
 		HB_STATE=证空跳部署; say "谱系证空——o-core-clean:$SHORT 水位落,SG零重启"
+		clean_sync
 		exit 0
 	fi
 	# ── 工单#25760 o-core 换件部署窗（谱系证内=镜像必换+钱径重启）──

@@ -150,7 +150,7 @@ chmod +x "$T/bin/gh"
 
 # ── 夹具：bare origin + master 对齐 clone（真 git；脚本/stub 入 base commit）──
 new_repo() {
-	rm -rf "$T/o" "$T/origin.git" "$T/psql.log" "$T/psql_ok.log" "$T/calls.log" "$T/out" "$T/systemctl.log"
+	rm -rf "$T/o" "$T/origin.git" "$T/psql.log" "$T/psql_ok.log" "$T/calls.log" "$T/out" "$T/systemctl.log" "$T/sync.log"
 	git init --bare -q "$T/origin.git"
 	git init -q -b master "$T/o"
 	git -C "$T/o" config user.email t@t
@@ -166,6 +166,11 @@ EOF
 #!/usr/bin/env bash
 echo called >> "${CALL_LOG:-/dev/null}"
 exit 0
+EOF
+	cat > "$T/o/scripts/deploy_sync.sh" <<'EOF'
+#!/usr/bin/env bash
+echo sync >> "${SYNC_LOG:-/dev/null}"
+exit "${T_SYNC_FAIL:-0}"
 EOF
 	echo base > "$T/o/docs/base.md"
 	git -C "$T/o" add -A
@@ -209,6 +214,7 @@ gorun_ff() { # 本地回 UNITS、origin 已在变更尖 → deploy_watch ff 径
 run_dw() { # $1=now epoch [$2=T_WIN] [$3=T_MAXH] [$4=T_CLEANWM] [$5=T_QUEUED] [$6=T_CIV]
 	( cd "$T/o" && env PATH="$T/bin:$PATH" FIN_PG_DSN=stub REPORT_ENV_FILE="$T/envfile" \
 		PSQL_LOG="$T/psql.log" PSQL_OK="$T/psql_ok.log" CALL_LOG="$T/calls.log" \
+		SYNC_LOG="$T/sync.log" T_SYNC_FAIL="${T_SYNC_FAIL:-0}" \
 		O_DEPLOY_NOW_EPOCH="$1" T_DEPLOYED="$BASE" \
 		T_WIN="${2:-19:00-21:00}" T_MAXH="${3:-26}" \
 		T_CLEANWM="${4:-}" T_QUEUED="${5:-0}" T_DIRTYN="${T_DIRTYN:-0}" \
@@ -249,6 +255,7 @@ run_dw "$(now_of '2026-11-20 10:00:00')"
 has 'o-core-clean:' "$T/psql.log" && ok "o-core-clean 水位落" || bad "o-core-clean 水位缺"
 [ ! -s "$T/calls.log" ] && ok "证空零换件" || bad "证空竟换件"
 has 'ocore-window 入窗' "$T/psql.log" && bad "证空竟入窗队列" || ok "证空不入窗队列"
+[ -s "$T/sync.log" ] && ok "证空径 deploy_sync 补跑（谱外件归树 O-51848）" || bad "证空径 sync 缺——谱外件滞树回潮"
 
 # ═══ ④ 水位在案 → 跳部署 ═══
 echo "== ④ 水位在案跳部署 =="
@@ -256,6 +263,7 @@ new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
 run_dw "$(now_of '2026-11-20 10:00:00')" 19:00-21:00 26 "$HEAD2"
 has '谱系证空水位在案' "$T/out" && ok "水位在案判词" || bad "水位在案判词缺"
 [ ! -s "$T/calls.log" ] && ok "水位在案零换件" || bad "水位在案竟换件"
+[ -s "$T/sync.log" ] && ok "水位在案径 deploy_sync 补跑" || bad "水位在案径 sync 缺"
 
 # ═══ ⑤ 越窗未放 → 升件 ═══
 echo "== ⑤ 越窗未放升件 =="
@@ -429,6 +437,13 @@ T_SVC_FAIL="o-wakebus" run_dw "$(now_of '2026-11-20 10:00:00')"
 has 'restart o-wakebus.service' "$T/systemctl.log" && ok "重启尝试在案" || bad "重启未尝试"
 has 'deploy_gorun_restart' "$T/psql.log" && ok "升件在账" || bad "升件缺"
 has 'gorun ff 重启 o-wakebus 败' "$T/out" && ok "败判词" || bad "败判词缺"
+
+# ═══ ㉔ 证空径 sync 败 → deploy_sync_clean_fail 升件+rc0 不翻跳部署 ═══
+echo "== ㉔ 证空径 sync 败升件 =="
+new_repo; second_commit docs/note.md "doc" "2026-11-20T03:00:00"
+T_SYNC_FAIL=1 run_dw "$(now_of '2026-11-20 10:00:00')"
+has 'deploy_sync_clean_fail' "$T/psql.log" && ok "sync 败升件在账" || bad "sync 败升件缺"
+[ ! -s "$T/calls.log" ] && ok "sync 败仍零换件（跳部署判不翻）" || bad "sync 败竟换件"
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]
