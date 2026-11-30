@@ -68,6 +68,33 @@ func bsCallUndisc(spot, strike, sigma, tYears float64) (call, pEx float64) {
 	return spot*normCDF(d1) - strike*normCDF(d2), normCDF(d2)
 }
 
+// impliedSigmaOf 报价面隐含σ反解（业主令11-30——DCD APR=venue给腿
+// 的期权溢价年化，反解BSσ=市场对该档行权价的波动率定价——市场
+// 真金投票的风险中性共识，非我方动量假设）。premFrac=溢价占名义
+// 比（≈APR×tYears）；bisection σ∈[0.02,3]，prem≤内在值→返下限档
+// （贴价报价即内在值，无时间价值可解）。
+func impliedSigmaOf(spot, strike, tYears, premFrac float64) float64 {
+	if spot <= 0 || strike <= 0 || tYears <= 0 {
+		return 0
+	}
+	premUSD := premFrac * spot
+	intrinsic := math.Max(0, spot-strike)
+	if premUSD <= intrinsic {
+		return 0.02
+	}
+	lo, hi := 0.02, 3.0
+	for i := 0; i < 60; i++ {
+		mid := (lo + hi) / 2
+		call, _ := bsCallUndisc(spot, strike, mid, tYears)
+		if call < premUSD {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return (lo + hi) / 2
+}
+
 // ScoreDisp 四策略期望收益评分（纯函数——排序 desc ScoreAPR，nil 沉底；
 // 裸持=0 基准锚非「最优」断言）。
 func ScoreDisp(in DispInput) []DispRow {
@@ -105,10 +132,30 @@ func ScoreDisp(in DispInput) []DispRow {
 		rows = append(rows, DispRow{Strategy: "dcd_ladder", Exposure: "delta_long_upside_capped",
 			Components: map[string]float64{}, Note: "no_qualifying_legs——虚值10-30%档零在册"})
 	} else {
+		// 报价面隐含σ（业主令11-30）：每腿APR×t=venue溢价反解σ_i,
+		// 中位σ_mkt=市场共识波动率水平——用它定价每腿让渡成本,
+		// APR高于σ_mkt隐含公允值的腿=真富溢价正分;腿集空/退化
+		// 回退 in.Sigma(0.6) 假设档。
+		var sigs []float64
+		for _, l := range legs {
+			t := l.TermDays / 365
+			if s := impliedSigmaOf(in.Spot, l.Strike, t, l.APR*t); s > 0 {
+				sigs = append(sigs, s)
+			}
+		}
+		sigmaMkt := sigma
+		if n := len(sigs); n > 0 {
+			sort.Float64s(sigs)
+			if n%2 == 1 {
+				sigmaMkt = sigs[n/2]
+			} else {
+				sigmaMkt = (sigs[n/2-1] + sigs[n/2]) / 2
+			}
+		}
 		var sumAPR, sumP, wsum float64
 		for _, l := range legs {
 			t := l.TermDays / 365
-			call, pEx := bsCallUndisc(in.Spot, l.Strike, sigma, t)
+			call, pEx := bsCallUndisc(in.Spot, l.Strike, sigmaMkt, t)
 			// 腿年化净分=息率 − 让渡成本年化（call/Spot/T→APR 空间）。
 			legAPR := l.APR - call/(in.Spot*t)
 			sumAPR += legAPR
@@ -120,8 +167,9 @@ func ScoreDisp(in DispInput) []DispRow {
 		usd := apr * notional * h / 365
 		rows = append(rows, DispRow{Strategy: "dcd_ladder", ScoreAPR: &apr, ScoreUSD: &usd,
 			Exposure: "delta_long_upside_capped_10_30pct", PExercise: &pEx,
-			Components: map[string]float64{"legs": wsum, "mean_apr": sumAPR / wsum},
-			Note:       "滚动卖call收息——上行让渡已计入期权价值成本"})
+			Components: map[string]float64{"legs": wsum, "mean_apr": sumAPR / wsum,
+				"sigma_mkt": sigmaMkt},
+			Note: "滚动卖call收息——上行让渡按报价面隐含σ定价"})
 	}
 
 	// ③ OKX 空腿对冲——永续空头 delta 中性吃 funding：carry=费率×

@@ -31,10 +31,14 @@ func TestScoreDispFourStrategies(t *testing.T) {
 		byName["bare_hold"].Exposure != "delta_long_unhedged" {
 		t.Fatalf("裸持基准错: %+v", byName["bare_hold"])
 	}
-	// DCD 梯=两腿在册（l3/l4 档外剔）——息率>让渡成本→正分+被卖走概率档。
+	// DCD 梯=两腿在册（l3/l4 档外剔）——隐含σ面(l1 σ≈0.61/l2 σ≈0.66)
+	// 中位σ_mkt定价让渡：公允报价→近零分（息率≈让渡成本不美化）。
 	d := byName["dcd_ladder"]
-	if d.ScoreAPR == nil || *d.ScoreAPR <= 0 {
-		t.Fatalf("DCD 梯应正分: %+v", d)
+	if d.ScoreAPR == nil {
+		t.Fatalf("DCD 梯行应评分: %+v", d)
+	}
+	if d.Components["sigma_mkt"] <= 0 || d.Components["sigma_mkt"] > 3 {
+		t.Fatalf("隐含σ面缺席: %+v", d.Components)
 	}
 	if d.PExercise == nil || *d.PExercise <= 0 || *d.PExercise >= 1 {
 		t.Fatalf("被卖走概率档异常: %v", d.PExercise)
@@ -96,6 +100,29 @@ func TestScoreDispNoLegs(t *testing.T) {
 			}
 			return
 		}
+	}
+	t.Fatal("dcd_ladder 行缺席")
+}
+
+// TestScoreDispRichQuotes 富溢价显分锚：l_r 报价 σ_i 明显高于
+// 微笑水平→σ_mkt 定价下真富腿正分（价差正期望显形——公允
+// 报价近零的对照锚在 FourStrategies 案）。
+func TestScoreDispRichQuotes(t *testing.T) {
+	rows := ScoreDisp(DispInput{
+		Spot: 100000, BTCAmount: 0.1, HorizonDays: 30, Sigma: 0.6,
+		Legs: []DispLeg{
+			{ProductID: "rich", Strike: 115000, APR: 0.60, TermDays: 14}, // 报价超富——σ_i 远高中位
+			{ProductID: "fair", Strike: 125000, APR: 0.15, TermDays: 30}, // 公允档
+		},
+	})
+	for _, r := range rows {
+		if r.Strategy != "dcd_ladder" {
+			continue
+		}
+		if r.ScoreAPR == nil || *r.ScoreAPR <= 0 {
+			t.Fatalf("富溢价腿应正分: %+v", r)
+		}
+		return
 	}
 	t.Fatal("dcd_ladder 行缺席")
 }
