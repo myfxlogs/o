@@ -110,6 +110,9 @@ func (r *Runner) reconAccounts(ctx context.Context,
 		return nil
 	}
 	rs := r.reconRows(ctx, accts, ven, wl, parked, dcdBase, nativeBase)
+	// O-49025：okx 三桶 USDT 搬移腿当拍簿记——venue 实读镜像先行，
+	// rs.net 原地回写使告警判据见镜像后净额（可见差腿簿非豁免）。
+	r.mirrorBucketTransfers(ctx, rs, accts, tol)
 	for _, x := range rs {
 		// T-0081 已知残差豁免：未过期豁免额补进容差——只压已定性部分，
 		// unexplained 超额仍即报（豁免≠白名单静默一切）。

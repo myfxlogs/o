@@ -105,12 +105,14 @@ func TestSettleAndBreakdown(t *testing.T) {
 func TestReconcileDiffAlert(t *testing.T) {
 	ctx, r := setup(t)
 	// 账本净额 100；venue 现读 200→差 100>0.5 容差=告警计门
+	// （O-49025：okx 三桶 USDT 差由搬移腿簿记不走告警径——造差落
+	// exness 主户保告警机制锚）。
 	var ven map[[2]string]float64
 	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) { return ven, nil, nil })
 	if _, err := Post(ctx, r.pool, Entry{Kind: "deposit", Venue: "okx", Ccy: "USDT", Amount: 100, SourceRef: 1, SourceTable: "t"}); err != nil {
 		t.Fatal(err)
 	}
-	ven = map[[2]string]float64{{"okx:funding", "USDT"}: 200}
+	ven = map[[2]string]float64{{"exness:3001157", "USD"}: 200}
 	if err := r.reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -147,8 +149,9 @@ func TestReconcileMultiSubAccountAggregated(t *testing.T) {
 	if n := r.rej.Snapshot()["ledger/diff_alert"]; n != 0 {
 		t.Fatalf("账户平账误报: diff_alert=%d（应 0——两户各自账实平）", n)
 	}
-	// 反向证：funding 户缺 50→该户差超容差必须告警（trading 户平不互掩）。
-	ven = map[[2]string]float64{{"okx:funding", "USDT"}: 50, {"okx:trading", "USDT"}: 50}
+	// 反向证：dcd 户缺 50→该户差超容差必须告警（trading 户平不互掩；
+	// O-49025：三桶 USDT 差走搬移腿簿记径，告警锚移 dcd 非镜像户）。
+	ven = map[[2]string]float64{{"okx:funding", "USDT"}: 100, {"okx:trading", "USDT"}: 50, {"okx:dcd", "USDT"}: 50}
 	if err := r.reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +261,9 @@ func TestReconcileDebounceWindows(t *testing.T) {
 		Amount: 100, SourceRef: 1, SourceTable: "t"}); err != nil {
 		t.Fatal(err)
 	}
-	ven = map[[2]string]float64{{"okx:funding", "USDT"}: 200} // 恒差 100 的判定态
+	// 恒差判定态落 okx:dcd（O-49025：三桶 USDT 差被搬移腿簿记吃掉不告警，
+	// debounce 判定锚须在镜像域外——dcd 恒差 200 每窗外拍必告警）。
+	ven = map[[2]string]float64{{"okx:dcd", "USDT"}: 200}
 	snap := func() int64 { return r.rej.Snapshot()["ledger/diff_alert"] }
 	expectSkip := func(stage string) {
 		before := snap()
@@ -324,13 +329,15 @@ func TestReconcileMTMOffset(t *testing.T) {
 	ctx, r := setup(t)
 	var ven map[[2]string]float64
 	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) { return ven, nil, nil })
-	if _, err := Post(ctx, r.pool, Entry{Kind: "trade_pnl", Venue: "okx", Ccy: "USDT",
-		Amount: 100, SourceRef: 1, SourceTable: "t"}); err != nil {
+	// O-49025：okx:trading USDT 差走搬移腿簿记不告警——mtm 锚移
+	// exness 主户（tradingOf 回退径同样吃 mtmMap，镜像域外照判）。
+	if _, err := Post(ctx, r.pool, Entry{Kind: "trade_pnl", Venue: "exness", Ccy: "USD",
+		Amount: 100, AccountID: "exness:3001157", SourceRef: 1, SourceTable: "t"}); err != nil {
 		t.Fatal(err)
 	}
-	ven = map[[2]string]float64{{"okx:trading", "USDT"}: 104.5}
+	ven = map[[2]string]float64{{"exness:3001157", "USD"}: 104.5}
 	r.WithMTM(func(ctx context.Context) (map[[2]string]float64, error) {
-		return map[[2]string]float64{{"okx", "USDT"}: 4.5}, nil
+		return map[[2]string]float64{{"exness", "USD"}: 4.5}, nil
 	})
 	if err := r.reconcile(ctx); err != nil {
 		t.Fatal(err)
@@ -362,9 +369,10 @@ func TestReconcileOffLedgerExempt(t *testing.T) {
 	if _, err := Post(ctx, r.pool, Entry{Kind: "deposit", Venue: "okx", Ccy: "USDT", Amount: 100, SourceRef: 1, SourceTable: "t"}); err != nil {
 		t.Fatal(err)
 	}
-	// 在册 USDT 差 1（>容差 0.5）→告警；账外 DOGE/Earn-BTC 钉巨额→零告警。
+	// 在册差锚移 okx:dcd USDT（O-49025：三桶 USDT 差由搬移腿簿记不告警——
+	// 白名单豁免锚须在镜像域外）；账外 DOGE/Earn-BTC 钉巨额→零告警。
 	ven = map[[2]string]float64{
-		{"okx:funding", "USDT"}: 101,
+		{"okx:dcd", "USDT"}:     101,
 		{"okx:funding", "DOGE"}: 999999,
 		{"okx:funding", "BTC"}:  8888,
 	}
