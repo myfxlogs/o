@@ -385,3 +385,96 @@ func TestMatrixSingleLegCell(t *testing.T) {
 		t.Fatalf("凭据缺/不符: %q err=%v", verdict, err)
 	}
 }
+
+// 锚⑨：工单#49891 death_gradient 闸活性拒抑音——fac<1 死刑梯度期演习
+// 开仓被拒=闸履职实证非病灶：verdict=fail 凭据照落（毕业闸 fail-closed
+// 不豁免）+拒词留 detail 事实行，ops_event 升件位抑音（24h 7 发全销
+// =注意力税）；对照 kill_switch 真病灶拒照旧升件。
+func TestMatrixDeathGradientQuiet(t *testing.T) {
+	ctx, m := setupMatrix(t)
+	mkOcc(t, ctx, m, "NEIRO-USDT-SWAP", "dir_perp_mom", "short_perp", "okx", 250)
+	cells, err := excell.Enumerate(ctx, m.Pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := excell.IndexByCoord(cells)[excell.CoordKey("dir_perp_mom", "okx", "short_perp")]
+	if c == nil {
+		t.Fatal("dir_perp_mom short_perp 格未枚举")
+	}
+	// 死刑梯度 fac=0.1（lifecycle.death_factor 0<f<1 域）+存量敞口
+	// 20000>maxExp*fac=10000 → open 恒拒 death_gradient（check.go 判序：
+	// notional_cap/venue_concentration 先过——本夹具名义/集中度不触）。
+	if _, err := m.Pool.Exec(ctx,
+		`INSERT INTO app_config(key,value) VALUES('lifecycle.death_factor','0.1'::jsonb)
+		 ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = m.Pool.Exec(ctx, `DELETE FROM app_config WHERE key='lifecycle.death_factor'`)
+	}()
+	var sid int64
+	if err := m.Pool.QueryRow(ctx,
+		`INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,venue)
+		 VALUES('EXPO-USDT-SWAP','exposure_stub','paper',20000,'okx') RETURNING id`).Scan(&sid); err != nil {
+		t.Fatal(err)
+	}
+	var eid int64
+	if err := m.Pool.QueryRow(ctx,
+		`INSERT INTO fin_execution(strategy_ref,inst_id,notional_usd,state)
+		 VALUES($1,'EXPO-USDT-SWAP',20000,'open') RETURNING id`, sid).Scan(&eid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Pool.Exec(ctx,
+		`INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd)
+		 VALUES($1,$2,'EXPO-USDT-SWAP',20000)`, eid, sid); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { // 敞口桩全退——tExp 是全局和，残留 20000 会抬后续测阈面
+		_, _ = m.Pool.Exec(ctx, `DELETE FROM fin_position WHERE execution_id=$1`, eid)
+		_, _ = m.Pool.Exec(ctx, `DELETE FROM fin_execution WHERE id=$1`, eid)
+		_, _ = m.Pool.Exec(ctx, `DELETE FROM fin_strategy WHERE id=$1`, sid)
+	}()
+	if err := m.Cfg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	res := m.runCell(ctx, *c, c.Tiers[0], excell.ShapeOKXSingleLeg)
+	if res.Verdict != "fail" || res.GateReject != "death_gradient" {
+		t.Fatalf("死刑梯度期演习应 fail+death_gradient 拒: %+v", res)
+	}
+	// 事实行不落：凭据 verdict=fail+detail 拒词在案（毕业闸照读不豁免）。
+	var verdict, detail string
+	if err := m.Pool.QueryRow(ctx, `SELECT verdict,detail FROM fin_exec_drill
+		WHERE cell_key=$1 ORDER BY id DESC LIMIT 1`, res.CellKey).Scan(&verdict, &detail); err != nil ||
+		verdict != "fail" || !strings.Contains(detail, "death_gradient") {
+		t.Fatalf("凭据事实行缺/不符: verdict=%q detail=%q err=%v", verdict, detail, err)
+	}
+	var escN int
+	if err := m.Pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE event='升件' AND esc_class='执行径演习' AND note LIKE '%'||$1||'%'`,
+		res.CellKey).Scan(&escN); err != nil || escN != 0 {
+		t.Fatalf("death_gradient 闸活性拒误升件=%d want 0（抑音缺=病灶回潮） err=%v", escN, err)
+	}
+	// 对照：kill_switch 真病灶拒（非活性词）照旧升件——抑音只盖
+	// death_gradient 单词不误伤余拒面。
+	if _, err := m.Pool.Exec(ctx,
+		`INSERT INTO app_config(key,value) VALUES('risk.kill_switch','true'::jsonb)
+		 ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = m.Pool.Exec(ctx, `INSERT INTO app_config(key,value) VALUES('risk.kill_switch','false'::jsonb)
+			ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`)
+	}()
+	if err := m.Cfg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	res2 := m.runCell(ctx, *c, c.Tiers[0], excell.ShapeOKXSingleLeg)
+	if res2.Verdict != "fail" || res2.GateReject != "kill_switch" {
+		t.Fatalf("kill_switch 期演习应 fail+kill_switch 拒: %+v", res2)
+	}
+	if err := m.Pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE event='升件' AND esc_class='执行径演习' AND note LIKE '%'||$1||'%'`,
+		res2.CellKey).Scan(&escN); err != nil || escN != 1 {
+		t.Fatalf("kill_switch 真病灶拒应升件=%d want 1（抑音误伤对照） err=%v", escN, err)
+	}
+}

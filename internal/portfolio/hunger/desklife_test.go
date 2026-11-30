@@ -206,6 +206,38 @@ func TestDesklifePremiseCrossNotationNoEsc(t *testing.T) {
 	}
 }
 
+// TestDesklifePremiseSkipsNonTicketRows 工单#49841 锚：desk 视图含
+// tkind≠'工单' 簿记行（处置/销案 anchor 行——note 永驻引退役名
+// 如 #46388 quarter_basis_long）——兜底 note 扫必须限 tkind='工单'
+// 白名单，否则非票行历史引名每周期复火 premise_dead（#43502 销后
+// #49804 同位再发实证）。对照真票同名仍升=过滤不误伤。
+func TestDesklifePremiseSkipsNonTicketRows(t *testing.T) {
+	s, pool := desklifeFixture(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd)
+		 VALUES('N1-USDT-SWAP','dead_tmpl_y','retired',100)`); err != nil {
+		t.Fatal(err)
+	}
+	var nonTicket int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO ops_event(seat,event,ticket,note,ts)
+		 VALUES('唤知席','工单','', '升件#43502 销——premise实（dead_tmpl_y确全退役）但底票非前提死', now()-interval '1 day')
+		 RETURNING id`).Scan(&nonTicket); err != nil {
+		t.Fatal(err)
+	}
+	id := seedDesklifeTicket(t, pool, "工单/foo-deadrefy: dead_tmpl_y 族复活评审", 1)
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := desklifeEscCount(t, pool, deskPremiseEscClass, itoa(nonTicket)); n != 0 {
+		t.Fatalf("非票行误升 premise_dead=%d want 0（tkind 白名单缺=病灶回潮）", n)
+	}
+	if n := desklifeEscCount(t, pool, deskPremiseEscClass, itoa(id)); n != 1 {
+		t.Fatalf("真票 premise_dead 升件=%d want 1（白名单误伤对照）", n)
+	}
+}
+
 func TestDesklifeDecayOnce(t *testing.T) {
 	s, pool := desklifeFixture(t)
 	ctx := context.Background()

@@ -58,6 +58,7 @@ func (m *Matrix) execSingleLeg(ctx context.Context, res *CellResult, vs *simvenu
 		Legs: []string{c.Direction}, NotionalUSD: t.Notional, Leverage: 1, Kind: "open"})
 	if !dec.Allow {
 		res.Verdict, res.Detail = "fail", res.Detail+" 演习开仓被闸拒（"+dec.Reason+"）"
+		res.GateReject = dec.Reason
 		return
 	}
 	execID, err := runner.ExecuteDir(ctx, execution.Intent{DecisionID: dec.DecisionID,
