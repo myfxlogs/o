@@ -51,5 +51,5 @@ trend_mech…）——两键域不全等。按 family 单键判覆盖会双向�
 - 真臂产出仍走原 template（funding-extreme-fade 等）——hypcard:* 行不进
   SG fin_opp_eval 镜像（qEvalFresh 谓词天然滤），只进 md_eval_pulse
   'hypcard:*' 键（deriveKinds 空→族沉默探针出域）。
-- direction 词表扩 'hyp_screen' 两链同改（fin_0287/md_1114）——筛查行
+- direction 词表扩 'hyp_screen' 两链同改（fin_0288/md_1114）——筛查行
   专用词不混真臂方向语义。
