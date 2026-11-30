@@ -233,6 +233,20 @@ func hedgeBeat(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client, okcl
 			return
 		case <-tk.C:
 		}
+		// O-50409 库存自动推导拍前段：venue 实读写 mined_inventory 行
+		// 再走 hedgeOnce 读行（消费契约零改）——凭据缺席/读败=不写行
+		// 下拍重试，存量行陈旧自然让 hedge 停手 fail-closed。
+		bcli, berr := binanceClientFor(ctx, pool)
+		switch {
+		case errors.Is(berr, errBinanceNoVenue):
+			// venue 未接入=推导面不启零行让位（同 hedge 库存缺席语义）
+		case berr != nil:
+			log.Printf("[hedge] 库存推导凭据解算败（下拍重试）: %v", berr)
+		default:
+			if derr := deriveInventory(ctx, pool, bcli); derr != nil {
+				log.Printf("[hedge] 库存推导败（下拍重试）: %v", derr)
+			}
+		}
 		metaRaw, merr := okcli.InstrumentMeta(ctx, "SWAP", instID)
 		if merr != nil {
 			log.Printf("[hedge] instruments 读败本拍让位: %v", merr)

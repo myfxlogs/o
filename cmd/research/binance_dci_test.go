@@ -99,6 +99,35 @@ func TestDCIProductToDCD(t *testing.T) {
 	}
 }
 
+// O-50409 验收⑤锚：活期并入可动——现货0+活期0.002→可动0.002；
+// 应付对合并额扣一次不逐桶重复扣（排雷钉）。
+func TestBinanceAvailMergeEarn(t *testing.T) {
+	out := binanceAvailMerge(
+		map[string]float64{"BTC": 0},
+		map[string]float64{"BTC": 0.002},
+		map[string]float64{})
+	if math.Abs(out["BTC"]-0.002) > 1e-9 {
+		t.Fatalf("活期并入锚: 期望0.002 got=%v", out["BTC"])
+	}
+	// 合并后对一笔应付扣一次：现货0.003+活期0.002−应付0.001=0.004
+	// （逐桶扣=0.003−0.001+0.002−0.001=0.003 双扣幻影——钉死不发生）。
+	out = binanceAvailMerge(
+		map[string]float64{"BTC": 0.003},
+		map[string]float64{"BTC": 0.002},
+		map[string]float64{"BTC": 0.001})
+	if math.Abs(out["BTC"]-0.004) > 1e-9 {
+		t.Fatalf("合并扣应付锚: 期望0.004 got=%v", out["BTC"])
+	}
+	// earn-only 币种入图（现货零余额币不丢活期面）。
+	out = binanceAvailMerge(
+		map[string]float64{},
+		map[string]float64{"ETH": 0.5},
+		map[string]float64{})
+	if math.Abs(out["ETH"]-0.5) > 1e-9 {
+		t.Fatalf("earn-only 币种锚: got=%v", out)
+	}
+}
+
 // 对清单缺省回落 BTC-USDT（无池 config=键缺席路径）。
 func TestBinanceDCIPairsDefault(t *testing.T) {
 	pairs := binanceDCIPairs(config.New(nil))

@@ -354,6 +354,7 @@ func TestMain(m *testing.M) {
 			"fin_trx_vote_apr",
 			"fin_trx_vote_rebalance",
 			"fin_cashflow",
+			"fin_partner_payable",
 			"fin_guard_suspend",
 			"fin_holding",
 			"fin_opp_template",
