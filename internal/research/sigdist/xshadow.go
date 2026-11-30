@@ -91,9 +91,14 @@ func (r *Runner) mt5Mid(ctx context.Context, mt5Sym string) (mid float64, ts tim
 	if mid, ts, ok = r.mt5TickMid(ctx, mt5Sym); ok {
 		return mid, ts, "tick", true
 	}
+	// O-49278：mt5_swap 键=户命名空间 venue:sym——裸 sym 先解析全键。
+	swapKey, okKey := mt5.SwapKeyOK(ctx, r.pool, mt5Sym)
+	if !okKey {
+		return 0, ts, "", false
+	}
 	err := r.pool.QueryRow(ctx, `SELECT (meta->>'mid')::float8, ts FROM md_signal
 		WHERE kind='mt5_swap' AND key=$1 AND ts > now()-interval '8 hours'`,
-		mt5Sym).Scan(&mid, &ts)
+		swapKey).Scan(&mid, &ts)
 	if err != nil || mid <= 0 {
 		return 0, ts, "", false // 快照缺/零价——缺席如实
 	}

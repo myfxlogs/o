@@ -12,6 +12,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"o/internal/mt5"
 )
 
 // xvenueSwapAccounting mt5 腿 swap 摊提一拍（scan 内随 paperAccounting 同序）。
@@ -51,8 +53,13 @@ func (r *Runner) xvenueSwapAccounting(ctx context.Context) error {
 		}
 		var metaB []byte
 		var sigTs time.Time
+		// O-49278：x.inst=map 裸 sym，mt5_swap 实键=户命名空间 venue:sym——先解析。
+		swapKey, okKey := mt5.SwapKeyOK(ctx, r.pool, x.inst)
+		if !okKey {
+			continue
+		}
 		if err := r.pool.QueryRow(ctx, `SELECT meta, ts FROM md_signal
-			WHERE kind='mt5_swap' AND key=$1 ORDER BY ts DESC LIMIT 1`, x.inst).Scan(&metaB, &sigTs); err != nil {
+			WHERE kind='mt5_swap' AND key=$1 ORDER BY ts DESC LIMIT 1`, swapKey).Scan(&metaB, &sigTs); err != nil {
 			continue // 信号行缺=摊提缺件如实（不造零账）
 		}
 		var meta map[string]any

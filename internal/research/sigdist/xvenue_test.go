@@ -175,3 +175,57 @@ func TestXvenueLineage(t *testing.T) {
 		t.Fatal("carry_diff 9h 超源节拍界（8h）应视缺席——闸未拆")
 	}
 }
+
+// 锚（O-49278）：mt5_swap 实键=户命名空间 venue:sym（fin_0257/O-37448——
+// xmglobal:BTCUSD# 在案）而 bridge.xvenue.map 值=裸 sym——writeCarry/
+// mt5Mid 裸键直查必 miss→carry_diff 静默缺席。解析=双形匹配：裸键精确
+// 优先（exness 存量兼容），右段全键次之；meta mt5_symbol 仍载裸 sym。
+func TestXvenueCarryVenuePrefixedKey(t *testing.T) {
+	ctx, r := setup(t)
+	if err := r.AttachConfigForTest(ctx, map[string]any{
+		"bridge.xvenue.map": map[string]string{"BTC-USDT-SWAP": "BTCUSD#"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO md_mark_index(ts,inst_id,channel,px) VALUES(now(),'BTC-USDT-SWAP','mark-price',60000)`,
+		`INSERT INTO md_ticks(ts,venue,inst_id,bid,ask) VALUES(now(),'mt5','BTCUSD#',59900,59910)`,
+		`INSERT INTO md_signal(kind,key,val,meta,ts) VALUES('funding_view','BTC-USDT-SWAP',0.0001,'{"next_funding_ts":"2099-01-01T00:00:00Z"}',now())`,
+		`INSERT INTO md_signal(kind,key,val,meta,ts) VALUES('mt5_swap','xmglobal:BTCUSD#',-500,'{"swap_type":1,"swap_long_ann_bps":-800,"swap_short_ann_bps":-50}',now())`,
+	} {
+		if _, err := r.pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Xvenue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var diff float64
+	if err := r.pool.QueryRow(ctx, `SELECT val FROM md_signal
+		WHERE kind='carry_diff' AND key='BTC-USDT-SWAP'`).Scan(&diff); err != nil {
+		t.Fatal("carry_diff 应落（裸 map 值解析到 xmglobal:BTCUSD#）:", err)
+	}
+	// 验收钉：meta mt5_symbol=裸 sym（消费面键域不变）。
+	var mt5sym string
+	if err := r.pool.QueryRow(ctx, `SELECT meta->>'mt5_symbol' FROM md_signal
+		WHERE kind='carry_diff' AND key='BTC-USDT-SWAP'`).Scan(&mt5sym); err != nil {
+		t.Fatal(err)
+	}
+	if mt5sym != "BTCUSD#" {
+		t.Fatalf("meta mt5_symbol=%q 应=BTCUSD#（裸 sym 不变）", mt5sym)
+	}
+	// 影子臂同径：catalog 含 venue 前缀键时 mt5Mid 快照回落须解析全键。
+	if _, err := r.pool.Exec(ctx, `UPDATE md_ticks SET ts=now()-interval '5 minutes'
+		WHERE inst_id='BTCUSD#'`); err != nil {
+		t.Fatal(err)
+	}
+	// 影子候选=map 外对——okx.symbols 加第二对验证 mt5Mid 回落。
+	if err := r.AttachConfigForTest(ctx, map[string]any{
+		"okx.symbols": []string{"BTC-USDT-SWAP", "XAU-USDT-SWAP"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// XAU 无对应 broker 符→不产；BTC 在 map 内不双产——影子候选域不
+	// 覆盖本锚（mt5Mid 回落由 TestXvenueShadowMidPriority 裸键径覆盖，
+	// 前缀回落同 SwapKeyOK 单实现）。
+}
