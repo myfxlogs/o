@@ -170,7 +170,8 @@ func binanceStreamConsume(ctx context.Context, pool *pgxpool.Pool, st *binanceSt
 	st.mu.Unlock()
 	data, _ := json.Marshal(map[string]any{"balances": st.snapshotBalances()})
 	if _, err := pool.Exec(ctx, `INSERT INTO md_account_events(ts,venue,channel,ccy,inst_id,data)
-		VALUES(now(),'binance','user_stream','','balance',$1)`, data); err != nil {
+		VALUES(now(),'binance','user_stream','','balance',$1)
+		ON CONFLICT (venue,channel,ccy,inst_id) DO UPDATE SET ts=excluded.ts,data=excluded.data`, data); err != nil {
 		log.Printf("[binance-stream] 余额缓存落账败: %v", err)
 	}
 }
@@ -239,7 +240,8 @@ func binanceEarnBeat(ctx context.Context, pool *pgxpool.Pool, cli *binanceexec.C
 			}
 			data, _ := json.Marshal(map[string]any{"positions": rs})
 			if _, err := pool.Exec(ctx, `INSERT INTO md_account_events(ts,venue,channel,ccy,inst_id,data)
-				VALUES(now(),'binance','earn_parking','','flexible',$1)`, data); err != nil {
+				VALUES(now(),'binance','earn_parking','','flexible',$1)
+				ON CONFLICT (venue,channel,ccy,inst_id) DO UPDATE SET ts=excluded.ts,data=excluded.data`, data); err != nil {
 				log.Printf("[binance-stream] earn_parking 落账败: %v", err)
 			}
 		}

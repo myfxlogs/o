@@ -183,7 +183,7 @@ func hedgeAdjust(ctx context.Context, pool *pgxpool.Pool, venue hedgeVenue,
 			fmt.Sprintf("hedge 防御闸拒动：cur %.6f+本单 %.6f > 库存 %.6f×ratio %.3f=%.6f——投机空头永禁", shortBTC, contracts*meta.ctVal, inv, ratio, inv*ratio))
 		return false
 	}
-	clOrdID := fmt.Sprintf("hdge-%d", time.Now().UnixNano())
+	clOrdID := fmt.Sprintf("hdge%d", time.Now().UnixNano()) // 坑处置:OKX clOrdId 只收英数≤32——连字符=51000(KB okx-clordid-charset-alnum-only 在册再造,hdge<ns> 对 mgo/mgc 族形)
 	if _, err := venue.PlaceOrder(ctx, okxexec.OrderParams{
 		InstID: instID, TdMode: "cross", Side: side, OrdType: "market",
 		Sz: strconv.FormatFloat(contracts, 'f', -1, 64), ClOrdID: clOrdID,
