@@ -12,6 +12,11 @@
 // fin_strategy/执行面零触；三族收养=席权 decide 窄门另件，execfam 册载
 // paper_only 不在本臂消费。枚举≠评估：grammar.go 三族定义行/探针/
 // execfam 册均禁动。
+//
+// hypsweep.go（工单O-49322）：假想卡评估覆盖筛查臂——parked/proposed
+// 卡按 state/族枚举泛化扫（非三族写死），无臂覆盖卡落 unevaluable
+// 筛行 hypcard:* 命名空间；真臂产出键域与筛行键域诚实分域（探针计数
+// 键只认真臂 template——筛行≠产出不喂活性面）。
 package ossfam
 
 import (
@@ -35,13 +40,15 @@ import (
 
 // evalRow 一族一拍评估卡（inst 级=逐标的行；篮级=单行 inst_id='XSEC-MOM-BASKET'）。
 type evalRow struct {
-	inst     string
-	verdict  string // proposed/rejected/unevaluable——判据实判不美化
-	reason   string
-	grossAPR float64
-	netAPR   float64
-	legs     []string // 卡 leg_primitives 原语名入 legs 列
-	evidence map[string]any
+	inst      string
+	template  string // 空=臂模板；hyp-sweep 逐卡族键覆写（hypcard:* 命名空间）
+	direction string // 空=臂 direction；hyp-sweep 用 hyp_screen
+	verdict   string // proposed/rejected/unevaluable——判据实判不美化
+	reason    string
+	grossAPR  any // float64|null——screen 行无估值=NULL（指纹闸 NULL↔NULL 同指纹）
+	netAPR    any
+	legs      []string // 卡 leg_primitives 原语名入 legs 列
+	evidence  map[string]any
 }
 
 // arm 三族共享臂壳：pool/cfg/watch/rej/seat/template/direction 单点持有，
@@ -100,7 +107,14 @@ func (a *arm) commit(ctx context.Context, rows []evalRow) error {
 		for _, c := range rows {
 			ev, _ := json.Marshal(c.evidence)
 			legs, _ := json.Marshal(c.legs)
-			_, same, err := evalgate.SameFingerprint(ctx, tx, c.inst, a.template, a.direction, verdictOf(c), c.netAPR)
+			tpl, dir := c.template, c.direction
+			if tpl == "" {
+				tpl = a.template
+			}
+			if dir == "" {
+				dir = a.direction
+			}
+			_, same, err := evalgate.SameFingerprint(ctx, tx, c.inst, tpl, dir, verdictOf(c), c.netAPR)
 			if err != nil {
 				return err
 			}
@@ -109,7 +123,7 @@ func (a *arm) commit(ctx context.Context, rows []evalRow) error {
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO fin_opp_eval(inst_id,template,direction,gross_apr,net_apr,verdict,legs,evidence)
 				VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-				c.inst, a.template, a.direction, c.grossAPR, c.netAPR,
+				c.inst, tpl, dir, c.grossAPR, c.netAPR,
 				verdictOf(c), legs, ev); err != nil {
 				return err
 			}
