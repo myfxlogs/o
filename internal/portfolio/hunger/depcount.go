@@ -33,10 +33,12 @@ func (s *Sensor) depCounts(ctx context.Context, p depPair) (prodN, consN int, er
 			return 0, 0, fmt.Errorf("产者行情行数读败: %w", err)
 		}
 		consN = 1 // 消费者在册恒真（枚举本体=需求方）
-	case "scan": // T-0401③粗扫活性——产者=md_tick_scan 全谱新鲜行数
+	case "scan": // T-0401③粗扫活性——产者=md_tick_scan recv_ts 新鲜行数
+		// （O-49710：度量对齐消费容忍——recv_ts 本机收讫戳+60min 窗同
+		// quotes_face scanFreshSQL；ts=venue 行情戳让位环静默虚火根修）
 		if err = s.pool.QueryRow(ctx, `SELECT count(*) FROM md_tick_scan
-			WHERE ts>now()-make_interval(mins=>$1)`,
-			depblindLegFreshMin).Scan(&prodN); err != nil {
+			WHERE recv_ts>now()-make_interval(mins=>$1)`,
+			depblindScanRecvFreshMin).Scan(&prodN); err != nil {
 			return 0, 0, fmt.Errorf("产者粗扫行数读败: %w", err)
 		}
 		consN = 1

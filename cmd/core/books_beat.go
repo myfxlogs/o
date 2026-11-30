@@ -57,9 +57,9 @@ func (c coreService) booksBeat(ctx context.Context, deadSince map[string]time.Ti
 	//    残差透镜（工单O-27665 取舍b）：阈内不扰，阈外 note 附未载类
 	//    明细+venue 腿跨窗差——「残差为何残」可读非黑盒，口径不动。
 	ghost := resid > booksGhostUSD || resid < -booksGhostUSD
-	lens := ""
+	lens, legDiff := "", ""
 	if ghost {
-		lens = c.residLens(ctx, tsPrev, tsNow)
+		lens, legDiff = c.residLens(ctx, tsPrev, tsNow)
 	}
 	note := booksNote(fp, delta, flow, earned, resid, tsPrev, tsNow, lens)
 	if _, err := c.pool.Exec(ctx,
@@ -67,7 +67,15 @@ func (c coreService) booksBeat(ctx context.Context, deadSince map[string]time.Ti
 		note); err != nil {
 		return
 	}
-	c.escEdgeUV(ctx, deadSince, "对账", "nav_residual", fmt.Sprintf("%.0f", resid), ghost, func() string {
+	// O-49404：升件指纹改腿差签名——残差量随 20h 窗滑动慢漂，量指纹
+	// 每拍破纹复火（升件#49215/#49380 同签异值实证，窗尾~19h 预期
+	// ~20 件同因件）；腿集差=「残差为何残」因签名，同因同签抑火、
+	// 真新腿集变异签仍火。legDiff 空（纯未载类因）回落量指纹原状。
+	escFP := fmt.Sprintf("%.0f", resid)
+	if legDiff != "" {
+		escFP = "legs:" + legDiff
+	}
+	c.escEdgeUV(ctx, deadSince, "对账", "nav_residual", escFP, ghost, func() string {
 		return fmt.Sprintf("账面闹鬼：ΔNAV%+.2f 净流%+.2f 盈亏%+.2f 未释%+.2f——净值跳变拆三桶后残差超阈（定性归唤知会话;可能因=快照缺腿/mt5离线进出/未载费类）%s",
 			delta, flow, earned, resid, lens)
 	})
@@ -80,10 +88,12 @@ func (c coreService) booksBeat(ctx context.Context, deadSince map[string]time.Ti
 //
 // ② venue 腿跨窗集差（md_equity_curve venue/ccy 腿：窗内首见=+新腿、
 //
-//	窗前有账窗内断=−退腿——腿集差=残差候选因）。
+//	窗前有账窗内断=−退腿——腿集差=残差候选因；O-49404 起兼作升件
+//	指纹签名件——集差签名稳定性优于残差量值）。
 //
 // 读败=空串（透镜件不阻主径——fail-open 同本文件惯例）。
-func (c coreService) residLens(ctx context.Context, tsPrev, tsNow time.Time) string {
+// 返回 (lens 文, legDiff 原串)——legDiff 供指纹签名，lens 文供 note。
+func (c coreService) residLens(ctx context.Context, tsPrev, tsNow time.Time) (string, string) {
 	var unloaded, legDiff string
 	rows, err := c.pool.Query(ctx, `SELECT kind||'/'||venue||' '||round(sum(amount),2)||'x'||count(*)
 		FROM fin_cashflow
@@ -111,7 +121,7 @@ func (c coreService) residLens(ctx context.Context, tsPrev, tsNow time.Time) str
 		SELECT coalesce((SELECT string_agg('+'||leg,',') FROM (SELECT leg FROM w EXCEPT SELECT leg FROM p) n),'')
 			||coalesce((SELECT string_agg('-'||leg,',') FROM (SELECT leg FROM p EXCEPT SELECT leg FROM w) o),'')`,
 		tsPrev, tsNow).Scan(&legDiff)
-	return booksLensText(unloaded, legDiff)
+	return booksLensText(unloaded, legDiff), legDiff
 }
 
 // booksLensText 透镜文纯函数——两段有则拼，无则空串（供 shape 测）。

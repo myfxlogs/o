@@ -48,6 +48,11 @@ const (
 	// depblindLegFreshMin 腿行情新鲜窗（分钟）——腿覆盖同款 10min 口径：
 	// 判单键覆盖非面死，低流动腿安静间隙免误报。
 	depblindLegFreshMin = 10
+	// depblindScanRecvFreshMin 粗扫活性新鲜窗（分钟）——recv_ts 口径 60min
+	// 同消费者 quotes_face scanFreshSQL（cmd/core/quotes_face.go）实容忍；
+	// 旧径计 ts（venue 行情戳）10min 窗——产者 REST 让位环 10-60min
+	// 静默虚火而消费者实未盲（工单#49710/升件#49697 实证）。
+	depblindScanRecvFreshMin = 60
 	// depblindDedupHours 同窗去重——同对签名 24h 至多一报（esc_class+
 	// esc_scope 等值键，结构性限度同族沉默探针先例）。
 	depblindDedupHours = 24
@@ -191,8 +196,10 @@ func (s *Sensor) probeDep(ctx context.Context, p depPair) error {
 	}
 	win := fmt.Sprintf("%dd", depblindSignalDays)
 	switch p.family {
-	case "leg", "scan", "subreq":
+	case "leg", "subreq":
 		win = fmt.Sprintf("%dmin", depblindLegFreshMin)
+	case "scan":
+		win = fmt.Sprintf("%dmin", depblindScanRecvFreshMin)
 	case "table":
 		win = fmt.Sprintf("%dd", depblindTableDays)
 	case "config":

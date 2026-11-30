@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -188,19 +189,24 @@ func (s *Sensor) decompBotOne(ctx context.Context, botID int64, minGain, ratio f
 // amount=0、fee=费用非分量不入两侧——如实记 note）。24h 窗双向判：
 // 租金正∧价差负∧|价差|>租金×ratio，或价差正∧租金负∧|租金|>价差×ratio，
 // 正件窗和≥minGain。
+// 工单#49296：第一支「租金正」限域租命题族（rentFamily 白名单）——
+// 域外族 fill 内 funding 类噪声不构成吞噬判据（升件#49222 实证）；
+// 第二支（价差正∧租金负）保全局不变。
 func (s *Sensor) decompPaper(ctx context.Context, minGain, ratio float64, coolH int64) error {
 	rows, err := s.pool.Query(ctx,
-		`SELECT strategy_id,
-		  COALESCE(sum(amount_usd) FILTER (WHERE kind IN ('funding','swap','swap_snapshot')),0),
-		  COALESCE(sum(amount_usd) FILTER (WHERE kind IN ('pnl','close')),0),
-		  COALESCE(sum(amount_usd) FILTER (WHERE kind='fee'),0),
+		`SELECT f.strategy_id, s.template_ref,
+		  COALESCE(sum(f.amount_usd) FILTER (WHERE f.kind IN ('funding','swap','swap_snapshot')),0),
+		  COALESCE(sum(f.amount_usd) FILTER (WHERE f.kind IN ('pnl','close')),0),
+		  COALESCE(sum(f.amount_usd) FILTER (WHERE f.kind='fee'),0),
 		  count(*)
-		 FROM fin_paper_fill WHERE ts>now()-interval '24 hours'
-		 GROUP BY strategy_id`)
+		 FROM fin_paper_fill f JOIN fin_strategy s ON s.id=f.strategy_id
+		 WHERE f.ts>now()-interval '24 hours'
+		 GROUP BY f.strategy_id, s.template_ref`)
 	if err != nil {
 		return fmt.Errorf("分解 paper 面读败: %w", err)
 	}
 	type agg struct {
+		tmpl              string
 		rent, spread, fee float64
 		n                 int64
 	}
@@ -209,7 +215,7 @@ func (s *Sensor) decompPaper(ctx context.Context, minGain, ratio float64, coolH 
 	for rows.Next() {
 		var sid int64
 		var a agg
-		if err := rows.Scan(&sid, &a.rent, &a.spread, &a.fee, &a.n); err != nil {
+		if err := rows.Scan(&sid, &a.tmpl, &a.rent, &a.spread, &a.fee, &a.n); err != nil {
 			rows.Close()
 			return fmt.Errorf("分解 paper 扫败: %w", err)
 		}
@@ -226,7 +232,7 @@ func (s *Sensor) decompPaper(ctx context.Context, minGain, ratio float64, coolH 
 		var posName, negName string
 		var pos, neg float64
 		switch {
-		case a.rent > 0 && a.spread < 0 && math.Abs(a.spread) > a.rent*ratio && a.rent >= minGain:
+		case rentFamily(a.tmpl) && a.rent > 0 && a.spread < 0 && math.Abs(a.spread) > a.rent*ratio && a.rent >= minGain:
 			posName, negName, pos, neg = "租金件", "价差件", a.rent, a.spread
 		case a.spread > 0 && a.rent < 0 && math.Abs(a.rent) > a.spread*ratio && a.spread >= minGain:
 			posName, negName, pos, neg = "价差件", "租金件", a.spread, a.rent
@@ -250,6 +256,27 @@ func (s *Sensor) decompPaper(ctx context.Context, minGain, ratio float64, coolH 
 		}
 	}
 	return nil
+}
+
+// rentFamily 租命题族白名单（工单#49296——fin_opp_template 无命题键，
+// 以 template_ref 归族判定；-↔_ 方言折叠复用 silence.go normName，
+// simdrill:cell:<族>@… 嵌套形剥壳取族段）。白名单=funding-hedge/
+// quarter_basis_*/perp_quarter_spread/lending_spread/earn_term_spread/
+// stake_carry；grid 族走 bot 面不入。取舍=窄口径：新租族漏入=漏警
+// 非误警，方向族恒不触第一支。
+func rentFamily(templateRef string) bool {
+	fam := templateRef
+	if i := strings.IndexAny(fam, "@#"); i >= 0 {
+		fam = fam[:i]
+	}
+	fam = strings.TrimPrefix(fam, "simdrill:cell:")
+	norm := normName(fam)
+	switch norm {
+	case "funding_hedge", "perp_quarter_spread", "lending_spread",
+		"earn_term_spread", "stake_carry":
+		return true
+	}
+	return strings.HasPrefix(norm, "quarter_basis")
 }
 
 // escDup 同 scope 冷却窗内已升件=抑复（ops_event append-only 读面——
