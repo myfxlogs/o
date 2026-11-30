@@ -105,7 +105,7 @@ func ccyPxUSD(ctx context.Context, pool *pgxpool.Pool, ccy string) (float64, boo
 	inst := ccy + "-USDT"
 	var last *float64
 	var lastTs time.Time
-	_ = pool.QueryRow(ctx, `SELECT v,ts FROM (SELECT last v,ts FROM md_ticks WHERE inst_id=$1
+	_ = pool.QueryRow(ctx, `SELECT v,ts FROM (SELECT last v,ts FROM md_ticks WHERE inst_id=$1 AND venue<>'sim'
 		UNION ALL SELECT px,ts FROM md_mark_index WHERE inst_id=$1) q ORDER BY ts DESC LIMIT 1`,
 		inst).Scan(&last, &lastTs)
 	best, bestTs, have := 0.0, time.Time{}, false

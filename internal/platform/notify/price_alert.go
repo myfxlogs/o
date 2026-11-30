@@ -53,7 +53,7 @@ func (p *PriceAlert) Scan(ctx context.Context) error {
 	rows, err := p.pool.Query(ctx, `SELECT a.id,a.symbol,a.direction,a.target::float8,t.last::float8
 		FROM fin_price_alert a
 		JOIN (SELECT DISTINCT ON (inst_id) inst_id,last FROM md_ticks
-			WHERE last IS NOT NULL ORDER BY inst_id,ts DESC) t
+			WHERE venue<>'sim' AND last IS NOT NULL ORDER BY inst_id,ts DESC) t
 			ON t.inst_id=a.symbol
 		WHERE a.state='active'`)
 	if err != nil {

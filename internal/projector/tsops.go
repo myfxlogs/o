@@ -210,14 +210,14 @@ func (r *Runner) projectTsTable(ctx context.Context, ch string) error {
 func (r *Runner) mirrorStaleSince(ctx context.Context) (bool, error) {
 	var latest *time.Time
 	err := r.sg.QueryRow(ctx, `SELECT max(ts) FROM (
-		SELECT max(ts) ts FROM md_ticks UNION ALL SELECT max(ts) FROM md_mark_index
-		UNION ALL SELECT max(ts) FROM md_signal UNION ALL SELECT max(ts) FROM md_dcd_product
+		SELECT max(ts) ts FROM md_ticks WHERE venue<>'sim' UNION ALL SELECT max(ts) FROM md_mark_index
+		UNION ALL SELECT max(ts) FROM md_signal UNION ALL SELECT max(ts) FROM md_dcd_product WHERE venue<>'sim'
 		UNION ALL SELECT max(ts) FROM md_funding UNION ALL SELECT max(ts) FROM fin_opp_eval) q`).Scan(&latest)
 	if err != nil {
 		return false, err
 	}
 	var tickTs, sigTs *time.Time
-	if err := r.sg.QueryRow(ctx, `SELECT max(ts) FROM md_ticks`).Scan(&tickTs); err != nil {
+	if err := r.sg.QueryRow(ctx, `SELECT max(ts) FROM md_ticks WHERE venue<>'sim'`).Scan(&tickTs); err != nil {
 		return false, err
 	}
 	if err := r.sg.QueryRow(ctx, `SELECT max(ts) FROM md_signal`).Scan(&sigTs); err != nil {

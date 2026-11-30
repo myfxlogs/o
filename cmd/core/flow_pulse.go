@@ -35,7 +35,7 @@ type stageDef struct {
 
 var flowStages = []stageDef{
 	{"collect", "采集", `SELECT max(recv_ts), count(*) FILTER (WHERE recv_ts>now()-interval '24 hours') FROM md_funding`, false},
-	{"bridge", "投影", `SELECT max(recv_ts), count(*) FILTER (WHERE recv_ts>now()-interval '24 hours') FROM md_ticks`, false},
+	{"bridge", "投影", `SELECT max(recv_ts), count(*) FILTER (WHERE recv_ts>now()-interval '24 hours') FROM md_ticks WHERE venue<>'sim'`, false},
 	// T-0485：eval 段改读脉冲表——fin_opp_eval 镜像谓词=仅 proposal 引用行，
 	// rejected-only 族镜像恒零致活性假死；md_eval_pulse=md 正本派生新鲜度。
 	{"eval", "评估", `SELECT max(last_eval_ts), COALESCE(sum(eval_n_24h),0) FROM md_eval_pulse`, false},

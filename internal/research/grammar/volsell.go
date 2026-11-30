@@ -24,7 +24,7 @@ import (
 func (r *Runner) evalVolSell(ctx context.Context, f Family) error {
 	var n int
 	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM md_dcd_product
-		WHERE ts>now()-interval '2 days' AND expiry>now()`).Scan(&n); err != nil || n == 0 {
+		WHERE ts>now()-interval '2 days' AND expiry>now() AND venue<>'sim'`).Scan(&n); err != nil || n == 0 {
 		r.markVolSellFailure(fmt.Errorf("option product snapshot missing: rows=%d err=%v", n, err))
 		return r.writeEval(ctx, "-", f.Template, f.Direction, "unevaluable", "product_rows_missing",
 			map[string]any{"kind": f.Kind})
@@ -258,7 +258,7 @@ func (r *Runner) spotOf(ctx context.Context, uly string) float64 {
 	}
 	var last *float64
 	for _, inst := range cands {
-		_ = r.pool.QueryRow(ctx, `SELECT v FROM (SELECT last v,ts FROM md_ticks WHERE inst_id=$1
+		_ = r.pool.QueryRow(ctx, `SELECT v FROM (SELECT last v,ts FROM md_ticks WHERE inst_id=$1 AND venue<>'sim'
 			UNION ALL SELECT px,ts FROM md_mark_index WHERE inst_id=$1) q
 			ORDER BY ts DESC LIMIT 1`, inst).Scan(&last)
 		if last != nil {

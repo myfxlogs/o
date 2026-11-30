@@ -73,9 +73,9 @@ func (r *Runner) evalBasis(ctx context.Context, f Family) error {
 	// T-0132 分级后季度期货只有 mark-price 行——md_ticks∪md_mark_index 同视图读。
 	rows, err := r.pool.Query(ctx, `SELECT t1.inst_id,t1.px,t2.px FROM
 		(SELECT inst_id,px,ts FROM md_mark_index WHERE channel='mark-price' -- T-0171 方言归一：REST 轮询面撤单键域
-		UNION ALL SELECT inst_id,last,ts FROM md_ticks) t1
+		UNION ALL SELECT inst_id,last,ts FROM md_ticks WHERE venue<>'sim') t1
 		JOIN (SELECT inst_id,px,ts FROM md_mark_index
-		UNION ALL SELECT inst_id,last,ts FROM md_ticks) t2
+		UNION ALL SELECT inst_id,last,ts FROM md_ticks WHERE venue<>'sim') t2
 		ON t2.inst_id=split_part(t1.inst_id,'-',1)||'-'||split_part(t1.inst_id,'-',2)
 		WHERE t1.inst_id ~ '-[0-9]{6}$' AND t1.ts>now()-interval '15 minutes'
 		AND t2.ts>now()-interval '15 minutes'`)

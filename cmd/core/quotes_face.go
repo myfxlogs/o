@@ -54,7 +54,7 @@ const scanFreshSQL = `recv_ts > now()-interval '1 hour'`
 // 双域命中符算活非 pending）。ListPriceAlerts/GetQuoteWatchlist 候选
 // 域同谓词单源——死符/域外符不可选。
 const candDomainSQL = `SELECT inst_id,NOT bool_or(live) FROM (
-	SELECT inst_id,true AS live FROM md_ticks WHERE ` + tickFreshSQL + `
+	SELECT inst_id,true AS live FROM md_ticks WHERE venue<>'sim' AND ` + tickFreshSQL + `
 	UNION ALL SELECT inst_id,false FROM md_tick_scan WHERE ` + scanFreshSQL + `
 	) c GROUP BY inst_id ORDER BY inst_id`
 
@@ -68,7 +68,7 @@ var errNoDomain = errors.New("选符域外")
 // errNoDomain 拒）。canon 落库 inst_id 原键——mt5 大小写方言不打坏。
 func (c coreService) symDomain(ctx context.Context, sym string) (canon, venue string, pending bool, err error) {
 	if err = c.pool.QueryRow(ctx, `SELECT inst_id,venue FROM md_ticks
-		WHERE upper(inst_id)=$1 AND `+tickFreshSQL+` LIMIT 1`, sym).Scan(&canon, &venue); err == nil {
+		WHERE upper(inst_id)=$1 AND venue<>'sim' AND `+tickFreshSQL+` LIMIT 1`, sym).Scan(&canon, &venue); err == nil {
 		return canon, venue, false, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", false, err
@@ -121,7 +121,7 @@ const alertRowSQL = `SELECT a.id,a.symbol,a.direction,a.target::float8,a.state,
 	COALESCE(EXTRACT(EPOCH FROM now()-t.recv_ts)::bigint,0)
 	FROM fin_price_alert a
 	LEFT JOIN (SELECT DISTINCT ON (inst_id) inst_id,last,bid,ask,recv_ts FROM md_ticks
-		ORDER BY inst_id,ts DESC) t ON t.inst_id=a.symbol`
+		WHERE venue<>'sim' ORDER BY inst_id,ts DESC) t ON t.inst_id=a.symbol`
 
 func scanAlertRow(s interface{ Scan(...any) error }) (*dashboardv1.PriceAlertRow, error) {
 	var r dashboardv1.PriceAlertRow

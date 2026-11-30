@@ -48,7 +48,7 @@ const watchRowSQL = `SELECT w.symbol,w.venues,COALESCE(t.venue,''),
 		AND (cardinality(w.venues)=0 OR s.venue=ANY(w.venues)))
 	FROM fin_quote_watchlist w
 	LEFT JOIN LATERAL (SELECT venue,last,bid,ask,recv_ts FROM md_ticks
-		WHERE inst_id=w.symbol
+		WHERE inst_id=w.symbol AND venue<>'sim'
 			AND (cardinality(w.venues)=0 OR venue=ANY(w.venues))
 		ORDER BY ts DESC LIMIT 1) t ON true
 	ORDER BY w.ord`
@@ -93,7 +93,7 @@ func (c coreService) watchSymbols(ctx context.Context) ([]string, error) {
 // srcSetsSQL 可选源集派生（T-0442 件③——chip 候选=实采∪实扫同谓词单源，
 // 与选符域 candDomainSQL 同两域口径；零硬编码词表——md_ticks 实值即词表）。
 const srcSetsSQL = `SELECT inst_id,array_agg(DISTINCT venue ORDER BY venue) FROM (
-	SELECT inst_id,venue FROM md_ticks WHERE ` + tickFreshSQL + `
+	SELECT inst_id,venue FROM md_ticks WHERE venue<>'sim' AND ` + tickFreshSQL + `
 	UNION ALL SELECT inst_id,venue FROM md_tick_scan WHERE ` + scanFreshSQL + `
 	) c GROUP BY inst_id ORDER BY inst_id`
 
@@ -101,7 +101,7 @@ const srcSetsSQL = `SELECT inst_id,array_agg(DISTINCT venue ORDER BY venue) FROM
 // 返 live=实采集（md_ticks 鲜界内）/scan=实扫集（md_tick_scan 鲜界内）。
 func (c coreService) symSourceVenues(ctx context.Context, canon string) (live, scan map[string]bool, err error) {
 	rows, err := c.pool.Query(ctx, `SELECT venue,true FROM md_ticks
-		WHERE inst_id=$1 AND `+tickFreshSQL+`
+		WHERE inst_id=$1 AND venue<>'sim' AND `+tickFreshSQL+`
 		UNION SELECT venue,false FROM md_tick_scan
 		WHERE inst_id=$1 AND `+scanFreshSQL, canon)
 	if err != nil {

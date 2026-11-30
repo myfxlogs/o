@@ -239,7 +239,7 @@ func (c coreService) moneyDist(ctx context.Context, nav float64) string {
 		ELSE COALESCE(px.p,0) END)
 	  FROM fin_position_view v
 	  LEFT JOIN LATERAL (SELECT p FROM (
-	      SELECT ts,last AS p FROM md_ticks WHERE inst_id=v.ccy||'-USDT'
+	      SELECT ts,last AS p FROM md_ticks WHERE inst_id=v.ccy||'-USDT' AND venue<>'sim'
 	      UNION ALL
 	      SELECT ts,px AS p FROM md_mark_index WHERE inst_id=v.ccy||'-USDT'
 	    ) u ORDER BY ts DESC LIMIT 1) px ON true
@@ -248,7 +248,7 @@ func (c coreService) moneyDist(ctx context.Context, nav float64) string {
 	  WHEN h.ccy IN ('USDT','USD') THEN 1 ELSE COALESCE(px.p,0) END),0)
 	FROM fin_holding h
 	LEFT JOIN LATERAL (SELECT p FROM (
-	    SELECT ts,last AS p FROM md_ticks WHERE inst_id=h.ccy||'-USDT'
+	    SELECT ts,last AS p FROM md_ticks WHERE inst_id=h.ccy||'-USDT' AND venue<>'sim'
 	    UNION ALL
 	    SELECT ts,px AS p FROM md_mark_index WHERE inst_id=h.ccy||'-USDT'
 	  ) u ORDER BY ts DESC LIMIT 1) px ON true
