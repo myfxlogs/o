@@ -53,6 +53,14 @@ func NewClient(creds Credentials) *Client {
 		hc: &http.Client{Transport: tr, Timeout: 15 * time.Second}}
 }
 
+// NewClientWithBase 测试缝——base 覆写（httptest 桩径）；生产装配恒
+// NewClient（BaseURL 钉死）。传输纪律不变：h1 钉死+HMAC 同律。
+func NewClientWithBase(creds Credentials, base string) *Client {
+	c := NewClient(creds)
+	c.base = strings.TrimRight(base, "/")
+	return c
+}
+
 // APIError venue 业务拒（{code,msg} 信封——HTTP 非 2xx 亦走此形）。
 type APIError struct {
 	Code int
@@ -79,6 +87,54 @@ func (c *Client) signQuery(params url.Values) string {
 	mac := hmac.New(sha256.New, []byte(c.creds.Secret))
 	mac.Write([]byte(qs))
 	return qs + "&signature=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// Post 签名 POST（写径唯一入口——params 走 query 签名，body 另给）。
+// O-50205：DCI subscribe/Simple Earn redeem 等 mutating 面——无 vendor SDK
+// 裸 HTTP+HMAC 同 Get 律；body=JSON 且已含全部业务参数（不重复进 query）。
+func (c *Client) Post(ctx context.Context, path string, params url.Values, body any) (json.RawMessage, error) {
+	if params == nil {
+		params = url.Values{}
+	}
+	u := c.base + path + "?" + c.signQuery(params)
+	var rdr *strings.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		rdr = strings.NewReader(string(b))
+	} else {
+		rdr = strings.NewReader("")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, rdr)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("X-MBX-APIKEY", c.creds.Key)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("httpStatusError: %w", err)
+	}
+	defer resp.Body.Close()
+	b, err := httpread.Body(resp.Body, httpread.PublicCap)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 != 2 {
+		var ae struct {
+			Code int    `json:"code"`
+			Msg  string `json:"msg"`
+		}
+		if json.Unmarshal(b, &ae) == nil && ae.Msg != "" {
+			return nil, &APIError{Code: ae.Code, Msg: ae.Msg}
+		}
+		return nil, fmt.Errorf("httpStatusError: status=%d body=%s", resp.StatusCode, string(b))
+	}
+	return json.RawMessage(b), nil
 }
 
 // Get 签名 GET（只读面唯一径——path 不带 query，params 走 Values 签名）。
