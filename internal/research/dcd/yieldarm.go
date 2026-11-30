@@ -218,15 +218,22 @@ func RankQuotes(ps []Product, spotOf func(Product) float64,
 }
 
 // EarnAPY 最新活期 earn 现率（md_earn_rate——锁仓币无率回落 USDT 档；
-// 全缺=nil fail-closed 由调用侧判 unevaluable）。
+// 全缺=nil fail-closed 由调用侧判 unevaluable）。venue 缺省=okx 旧径。
 func EarnAPY(ctx context.Context, pool *pgxpool.Pool, lockedCcy string) *float64 {
+	return EarnAPYVenue(ctx, pool, "okx", lockedCcy)
+}
+
+// EarnAPYVenue venue 分源活期 earn 现率（O-50205：binance 面 earn 率由
+// user stream 宿主喂 md_earn_rate venue='binance'——双条件 earn×3 判据
+// 按产品所在 venue 取对应活期基准，不再一刀切 okx 档）。
+func EarnAPYVenue(ctx context.Context, pool *pgxpool.Pool, venue, lockedCcy string) *float64 {
 	for _, ccy := range []string{lockedCcy, "USDT"} {
 		if ccy == "" {
 			continue
 		}
 		var r float64
 		if err := pool.QueryRow(ctx, `SELECT rate FROM md_earn_rate
-			WHERE venue='okx' AND ccy=$1 ORDER BY ts DESC LIMIT 1`, ccy).
+			WHERE venue=$1 AND ccy=$2 ORDER BY ts DESC LIMIT 1`, venue, ccy).
 			Scan(&r); err == nil && r > 0 {
 			return &r
 		}

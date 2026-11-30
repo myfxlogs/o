@@ -45,15 +45,16 @@ func (r *Runner) yieldPass(ctx context.Context, s Surface, items []scanItem,
 	p Params, tplOn map[string]bool) error {
 	yp := r.yieldParams()
 	earnCache := map[string]*float64{}
-	earnOf := func(ccy string) float64 {
-		if v, hit := earnCache[ccy]; hit {
+	earnOf := func(venue, ccy string) float64 {
+		k := venue + "|" + ccy
+		if v, hit := earnCache[k]; hit {
 			if v == nil {
 				return 0
 			}
 			return *v
 		}
-		v := EarnAPY(ctx, r.pool, ccy)
-		earnCache[ccy] = v
+		v := EarnAPYVenue(ctx, r.pool, venue, ccy)
+		earnCache[k] = v
 		if v == nil {
 			return 0
 		}
@@ -65,7 +66,7 @@ func (r *Runner) yieldPass(ctx context.Context, s Surface, items []scanItem,
 		if !it.ok {
 			avail = -1
 		}
-		e := EvaluateYield(it.prod, it.spot, avail, earnOf(lockedCcyOf(it.prod)), yp, p)
+		e := EvaluateYield(it.prod, it.spot, avail, earnOf(s.Venue, lockedCcyOf(it.prod)), yp, p)
 		// 方向叠闸同主环律——yield proposed 撞在途同向提案=duplicate。
 		if e.Verdict == "proposed" {
 			dup, err := r.directionStacked(ctx, it.prod.Uly, e.Template)

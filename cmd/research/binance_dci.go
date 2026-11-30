@@ -149,16 +149,80 @@ func binanceAvail(bal, payable float64) float64 {
 	return 0
 }
 
-// binanceCoins venue='binance' 可动余量读件（Account 全额面 −
-// PartnerPayable 复用不重算——应付币种集一查 DISTINCT 后逐币 SUM，
-// 免全账户币种 N 次往返）。
+// binanceStreamSpot 用户数据流余额缓存读件（md_account_events
+// venue='binance' channel='user_stream' inst_id='balance'——o-core 流宿主
+// 落账面；鲜度窗 10min 内信流值，陈旧/缺席回落 REST Account() 兜底——
+// 传输纪律 REST 残量面：流断供不饿评估臂）。
+func binanceStreamSpot(ctx context.Context, finPool *pgxpool.Pool) (map[string]float64, bool, error) {
+	var raw []byte
+	err := finPool.QueryRow(ctx, `SELECT data FROM md_account_events
+		WHERE venue='binance' AND channel='user_stream' AND inst_id='balance'
+		AND ts > now() - interval '10 minutes'
+		ORDER BY ts DESC LIMIT 1`).Scan(&raw)
+	if err != nil {
+		return nil, false, nil // 无鲜行=回落 REST
+	}
+	var d struct {
+		Balances map[string]struct {
+			Free   float64 `json:"free"`
+			Locked float64 `json:"locked"`
+		} `json:"balances"`
+	}
+	if json.Unmarshal(raw, &d) != nil || len(d.Balances) == 0 {
+		return nil, false, nil
+	}
+	out := make(map[string]float64, len(d.Balances))
+	for ccy, b := range d.Balances {
+		if v := b.Free + b.Locked; v > 0 {
+			out[ccy] = v
+		}
+	}
+	return out, true, nil
+}
+
+// binanceEarnHoldings Simple Earn 活期持仓读件（O-50205 avail=spot+earn
+// −payable——挖矿进账默认活期，earn 腿与 spot 同权计入可动份额；
+// canRedeem 行求和=赎回可用口径）。REST 残量面——earn 持仓拍间静态，
+// 30min 级新鲜度足够评估臂判据。败=err 显形（不静默按零——avail 闸
+// fail-closed 方向）。
+func binanceEarnHoldings(ctx context.Context, bcli *binanceexec.Client) (map[string]float64, error) {
+	rows, err := bcli.EarnFlexiblePosition(ctx, "")
+	if err != nil {
+		return nil, fmt.Errorf("earn position: %w", err)
+	}
+	out := map[string]float64{}
+	for _, r := range rows {
+		if r.CanRedeem {
+			out[r.Asset] += r.TotalAmount.Num()
+		}
+	}
+	return out, nil
+}
+
+// binanceCoins venue='binance' 可动余量读件（O-50205 avail=spot+earn
+// −fin_partner_payable 应付合计=业主 1/3 份额——spot 优先用户数据流
+// 缓存鲜值回落 REST Account()；earn=活期持仓 REST 残量；PartnerPayable
+// 复用不重算——应付币种集一查 DISTINCT 后逐币 SUM）。
 func binanceCoins(ctx context.Context, finPool *pgxpool.Pool, bcli *binanceexec.Client) (map[string]float64, error) {
 	if bcli == nil {
 		return nil, fmt.Errorf("binance coins 判据源缺席（凭据缺）")
 	}
-	bal, err := bcli.Account(ctx)
+	bal, streamOK, err := binanceStreamSpot(ctx, finPool)
 	if err != nil {
 		return nil, err
+	}
+	if !streamOK {
+		bal, err = bcli.Account(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	earn, err := binanceEarnHoldings(ctx, bcli)
+	if err != nil {
+		return nil, err
+	}
+	for ccy, v := range earn {
+		bal[ccy] += v
 	}
 	rows, err := finPool.Query(ctx, `SELECT DISTINCT ccy FROM fin_partner_payable WHERE venue='binance'`)
 	if err != nil {
