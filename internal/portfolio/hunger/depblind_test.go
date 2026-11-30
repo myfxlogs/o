@@ -1119,3 +1119,40 @@ func TestProbeDepsRetiredFamilyExempt(t *testing.T) {
 		}
 	}
 }
+
+// O-49710：scan 族产者计数=recv_ts 60min 窗（同消费者 quotes_face
+// scanFreshSQL 容忍）——ts=venue 行情戳陈而 recv_ts 鲜=产者活不虚火
+// （升件#49697 让位环静默误报实证）；recv_ts 陈超窗=真失明计 0。
+// PoolIsolated——md_tick_scan 全表计数须逐测独占面。
+func TestDepCountsScanRecvFresh(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.PoolIsolated(t)
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.New(pool)
+	if err := cfg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s := New(pool, cfg)
+	p := depPair{sig: "scan:md_tick_scan→discovery", family: "scan",
+		producer: "md_tick_scan", consumer: "discovery"}
+	// venue 行情戳陈 30min（旧径 ts>10min 计 0=虚火形）∧收讫戳鲜→计 1。
+	if _, err := pool.Exec(ctx, `INSERT INTO md_tick_scan(ts,inst_id,last,bid,ask,recv_ts)
+		VALUES(now()-interval '30 minutes','ZZZ-SCAN-USDT-SWAP',1,1,1,now())`); err != nil {
+		t.Fatal(err)
+	}
+	prodN, consN, err := s.depCounts(ctx, p)
+	if err != nil || prodN != 1 || consN != 1 {
+		t.Fatalf("recv 鲜 ts 陈应计 1: prod=%d cons=%d err=%v", prodN, consN, err)
+	}
+	// 收讫戳陈 >60min（让位超容忍=消费者亦不认）→计 0。
+	if _, err := pool.Exec(ctx, `UPDATE md_tick_scan
+		SET recv_ts=now()-interval '2 hours' WHERE inst_id='ZZZ-SCAN-USDT-SWAP'`); err != nil {
+		t.Fatal(err)
+	}
+	prodN, _, err = s.depCounts(ctx, p)
+	if err != nil || prodN != 0 {
+		t.Fatalf("recv 陈应计 0: prod=%d err=%v", prodN, err)
+	}
+}
