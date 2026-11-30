@@ -81,12 +81,15 @@ func TestBinanceDCISurfaceVenueEvidence(t *testing.T) {
 	if evVenue != "binance" || evSurface != "dci" {
 		t.Fatalf("evidence 面归属错: venue=%s surface=%s", evVenue, evSurface)
 	}
-	if proposalPath != "condition_gap_owner_domain" {
-		t.Fatalf("BTC-C 业主域路由标记错（应 condreq 非 template_disabled）: %s", proposalPath)
+	// O-50205：binance 面=业主令自动申购——执行件径（评估卡即提案
+	// 载体），owner_domain condreq/fin_proposal 双旁路（49818 时代
+	// condreq 断言随执行件上线改判）。
+	if proposalPath != "binance_exec_direct" {
+		t.Fatalf("BTC-C 执行件径路由标记错（应 binance_exec_direct）: %s", proposalPath)
 	}
 	if n := count(t, ctx, r, `SELECT count(*) FROM fin_condition_gap
-		WHERE kind='holding' AND venue='binance' AND surface='dci'`); n != 1 {
-		t.Fatalf("binance 业主域 condreq 应 1 行: %d", n)
+		WHERE kind='holding' AND venue='binance' AND surface='dci'`); n != 0 {
+		t.Fatalf("binance 执行件径应零 condreq: %d", n)
 	}
 	if n := count(t, ctx, r, `SELECT count(*) FROM fin_proposal
 		WHERE inst_id LIKE 'bnd-dci-%'`); n != 0 {
