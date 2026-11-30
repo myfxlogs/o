@@ -120,6 +120,7 @@ func (m *Matrix) execTwoLeg(ctx context.Context, res *CellResult, vs *simvenue.S
 		Legs: legLabels, NotionalUSD: notional, Leverage: 1, Kind: "open"})
 	if !dec.Allow {
 		res.Verdict, res.Detail = "fail", res.Detail+" 演习开仓被闸拒（"+dec.Reason+"）"
+		res.GateReject = dec.Reason
 		return
 	}
 	execID, err := runner.Execute(ctx, execution.Intent{DecisionID: dec.DecisionID,
