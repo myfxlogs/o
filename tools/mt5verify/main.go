@@ -167,6 +167,7 @@ func main() {
 	// ── 读面/流面谱（拆件 reads/quotes/streams.go——行数棘轮） ──
 	verifyAdminAccountOrders(ctx, *host)
 	verifyQuotesSubs(ctx)
+	verifySwaps(ctx)
 	verifyStreams(ctx, *streamWin)
 	// ══ 判定输出 ══
 	fmt.Printf("\n%-10s %-42s %-28s %-30s %s\n", "SKILL", "CLAIM", "EXPECT", "ACTUAL", "VERDICT")
