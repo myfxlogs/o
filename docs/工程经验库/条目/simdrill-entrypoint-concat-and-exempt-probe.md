@@ -6,7 +6,7 @@ risk: medium
 status: verified
 keywords: [simdrill, docker run, entrypoint, excell, 免演, 能力债, capability probe, 假阳, cron, escEdgeU, 销案重火, deadSince, ephemeral, fin_strategy_active_dedupe, retireEphemeral, basisSpotLeg]
 scope: [演习臂面, simdrill -matrix 手动/docker 调用, capabilityEscCheck 占用感知, escEdgeU 未销才抑]
-summary: 四个同日坑——①o-core 镜像 ENTRYPOINT=/bin/core exec 形，裸 `docker run img /bin/simdrill -matrix` 被拼成「/bin/core /bin/simdrill」跑成 core 非演习（容器 Up 10min 零凭据行，假死无声）；②能力债探针「enabled 模板须 7d 绿凭据」撞 excell⑤「词表零占免演」钦定——零占用模板结构性产不出凭据，探针会对其永火假阳；③escEdgeU 沿触发 deadSince 键占死不再发——「定性要码修」销案（分类≠修好）后信号成黑洞，唯重启回流；④演习 ephemeral 策略行 degraded 不退役——占 active_dedupe 键致同格复跑全撞（24h TTL 不赶日拍间隔）。修法=①--entrypoint 显式给或走 scripts/simdrill_matrix.sh；②演习债只对 excell.Enumerate 非 Exempt 占用格模板成立；③escEdgeU 死态期间每拍过 escalateUnresolved（DB 判未决——开着静默/销了重火/火完再静默），dedup 粒=未决事件非「沿」；④演习毕即退 retireEphemeral+Transition 留痕。
+summary: 四同日坑——①exec 形 ENTRYPOINT 下裸 docker run 拼接跑成 core 假死，须 --entrypoint 或 simdrill_matrix.sh；②能力债探针撞 excell⑤零占免演=结构性假阳，债只对非 Exempt 占用格成立；③escEdgeU 沿锁销案后信号黑洞，死态须每拍 escalateUnresolved；④ephemeral 演习行占 dedupe 键复跑全撞，毕即 retireEphemeral。
 first_seen: 2026-11-10
 last_verified: 2026-11-10
 skills: []
