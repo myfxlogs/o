@@ -2,8 +2,9 @@ package main
 
 // hedge_inv_test.go —— O-50409 锚桩（挖矿库存自动推导件）：验收①
 // 现货0.003+活期0.002+应付0.001→btc_qty=0.004；②同值重跑零新行/
-// 差0.0002 出土；③venue 读败零行不写0谎报；④DCI 在持BTC档计/
-// SETTLED·USDT档不计；⑤心跳兜底 12h 补行。
+// 差0.0002 出土；③venue 读败零行不写0谎报；④DCI 在持BTC档不入
+// 对冲基数（call封顶双押钉——SETTLED·USDT·REFUND 同不入）；
+// ⑤心跳兜底 12h 补行。
 
 import (
 	"context"
@@ -148,26 +149,27 @@ func TestDeriveInventoryReadFailNoRow(t *testing.T) {
 	}
 }
 
-// 验收④：DCI 在持BTC档本金计入；SETTLED/USDT档/REFUND 不计。
+// 验收④：DCI 在持BTC档本金不入对冲基数（已带call封顶——业主裁
+// 2026-11-30 拆开走）；SETTLED/USDT档/REFUND 同不入。读仍走（note 显形）。
 func TestDeriveInventoryDCIFilter(t *testing.T) {
 	pool, _ := hedgeFixture(t)
 	ctx := context.Background()
 	src := &hedgeStubBinance{
 		spot: map[string]float64{"BTC": 0.001},
 		dci: []binanceexec.DCIPosition{
-			dciPosRow(t, "PENDING", "BTC", 0.001),           // 在持BTC档→计
-			dciPosRow(t, "SETTLED", "BTC", 0.005),           // 已结算→不计
-			dciPosRow(t, "PURCHASE_SUCCESS", "USDT", 0.002), // USDT档→不计
-			dciPosRow(t, "REFUNDING", "BTC", 0.003),         // 退款链→不计
+			dciPosRow(t, "PENDING", "BTC", 0.001),           // 在持BTC档→不入基数
+			dciPosRow(t, "SETTLED", "BTC", 0.005),           // 已结算→不入
+			dciPosRow(t, "PURCHASE_SUCCESS", "USDT", 0.002), // USDT档→不入
+			dciPosRow(t, "REFUNDING", "BTC", 0.003),         // 退款链→不入
 		},
 	}
 	if err := deriveInventory(ctx, pool, src); err != nil {
 		t.Fatal(err)
 	}
 	qty, found := invQty(t, pool)
-	// 期望=现货0.001+DCI在持0.001=0.002（应付零——未 seed）。
-	if !found || qty < 0.002-1e-9 || qty > 0.002+1e-9 {
-		t.Fatalf("DCI 过滤锚: 期望0.002 got=%v found=%v", qty, found)
+	// 期望=现货0.001——DCI 全档不入对冲基数（应付零——未 seed）。
+	if !found || qty < 0.001-1e-9 || qty > 0.001+1e-9 {
+		t.Fatalf("DCI 剔除锚: 期望0.001 got=%v found=%v", qty, found)
 	}
 }
 

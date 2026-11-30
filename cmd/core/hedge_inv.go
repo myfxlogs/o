@@ -3,8 +3,10 @@ package main
 // hedge_inv.go —— O-50409 挖矿库存自动推导件：hedgeBeat 拍前段调
 // deriveInventory 按 venue 实读推导 mined_inventory 量表行——手工
 // 报账径退役（自动行频度盖手工，业主仍可手插——hedgeInventory 取
-// 最新行口径不变）。库存量=现货BTC+活期BTC+DCI在持BTC档本金−
-// PartnerPayable BTC（binanceAvail 同径钳零——应付 venue×ccy 台账
+// 最新行口径不变）。库存量=现货BTC+活期BTC−PartnerPayable BTC——
+// DCI 在持 BTC 本金不入对冲基数（已带卖出call封顶，再对冲=双押
+// 净偏空；业主裁 2026-11-30 半仓DCI/半仓空腿拆开;DCI 结算回款
+// 落现货自动回计）（binanceAvail 同径钳零——应付 venue×ccy 台账
 // 不分户合并后扣一次不得逐桶重复扣，排雷钉钦定）。写纪律：与上行
 // 差<0.0001BTC 不重写防量表刷屏；12h 心跳兜底至少一行（<72h 陈旧
 // 闸有充分余量）；任一读败/凭据缺席=不写行——存量行自然陈旧→
@@ -51,13 +53,16 @@ func hedgeDCIActive(st string) bool {
 	return false
 }
 
-// hedgeInvCalc 库存纯算件（现货+活期+DCI本金−应付，binanceAvail 同径
+// hedgeInvCalc 库存纯算件（现货+活期−应付，binanceAvail 同径
 // 钳零：应付<0 钳 0、差<0 钳 0——超额占用按零库存不幻影负值）。
-func hedgeInvCalc(spotBTC, earnBTC, dciBTC, payable float64) float64 {
+// DCI 在持 BTC 本金不入基数：该份额已带卖出 call 封顶结构——
+// 再对冲=同一笔币双押，涨过行权价反成净空头（业主裁 2026-11-30:
+// 半仓 DCI 吃息/半仓空腿对冲拆开走；DCI 结算回款落现货自动回计）。
+func hedgeInvCalc(spotBTC, earnBTC, payable float64) float64 {
 	if payable < 0 {
 		payable = 0
 	}
-	if v := spotBTC + earnBTC + dciBTC - payable; v > 0 {
+	if v := spotBTC + earnBTC - payable; v > 0 {
 		return v
 	}
 	return 0
@@ -110,7 +115,7 @@ func deriveInventory(ctx context.Context, pool *pgxpool.Pool, src hedgeBinanceSr
 	if err != nil {
 		return fmt.Errorf("partner_payable BTC: %w", err)
 	}
-	inv := hedgeInvCalc(spot["BTC"], earnBTC, dciBTC, payable)
+	inv := hedgeInvCalc(spot["BTC"], earnBTC, payable)
 	last, lastTs, found, err := hedgeInventory(ctx, pool)
 	if err != nil {
 		return err // 库存账读败=不写（读败≠无账 fail-closed 同 hedgeOnce 律）
@@ -119,8 +124,8 @@ func deriveInventory(ctx context.Context, pool *pgxpool.Pool, src hedgeBinanceSr
 		return nil
 	}
 	sem, _ := json.Marshal(map[string]any{"btc_qty": inv, "src": "derive"})
-	note := fmt.Sprintf("mined_inventory auto derive：现货 %.6f+活期 %.6f+DCI在持 %.6f−应付 %.6f=库存 %.6f BTC（venue 实读推导——手工报账径退役自动盖，最新行取值不变）",
-		spot["BTC"], earnBTC, dciBTC, payable, inv)
+	note := fmt.Sprintf("mined_inventory auto derive：现货 %.6f+活期 %.6f−应付 %.6f=库存 %.6f BTC（DCI在持 %.6f 不入对冲基数——已带call封顶;venue 实读推导）",
+		spot["BTC"], earnBTC, payable, inv, dciBTC)
 	if _, err := pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,sem,note)
 		VALUES('探测席','量表','mined_inventory',$1::jsonb,$2)`,
 		string(sem), note); err != nil {
