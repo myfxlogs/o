@@ -597,3 +597,37 @@
   =<补样本判据>或定性销「边际不达」；③executable 翻假（借币率/
   价差回落）=普查陈值→查 fin_opp_map.stale 标等刷新拍非病灶。
   普查只述事实不修——处置三径=立案/挂起/定性销载据。
+- **margin_ratio_kill/warn**（esc_class=margin_ratio_kill∨margin_ratio_warn
+  ——cmd/core/margin*.go 借仓拍内钱径信号：kill=比率触杀闸强平序在飞、
+  warn=近阈预警）→ ①实读借仓负债/保证金率对拍闸值——kill 在飞=
+  核强平行落账+仓位实平（活敞口先止血律顶位,仓位未平前勿引其
+  升件销）；warn=账读核误报阈,实警=销载实读比率,阈失配=立案调阈；
+  ②销证=实读比率归阈内∨强平落地行在案。
+- **margin_flatten_fail**（esc_class=margin_flatten_fail——强平行发而
+  仓位未平,guard/venue 径败）→ 活敞口先止血律顶位：核持仓实存
+  →守卫平仓径通=盯本拍落位并验;不通=当拍求助值守 urgent 道载
+  敞口额/裸时长;禁「已立修码票」销——销据=仓位实平机器事实。
+- **margin_naked_liab**（esc_class=margin_naked_liab——NKD 裸负债:
+  还款不足∨利息滞留无腿覆盖）→ 实读负债行+在息资产对拍:可覆盖
+  =簿记差销载实数;实裸=先止血序(还径通=盯归位验,不通=求助值守)
+  后立修码票——同活敞口律,豁免只覆账面差不替敞口。
+- **dcd_baseline_fail**（esc_class=dcd_baseline_fail——cmd/core/
+  dcdrecon.go DCD 基线对账败）→ venue 实读 dcd 持仓 vs fin_position
+  对拍:簿记差=豁免径(载差额构成);venue 事实差(基线实移)=改判
+  venue漂移/对账类重裁——DCD 基线 venue 事实只认实返。
+- **venue上岗**（esc_class=venue上岗——survey Runner 证件齐宣告:
+  note 载能/部分/不能清单+dead%）→ 非病是能力报:核清单对拍 venue
+  实读(instruments/产品面),证真=销载「证件齐实证」归可达面账底
+  (app_secrets 面+模板差集素材);证虚(声明能力实读无)=改判词重裁。
+- **凭据缺**（esc_class=凭据缺——fin_0256 登账 v70 日限1——凭据
+  断供宣告非码病）→ 条件请求唯一径(要业主):载缺什么凭据+卡哪
+  (venue/功能面)+验收判据;同题 condreq 已上行=销引行号——重复
+  日火=日限设计内,勿立案。
+- **派发 dispatch_starved**（esc_class=派发 scope=dispatch_starved
+  ——dispstarve 哨 ProbeDispatchStarve:dispatchable 票龄超阈
+  P2>2h/P3>6h 未认领=派发道断供疑）→ 分诊票龄因:①时间锁票
+  (票面明载未来事件等待件,deadline 远)=设计内等待非饿死→
+  销引判例(#50221/#50360 dcd42-settlement-wait 案),时间锁盲区
+  根修在工单#49841;②真饿死=派发道断供→查 worker 席存活
+  (认领行鲜度/唤起败面)→外派∨加座∨判废清票;③阈失配=
+  dm.hunger.dispstarve_p{2,3}_hours app_config 热改无部署窗。
