@@ -423,6 +423,7 @@ systemd-run --user --unit="$UNIT" --collect \
 	--property=Description="唤知会话(trigger=$TRIGGER)" \
 	--property=RuntimeMaxSec=7200 \
 	--setenv=COG_UNIT="$UNIT" \
+	--setenv=COG_RUN_MODEL=swe-2-1-max \
 	"$SCRIPT_DIR/run.sh" || {
 		psql "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
 			VALUES('唤知机','唤起败','','unit=$UNIT host=$(hostname) trigger=$TRIGGER spawn落败')" >/dev/null 2>&1
