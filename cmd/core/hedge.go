@@ -40,6 +40,8 @@ type hedgeVenue interface {
 	PlaceOrder(context.Context, okxexec.OrderParams) (json.RawMessage, error)
 	ResolveOrderDetail(context.Context, string, string) (okxexec.OrderState, float64, float64, float64, string, error)
 	AccountConfig(context.Context) (posMode, acctLv string, err error)
+	TradingAvailBal(context.Context, string) (float64, error)
+	Leverage(context.Context, string, string, string) (float64, error)
 }
 
 // hedgeMeta 乐器面（InstrumentMeta 拆字段——ctVal=1张base币量）。
@@ -92,7 +94,7 @@ func hedgeShortBTC(pos okxexec.Position, ctVal float64) float64 {
 // 日摊成本行。venue 读败=err 上抛归 beat 自报位；业务拒因=log+nil
 // （下拍按最新真值重判——目标驱动幂等）。
 func hedgeOnce(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client,
-	venue hedgeVenue, instID string, meta hedgeMeta) error {
+	venue hedgeVenue, instID string, meta hedgeMeta, redeem func(context.Context, float64) error) error {
 	inv, invTs, found, err := hedgeInventory(ctx, pool)
 	if err != nil {
 		return err
@@ -170,69 +172,15 @@ func hedgeOnce(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client,
 	diff := target - shortBTC
 	adjusted := false
 	if diff > minDiff || diff < -minDiff {
-		adjusted = hedgeAdjust(ctx, pool, venue, instID, meta, diff, inv, ratio, shortBTC, dual)
+		adjusted = hedgeAdjust(ctx, pool, venue, instID, meta, diff, inv, ratio, shortBTC, dual, redeem)
 	}
 	return hedgeBeatTail(ctx, pool, cfg, instID, inv, ratio, shortBTC, adjusted)
 }
 
-// hedgeAdjust 调一腿：diff>0=加空卖/diff<0=减空买回 ReduceOnly 必置
-// （防反向新开）。防御闸=卖侧 cur+本单≤inv×ratio+ε 复核（目标导出已
-// 保证，闸防未来改动穿透）。clOrdId=hdge-<ns> 每次尝试唯一；传输败→
-// ResolveOrderDetail 同 clOrdId 三分支，live/part=下拍按目标差自愈
-// 不补单。返回=true=本拍已有调仓腿在途/已成（缺口告警让位一拍）。
-func hedgeAdjust(ctx context.Context, pool *pgxpool.Pool, venue hedgeVenue,
-	instID string, meta hedgeMeta, diff, inv, ratio, shortBTC float64, dual bool) bool {
-	side := "sell"
-	qtyBTC := diff
-	ro := false
-	posSide := ""
-	if diff < 0 {
-		side, qtyBTC, ro = "buy", -diff, true
-	}
-	if dual {
-		posSide = "short" // 坑处置:双向户开仓腿 posSide 必带——空省=51000
-		// posSide error（生产实勘;net 户 omitempty 空省——T-0040 钉死表）
-	}
-	contracts := float64(int64(qtyBTC/meta.ctVal/meta.lotSz)) * meta.lotSz
-	if contracts < meta.minSz {
-		log.Printf("[hedge] 调仓量 %.6fBTC→%.4f张<minSz %.4f——跳腿（阈内抖守）", qtyBTC, contracts, meta.minSz)
-		return false
-	}
-	if side == "sell" && shortBTC+contracts*meta.ctVal > inv*ratio+1e-9 {
-		_, _ = pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note)
-			VALUES('探测席','量表','hedge_gate',$1)`,
-			fmt.Sprintf("hedge 防御闸拒动：cur %.6f+本单 %.6f > 库存 %.6f×ratio %.3f=%.6f——投机空头永禁", shortBTC, contracts*meta.ctVal, inv, ratio, inv*ratio))
-		return false
-	}
-	clOrdID := fmt.Sprintf("hdge%d", time.Now().UnixNano()) // 坑处置:OKX clOrdId 只收英数≤32——连字符=51000(KB okx-clordid-charset-alnum-only 在册再造,hdge<ns> 对 mgo/mgc 族形)
-	if _, err := venue.PlaceOrder(ctx, okxexec.OrderParams{
-		InstID: instID, TdMode: "cross", Side: side, OrdType: "market",
-		Sz: strconv.FormatFloat(contracts, 'f', -1, 64), ClOrdID: clOrdID,
-		PosSide: posSide, ReduceOnly: ro}); err != nil {
-		st, _, _, _, _, rerr := venue.ResolveOrderDetail(ctx, instID, clOrdID)
-		if rerr == nil && (st == okxexec.StateFilled || st == okxexec.StateLive) {
-			hedgeExecRow(ctx, pool, instID, side, contracts*meta.ctVal, clOrdID, fmt.Sprintf("transport_err_but_%s", st))
-			return true
-		}
-		log.Printf("[hedge] %s 下单败 clOrdId=%s err=%v 定态=%v/%v——下拍按目标差自愈", side, clOrdID, err, st, rerr)
-		hedgeExecRow(ctx, pool, instID, side, contracts*meta.ctVal, clOrdID, fmt.Sprintf("order_rej err=%v state=%s", err, st))
-		return false
-	}
-	st, avgPx, fillSz, fee, feeCcy, rerr := venue.ResolveOrderDetail(ctx, instID, clOrdID)
-	state := string(st)
-	if rerr != nil {
-		state = "resolve_err"
-	} else if st == okxexec.StateFilled {
-		state = fmt.Sprintf("filled_avg%.2f_fill%.4f", avgPx, fillSz)
-	}
-	hedgeExecRow(ctx, pool, instID, side, fillSz*meta.ctVal, clOrdID,
-		fmt.Sprintf("%s fee=%.4f%s", state, fee, feeCcy))
-	return st != okxexec.StateAbsent
-}
-
 // hedgeBeat 环主件（marginBeat 同款——okcli=nil 凭据缺席整环让位；
 // 首拍即跑此后 cfg 拍距）。instID/拍距/阈全走 app_config 热启。
-func hedgeBeat(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client, okcli *okxexec.Client) {
+func hedgeBeat(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client, okcli *okxexec.Client,
+	redeem func(context.Context, float64) error) {
 	if okcli == nil {
 		return
 	}
@@ -278,7 +226,7 @@ func hedgeBeat(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client, okcl
 			log.Printf("[hedge] instruments 面值非法 ctVal=%v lotSz=%v minSz=%v——本拍让位", meta.ctVal, meta.lotSz, meta.minSz)
 			continue
 		}
-		if err := hedgeOnce(ctx, pool, cfg, okcli, instID, meta); err != nil {
+		if err := hedgeOnce(ctx, pool, cfg, okcli, instID, meta, redeem); err != nil {
 			log.Printf("[hedge] 拍败（下拍重试）: %v", err)
 		}
 	}

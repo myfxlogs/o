@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -25,7 +27,9 @@ type hedgeStubVenue struct {
 	pos      []okxexec.Position
 	orders   []okxexec.OrderParams
 	placeErr error
-	posMode  string // ""=net（桩缺省）；long_short_mode=双向户
+	posMode  string  // ""=net（桩缺省）；long_short_mode=双向户
+	avail    float64 // ≤0=桩缺省充裕（1e9 保证金不缺）
+	lever    float64 // ≤0=桩缺省 3x（实户档）
 }
 
 func (s *hedgeStubVenue) Positions(context.Context) ([]okxexec.Position, error) {
@@ -41,6 +45,18 @@ func (s *hedgeStubVenue) ResolveOrderDetail(context.Context, string, string) (ok
 func (s *hedgeStubVenue) AccountConfig(context.Context) (string, string, error) {
 	return s.posMode, "3", nil
 }
+func (s *hedgeStubVenue) TradingAvailBal(context.Context, string) (float64, error) {
+	if s.avail <= 0 {
+		return 1e9, nil
+	}
+	return s.avail, nil
+}
+func (s *hedgeStubVenue) Leverage(context.Context, string, string, string) (float64, error) {
+	if s.lever <= 0 {
+		return 3, nil
+	}
+	return s.lever, nil
+}
 
 var hedgeTestMeta = hedgeMeta{ctVal: 0.01, lotSz: 1, minSz: 1} // BTC-USDT-SWAP 形：1张=0.01BTC
 
@@ -53,6 +69,12 @@ func hedgeFixture(t *testing.T) (*pgxpool.Pool, *config.Client) {
 	}
 	cfg := config.New(pool)
 	if err := cfg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// 保证金前置摆渡读面：mark 价种行（md_ticks 主源——缺行=margin_fed_skip
+	// 全锚失真，价取 stub 同档 80000）。
+	if _, err := pool.Exec(ctx, `INSERT INTO md_ticks(ts,venue,inst_id,last)
+		VALUES(now(),'okx','BTC-USDT-SWAP',80000)`); err != nil {
 		t.Fatal(err)
 	}
 	return pool, cfg
@@ -88,7 +110,7 @@ func TestHedgeOpenFromZero(t *testing.T) {
 	ctx := context.Background()
 	seedInventory(t, pool, 0.05, 0)
 	v := &hedgeStubVenue{}
-	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta); err != nil {
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(v.orders) != 1 {
@@ -116,7 +138,7 @@ func TestHedgeDualModePosSide(t *testing.T) {
 	v := &hedgeStubVenue{posMode: "long_short_mode", pos: []okxexec.Position{
 		{InstID: "BTC-USDT-SWAP", InstType: "SWAP", Pos: "10", PosSide: "long"}, // 手动多头独立腿——不阻空腿
 	}}
-	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta); err != nil {
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(v.orders) != 1 {
@@ -137,7 +159,7 @@ func TestHedgeDualShortCounted(t *testing.T) {
 	v := &hedgeStubVenue{posMode: "long_short_mode", pos: []okxexec.Position{
 		{InstID: "BTC-USDT-SWAP", InstType: "SWAP", Pos: "3", PosSide: "short"}, // 3张=0.03BTC空
 	}}
-	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta); err != nil {
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(v.orders) != 1 || v.orders[0].Side != "sell" || v.orders[0].Sz != "2" || v.orders[0].PosSide != "short" {
@@ -152,7 +174,7 @@ func TestHedgeSyncOnInventoryChange(t *testing.T) {
 	v := &hedgeStubVenue{pos: []okxexec.Position{
 		{InstID: "BTC-USDT-SWAP", InstType: "SWAP", Pos: "-3"}, // 已有3张=0.03BTC空
 	}}
-	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta); err != nil {
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(v.orders) != 1 || v.orders[0].Side != "sell" || v.orders[0].Sz != "2" {
@@ -167,7 +189,7 @@ func TestHedgeFlattenOnZero(t *testing.T) {
 	v := &hedgeStubVenue{pos: []okxexec.Position{
 		{InstID: "BTC-USDT-SWAP", InstType: "SWAP", Pos: "-5"},
 	}}
-	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta); err != nil {
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(v.orders) != 1 || v.orders[0].Side != "buy" || !v.orders[0].ReduceOnly || v.orders[0].Sz != "5" {
@@ -187,7 +209,7 @@ func TestHedgeRatioCapReject(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := &hedgeStubVenue{}
-	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta); err != nil {
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(v.orders) != 0 {
@@ -199,7 +221,7 @@ func TestHedgeNoInventoryNoOrder(t *testing.T) {
 	pool, cfg := hedgeFixture(t)
 	ctx := context.Background()
 	v := &hedgeStubVenue{}
-	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta); err != nil {
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(v.orders) != 0 {
@@ -212,7 +234,7 @@ func TestHedgeStaleInventoryNoOrder(t *testing.T) {
 	ctx := context.Background()
 	seedInventory(t, pool, 0.05, 100) // 100h>72h 陈旧阈
 	v := &hedgeStubVenue{}
-	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta); err != nil {
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(v.orders) != 0 {
@@ -225,7 +247,7 @@ func TestHedgeGapAlert(t *testing.T) {
 	ctx := context.Background()
 	seedInventory(t, pool, 0.005, 0) // 0.005BTC→0.5张<minSz=1——腿跳不动
 	v := &hedgeStubVenue{}
-	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta); err != nil {
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(v.orders) != 0 {
@@ -233,5 +255,67 @@ func TestHedgeGapAlert(t *testing.T) {
 	}
 	if n := hedgeRows(t, pool, "hedge_gap"); n != 1 {
 		t.Fatalf("覆盖缺口未告警 gap 行=%d 期望1", n)
+	}
+}
+
+// 锚⑩ 保证金按需摆渡（坑处置 51008 insufficient margin 根修）：
+// trading 可用不足 IM→redeem 缝按缺口补,摆渡后照下单;
+// 赎回败=让位零单 margin_fed_skip 行在账。
+func TestHedgeMarginFedRedeem(t *testing.T) {
+	pool, cfg := hedgeFixture(t)
+	ctx := context.Background()
+	seedInventory(t, pool, 0.05, 0) // 5张=0.05BTC×80000=$4000名义,3x需IM$1333.33
+	v := &hedgeStubVenue{avail: 500, lever: 3}
+	var calls []float64
+	redeem := func(_ context.Context, amt float64) error { calls = append(calls, amt); return nil }
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta, redeem); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("摆渡调用=%d 期望1（缺口 4000/3-500=833.33）", len(calls))
+	}
+	if calls[0] < 800 || calls[0] > 900 {
+		t.Fatalf("摆渡额=%.2f 期望≈833.33", calls[0])
+	}
+	if len(v.orders) != 1 {
+		t.Fatalf("摆渡后未下单 orders=%d", len(v.orders))
+	}
+}
+
+func TestHedgeMarginFedRedeemFail(t *testing.T) {
+	pool, cfg := hedgeFixture(t)
+	ctx := context.Background()
+	seedInventory(t, pool, 0.05, 0)
+	v := &hedgeStubVenue{avail: 500, lever: 3}
+	redeem := func(context.Context, float64) error { return fmt.Errorf("earn 余量不足") }
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta, redeem); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.orders) != 0 {
+		t.Fatalf("赎回败仍下单 %d 单", len(v.orders))
+	}
+	var note string
+	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event WHERE ticket='hedge_exec'
+		ORDER BY id DESC LIMIT 1`).Scan(&note); err != nil || !strings.Contains(note, "margin_fed_skip") {
+		t.Fatalf("margin_fed_skip 行缺: note=%q err=%v", note, err)
+	}
+}
+
+// 锚⑪ 保证金充裕=零摆渡（不白动 Earn——按需非盲摆）。
+func TestHedgeMarginFedSufficientNoRedeem(t *testing.T) {
+	pool, cfg := hedgeFixture(t)
+	ctx := context.Background()
+	seedInventory(t, pool, 0.05, 0)
+	v := &hedgeStubVenue{avail: 1e9, lever: 3}
+	var calls []float64
+	redeem := func(_ context.Context, amt float64) error { calls = append(calls, amt); return nil }
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta, redeem); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("保证金充裕仍摆渡 %d 次", len(calls))
+	}
+	if len(v.orders) != 1 {
+		t.Fatalf("充裕未下单 orders=%d", len(v.orders))
 	}
 }

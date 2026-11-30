@@ -133,6 +133,32 @@ func (c *Client) AccountConfig(ctx context.Context) (posMode, acctLv string, err
 	return rows[0].PosMode, rows[0].AcctLv, nil
 }
 
+// Leverage GET /account/leverage-info?instId=&mgnMode= → posSide 匹配行
+// lever（双向户分腿各一档，net 户 posSide=net）。行缺/lever 非正上抛=
+// 调用方 fail-closed（杠杆缺读不许猜——保证金预算算错=越仓）。
+func (c *Client) Leverage(ctx context.Context, instID, mgnMode, posSide string) (float64, error) {
+	raw, err := c.Get(ctx, fmt.Sprintf("/api/v5/account/leverage-info?instId=%s&mgnMode=%s", instID, mgnMode))
+	if err != nil {
+		return 0, err
+	}
+	var rows []struct {
+		PosSide string `json:"posSide"`
+		Lever   string `json:"lever"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return 0, fmt.Errorf("leverage-info 解析败: %w", err)
+	}
+	for _, r := range rows {
+		if r.PosSide != posSide {
+			continue
+		}
+		if lv := parseF(r.Lever); lv > 0 {
+			return lv, nil
+		}
+	}
+	return 0, fmt.Errorf("leverage-info %s/%s/%s 行缺或 lever 非正（rows=%d）", instID, mgnMode, posSide, len(rows))
+}
+
 func parseF(s string) float64 {
 	f, _ := strconv.ParseFloat(s, 64)
 	return f
