@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"o/internal/mt5"
 	"o/internal/platform/config"
 )
 
@@ -136,6 +137,12 @@ func (r *Runner) writeSpread(ctx context.Context, kind, okxInst, mt5Sym string,
 func (r *Runner) writeCarry(ctx context.Context, kind, okxInst, mt5Sym string, extra map[string]any) error {
 	var funding, swapAnn float64
 	var fundingTs, swapTs time.Time
+	// O-49278：mt5Swap 键=户命名空间 venue:sym（exness 裸锚兼容）——
+	// map 值/注册表持裸 sym 须先解析到全键，key=$mt5Sym 直查必 miss。
+	swapKey, okKey := mt5.SwapKeyOK(ctx, r.pool, mt5Sym)
+	if !okKey {
+		return nil // mt5_swap 键缺席——同缺席径
+	}
 	// T-0199 二巡：当值期判据（阶梯序列鲜=值仍当值——next_funding_ts>now() 钦定）
 	fErr := r.pool.QueryRow(ctx, `SELECT val, ts FROM md_signal
 		WHERE kind='funding_view' AND key=$1
@@ -143,14 +150,14 @@ func (r *Runner) writeCarry(ctx context.Context, kind, okxInst, mt5Sym string, e
 		okxInst).Scan(&funding, &fundingTs)
 	sErr := r.pool.QueryRow(ctx, `SELECT val, ts FROM md_signal
 		WHERE kind='mt5_swap' AND key=$1 AND val IS NOT NULL AND ts > now()-interval '8 hours'`,
-		mt5Sym).Scan(&swapAnn, &swapTs)
+		swapKey).Scan(&swapAnn, &swapTs)
 	if fErr != nil || sErr != nil {
 		return nil // 换算缺件/单边陈——缺席如实（mt5_swap val=NULL 单位方言不可年化）
 	}
 	fundingAnn := funding * 3 * 365 * 10000 // 8h 期→年化 bps
 	var swapMeta map[string]any
 	_ = r.pool.QueryRow(ctx, `SELECT meta FROM md_signal
-		WHERE kind='mt5_swap' AND key=$1 ORDER BY ts DESC LIMIT 1`, mt5Sym).Scan(&swapMeta)
+		WHERE kind='mt5_swap' AND key=$1 ORDER BY ts DESC LIMIT 1`, swapKey).Scan(&swapMeta)
 	sl := f64any(swapMeta["swap_long_ann_bps"])
 	ss := f64any(swapMeta["swap_short_ann_bps"])
 	var diff float64

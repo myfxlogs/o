@@ -97,12 +97,15 @@ func (r *Runner) admitXvenuePair(ctx context.Context, proposalID int64, inst, di
 		}
 	}
 	// swap 入账快照（拍时锁 mt5_swap meta raw 防回改——票面钦定）。
+	// O-49278：cfd=map 裸 sym，mt5_swap 实键=户命名空间 venue:sym——先解析。
 	var snap []byte
-	if err := r.pool.QueryRow(ctx, `SELECT meta FROM md_signal
-		WHERE kind='mt5_swap' AND key=$1 ORDER BY ts DESC LIMIT 1`, cfd).Scan(&snap); err == nil {
-		if _, err := r.pool.Exec(ctx, `INSERT INTO fin_paper_fill(strategy_id,kind,inst_id,amount_usd,detail,ts)
-			VALUES($1,'swap_snapshot',$2,0,$3,now())`, cfdID, cfd, snap); err != nil {
-			return err
+	if swapKey, okKey := mt5.SwapKeyOK(ctx, r.pool, cfd); okKey {
+		if err := r.pool.QueryRow(ctx, `SELECT meta FROM md_signal
+			WHERE kind='mt5_swap' AND key=$1 ORDER BY ts DESC LIMIT 1`, swapKey).Scan(&snap); err == nil {
+			if _, err := r.pool.Exec(ctx, `INSERT INTO fin_paper_fill(strategy_id,kind,inst_id,amount_usd,detail,ts)
+				VALUES($1,'swap_snapshot',$2,0,$3,now())`, cfdID, cfd, snap); err != nil {
+				return err
+			}
 		}
 	}
 	if _, err := r.pool.Exec(ctx,
