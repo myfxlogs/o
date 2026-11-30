@@ -111,14 +111,14 @@ fi
 # 核者注因列此；豁免≠销权，只销本列断言）。）───────────────────
 declare -A GRANTCOV_EXEMPT=()
 grant_decl_scan() { # $1=侧(fin|md) → 产 TSV 行 obj\trole\tpriv\tcols(空=表级)\tver
-	local side="$1" m line priv objs role o p cols ver
+	local side="$1" m line priv objs role o p cols ver gl
 	for m in migrations/${side}_*.sql; do
 		[ -f "$m" ] || continue
 		ver=$(basename "$m" | sed -E "s/^${side}_0*([0-9]+).*/\1/")
 		case "$ver" in ''|*[!0-9]*) ver=0;; esac # 文件名非标准→ver=0=恒断言(不享pending宽限)
-		cat "$m" | tr '\n\t' '  ' | sed 's/  */ /g' \
-			| grep -oE "GRANT +[A-Z(), a-z_]+ +ON +[A-Za-z_, ]+ +TO +[a-z_]+" \
-			| while IFS= read -r line; do
+		gl=$(cat "$m" | tr '\n\t' '  ' | sed 's/  */ /g' \
+			| grep -oE "GRANT +[A-Z(), a-z_]+ +ON +[A-Za-z_, ]+ +TO +[a-z_]+" || true) # tolerate: 无 GRANT 迁移合法——grep rc1 非抽取败，pipefail 下须吞
+		printf '%s\n' "$gl" | while IFS= read -r line; do
 				priv=$(printf '%s' "$line" | sed -E 's/.*GRANT +//I;s/ +ON .*//I')
 				case "$priv" in *SELECT*|*select*) ;; *) continue;; esac
 				objs=$(printf '%s' "$line" | sed -E 's/.* ON +//I;s/ +TO .*//I')
@@ -150,7 +150,14 @@ grant_check_side() { # $1=侧 $2=查询函数名(sg_q|md_q)
 		[ -n "$o" ] || continue
 		vals+="('$o','$r','$p','$c',${ver:-0}),"
 	done < <(grant_decl_scan "$side")
-	[ -z "$vals" ] && { red "$side 侧迁移 GRANT 声明抽取空（闸失效 fail-closed）"; return; }
+	if [ -z "$vals" ]; then
+		local nsel
+		nsel=$(cat migrations/${side}_*.sql 2>/dev/null | tr '\n\t' '  ' \
+			| grep -oE "GRANT +[A-Z(), a-z_]+ +ON" | grep -c SELECT || true) # tolerate: 零 SELECT 声明=grace 分诊件——grep -c 空集 rc1 须吞
+		[ "${nsel:-0}" -eq 0 ] \
+			&& { echo "[bridge-audit] 迁移授权列: $side 侧零 SELECT 声明——grace 跳"; return; }
+		red "$side 侧迁移 GRANT 声明抽取空（闸失效 fail-closed）"; return
+	fi
 	# 钉格判序：角色缺→对象未部署→末次声明迁移未施(pending 部署窗——
 	# 重申/新授迁移在飞,施后自归断言)→relkind=S 走 has_sequence_privilege→
 	# 列级走 has_column_privilege→表级 has_table_privilege。
