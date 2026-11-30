@@ -36,6 +36,7 @@ type Eval struct {
 	Verdict   string  // proposed / rejected / unevaluable
 	Reason    string  // 拒因/不可评估因（evidence.reason）
 	lockedCcy string  // 锁仓侧币种
+	Arm       string  // 评估律源标（O-49274：dual_condition=双条件放行律臂——evidence.arm 落卡可溯）
 }
 
 // lockedCcyOf 锁仓侧币种（C=锁基础币卖 call；P=锁计价币卖 put——quoteCcy
@@ -116,7 +117,7 @@ func Evaluate(p Product, spot, avail float64, params Params) Eval {
 
 // Evidence 证据体（评估卡 jsonb——溯源锚：productId/strike/term/dist_pct/spot）。
 func (e Eval) Evidence() map[string]any {
-	return map[string]any{
+	ev := map[string]any{
 		"productId": e.Product.ProductID, "uly": e.Product.Uly,
 		"strike": e.Product.Strike, "term": e.TermDays,
 		"dist_pct": e.DistPct, "spot": e.Spot, "apr": e.APR,
@@ -126,6 +127,10 @@ func (e Eval) Evidence() map[string]any {
 		// DCD 宣告 APR 为唯一收益源，无腿费/fee/滑点结构薄=0 钉实）。
 		"fee_bps": 0, "slippage_bps": 0, "settle_cost_bps": 0, "deduction_mode": "declared_apr",
 	}
+	if e.Arm != "" {
+		ev["arm"] = e.Arm
+	}
+	return ev
 }
 
 // Legs 模板语义标注（legs jsonb——非腿对冲族：锁仓卖权 carry）。
