@@ -143,6 +143,10 @@ func (s *stubSensor) ProbeIdleVerdictGate(context.Context) error {
 	return nil
 }
 
+func (s *stubSensor) ProbeDispatchStarve(context.Context) error {
+	return nil
+}
+
 func (s *stubSensor) MineLessons(context.Context) (int, error) {
 	s.mines.Add(1)
 	return s.mineN, s.merr
