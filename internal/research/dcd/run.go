@@ -189,6 +189,7 @@ func (r *Runner) scanSurface(ctx context.Context, s Surface, ps []Product, p Par
 	skipCcy := 0 // T-0117 修4：USDT 计价硬闸（业主令 10-25——非 USDT 产品
 	// 枚举期挡不入 eval：异币评出 insufficient_balance=误导性条件缺口；产品
 	// 行照留宇宙可见性保留）。
+	var items []scanItem // O-49274：USDT 计价集收集——yield 段复用 spot/avail 零重取
 	for _, prod := range ps {
 		spot := r.spot(ctx, prod.Uly)
 		if prod.QuoteCcy != "" && prod.QuoteCcy != "USDT" {
@@ -220,6 +221,13 @@ func (r *Runner) scanSurface(ctx context.Context, s Surface, ps []Product, p Par
 			r.rej.Inc("dcd_write_err")
 			return err
 		}
+		items = append(items, scanItem{prod: prod, spot: spot, av: avail, ok: ok})
+	}
+	// O-49274 选品臂：双条件放行律评估+报价排序面（USDT 计价集——
+	// 非 USDT 枚举期挡同主径；判词钦定不议只造机械面）。
+	if err := r.yieldPass(ctx, s, items, p, tplOn); err != nil {
+		r.rej.Inc("dcd_write_err")
+		return err
 	}
 	if skipCcy > 0 {
 		r.rej.Inc("dcd_skip_scope_ccy") // T-0243 层①：skip 集黑盒修——计数可见非仅日志

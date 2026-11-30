@@ -1,0 +1,58 @@
+// dci.go —— SAPI 双币赢（Dual Investment）持仓只读面（O-49274：
+// GET /sapi/v1/dci/product/positions——业主手动押注结算承接簿记源；
+// positions 无结算额字段——本金+息拆分由簿记侧按 strike/fixing 推导，
+// venue 原值全载凭据 intent 可溯）。
+package binanceexec
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strconv"
+)
+
+// DCIPosition 双币赢持仓行（positions 方言：purchaseStatus 七态——
+// PENDING/PURCHASE_SUCCESS/SETTLING=资金锁仓在持；SETTLED=结算毕；
+// PURCHASE_FAIL=申购失败；REFUNDING/REFUND_SUCCESS=退款链）。
+// 数值字段 venue 方言 string|number 双态（flexNum 归一）。
+type DCIPosition struct {
+	ID               flexNum `json:"id"`
+	InvestCoin       string  `json:"investCoin"`    // 申购币（deposit currency）
+	ExercisedCoin    string  `json:"exercisedCoin"` // 备兑币（alternate currency）
+	SubscriptionAmt  flexNum `json:"subscriptionAmount"`
+	StrikePrice      flexNum `json:"strikePrice"`
+	Duration         flexNum `json:"duration"` // 天
+	SettleDate       flexNum `json:"settleDate"`
+	PurchaseStatus   string  `json:"purchaseStatus"`
+	APR              flexNum `json:"apr"` // 年化小数（0.0365=3.65%）
+	OrderID          flexNum `json:"orderId"`
+	PurchaseEndTime  flexNum `json:"purchaseEndTime"` // ms epoch
+	OptionType       string  `json:"optionType"`      // CALL=Sell High / PUT=Buy Low
+	AutoCompoundPlan string  `json:"autoCompoundPlan"`
+}
+
+// Num flexNum→float64。
+func (f flexNum) Num() float64 {
+	v, _ := strconv.ParseFloat(string(f), 64)
+	return v
+}
+
+// DCIPositions GET /sapi/v1/dci/product/positions（status 缺省=全态——
+// 结算承接须见全生命周期；pageSize=100 单页上限内——持仓面量级小）。
+func (c *Client) DCIPositions(ctx context.Context) ([]DCIPosition, error) {
+	raw, err := c.Get(ctx, "/sapi/v1/dci/product/positions", url.Values{
+		"pageSize":  {"100"},
+		"pageIndex": {"1"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var env struct {
+		List []DCIPosition `json:"list"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, fmt.Errorf("dci positions parse: %w", err)
+	}
+	return env.List, nil
+}

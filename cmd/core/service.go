@@ -287,9 +287,9 @@ func assemble(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client,
 	if binanceLive != nil {
 		go binanceLedgerBeat(ctx, pool)
 	} // O-47514 挖矿簿记独立拍（REST 面 venue 隔离不挂 OKX 帧；nil=测试径零拍）
-	svc := coreService{pool: pool, cfg: cfg, fundingLive: fundingLive, earnLive: earnLive,
-		mt5Live: mt5Live, dcdLive: dcdLive, posLive: posLive, binanceLive: binanceLive,
-		trx: trxW, md: md}
+	go btcDispBeat(ctx, pool, cfg, binanceLive) // O-49274 挖矿BTC比价面拍（只读+量表行——裁定前零处置腿）
+	svc := coreService{pool: pool, cfg: cfg, fundingLive: fundingLive, earnLive: earnLive, mt5Live: mt5Live,
+		dcdLive: dcdLive, posLive: posLive, binanceLive: binanceLive, trx: trxW, md: md}
 	return svc, func(ctx context.Context) (map[string]float64, error) {
 		o := &dashboardv1.OverviewResponse{}
 		svc.moneyRows(ctx, o)
