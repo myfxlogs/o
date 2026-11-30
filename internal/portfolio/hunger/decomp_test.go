@@ -153,6 +153,44 @@ func TestDecompPaperFires(t *testing.T) {
 	}
 }
 
+// O-49296：第一支「租金正∧价差负」限域租命题族——dir_perp_mom 同形
+// fill（funding 微正+pnl 大负）不升；funding-hedge 同形对照仍升；
+// 第二支（价差正∧租金负）域外族仍判（全局不变）。
+func TestDecompPaperDomainLimit(t *testing.T) {
+	s, pool := decompFixture(t)
+	ctx := context.Background()
+	seed := func(tmpl string) int64 {
+		t.Helper()
+		var sid int64
+		if err := pool.QueryRow(ctx,
+			`INSERT INTO fin_strategy(template_ref,state,inst_id,notional_usd,entered_at)
+			 VALUES($1,'paper','BTC-USDT-SWAP',1000,now()) RETURNING id`, tmpl).Scan(&sid); err != nil {
+			t.Fatal(err)
+		}
+		for _, kv := range [][2]any{
+			{"funding", 1.0}, {"pnl", -1.2}, {"pnl", -0.8},
+		} {
+			if _, err := pool.Exec(ctx,
+				`INSERT INTO fin_paper_fill(strategy_id,kind,inst_id,amount_usd,detail,ts)
+				 VALUES($1,$2,'BTC-USDT-SWAP',$3,'{}',now()-interval '1 hour')`,
+				sid, kv[0], kv[1]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return sid
+	}
+	outTmpl := seed("dir_perp_mom") // 域外族——第一支不判
+	inTmpl := seed("funding-hedge") // 域内族——第一支照判
+	if err := s.ProbeDecompWatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := escRows(t, pool, decompEscClass)
+	if len(got) != 1 || got[0] != "strategy:"+strconv.FormatInt(inTmpl, 10) {
+		t.Fatalf("升件=%v 期仅 [strategy:%d]（域外 strategy:%d 不应升）",
+			got, inTmpl, outTmpl)
+	}
+}
+
 func TestDecompCfgFailClosed(t *testing.T) {
 	s, pool := decompFixture(t)
 	ctx := context.Background()
