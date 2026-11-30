@@ -264,8 +264,9 @@ var depConfigReaders = map[string]string{
 	"repair": "采集臂修复环",
 	// okxws.kline_watchlist 读者=okxws/klineback.go 日K回填臂（升件#18307 orphan 同根——depenum-config-reader 案补册）。
 	"okxws":   "日K回填臂",
-	"deploy":  "部署管窗",   // 工单#25760 deploy.ocore_window_* 读者=scripts/deploy_watch.sh（fin_0217 种键）
-	"explore": "探索普查细胞", // O-39480 decomp/oppCensus 阈件读者（fin_0263 种键）
+	"deploy":  "部署管窗",        // 工单#25760 deploy.ocore_window_* 读者=scripts/deploy_watch.sh（fin_0217 种键）
+	"explore": "探索普查细胞",      // O-39480 decomp/oppCensus 阈件读者（fin_0263 种键）
+	"hedge":   "BTC 挖矿对冲覆盖环", // O-41030 hedge.* 阈键读者=cmd/core hedgeBeat（fin_0292 种键——册外登记防 config:hedge→∅ orphan 误报）
 }
 
 // configDomains app_config 键域谱（首段域枚举——④族枚举源；
