@@ -1,16 +1,20 @@
-// exec_test.go —— O-50205 锚：subscribe 钉死表三件（id+orderId+
+// exec_test.go —— O-50205/50654 锚：subscribe 钉死表三件（id+orderId+
 // depositAmount——autoCompoundPlan 禁带实证）/earn redeem destAccount=
-// SPOT/apiRestrictions 解析/用户数据流 listenKey 三件+事件解析双态。
+// SPOT/apiRestrictions 解析/WS-API subscribe.signature 握手+事件壳解析。
 package binanceexec
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
-	"net/url"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 // 锚①：subscribe 请求体=钉死表三件——多带 autoCompoundPlan=venue 方言
@@ -88,62 +92,107 @@ func TestAPIPermissionsParse(t *testing.T) {
 	}
 }
 
-// 锚④：listenKey 三件——POST 取/Create+PUT 续/DELETE 关，X-MBX-APIKEY
-// 头-only 无签名（query 无 signature=钉死表）。
-func TestListenKeyLifecycle(t *testing.T) {
-	var methods []string
-	var hasSig bool
-	c, srv := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		methods = append(methods, r.Method+" "+r.URL.Path)
-		if strings.Contains(r.URL.RawQuery, "signature=") {
-			hasSig = true
+// 锚④：WS-API subscribe.signature 握手（O-50654——listenKey REST 族
+// 410 日落退役）：桩服验 method/params 签名形（apiKey+recvWindow+
+// timestamp 字母序 k=v& HMAC-SHA256——钉死表值不 URL 编码）→应答
+// subscriptionId→事件壳帧 {subscriptionId,event:{...}} 推送解析。
+func TestUserStreamHandshakeWSAPI(t *testing.T) {
+	up := websocket.Upgrader{}
+	var gotMethod, gotAPIKey, gotSig, gotTS string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
 		}
-		switch r.Method {
-		case http.MethodPost:
-			w.Write([]byte(`{"listenKey":"LK123"}`))
-		case http.MethodPut:
-			w.Write([]byte(`{"listenKey":"LK123"}`))
-		default:
-			w.Write([]byte(`{}`))
+		defer conn.Close()
+		_, msg, err := conn.ReadMessage()
+		if err != nil {
+			return
 		}
-	})
+		var req struct {
+			ID     string         `json:"id"`
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
+		}
+		if err := json.Unmarshal(msg, &req); err != nil {
+			return
+		}
+		gotMethod = req.Method
+		gotAPIKey, _ = req.Params["apiKey"].(string)
+		gotSig, _ = req.Params["signature"].(string)
+		if ts, ok := req.Params["timestamp"].(float64); ok {
+			gotTS = fmt.Sprintf("%d", int64(ts))
+		}
+		// 签名复算锚：apiKey=k&recvWindow=5000&timestamp=<ts> 字母序原文。
+		want := NewClient(Credentials{Key: "k", Secret: "s3cr3t"}).WSAPISign(
+			"apiKey=k&recvWindow=5000&timestamp=" + gotTS)
+		conn.WriteMessage(websocket.TextMessage, []byte(
+			fmt.Sprintf(`{"id":%q,"status":200,"result":{"subscriptionId":7}}`, req.ID)))
+		if gotSig == want {
+			conn.WriteMessage(websocket.TextMessage, []byte(
+				`{"subscriptionId":7,"event":{"e":"outboundAccountPosition","E":1700000000000,"B":[{"a":"BTC","f":"1.5","l":"0.25"}]}}`))
+		}
+		time.Sleep(200 * time.Millisecond) // sched-exempt-ok：桩服收尾等待——让客户端读事件帧后连接自然断（非周期调度）
+	}))
 	defer srv.Close()
-	ctx := context.Background()
-	key, err := c.CreateListenKey(ctx)
-	if err != nil || key != "LK123" {
-		t.Fatalf("create key=%s err=%v", key, err)
-	}
-	if ok, err := c.KeepAliveListenKey(ctx, key); err != nil || !ok {
-		t.Fatalf("keepalive ok=%v err=%v", ok, err)
-	}
-	if err := c.CloseListenKey(ctx, key); err != nil {
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	c := NewClient(Credentials{Key: "k", Secret: "s3cr3t"})
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if hasSig {
-		t.Fatal("listenKey 族禁签名——钉死表 APIKEY 头-only")
+	defer conn.Close()
+	subID, err := c.UserStreamHandshake(context.Background(), conn)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(methods) != 3 {
-		t.Fatalf("三件未齐: %v", methods)
+	if subID != 7 {
+		t.Fatalf("subscriptionId=%d 期望 7", subID)
+	}
+	if gotMethod != "userDataStream.subscribe.signature" {
+		t.Fatalf("method=%s", gotMethod)
+	}
+	if gotAPIKey != "k" {
+		t.Fatalf("apiKey=%s", gotAPIKey)
+	}
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, evMsg, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, ok := ParseStreamEvent(json.RawMessage(evMsg))
+	if !ok || ev.Event != "outboundAccountPosition" || len(ev.Bals) != 1 ||
+		ev.Bals[0].Asset != "BTC" || ev.Bals[0].Free != 1.5 || ev.Bals[0].Locked != 0.25 {
+		t.Fatalf("事件壳解析败: ok=%v ev=%+v", ok, ev)
 	}
 }
 
-// 锚⑤：WS 事件解析双态——outboundAccountPosition(B 嵌套)与
-// balanceUpdate(顶层 B)归一 StreamBalance；异事件不消费。
+// 锚⑤：WS-API 事件解析——壳形 outboundAccountPosition(B 嵌套快照)
+// 与增量形 balanceUpdate({a,d,T} 无 B——HasDelta 载荷)归一；
+// 旧裸形兼容双吃；异事件不消费。
 func TestParseStreamEvent(t *testing.T) {
-	raw := json.RawMessage(`{"e":"outboundAccountPosition","E":1700000000000,"B":[{"a":"BTC","f":"0.09565103","l":"0.0"},{"a":"USDT","f":"10.5","l":"0.0"}]}`)
+	// 壳形快照（WS-API 实载）。
+	raw := json.RawMessage(`{"subscriptionId":0,"event":{"e":"outboundAccountPosition","E":1700000000000,"B":[{"a":"BTC","f":"0.09565103","l":"0.0"},{"a":"USDT","f":"10.5","l":"0.0"}]}}`)
 	ev, ok := ParseStreamEvent(raw)
 	if !ok || ev.Event != "outboundAccountPosition" || len(ev.Bals) != 2 {
-		t.Fatalf("outboundAccountPosition 解析败: ok=%v ev=%+v", ok, ev)
+		t.Fatalf("outboundAccountPosition 壳解析败: ok=%v ev=%+v", ok, ev)
 	}
 	if ev.Bals[0].Asset != "BTC" || ev.Bals[0].Free != 0.09565103 {
 		t.Fatalf("BTC 行=%+v", ev.Bals[0])
 	}
-	raw2 := json.RawMessage(`{"e":"balanceUpdate","E":1700000000001,"a":"BTC","d":"0.001","B":[{"a":"BTC","f":"0.09665103","l":"0.0"}],"T":1700000000001}`)
+	// 增量形 balanceUpdate（新 schema——a/d/T 无 B 快照）。
+	raw2 := json.RawMessage(`{"subscriptionId":0,"event":{"e":"balanceUpdate","E":1700000000001,"a":"BTC","d":"0.001","T":1700000000001}}`)
 	ev2, ok2 := ParseStreamEvent(raw2)
-	if !ok2 || len(ev2.Bals) != 1 || ev2.Bals[0].Free != 0.09665103 {
-		t.Fatalf("balanceUpdate 解析败: ok=%v ev=%+v", ok2, ev2)
+	if !ok2 || !ev2.HasDelta || ev2.DeltaAsset != "BTC" || ev2.Delta != 0.001 {
+		t.Fatalf("balanceUpdate 增量解析败: ok=%v ev=%+v", ok2, ev2)
 	}
-	if _, ok3 := ParseStreamEvent(json.RawMessage(`{"e":"executionReport","i":1}`)); ok3 {
+	// 旧裸形兼容（B 快照行仍吃——venue 方言双态防御）。
+	raw3 := json.RawMessage(`{"e":"balanceUpdate","E":1700000000002,"a":"BTC","d":"0.001","B":[{"a":"BTC","f":"0.09665103","l":"0.0"}],"T":1700000000002}`)
+	ev3, ok3 := ParseStreamEvent(raw3)
+	if !ok3 || len(ev3.Bals) != 1 || ev3.Bals[0].Free != 0.09665103 || ev3.HasDelta {
+		t.Fatalf("balanceUpdate 旧形解析败: ok=%v ev=%+v", ok3, ev3)
+	}
+	if _, ok4 := ParseStreamEvent(json.RawMessage(`{"event":{"e":"executionReport","i":1}}`)); ok4 {
 		t.Fatal("异事件不应消费")
 	}
 }
@@ -188,10 +237,21 @@ func TestDCIAccountsParse(t *testing.T) {
 	}
 }
 
-// 锚⑨：WS URL 钉死形（wss://stream.binance.com:9443/ws/<key>）。
-func TestStreamWSURL(t *testing.T) {
-	if got := StreamWSURL("LK123"); got != "wss://stream.binance.com:9443/ws/LK123" {
-		t.Fatalf("ws url=%s", got)
+// 锚⑨：WS-API 应答信封解析——订阅应答 {id,status,result} 形与
+// 事件推送帧（无 id/status）区分；error 信封 IsError 判定。
+func TestParseWSAPIResponse(t *testing.T) {
+	resp, ok := ParseWSAPIResponse([]byte(`{"id":"o-1","status":200,"result":{"subscriptionId":3}}`))
+	if !ok || resp.IsError() {
+		t.Fatalf("应答解析败: %+v", resp)
 	}
-	_ = url.Values{} // url 引用保留
+	if id, err := resp.SubscriptionID(); err != nil || id != 3 {
+		t.Fatalf("subscriptionId=%d err=%v", id, err)
+	}
+	bad, ok2 := ParseWSAPIResponse([]byte(`{"id":"o-2","status":400,"error":{"code":-2015,"msg":"Invalid API-key"}}`))
+	if !ok2 || !bad.IsError() {
+		t.Fatalf("错误信封应判 IsError: %+v", bad)
+	}
+	if _, ok3 := ParseWSAPIResponse([]byte(`{"subscriptionId":0,"event":{"e":"balanceUpdate"}}`)); ok3 {
+		t.Fatal("事件推送帧不应误判应答")
+	}
 }

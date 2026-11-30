@@ -1,10 +1,11 @@
 // binance_stream.go —— O-50205 传输纪律宿主：Binance 用户数据流
-// （listenKey 生命周期+WS 消费 outboundAccountPosition/balanceUpdate）
-// +余额缓存落 md_account_events（o-research avail 读面）+断供探针
+// （WS-API subscribe.signature 会话——listenKey REST 族 410 日落退役；
+// O-50654）+余额缓存落 md_account_events（o-research avail 读面）
+// +断供探针
 // （ops_event feed断更 行，REST 兜底低频）+earn 持仓/率残量刷新
 // （md_account_events earn_parking + md_earn_rate venue='binance'）。
 // 纪律：事件驱动非轮询；WS 断=探针行+REST 低频兜底不饿读件；
-// listenKey 30min PUT 续期（钉死表）；apiRestrictions 探针=修法0
+// 订阅随连接存活（24h 上限自然重连）——无续期拍；apiRestrictions 探针=修法0
 // 第一步（enableSpotAndMarginTrading 缺席→condreq 業主开权限）。
 package main
 
@@ -105,27 +106,27 @@ func binancePermProbe(ctx context.Context, pool *pgxpool.Pool, cli *binanceexec.
 	return true
 }
 
-// binanceStreamOnce 单会话：listenKey→keepalive 30min 拍→WS 读环至断。
+// binanceStreamOnce 单会话：WS-API 连接→subscribe.signature 握手→
+// 事件读环至断（订阅随连接存活——24h 上限/断线由外环退避重连；
+// venue WS ping 20s/pong 由 gorilla 默认应答径自动覆）。
 func binanceStreamOnce(ctx context.Context, pool *pgxpool.Pool, cli *binanceexec.Client, st *binanceStreamState) error {
-	key, err := cli.CreateListenKey(ctx)
+	conn, _, err := websocket.DefaultDialer.DialContext(ctx, binanceexec.WSAPIURL, http.Header{})
 	if err != nil {
-		return fmt.Errorf("listenKey: %w", err)
-	}
-	defer cli.CloseListenKey(context.Background(), key) // 退出径尽力关（ctx 已死用后台）
-	conn, _, err := websocket.DefaultDialer.DialContext(ctx, binanceexec.StreamWSURL(key), http.Header{})
-	if err != nil {
-		return fmt.Errorf("ws dial: %w", err)
+		return fmt.Errorf("wsapi dial: %w", err)
 	}
 	defer conn.Close()
-	keep := time.NewTicker(30 * time.Minute) // sched-exempt-ok：钉死表 listenKey 30min PUT 续期——venue 能力边界唯一径（寿元 60min 无事件可订，续期缺席=流死）
-	defer keep.Stop()
+	subID, err := cli.UserStreamHandshake(ctx, conn)
+	if err != nil {
+		return fmt.Errorf("subscribe: %w", err)
+	}
+	log.Printf("[binance-stream] WS-API 订阅成立 subscriptionId=%d", subID)
 	st.mu.Lock()
 	st.down = false
 	st.mu.Unlock()
 	binanceStreamRecover(ctx, pool, st)
 	msgCh := make(chan []byte, 16)
 	errCh := make(chan error, 1)
-	go func() { // ReadMessage 阻塞读独立协程——主环 select 续期拍/ctx/消息三路
+	go func() { // ReadMessage 阻塞读独立协程——主环 select ctx/消息两路
 		for {
 			_, msg, err := conn.ReadMessage()
 			if err != nil {
@@ -143,10 +144,6 @@ func binanceStreamOnce(ctx context.Context, pool *pgxpool.Pool, cli *binanceexec
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-keep.C:
-			if ok, err := cli.KeepAliveListenKey(ctx, key); err != nil || !ok {
-				return fmt.Errorf("listenKey 续期败: %v", err)
-			}
 		case err := <-errCh:
 			return fmt.Errorf("ws read: %w", err)
 		case msg := <-msgCh:
@@ -157,9 +154,13 @@ func binanceStreamOnce(ctx context.Context, pool *pgxpool.Pool, cli *binanceexec
 
 // binanceStreamConsume 事件消费（幂等——同资产多事件后写覆盖前写；
 // 落 md_account_events user_stream/balance 行+内存缓存双写）。
+// outboundAccountPosition=B 快照直写；balanceUpdate=增量形 {a,d}——
+// d=该资产余额变动额（deposit/withdraw/transfer 场景 free 增量=
+// 总增量——locked 不动），落缓存 free 后照写快照行；outboundAccount
+// Position 随行权威快照随后覆盖自愈（钉死表两事件同源触发）。
 func binanceStreamConsume(ctx context.Context, pool *pgxpool.Pool, st *binanceStreamState, msg []byte) {
 	ev, ok := binanceexec.ParseStreamEvent(json.RawMessage(msg))
-	if !ok || len(ev.Bals) == 0 {
+	if !ok {
 		return
 	}
 	st.mu.Lock()
@@ -167,10 +168,28 @@ func binanceStreamConsume(ctx context.Context, pool *pgxpool.Pool, st *binanceSt
 	for _, b := range ev.Bals {
 		st.balances[b.Asset] = [2]float64{b.Free, b.Locked}
 	}
+	if ev.HasDelta {
+		bl := st.balances[ev.DeltaAsset]
+		bl[0] += ev.Delta
+		if bl[0] < 0 {
+			bl[0] = 0 // 增量负超=快照未至的瞬态——钳零防负挂，
+			// outboundAccountPosition 权威行随后纠
+		}
+		st.balances[ev.DeltaAsset] = bl
+	}
+	if len(ev.Bals) == 0 && !ev.HasDelta {
+		st.mu.Unlock()
+		return
+	}
 	st.mu.Unlock()
 	data, _ := json.Marshal(map[string]any{"balances": st.snapshotBalances()})
+	// md_account_events=latest-state 表（PK venue/channel/ccy/inst_id——
+	// fin_0049 形）——upsert 径；plain INSERT 次事件起 duplicate key
+	// 静默死=首事件冻结实证病灶。
 	if _, err := pool.Exec(ctx, `INSERT INTO md_account_events(ts,venue,channel,ccy,inst_id,data)
-		VALUES(now(),'binance','user_stream','','balance',$1)`, data); err != nil {
+		VALUES(now(),'binance','user_stream','','balance',$1)
+		ON CONFLICT (venue,channel,ccy,inst_id) DO UPDATE SET ts=EXCLUDED.ts,
+		data=EXCLUDED.data,recv_ts=now()`, data); err != nil {
 		log.Printf("[binance-stream] 余额缓存落账败: %v", err)
 	}
 }
@@ -239,7 +258,9 @@ func binanceEarnBeat(ctx context.Context, pool *pgxpool.Pool, cli *binanceexec.C
 			}
 			data, _ := json.Marshal(map[string]any{"positions": rs})
 			if _, err := pool.Exec(ctx, `INSERT INTO md_account_events(ts,venue,channel,ccy,inst_id,data)
-				VALUES(now(),'binance','earn_parking','','flexible',$1)`, data); err != nil {
+				VALUES(now(),'binance','earn_parking','','flexible',$1)
+				ON CONFLICT (venue,channel,ccy,inst_id) DO UPDATE SET ts=EXCLUDED.ts,
+				data=EXCLUDED.data,recv_ts=now()`, data); err != nil {
 				log.Printf("[binance-stream] earn_parking 落账败: %v", err)
 			}
 		}
