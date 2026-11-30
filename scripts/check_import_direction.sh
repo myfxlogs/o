@@ -230,6 +230,15 @@ internal/research/hypothesis -> internal/platform/events
 internal/research/hypothesis -> internal/platform/rejects
 internal/research/hypothesis -> internal/platform/roster
 internal/research/hypothesis -> internal/platform/notify
+# O-49732 机会面扫描臂——gapscan/dcd 同形边（platform 五件+research 同域
+# dcd 复用件：yieldGate/ScreenYield/EarnAPY/LockedCcy/SpotPx 同源单点）。
+internal/research/oppsurface -> internal/platform/config
+internal/research/oppsurface -> internal/platform/legset
+internal/research/oppsurface -> internal/platform/notify
+internal/research/oppsurface -> internal/platform/rejects
+internal/research/oppsurface -> internal/platform/roster
+internal/research/oppsurface -> internal/research/armwatch
+internal/research/oppsurface -> internal/research/dcd
 internal/portfolio/trxvote -> internal/platform/safego
 internal/portfolio/trxvote -> internal/store/pgstore
 internal/store/pgstore -> internal/platform/pgguard

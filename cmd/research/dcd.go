@@ -29,6 +29,7 @@ import (
 	"o/internal/research/gridcfd"
 	"o/internal/research/gridfit"
 	"o/internal/research/hypothesis"
+	"o/internal/research/oppsurface"
 	"o/internal/research/ossfam"
 	"o/internal/research/regime"
 	"o/internal/research/researcher"
@@ -73,7 +74,8 @@ func researchArms(ctx context.Context, errc chan<- error, pool *pgxpool.Pool,
 			AttachFin(finPool).AttachAlerter(alerter).Run(ctx, errc)
 	}
 	go gapscan.NewRunner(pool, cfg).AttachProbe(gapProbeFor(okcli)).AttachAlerter(alerter).Run(ctx, errc)
-	hr := hypothesis.NewRunner(pool, cfg).AttachFin(finPool) // T-0408 影域呈批径 fin 池
+	go oppsurface.NewRunner(pool, cfg).AttachFin(finPool).AttachAlerter(alerter).Run(ctx, errc) // O-49732 机会面五面量表臂（纯观测零处置——enabled 热启闸在臂内）
+	hr := hypothesis.NewRunner(pool, cfg).AttachFin(finPool)                                    // T-0408 影域呈批径 fin 池
 	hr.AttachAlerter(alerter)
 	hr.AttachSignals(hypoSignalReader(pool)) // T-0140 信号读闸接线（sig 域→hypothesis 域投影）
 	// T-0416 提名 catalog 闸：宇宙扩件同一供给件（venue 目录实读+TTL 缓存）
@@ -106,8 +108,7 @@ func researchArms(ctx context.Context, errc chan<- error, pool *pgxpool.Pool,
 	// 工单O-41369 CFD 网格评估影子臂（grid_cfd——venue='exness'
 	// md_klines 1D 全目录→网格带回放+价差成本模型→eval/proposal；
 	// execfam 未册=影子族闸 exec_family_missing，执行零径）。
-	go gridcfd.NewRunnerVenue(pool, cfg, "exness", "grid_cfd", "网格评估-cfd").
-		AttachAlerter(alerter).Run(ctx, errc)
+	go gridcfd.NewRunnerVenue(pool, cfg, "exness", "grid_cfd", "网格评估-cfd").AttachAlerter(alerter).Run(ctx, errc)
 	// 工单O-41394 OSS 三族骨架评估臂（径乙——candidate 态三族有名无实
 	// fin_opp_eval 全 0 行 breed_stall 误火；逐族 Runner 仿 dirmom/
 	// gridcfd 臂形影子产出零执行零提案，判据=fin_0243/0278 机读 fail-closed）。

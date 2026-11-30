@@ -53,6 +53,7 @@ var dmWritableGlobs = []string{
 	"margin.flatten_retry_ivl_s",        // margin-short flatten_failed 重试防抖间隔（O-41350）
 	"margin.collateral_reserve_usd",     // margin 抵押保底 USD——exec_enabled∧低于此=泊资+停扫（O-41364）
 	"gapscan.scan_timeout_s",            // gap 扫描超时
+	"oppsurface.scan_timeout_s",         // 机会面扫描超时（O-49732）
 	"dm.hunger.*",                       // 饥饿响应自参数（检测窗）
 	"selfstate.esc_cluster.*",           // 自态账升件聚类窗/截断（O-39420）
 	"explore.*",                         // 探索普查细胞自参数（O-39480——decomp 阈/普查拍距净估spread样本升件上限）
