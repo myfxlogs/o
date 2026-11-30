@@ -2,8 +2,9 @@
 // cred_ns→finCfg.Secret 两键——cmd/core binanceCreds 同径窄面复用，
 // research 域零 trading 依赖红线不破：binanceexec=trading 域读面件，
 // cmd 装配层闭包落地同 okxcli 先例）+产品目录 feed 投影+dcd Coins
-// venue 分派（binance=venue 全额余额−fin_partner_payable 应付合计
-// =业主 1/3 可动份额——O-47514 合伙分账口径钉死）。
+// venue 分派（binance=venue 现货+活期earn 全额−fin_partner_payable
+// 应付合计 =业主 1/3 可动份额——O-47514 合伙分账口径钉死；O-50409
+// 活期并入——资金默认躺活期只读现货=可动虚低）。
 package main
 
 import (
@@ -199,10 +200,31 @@ func binanceEarnHoldings(ctx context.Context, bcli *binanceexec.Client) (map[str
 	return out, nil
 }
 
+// binanceAvailMerge 现货+活期合并可动余量纯算件（O-50409——活期 earn
+// 并入合并余额后对一笔应付扣一次：partner_payable venue×ccy 台账不分
+// 户，逐桶重复扣=双扣幻影，排雷钉钦定）。
+func binanceAvailMerge(spot, earn, pay map[string]float64) map[string]float64 {
+	ccys := map[string]bool{}
+	for c := range spot {
+		ccys[c] = true
+	}
+	for c := range earn {
+		ccys[c] = true
+	}
+	out := make(map[string]float64, len(ccys))
+	for c := range ccys {
+		if a := binanceAvail(spot[c]+earn[c], pay[c]); a > 0 {
+			out[c] = a
+		}
+	}
+	return out
+}
+
 // binanceCoins venue='binance' 可动余量读件（O-50205 avail=spot+earn
 // −fin_partner_payable 应付合计=业主 1/3 份额——spot 优先用户数据流
 // 缓存鲜值回落 REST Account()；earn=活期持仓 REST 残量；PartnerPayable
-// 复用不重算——应付币种集一查 DISTINCT 后逐币 SUM）。
+// 复用不重算——应付币种集一查 DISTINCT 后逐币 SUM；现货+活期合并扣付
+// 单源=binanceAvailMerge）。
 func binanceCoins(ctx context.Context, finPool *pgxpool.Pool, bcli *binanceexec.Client) (map[string]float64, error) {
 	if bcli == nil {
 		return nil, fmt.Errorf("binance coins 判据源缺席（凭据缺）")
@@ -220,9 +242,6 @@ func binanceCoins(ctx context.Context, finPool *pgxpool.Pool, bcli *binanceexec.
 	earn, err := binanceEarnHoldings(ctx, bcli)
 	if err != nil {
 		return nil, err
-	}
-	for ccy, v := range earn {
-		bal[ccy] += v
 	}
 	rows, err := finPool.Query(ctx, `SELECT DISTINCT ccy FROM fin_partner_payable WHERE venue='binance'`)
 	if err != nil {
@@ -249,18 +268,12 @@ func binanceCoins(ctx context.Context, finPool *pgxpool.Pool, bcli *binanceexec.
 		}
 		pay[c] = v
 	}
-	out := make(map[string]float64, len(bal))
-	for ccy, v := range bal {
-		if a := binanceAvail(v, pay[ccy]); a > 0 {
-			out[ccy] = a
-		}
-	}
-	return out, nil
+	return binanceAvailMerge(bal, earn, pay), nil
 }
 
 // venueCoinsFor dcd Coins venue 分派（O-49818 臂装配分源——okx=既有
-// okxCoinsFor 读件原样；binance=全额−应付；未登记 venue=err fail-closed
-// 不臆造判据）。
+// okxCoinsFor 读件原样；binance=现货+活期−应付；未登记 venue=err
+// fail-closed 不臆造判据）。
 func venueCoinsFor(pool *pgxpool.Pool, okcli authGetter, finPool *pgxpool.Pool,
 	bcli *binanceexec.Client) dcd.Coins {
 	okxCoins := okxCoinsFor(pool, okcli)
