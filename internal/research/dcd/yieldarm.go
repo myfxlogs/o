@@ -113,23 +113,56 @@ func EvaluateYield(p Product, spot, avail, earnAPY float64,
 		return e
 	}
 	e.DistPct = math.Abs(p.Strike-spot) / spot * 100
-	// 条件一：行权价=可接受卖价（C≥anchor 卖高；P≤折扣买价上限）。
-	floor := floorOf(p, spot, yp)
-	if p.Direction == "C" && p.Strike < floor {
-		e.Verdict, e.Reason = "rejected", "anchor_below"
-		return e
-	}
-	if p.Direction == "P" && p.Strike > floor {
-		e.Verdict, e.Reason = "rejected", "anchor_above"
-		return e
-	}
-	// 条件二：年化息率≥活期 earn_apy×mult（深虚值薄息档自然滤）。
-	if e.APR < earnAPY*yp.APRMul {
-		e.Verdict, e.Reason = "rejected", "apr_below_3x_earn"
+	// 条件一+二：行权价=可接受卖价 ∧ 息率≥earn×mult（公共闸 yieldGate
+	// ——EvaluateYield 与 oppsurface ScreenYield 同源单点，判词零漂移）。
+	if reason := yieldGate(p, spot, earnAPY, yp); reason != "" {
+		e.Verdict, e.Reason = "rejected", reason
 		return e
 	}
 	e.Verdict = "proposed"
 	return e
+}
+
+// yieldGate 双条件律本体（条件一锚档+条件二 APR——EvaluateYield 机械闸
+// 后段与 oppsurface 菜单判同源；返回拒因空串=过闸）。
+func yieldGate(p Product, spot, earnAPY float64, yp YieldParams) string {
+	// 条件一：行权价=可接受卖价（C≥anchor 卖高；P≤折扣买价上限）。
+	floor := floorOf(p, spot, yp)
+	if p.Direction == "C" && p.Strike < floor {
+		return "anchor_below"
+	}
+	if p.Direction == "P" && p.Strike > floor {
+		return "anchor_above"
+	}
+	// 条件二：年化息率≥活期 earn_apy×mult（深虚值薄息档自然滤）。
+	if p.AnnualizedYield < earnAPY*yp.APRMul {
+		return "apr_below_3x_earn"
+	}
+	return ""
+}
+
+// LockedCcy 锁仓侧币种导出面（oppsurface earn_apy 回落键——与
+// lockedCcyOf 同源单点）。
+func LockedCcy(p Product) string { return lockedCcyOf(p) }
+
+// ScreenYield 双条件菜单判（O-49732 机会面消费——判据缺位（expiry/
+// spot/strike/earn 缺）与过闸拒因分列返；avail 类账户机械闸不入——
+// 机会面=可裁菜单非提案，账户可负担性归下游评估链）。
+func ScreenYield(p Product, spot, earnAPY float64, yp YieldParams) (bool, string) {
+	switch {
+	case p.Expiry.IsZero():
+		return false, "expiry_missing"
+	case spot <= 0:
+		return false, "spot_missing"
+	case p.Strike <= 0:
+		return false, "strike_missing"
+	case earnAPY <= 0:
+		return false, "earn_rate_absent"
+	}
+	if reason := yieldGate(p, spot, earnAPY, yp); reason != "" {
+		return false, reason
+	}
+	return true, ""
 }
 
 // RankQuotes 报价排序面（全产品集→排序行：过闸组按锚档邻近升序+APR

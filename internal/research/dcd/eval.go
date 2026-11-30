@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"o/internal/platform/execfam"
 	"o/internal/research/evalgate"
 )
@@ -147,13 +149,18 @@ func (e Eval) Legs() map[string]any {
 // 行情只采 *-USDT/*-USDT-SWAP——okx-api-spec 符号方言同族坑。归一序
 // uly→uly+T→uly+T-SWAP→uly-SWAP，USDG 尾再补 USDG→USDT 变体，首命中即回）。
 func (r *Runner) spot(ctx context.Context, uly string) float64 {
+	return SpotPx(ctx, r.pool, uly)
+}
+
+// SpotPx uly 现价导出面（O-49732 同源单点——消费面只准 md_ticks/md_mark_index WS 行）。
+func SpotPx(ctx context.Context, pool *pgxpool.Pool, uly string) float64 {
 	cands := []string{uly, uly + "T", uly + "T-SWAP", uly + "-SWAP"}
 	if alt := strings.Replace(uly, "USDG", "USDT", 1); alt != uly {
 		cands = append(cands, alt, alt+"-SWAP")
 	}
 	var last *float64
 	for _, inst := range cands {
-		_ = r.pool.QueryRow(ctx, `SELECT v FROM (SELECT last v,ts FROM md_ticks WHERE inst_id=$1 AND venue<>'sim'
+		_ = pool.QueryRow(ctx, `SELECT v FROM (SELECT last v,ts FROM md_ticks WHERE inst_id=$1 AND venue<>'sim'
 			UNION ALL SELECT px,ts FROM md_mark_index WHERE inst_id=$1) q
 			ORDER BY ts DESC LIMIT 1`, inst).Scan(&last)
 		if last != nil {

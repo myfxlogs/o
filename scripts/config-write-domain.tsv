@@ -28,6 +28,7 @@ funding.margin_borrow_stale_hours	dm	margin-short 借币证据新鲜度窗（O-3
 funding.margin_borrow_max_apr	dm	margin-short 借币息尖峰闸（O-39460——息吞 carry 阈，超=拒）
 funding.margin_min_loan_usd	dm	margin-short 可借额度下限 USD（O-39460——额度尘级=不可执行拒）
 gapscan.scan_timeout_s	dm	gap 扫描超时
+oppsurface.scan_timeout_s	dm	机会面扫描超时（O-49732）
 dm.hunger.*	dm	饥饿响应自参数（检测窗 N——票面 T-0376 种 3 天）
 selfstate.esc_cluster.*	dm	自态账升件聚类窗/截断（O-39420——esc_cluster_days/topn 双键齐才探,缺=fail-closed）
 explore.*	dm	探索普查细胞自参数（O-39480——decomp 分解阈/普查拍距净估spread样本升件上限抑复窗）
