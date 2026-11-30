@@ -75,6 +75,7 @@ func (m *Matrix) execCFDSingleLeg(ctx context.Context, res *CellResult, c excell
 		Legs: []string{legLabel}, NotionalUSD: t.Notional, Leverage: 1, Kind: "open"})
 	if !dec.Allow {
 		res.Verdict, res.Detail = "fail", res.Detail+" 演习开仓被闸拒（"+dec.Reason+"）"
+		res.GateReject = dec.Reason
 		return
 	}
 	execID, err := runner.ExecuteDir(ctx, execution.Intent{DecisionID: dec.DecisionID,

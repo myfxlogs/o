@@ -49,7 +49,15 @@ type CellResult struct {
 	StrategyRef int64 // ephemeral 演习行（凭据归属锚）
 	OpenExecID  int64
 	CloseExecID int64
+	GateReject  string // 开仓闸拒因（dec.Reason 原词——空=未拒/非闸拒）
 }
+
+// gateLivenessReject 闸活性拒词集（工单#49891 取舍=a）：death_gradient
+// 拒=死刑梯度履职实证（fac<1 产线 open 同拒——演习格全拒是闸在干活
+// 非演习病灶；7 发/24h 全销=注意力税）。凭据照落 verdict=fail（毕业闸
+// fail-closed 不豁免——真仓同被拒期本无晋级径），拒词留 detail 事实行，
+// 只抑升件位。余拒词（notional_cap/config 缺等）照旧升件=真病灶面。
+const gateLivenessReject = "death_gradient"
 
 // MatrixResult 批跑汇总（任一格 fail=Failed>0——部署前置闸 fail-closed 判据）。
 type MatrixResult struct {
@@ -157,7 +165,11 @@ func (m *Matrix) record(ctx context.Context, res CellResult, inst string) CellRe
 		log.Printf("ERROR [simdrill-matrix] 凭据落账败（静默红风险） cell=%s: %v", res.CellKey, err)
 	}
 	if res.Verdict != "pass" {
-		m.fail(ctx, res)
+		if res.GateReject == gateLivenessReject {
+			log.Printf("[simdrill-matrix] %s 闸活性拒（%s）——凭据已落 verdict=fail，升件抑音", res.CellKey, res.GateReject)
+		} else {
+			m.fail(ctx, res)
+		}
 	}
 	return res
 }

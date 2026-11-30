@@ -52,6 +52,11 @@ func (m *Matrix) runDCD(ctx context.Context, res *CellResult, c excell.Cell,
 			// fail 凭据载明已成腿执行号供人工对账，禁静默。
 			res.Verdict, res.Detail = "fail", res.Detail+fmt.Sprintf(
 				" dcd 开仓败 leg%d/%d(%s 已开 execs=%v): %v", i+1, n, pid, legExecs(legs), err)
+			// 闸拒词穿透（dcdexec.Open「闸拒: <reason>」前缀——GateReject 同
+			// 三腿径律载原词，death_gradient 活性拒走 record 抑音不升件）。
+			if reason, ok := strings.CutPrefix(err.Error(), "闸拒: "); ok {
+				res.GateReject = reason
+			}
 			return
 		}
 		res.OpenExecID = execID
