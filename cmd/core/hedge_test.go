@@ -25,6 +25,7 @@ type hedgeStubVenue struct {
 	pos      []okxexec.Position
 	orders   []okxexec.OrderParams
 	placeErr error
+	posMode  string // ""=net（桩缺省）；long_short_mode=双向户
 }
 
 func (s *hedgeStubVenue) Positions(context.Context) ([]okxexec.Position, error) {
@@ -36,6 +37,9 @@ func (s *hedgeStubVenue) PlaceOrder(_ context.Context, p okxexec.OrderParams) (j
 }
 func (s *hedgeStubVenue) ResolveOrderDetail(context.Context, string, string) (okxexec.OrderState, float64, float64, float64, string, error) {
 	return okxexec.StateFilled, 80000, 5, 0.1, "USDT", nil
+}
+func (s *hedgeStubVenue) AccountConfig(context.Context) (string, string, error) {
+	return s.posMode, "3", nil
 }
 
 var hedgeTestMeta = hedgeMeta{ctVal: 0.01, lotSz: 1, minSz: 1} // BTC-USDT-SWAP 形：1张=0.01BTC
@@ -100,6 +104,44 @@ func TestHedgeOpenFromZero(t *testing.T) {
 	// gap 告警让位——本拍调仓腿在途不算失灵
 	if n := hedgeRows(t, pool, "hedge_gap"); n != 0 {
 		t.Fatalf("调仓在途误报 gap %d 行", n)
+	}
+}
+
+// 锚⑨ 双向户：posMode=long_short_mode→开仓腿 posSide=short 必带
+// （生产实勘 51000 posSide error；long 行独立腿不阻对冲）。
+func TestHedgeDualModePosSide(t *testing.T) {
+	pool, cfg := hedgeFixture(t)
+	ctx := context.Background()
+	seedInventory(t, pool, 0.05, 0)
+	v := &hedgeStubVenue{posMode: "long_short_mode", pos: []okxexec.Position{
+		{InstID: "BTC-USDT-SWAP", InstType: "SWAP", Pos: "10", PosSide: "long"}, // 手动多头独立腿——不阻空腿
+	}}
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.orders) != 1 {
+		t.Fatalf("下单数=%d 期望1（long 行不阻空腿）", len(v.orders))
+	}
+	o := v.orders[0]
+	if o.Side != "sell" || o.PosSide != "short" || o.Sz != "5" {
+		t.Fatalf("双向户开仓腿错: %+v", o)
+	}
+}
+
+// 锚⑩ 双向户 short 行在持=对冲腿量计入（pos 恒正非负号——
+// pos<0 判空=双向户漏算实勘）。
+func TestHedgeDualShortCounted(t *testing.T) {
+	pool, cfg := hedgeFixture(t)
+	ctx := context.Background()
+	seedInventory(t, pool, 0.05, 0)
+	v := &hedgeStubVenue{posMode: "long_short_mode", pos: []okxexec.Position{
+		{InstID: "BTC-USDT-SWAP", InstType: "SWAP", Pos: "3", PosSide: "short"}, // 3张=0.03BTC空
+	}}
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.orders) != 1 || v.orders[0].Side != "sell" || v.orders[0].Sz != "2" || v.orders[0].PosSide != "short" {
+		t.Fatalf("双向户增量错: %+v", v.orders)
 	}
 }
 

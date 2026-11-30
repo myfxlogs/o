@@ -39,6 +39,7 @@ type hedgeVenue interface {
 	Positions(context.Context) ([]okxexec.Position, error)
 	PlaceOrder(context.Context, okxexec.OrderParams) (json.RawMessage, error)
 	ResolveOrderDetail(context.Context, string, string) (okxexec.OrderState, float64, float64, float64, string, error)
+	AccountConfig(context.Context) (posMode, acctLv string, err error)
 }
 
 // hedgeMeta 乐器面（InstrumentMeta 拆字段——ctVal=1张base币量）。
@@ -127,22 +128,37 @@ func hedgeOnce(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client,
 	if err != nil {
 		return fmt.Errorf("positions 读败: %w", err)
 	}
+	posMode, _, err := venue.AccountConfig(ctx)
+	if err != nil {
+		return fmt.Errorf("account config 读败: %w", err)
+	}
+	dual := posMode == "long_short_mode"
 	var curPos *okxexec.Position
 	for i := range poss {
 		if poss[i].InstID == instID && poss[i].InstType == "SWAP" {
+			// 双向户：posSide=short 行才是对冲腿（pos 恒正非负号，long 行
+			// 独立腿不阻对冲不共享——卖空腿不动多头）;
+			// net 户：pos<0=净空仓（pos>0=共享多头腿跳拍不碰）。
+			if poss[i].PosSide == "long" {
+				continue
+			}
 			curPos = &poss[i]
-			break
 		}
 	}
 	shortBTC := 0.0
 	if curPos != nil {
-		if p, _ := strconv.ParseFloat(curPos.Pos, 64); p > 0 {
+		p, _ := strconv.ParseFloat(curPos.Pos, 64)
+		if !dual && p > 0 {
 			// net 模式共享腿：净多仓在持=O/手动多头占用同 inst——卖单
 			// 会先吃多头再开空=动别人仓，跳拍不碰（多头消失自愈）。
 			log.Printf("[hedge] %s 净多仓在持 pos=%.4f——共享腿不碰多头跳拍", instID, p)
 			return nil
 		}
-		shortBTC = hedgeShortBTC(*curPos, meta.ctVal)
+		if dual {
+			shortBTC = p * meta.ctVal
+		} else {
+			shortBTC = hedgeShortBTC(*curPos, meta.ctVal)
+		}
 	}
 	minDiff, err := cfg.GetFloat("hedge.min_diff_btc")
 	if err != nil {
@@ -154,7 +170,7 @@ func hedgeOnce(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client,
 	diff := target - shortBTC
 	adjusted := false
 	if diff > minDiff || diff < -minDiff {
-		adjusted = hedgeAdjust(ctx, pool, venue, instID, meta, diff, inv, ratio, shortBTC)
+		adjusted = hedgeAdjust(ctx, pool, venue, instID, meta, diff, inv, ratio, shortBTC, dual)
 	}
 	return hedgeBeatTail(ctx, pool, cfg, instID, inv, ratio, shortBTC, adjusted)
 }
@@ -165,12 +181,17 @@ func hedgeOnce(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client,
 // ResolveOrderDetail 同 clOrdId 三分支，live/part=下拍按目标差自愈
 // 不补单。返回=true=本拍已有调仓腿在途/已成（缺口告警让位一拍）。
 func hedgeAdjust(ctx context.Context, pool *pgxpool.Pool, venue hedgeVenue,
-	instID string, meta hedgeMeta, diff, inv, ratio, shortBTC float64) bool {
+	instID string, meta hedgeMeta, diff, inv, ratio, shortBTC float64, dual bool) bool {
 	side := "sell"
 	qtyBTC := diff
 	ro := false
+	posSide := ""
 	if diff < 0 {
 		side, qtyBTC, ro = "buy", -diff, true
+	}
+	if dual {
+		posSide = "short" // 坑处置:双向户开仓腿 posSide 必带——空省=51000
+		// posSide error（生产实勘;net 户 omitempty 空省——T-0040 钉死表）
 	}
 	contracts := float64(int64(qtyBTC/meta.ctVal/meta.lotSz)) * meta.lotSz
 	if contracts < meta.minSz {
@@ -187,7 +208,7 @@ func hedgeAdjust(ctx context.Context, pool *pgxpool.Pool, venue hedgeVenue,
 	if _, err := venue.PlaceOrder(ctx, okxexec.OrderParams{
 		InstID: instID, TdMode: "cross", Side: side, OrdType: "market",
 		Sz: strconv.FormatFloat(contracts, 'f', -1, 64), ClOrdID: clOrdID,
-		ReduceOnly: ro}); err != nil {
+		PosSide: posSide, ReduceOnly: ro}); err != nil {
 		st, _, _, _, _, rerr := venue.ResolveOrderDetail(ctx, instID, clOrdID)
 		if rerr == nil && (st == okxexec.StateFilled || st == okxexec.StateLive) {
 			hedgeExecRow(ctx, pool, instID, side, contracts*meta.ctVal, clOrdID, fmt.Sprintf("transport_err_but_%s", st))
