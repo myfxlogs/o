@@ -26,9 +26,14 @@ import (
 // ——binance 无 passphrase；finCfg.Secret 按次直读+master key 同九处惯例；
 // 行缺/解败=err 显形调用方让位非猜键）。boot 一次性取——key 轮换=重启生效
 // （与 okx readcred boot 取同生命周期口径）。
+// binance.ro 优先（业主令 2026-11-30：OCI 研究臂走专用只读 key——交易 key
+// ipRestrict 锁 SG，OCI 出口 -2015 实勘；binance.ro 两键在 app_secrets=启用，
+// 缺=回退 roster cred_ns 守恒）。
 func binanceClientFor(ctx context.Context, finPool *pgxpool.Pool, finCfg *config.Client) (*binanceexec.Client, error) {
 	var ns string
-	if err := finPool.QueryRow(ctx, `SELECT cred_ns FROM fin_venue_roster
+	if _, err := finCfg.Secret(ctx, "binance.ro.api_key"); err == nil {
+		ns = "binance.ro"
+	} else if err := finPool.QueryRow(ctx, `SELECT cred_ns FROM fin_venue_roster
 		WHERE venue='binance' AND proto='cex' AND state NOT IN ('disabled','removed')`).Scan(&ns); err != nil {
 		return nil, fmt.Errorf("binance roster cred_ns: %w", err)
 	}
