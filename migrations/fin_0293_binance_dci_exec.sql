@@ -1,4 +1,4 @@
--- fin_0292_binance_dci_exec.sql —— O-50205 修法④ 自动申购执行件判据
+-- fin_0293_binance_dci_exec.sql —— O-50205 修法④ 自动申购执行件判据
 -- 键+账户域：binance:earn 活期户入册（acct_transfer 赎回腿簿记对表
 -- 账户——OKX earn↔trading 同形 venue=binance）；执行件热启判据键
 -- （缺省消费侧回落同值——键在=可审计+热启径）。
