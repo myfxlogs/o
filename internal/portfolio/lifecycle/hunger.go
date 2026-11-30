@@ -44,6 +44,7 @@ type hungerSensor interface {
 	ProbeDecompWatch(ctx context.Context) error     // O-39480：已部署分解眼（bot/paper 正分量∧负件吞噬）
 	ProbeOppCensus(ctx context.Context) error       // O-39480：机会面普查眼（inst×机制矩阵→fin_opp_map+升件）
 	ProbeIdleVerdictGate(ctx context.Context) error // O-36962：有理闲置判词缺停泊基线=不合格件闸
+	ProbeDispatchStarve(ctx context.Context) error  // O-48093：派发道认领超时哨（dispatchable票龄>阈→dispatch_starved升件）
 	MineLessons(ctx context.Context) (int, error)
 }
 
@@ -217,6 +218,12 @@ func (r *Runner) hungerTick(ctx context.Context) {
 	if err := r.sensor.ProbeOppCensus(ctx); err != nil {
 		log.Printf("[lifecycle] hungertick 普查眼探针败: %v", err)
 		r.hungerEscalate(ctx, "oppcensus_probe", err)
+	}
+	// 工单O-48093 派发超时哨同槽（同款败情隔离位——dispatchable 票龄
+	// 超阈未认领→dispatch_starved 升件归唤知；合并侧 landq_starved 补派发侧）。
+	if err := r.sensor.ProbeDispatchStarve(ctx); err != nil {
+		log.Printf("[lifecycle] hungertick 派发超时哨探针败: %v", err)
+		r.hungerEscalate(ctx, "dispstarve_probe", err)
 	}
 	rep, err := r.sensor.Detect(ctx)
 	if err != nil {
