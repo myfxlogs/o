@@ -513,3 +513,27 @@ func TestDesklifeUnanchoredVenueEscalatesOnly(t *testing.T) {
 		t.Fatalf("无锚票误直销=%d want 0", n)
 	}
 }
+
+// O-51607 机制票三栏契机检：近7d未销机制票缺修法候选枚举标记→
+// mech_three_col 升件一次；带栏对照零升；二拍不刷屏。
+func TestDesklifeMechThreeCol(t *testing.T) {
+	s, pool := desklifeFixture(t)
+	ctx := context.Background()
+	bad := seedDesklifeTicket(t, pool, "工单/foo-mech: 某机制件单修法直装无对抗", 1)
+	good := seedDesklifeTicket(t, pool, "工单/foo-mech2: 某机制件——修法候选=甲/乙 取舍=丙", 1)
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := desklifeEscCount(t, pool, deskMechColEscClass, itoa(bad)); n != 1 {
+		t.Fatalf("三栏破口升件=%d want 1", n)
+	}
+	if n := desklifeEscCount(t, pool, deskMechColEscClass, itoa(good)); n != 0 {
+		t.Fatalf("带栏对照升件=%d want 0", n)
+	}
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := desklifeEscCount(t, pool, deskMechColEscClass, itoa(bad)); n != 1 {
+		t.Fatalf("二拍升件=%d want 1（单次）", n)
+	}
+}

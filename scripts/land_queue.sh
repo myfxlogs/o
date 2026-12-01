@@ -78,6 +78,21 @@ esc() { # 可处置败类升件——无头世界静默晾死根修（工单#dep
 	&& "$PSQL" "$DSN" -c "INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)
 		VALUES('探测席','升件','','$n','部署','$s')" >/dev/null 2>&1 || true # tolerate: 升件写败只剩下拍重试，无二级径
 }
+lq_fail_digest() { # $1=check_all 全量输出 → stdout 单行 digest：
+	# 首个关键失败行（FAIL/❌/panic/fatal/error 类）+末 2 行——「首因可读」
+	# 非全量入库（O-51979：旧 tail-3/tail-2 把真 FAIL 行截掉，机器只能
+	# 重跑定性）。ANSI/控制字符剥除；720 字符上限按字符界截（LC_ALL=
+	# C.utf8——❌/⏎ 多字节不断字，PG text 非法 UTF-8 拒插防丢行）。
+	local clean key last d
+	clean=$(printf '%s\n' "$1" | sed "s/$(printf '\033')\[[0-9;?]*[a-zA-Z]//g" \
+		| tr -d '\000-\010\013-\037\177')
+	key=$(printf '%s\n' "$clean" | grep -m1 -iE 'FAIL|❌|panic|fatal|error' || true) # tolerate: 无关键行=空合法
+	last=$(printf '%s\n' "$clean" | tail -2 | awk '{printf "%s%s", (NR>1?" ⏎ ":""), $0}')
+	key=$(printf '%s' "$key" | LC_ALL=C.utf8 cut -c1-220)
+	last=$(printf '%s' "$last" | LC_ALL=C.utf8 cut -c1-440)
+	d="首败=[${key:-<无关键行>}] 尾=[${last}]"
+	printf '%s' "$d" | LC_ALL=C.utf8 cut -c1-720
+}
 
 cleanup() {
 	[ -n "$WT" ] || { [ -n "$PROV_F" ] && rm -f "$PROV_F"; PROV_F=""; return 0; }
@@ -517,8 +532,11 @@ done <<< "$TRAIN"
 
 LN=$(printf '%s' "$LANDED" | grep -c . || true) # tolerate: grep空集rc1——零落=0合法
 [ "$LN" -gt 0 ] || { say "列车全剔——本拍无落"; exit 0; }
+# 列车成员全 tip sha 串（O-51979——recent_fail 冷却按 40 位全 sha 匹配，
+# 落地败行须自载全 sha 才能咬合；成员摘要仍可 9 位缩尖，tips= 为机读面）。
+TTIPS=$(printf '%s' "$LANDED" | awk '{printf "%s%s", (NR>1?",":""), $2}')
 FINAL=$(git -C "$WT/wt" rev-parse HEAD 2>/dev/null) # tolerate: 败=空串落下行戳验拒
-[ -n "$FINAL" ] || { fact "落地败 列车$LN支 因=串列后HEAD不可解"; exit 0; }
+[ -n "$FINAL" ] || { fact "落地败 列车$LN支 tips=$TTIPS 因=串列后HEAD不可解"; exit 0; }
 
 # ── 单树一次验：快径=合并树≡末支尖树（末支已含全列内容=已戳件戳随树
 #    迁，工单#deploy-pipe-tax①同判逐支适用——树同判据不变）；否则合并
@@ -537,20 +555,21 @@ if [ -n "$MTREE" ] && [ -n "$TTREE" ] && [ "$MTREE" = "$TTREE" ] \
 	fi
 else
 	if ! (cd "$WT/wt" && bash -c "$BOOTSTRAP" >/dev/null 2>&1); then
-		fact "落地败 列车$LN支 因=工树bootstrap败(gen面缺)"
+		fact "落地败 列车$LN支 tips=$TTIPS 因=工树bootstrap败(gen面缺)"
 		exit 0
 	fi
-	COUT=$(cd "$WT/wt" && bash -c "$CHECK_ALL" 2>&1) # tolerate: check_all 败=rc非零落下行判据——输出截尾入账
+	COUT=$(cd "$WT/wt" && bash -c "$CHECK_ALL" 2>&1) # tolerate: check_all 败=rc非零落下行判据——digest 入账
 	CRC=$?
 	if [ "$CRC" -ne 0 ]; then
 		TMEM=$(printf '%s' "$LANDED" | awk '{printf "%s@%s ",$1,substr($2,1,9)}')
 		TSCOPE="landq_merge_red_train_$(printf '%s' "$LANDED" | md5sum | cut -c1-8)" # tolerate: md5sum 败=空→scope 退化 landq_merge_red_train_（仍分桶）
-		fact "落地败 列车$LN支 成员=$TMEM 因=合并点check_all红 尾=$(printf '%s' "$COUT" | tail -3 | tr '\n' ' ' | cut -c1-160)"
-		esc "$TSCOPE" "部署/landq_merge_red: 列车$LN支($TMEM)合并点check_all红 尾=$(printf '%s' "$COUT" | tail -2 | tr '\n' ' ' | cut -c1-120)——列组合红须人工定性(拆列/修支/撤票)"
+		DIGEST=$(lq_fail_digest "$COUT")
+		fact "落地败 列车$LN支 tips=$TTIPS 成员=$TMEM 因=合并点check_all红 digest=$DIGEST"
+		esc "$TSCOPE" "部署/landq_merge_red: 列车$LN支($TMEM)合并点check_all红 digest=$DIGEST——列组合红须人工定性(拆列/修支/撤票)"
 		exit 0
 	fi
 	[ -n "$GD" ] && [ -f "$GD/check-green-$FINAL" ] \
-		|| { fact "落地败 列车$LN支 因=check_all绿而合并点戳缺(自相矛盾)"; exit 0; }
+		|| { fact "落地败 列车$LN支 tips=$TTIPS 因=check_all绿而合并点戳缺(自相矛盾)"; exit 0; }
 fi
 
 # 推前对拍：check_all 窗内 origin/master 若已移，sha:master 非ff必拒——

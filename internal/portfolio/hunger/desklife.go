@@ -19,6 +19,11 @@
 //	（last_active<deadline——死后无动作）→ desk_stale 升件一次
 //	（无窗去重=单次，不刷屏）。
 //
+// ④mechcol 机制票三栏契机检（O-51607）：近7d未销机制票（修法/机制
+//
+//	词面）缺修法候选≥2/被否/取舍栏标记→mech_three_col 升件一次
+//	（谓词与 asserts/mech-ticket-three-col.sh 同源）。
+//
 // 禁误杀硬条款：claimed/rulable/susp_until 非空票一律不碰（在办/待裁/
 // 挂起面归原径）；delivered-sweep 与 CLOSESET 同闸（不查 claimed——
 // 交付实据在=工作已完，claim 语义已兑现）。fail-closed：
@@ -53,7 +58,10 @@ func (s *Sensor) ProbeDeskLifecycle(ctx context.Context) error {
 	if err := s.deskPremiseDeath(ctx); err != nil {
 		return err
 	}
-	return s.deskDecay(ctx, days)
+	if err := s.deskDecay(ctx, days); err != nil {
+		return err
+	}
+	return s.deskMechThreeCol(ctx)
 }
 
 // deskDeliveredSweep ①交付实据销——谓词与 land_queue.sh CLOSESET 的

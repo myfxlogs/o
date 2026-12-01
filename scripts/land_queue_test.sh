@@ -6,7 +6,9 @@
 # aseat 取行双键（工单O-27955）：复审词面不毒化/施工收口与完工类
 # event 认回执/自审仍拒/缺回执 fail-closed；
 # depends_on 合流时序闸（工单#25800）：依赖未合拒/同支自带放/
-# 已合放/无声明放 四态。
+# 已合放/无声明放 四态；
+# 列车级落地败行（工单O-51979）：tips=40位全sha载全列尖（recent_fail
+# 同尖冷却咬合）+check_all红 digest=首关键行+末2行（≤720字符）。
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 LQ="$HERE/land_queue.sh"
@@ -622,6 +624,46 @@ git -C "$T/o" show "origin/master:migrations/fin_0003_user.sql" 2>/dev/null \
   | grep -q 'depends_on: fin_0002_new.sql' \
   && ok "depends_on 引修到新名" || bad "depends_on 引修缺"
 grep -q '落地重号修' "$T/psql.log" && ok "重号修事实行在账" || bad "无重号修事实行"
+
+# ═══ O-51979：列车级落地败行 tips=全sha+check_all红digest+同尖冷却咬合 ═══
+echo "== 列车合并点check_all红=tips全sha+digest =="
+new_case
+mk_branch "$T/o" fix/checkfail feat_cf.txt cf-content
+TIP=$(tip_of "$T/o" fix/checkfail); stamp "$T/o" "$TIP"
+# master 进位→合并树≠支尖树→走合并点全验径（快径跳不过）
+echo master-moved > "$T/o/m2.txt"
+git -C "$T/o" add m2.txt && git -C "$T/o" commit -qm "master 进位" \
+  && git -C "$T/o" push -qu origin master
+# 红桩：关键失败行+末两行——digest 首因可读断言面
+cat > "$T/stub_check_red.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "preable noise line"
+echo "FAIL[stub-gate] injected-red-first-cause"
+echo "tail-line-one"
+echo "tail-line-two"
+exit 1
+EOF
+chmod +x "$T/stub_check_red.sh"
+rm -f "$T/psql.log" "$T/check.count"
+run_lq T_REVIEW_OK=1 CHECK_COUNT_FILE="$T/check.count" O_LAND_CHECK_ALL="bash $T/stub_check_red.sh"
+if landed "$T/o" "$TIP"; then bad "check_all红支竟落"; else ok "check_all红不落"; fi
+# 落地败行：tips=须载 40 位全 sha（recent_fail 冷却 note~'$tip' 咬合面）
+grep -q "落地败 列车1支 tips=$TIP " "$T/psql.log" \
+  && ok "落地败行tips=40位全sha" || bad "落地败行缺全sha: $(grep '落地败' "$T/psql.log" | head -1)"
+grep -q 'digest=首败=\[FAIL\[stub-gate\] injected-red-first-cause\]' "$T/psql.log" \
+  && ok "digest首败关键行可读" || bad "digest缺首败: $(grep 'digest=' "$T/psql.log" | head -1)"
+grep -q '尾=.*tail-line-one.*tail-line-two\|尾=.*tail-line-two' "$T/psql.log" \
+  && ok "digest末行在账" || bad "digest缺尾行"
+grep -q 'landq_merge_red' "$T/psql.log" && ok "合红升件在案" || bad "合红无升件"
+# 同尖冷却：二跑 recent_fail 命中→跳支不新烧落地败行不重验
+# （计数只取事实行形「落地败 列车/支」——recent_fail SELECT 字面量不计）
+_n1=$(grep -cE '落地败 (列车|支)' "$T/psql.log")
+rm -f "$T/check.count"
+run_lq T_REVIEW_OK=1 T_FAILROW=1 CHECK_COUNT_FILE="$T/check.count" O_LAND_CHECK_ALL="bash $T/stub_check_red.sh"
+_n2=$(grep -cE '落地败 (列车|支)' "$T/psql.log")
+[ "$_n2" -eq "$_n1" ] && ok "同尖24h败冷却跳支(败行数不变 $_n1)" \
+  || bad "冷却失效新增落地败行 $_n1→$_n2"
+[ ! -s "$T/check.count" ] && ok "冷却跳支零重验" || bad "冷却跳支仍跑check_all"
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]
