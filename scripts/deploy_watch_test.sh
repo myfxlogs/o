@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
-# deploy_watch_test.sh —— o-core 换件部署窗桩测（工单#25760 验收）：
-# 桩 psql/ssh/go + 本地 bare origin+clone——真 deploy_watch.sh 拷入夹具跑。
+# deploy_watch_test.sh —— o-core 换件部署窗+源码树 reconcile 桩测
+# （工单#25760/O-51896 验收）：桩 psql/ssh/rsync/go + 本地 bare origin+
+# clone——真 deploy_watch.sh+真 deploy_tree_sync.sh 拷入夹具跑。
 # 七态：①窗外谱系证内→入窗队列不换 ②窗内→照换 ③谱系证空→水位跳部署
 # 不回归 ④水位在案→跳部署 ⑤越窗未放→升件 ⑥跨午夜窗判据 ⑦窗配置非法
-# →fail-closed 不换钱径+升件。桩 deploy_image 只在换件时落痕（CALL_LOG）。
+# →fail-closed 不换钱径+升件。O-51896 增六案：script-only clean diff→
+# tree-sync+水位落零换件；同 HEAD 二拍水位在案零重复 rsync；mixed diff
+# 窗外仍先 sync；锁持/CI待闸 early-exit 仍先 sync；sync 败升件+无水+
+# 退避+恢复；脏树 tracked 修改不泄漏。桩 deploy_image 只在换件时落痕
+# （CALL_LOG），桩 rsync 映 dest→T_SYNC_DEST 本地树真拷供内容断言。
 # 用法：bash scripts/deploy_watch_test.sh
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -63,6 +68,10 @@ case "$sql" in
   *deploy.ocore_window_max_hold_h*) printf '%s\n' "${T_MAXH:-26}";;
   *hb_anchor_min*) printf '%s\n' "${T_HB_ANCHOR_MIN:-}";;
   *o-core-clean:*) printf '%s\n' "${T_CLEANWM:-}";;
+  *o-tree-sync:*)
+    # 水位有态（O-51896）：PSQL_OK 已落行末条 o-tree-sync:<sha> 应答——
+    # 同库语义（最新成功同步 sha 驱动幂等跳），桩库即真账。
+    grep -oE 'o-tree-sync:[0-9a-f]+' "$pok" 2>/dev/null | tail -1 | cut -d: -f2;;
   *deploy-oci*) : ;;
   *ocore-window\ 入窗*) printf '%s\n' "${T_QUEUED:-0}";;
   *deploy-gate*) printf '%s\n' "${T_DIRTYN:-0}";;
@@ -101,9 +110,42 @@ EOF
 chmod +x "$T/bin/psql"
 cat > "$T/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
+# ssh 桩：缺省全败（SG 不可达面）；T_SSH_LOCK=1 只对部署锁探活应答
+# 持锁——deploy_watch 锁持让位径注桩（O-51896 early-exit 案④）。
+case "$*" in
+  *"test -d /opt/o/.deploy-lock"*)
+    [ "${T_SSH_LOCK:-0}" = 1 ] && exit 0 || exit 1;;
+esac
 exit 1
 EOF
 chmod +x "$T/bin/ssh"
+cat > "$T/bin/rsync" <<'EOF'
+#!/usr/bin/env bash
+# rsync 桩（O-51896 tree-sync 真件夹具）：调用次数落 RSYNC_LOG；
+# T_RSYNC_FAIL=1 注败；--files-from=<list> 真拷 src→dest（dest 剥
+# host: 前缀映 T_SYNC_DEST——本地树当 SG synced 树替身，内容级断言
+# HEAD 精确同步面）。
+echo rsync >> "${RSYNC_LOG:-/dev/null}"
+[ "${T_RSYNC_FAIL:-0}" = 1 ] && { echo "rsync: stub fail" >&2; exit 1; }
+ff=""; pos=()
+for a in "$@"; do
+  case "$a" in
+    --files-from=*) ff=${a#--files-from=};;
+    -*) ;;
+    *) pos+=("$a");;
+  esac
+done
+src=${pos[0]}; dst=${pos[1]}
+dst="${T_SYNC_DEST:-${dst##*:}}"
+[ -n "$ff" ] || exit 1
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  mkdir -p "$dst/$(dirname "$f")"
+  cp "$src$f" "$dst/$f"
+done < "$ff"
+exit 0
+EOF
+chmod +x "$T/bin/rsync"
 cat > "$T/bin/go" <<'EOF'
 #!/usr/bin/env bash
 # go list -deps 桩：cmd/core 闭包只留主件+一包（diff 落 cmd/core/ 即证内）。
@@ -150,14 +192,18 @@ chmod +x "$T/bin/gh"
 
 # ── 夹具：bare origin + master 对齐 clone（真 git；脚本/stub 入 base commit）──
 new_repo() {
-	rm -rf "$T/o" "$T/origin.git" "$T/psql.log" "$T/psql_ok.log" "$T/calls.log" "$T/out" "$T/systemctl.log" "$T/sync.log"
+	rm -rf "$T/o" "$T/origin.git" "$T/psql.log" "$T/psql_ok.log" "$T/calls.log" "$T/out" "$T/systemctl.log" "$T/rsync.log" "$T/sg" "$T/backoff"
 	git init --bare -q "$T/origin.git"
 	git init -q -b master "$T/o"
 	git -C "$T/o" config user.email t@t
 	git -C "$T/o" config user.name t
 	git -C "$T/o" remote add origin "$T/origin.git"
-	mkdir -p "$T/o/docs" "$T/o/scripts/cognition"
+	mkdir -p "$T/o/docs" "$T/o/scripts/cognition" "$T/sg"
 	cp "$DW" "$T/o/scripts/deploy_watch.sh"
+	# O-51896：tree-sync 面拷真件（archive/水位/退避行为即被测对象，
+	# 非仿写）——rsync/ssh/psql 三外缘由桩接管。
+	cp "$HERE/deploy_tree_sync.sh" "$T/o/scripts/deploy_tree_sync.sh"
+	cp "$HERE/deploy_sync.sh" "$T/o/scripts/deploy_sync.sh"
 	cp "$HERE/cognition/escalate.sh" "$T/o/scripts/cognition/escalate.sh"
 	cat > "$T/o/scripts/arm_faces_lib.sh" <<'EOF'
 arm_stale() { return 1; }
@@ -166,11 +212,6 @@ EOF
 #!/usr/bin/env bash
 echo called >> "${CALL_LOG:-/dev/null}"
 exit 0
-EOF
-	cat > "$T/o/scripts/deploy_sync.sh" <<'EOF'
-#!/usr/bin/env bash
-echo sync >> "${SYNC_LOG:-/dev/null}"
-exit "${T_SYNC_FAIL:-0}"
 EOF
 	echo base > "$T/o/docs/base.md"
 	git -C "$T/o" add -A
@@ -214,7 +255,10 @@ gorun_ff() { # 本地回 UNITS、origin 已在变更尖 → deploy_watch ff 径
 run_dw() { # $1=now epoch [$2=T_WIN] [$3=T_MAXH] [$4=T_CLEANWM] [$5=T_QUEUED] [$6=T_CIV]
 	( cd "$T/o" && env PATH="$T/bin:$PATH" FIN_PG_DSN=stub REPORT_ENV_FILE="$T/envfile" \
 		PSQL_LOG="$T/psql.log" PSQL_OK="$T/psql_ok.log" CALL_LOG="$T/calls.log" \
-		SYNC_LOG="$T/sync.log" T_SYNC_FAIL="${T_SYNC_FAIL:-0}" \
+		RSYNC_LOG="$T/rsync.log" T_SYNC_DEST="$T/sg" \
+		O_TREE_SYNC_BACKOFF_FILE="$T/backoff" \
+		O_TREE_SYNC_BACKOFF_S="${T_BACKOFF:-300}" \
+		T_RSYNC_FAIL="${T_RSYNC_FAIL:-0}" T_SSH_LOCK="${T_SSH_LOCK:-0}" \
 		O_DEPLOY_NOW_EPOCH="$1" T_DEPLOYED="$BASE" \
 		T_WIN="${2:-19:00-21:00}" T_MAXH="${3:-26}" \
 		T_CLEANWM="${4:-}" T_QUEUED="${5:-0}" T_DIRTYN="${T_DIRTYN:-0}" \
@@ -255,7 +299,8 @@ run_dw "$(now_of '2026-11-20 10:00:00')"
 has 'o-core-clean:' "$T/psql.log" && ok "o-core-clean 水位落" || bad "o-core-clean 水位缺"
 [ ! -s "$T/calls.log" ] && ok "证空零换件" || bad "证空竟换件"
 has 'ocore-window 入窗' "$T/psql.log" && bad "证空竟入窗队列" || ok "证空不入窗队列"
-[ -s "$T/sync.log" ] && ok "证空径 deploy_sync 补跑（谱外件归树 O-51848）" || bad "证空径 sync 缺——谱外件滞树回潮"
+[ -s "$T/rsync.log" ] && ok "收敛段 tree-sync 先跑（谱外件归树 O-51896）" || bad "收敛段 tree-sync 缺"
+has 'o-tree-sync:' "$T/psql_ok.log" && ok "o-tree-sync 水位落" || bad "o-tree-sync 水位缺"
 
 # ═══ ④ 水位在案 → 跳部署 ═══
 echo "== ④ 水位在案跳部署 =="
@@ -263,7 +308,7 @@ new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
 run_dw "$(now_of '2026-11-20 10:00:00')" 19:00-21:00 26 "$HEAD2"
 has '谱系证空水位在案' "$T/out" && ok "水位在案判词" || bad "水位在案判词缺"
 [ ! -s "$T/calls.log" ] && ok "水位在案零换件" || bad "水位在案竟换件"
-[ -s "$T/sync.log" ] && ok "水位在案径 deploy_sync 补跑" || bad "水位在案径 sync 缺"
+[ -s "$T/rsync.log" ] && ok "水位在案径 tree-sync 先跑" || bad "水位在案径 tree-sync 缺"
 
 # ═══ ⑤ 越窗未放 → 升件 ═══
 echo "== ⑤ 越窗未放升件 =="
@@ -438,12 +483,91 @@ has 'restart o-wakebus.service' "$T/systemctl.log" && ok "重启尝试在案" ||
 has 'deploy_gorun_restart' "$T/psql.log" && ok "升件在账" || bad "升件缺"
 has 'gorun ff 重启 o-wakebus 败' "$T/out" && ok "败判词" || bad "败判词缺"
 
-# ═══ ㉔ 证空径 sync 败 → deploy_sync_clean_fail 升件+rc0 不翻跳部署 ═══
-echo "== ㉔ 证空径 sync 败升件 =="
+# ═══ ㉔ tree-sync 败 → deploy_tree_sync_fail 升件+不翻部署面判 ═══
+echo "== ㉔ tree-sync 败升件 =="
 new_repo; second_commit docs/note.md "doc" "2026-11-20T03:00:00"
-T_SYNC_FAIL=1 run_dw "$(now_of '2026-11-20 10:00:00')"
-has 'deploy_sync_clean_fail' "$T/psql.log" && ok "sync 败升件在账" || bad "sync 败升件缺"
+T_RSYNC_FAIL=1 run_dw "$(now_of '2026-11-20 10:00:00')"
+has 'deploy_tree_sync_fail' "$T/psql.log" && ok "sync 败升件在账" || bad "sync 败升件缺"
 [ ! -s "$T/calls.log" ] && ok "sync 败仍零换件（跳部署判不翻）" || bad "sync 败竟换件"
+has 'o-core-clean:' "$T/psql_ok.log" && ok "sync 败 clean 水位照落（部署面判独立）" || bad "sync 败竟阻 clean 水位"
+
+# ═══ O-51896 源码树 reconcile 六案 ═══
+# ①script-only clean diff→tree-sync+水位落+零换件（旧 358faa449 只补
+# clean 出径；本面=收敛段先行同步，非 clean 分支补丁）。
+echo "== ㉕ tree-sync案① script-only diff 先sync+零换件 =="
+new_repo; second_commit scripts/x_probe.sh "probe" "2026-11-20T03:00:00"
+run_dw "$(now_of '2026-11-20 10:00:00')"
+[ -s "$T/rsync.log" ] && ok "收敛段 tree-sync 实跑" || bad "tree-sync 未跑"
+[ -f "$T/sg/scripts/x_probe.sh" ] && ok "scripts 件归 synced 树" || bad "scripts 件未归树"
+has 'o-tree-sync:' "$T/psql_ok.log" && ok "o-tree-sync 水位落账" || bad "水位缺"
+[ ! -s "$T/calls.log" ] && ok "script-only 零 image 换件" || bad "script-only 竟换件"
+
+# ②同 HEAD 第二拍水位在案零重复 rsync（wakebus/密集拍不放大）。
+echo "== ㉖ tree-sync案② 同HEAD二拍水位在案零重复 =="
+new_repo; second_commit scripts/x_probe.sh "probe" "2026-11-20T03:00:00"
+run_dw "$(now_of '2026-11-20 10:00:00')"
+run_dw "$(now_of '2026-11-20 10:15:00')" 19:00-21:00 26 "$HEAD2"
+[ "$(grep -c . "$T/rsync.log" 2>/dev/null)" = 1 ] && ok "二拍零重复 rsync" || bad "二拍竟重复 rsync"
+has '水位在案 o-tree-sync' "$T/out" && ok "水位在案判词" || bad "水位在案判词缺"
+
+# ③cmd/core+scripts mixed diff 窗外仍先 sync 且不换 image（旧构窗外
+# 排队→sync 便车断——本票核心病灶径）。
+echo "== ㉗ tree-sync案③ mixed diff 窗外先sync =="
+new_repo
+mkdir -p "$T/o/cmd/core" "$T/o/scripts"
+echo "package main" > "$T/o/cmd/core/main.go"
+echo "tool" > "$T/o/scripts/y_tool.sh"
+git -C "$T/o" add -A; git -C "$T/o" commit -qm mixed
+git -C "$T/o" push -qu origin master
+HEAD2=$(git -C "$T/o" rev-parse --short=12 master)
+run_dw "$(now_of '2026-11-20 10:00:00')"
+has 'ocore-window 入窗' "$T/psql.log" && ok "mixed 窗外入窗队列" || bad "入窗队列缺"
+[ ! -s "$T/calls.log" ] && ok "mixed 窗外零换件" || bad "窗外竟换件"
+[ -f "$T/sg/scripts/y_tool.sh" ] && ok "mixed 窗外 scripts 面先归树" || bad "窗外 scripts 件滞树回潮"
+[ -f "$T/sg/cmd/core/main.go" ] && ok "mixed diff core 件随树同步" || bad "core 件未归树"
+
+# ④a 部署锁持 early-exit 仍先 sync（锁持让位径不再绕开 tree 面）。
+echo "== ㉘ tree-sync案④a 锁持让位先sync =="
+new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
+T_SSH_LOCK=1 run_dw "$(now_of '2026-11-20 19:30:00')"
+has '锁持让位' "$T/out" && ok "锁持让位判词" || bad "锁持让位判词缺"
+[ -s "$T/rsync.log" ] && ok "锁持径 tree-sync 先跑" || bad "锁持径 tree-sync 被绕开"
+[ ! -s "$T/calls.log" ] && ok "锁持零换件" || bad "锁持竟换件"
+
+# ④b CI 待闸 early-exit 仍先 sync。
+echo "== ㉙ tree-sync案④b CI待闸先sync =="
+new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
+run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59 26 "" 0 "queued"
+has 'build-test 未绿' "$T/out" && ok "CI待闸判词" || bad "CI待闸判词缺"
+[ -s "$T/rsync.log" ] && ok "CI待闸径 tree-sync 先跑" || bad "CI待闸径 tree-sync 被绕开"
+[ ! -s "$T/calls.log" ] && ok "CI待闸零换件" || bad "CI待闸竟换件"
+
+# ⑤sync 败升件+水位不落+本地退避；恢复后可成功（退避防 storm,
+# HEAD 同才压窗——败拍升件显形不静默）。
+echo "== ㉚ tree-sync案⑤ 败升件+退避+恢复 =="
+new_repo; second_commit docs/note.md "doc" "2026-11-20T03:00:00"
+T_RSYNC_FAIL=1 run_dw "$(now_of '2026-11-20 10:00:00')"
+has 'deploy_tree_sync_fail' "$T/psql.log" && ok "败升件在账" || bad "败升件缺"
+has 'o-tree-sync:' "$T/psql_ok.log" && bad "sync 败竟落水位" || ok "败拍水位不落"
+[ -f "$T/backoff" ] && ok "退避戳落" || bad "退避戳缺"
+T_RSYNC_FAIL=1 run_dw "$(now_of '2026-11-20 10:01:00')"
+[ "$(grep -c . "$T/rsync.log" 2>/dev/null)" = 1 ] && ok "退避窗内零重试" || bad "退避窗内竟重试"
+has '退避中' "$T/out" && ok "退避判词" || bad "退避判词缺"
+T_RSYNC_FAIL=0 T_BACKOFF=0 run_dw "$(now_of '2026-11-20 10:02:00')"
+[ "$(grep -c . "$T/rsync.log" 2>/dev/null)" = 2 ] && ok "退避过后恢复同步" || bad "恢复未同步"
+has 'o-tree-sync:' "$T/psql_ok.log" && ok "恢复水位落" || bad "恢复水位缺"
+[ ! -f "$T/backoff" ] && ok "成功退避戳复位" || bad "退避戳未复位"
+
+# ⑥本地未提交 tracked 修改不得进同步内容（git archive HEAD 精确径——
+# 「应净」不押「恒净」）。
+echo "== ㉛ tree-sync案⑥ 脏树内容不泄漏 =="
+new_repo; second_commit scripts/keep.sh "v1" "2026-11-20T03:00:00"
+echo 'dirty-leak' >> "$T/o/docs/base.md"
+run_dw "$(now_of '2026-11-20 10:00:00')"
+[ -f "$T/sg/docs/base.md" ] && ok "tracked 件归树" || bad "tracked 件未归树"
+has 'dirty-leak' "$T/sg/docs/base.md" && bad "脏树内容泄漏进 synced 树" || ok "脏树内容零泄漏"
+cmp -s <(git -C "$T/o" show HEAD:docs/base.md) "$T/sg/docs/base.md" \
+	&& ok "synced 件=HEAD 精确内容" || bad "synced 件非 HEAD 内容"
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]
