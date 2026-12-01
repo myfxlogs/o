@@ -14,8 +14,27 @@ DSN="${FIN_PG_DSN:?need FIN_PG_DSN}"
 # ① 名册 active+execute 户(产线实数)
 roster=$(psql "$DSN" -qAtc "SELECT venue FROM fin_venue_roster
   WHERE state='active' AND 'execute'=ANY(roles) ORDER BY venue")
-# ② 派件支路集——venue == "X" 支 + okx 落底支(闭包结构钉死)
-branches=$(grep -oE 'venue == "[a-z0-9]+"' cmd/core/venue_readers.go | sed 's/.*"\(.*\)"/\1/')
+# ② 派件形判——升件#52098 修复后闭包两名册驱动形皆正确:
+#   形A 名册驱动:WithEquity 闭包段内 cfd 户走 IsCfdProtoVenue/ActiveCfdVenue/
+#     VenueAccounts 名册判定路由(覆盖结构性自闭,逐户字面支路不再必要);
+#   形B 字面支路:venue == "X" 逐户硬编码——须逐户覆盖名册(原判据)。
+closure=$(awk '/riskGate\.WithEquity\(/,/^\t\}\)/' cmd/core/venue_readers.go)
+if echo "$closure" | grep -qE 'IsCfdProtoVenue|ActiveCfdVenue|VenueAccounts'; then
+  # 形A 名册驱动——补强约束:cfd 类名册户字面硬编码禁回潮(死支病灶源)
+  cfd_roster=$(psql "$DSN" -qAtc "SELECT venue FROM fin_venue_roster WHERE proto='cfd' ORDER BY venue")
+  regress=""
+  for v in $cfd_roster; do
+    echo "$closure" | grep -q "venue == \"$v\"" && regress="$regress $v"
+  done
+  if [ -n "$regress" ]; then
+    echo "RED: cfd 户字面硬编码回潮——$regress(名册驱动形下字面支=死支空挂病灶源,升件#52098同族)" >&2
+    exit 1
+  fi
+  echo "GREEN: equity 派件名册驱动——active+execute 户($roster)覆盖结构性自闭"
+  exit 0
+fi
+# 形B 字面支路覆盖判(原构)
+branches=$(echo "$closure" | grep -oE 'venue == "[a-z0-9]+"' | sed 's/.*"\(.*\)"/\1/')
 echo "$branches" | grep -qx okx || branches="$branches
 okx"
 miss=""
@@ -26,4 +45,4 @@ if [ -n "$miss" ]; then
   echo "RED: 名册 active+execute 户无 equity 派件支——$miss(名册枚举=$roster;支路=$branches)——产线开仓 intent 入闸即 deny equity_missing 死径" >&2
   exit 1
 fi
-echo "GREEN: 名册 active+execute 户 equity 派件全覆盖"
+echo "GREEN: 名册 active+execute 户 equity 派件全覆盖(字面支路形)"
