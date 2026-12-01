@@ -12,6 +12,33 @@ import (
 	"o/internal/platform/testutil"
 )
 
+// 复产取证锚：balanceUpdate 只载变动资产——未播种先落行会把未动资产
+// 隐形清零；首个 outboundAccountPosition 全量快照补种后才准写缓存行。
+func TestBinanceStreamDeltaBeforeSeedNotPersisted(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	st := &binanceStreamState{balances: map[string][2]float64{}}
+	binanceStreamConsume(ctx, pool, st, []byte(
+		`{"subscriptionId":0,"event":{"e":"balanceUpdate","E":1700000000001,"a":"USDC","d":"0.1","T":1700000000001}}`))
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM md_account_events
+		WHERE venue='binance' AND channel='user_stream'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("未播种增量不得落缓存行——实际 %d", n)
+	}
+	binanceStreamConsume(ctx, pool, st, []byte(
+		`{"subscriptionId":0,"event":{"e":"outboundAccountPosition","E":1700000000002,"B":[{"a":"BTC","f":"1","l":"0"}]}}`))
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM md_account_events
+		WHERE venue='binance' AND channel='user_stream'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("全量快照补种后应落一行——实际 %d", n)
+	}
+}
+
 func TestBinanceStreamConsumeWSAPI(t *testing.T) {
 	pool := testutil.Pool(t)
 	ctx := context.Background()
