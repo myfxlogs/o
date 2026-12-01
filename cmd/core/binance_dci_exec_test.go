@@ -264,3 +264,37 @@ func TestDCIExecRedeemLeg(t *testing.T) {
 		t.Fatalf("凭据行=%d 期望 ≥2（redeem+exec）", execCredCount(t, pool))
 	}
 }
+
+// 锚⑥ O-52778 授权名单纵深双闸：名单外模板（dcd_put——owner 键
+// research.binance_dci.exec_templates 缺省 ["dcd_call"] 只裁 BTC-C）
+// 卡在场→execCard 早退零 venue 调用；beat 取卡 SQL 同名单过滤——
+// PUT 卡不取不执，CALL 卡行为与现测一致。
+func TestDCIExecTemplateOffListZeroVenue(t *testing.T) {
+	ctx, pool := seedDCIExecEnv(t)
+	// 追加名单外模板卡（dcd_put——鲜度窗内 proposed）。
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_opp_eval(inst_id,template,direction,
+		gross_apr,net_apr,verdict,legs,evidence,ts)
+		VALUES('bnd-dci-PROD9','dcd_put','dcd_put',0.03,0.03,'proposed','[]',
+		'{"venue":"binance","surface":"dci","proposal_path":"binance_exec_direct"}',now())`); err != nil {
+		t.Fatal(err)
+	}
+	mock := newDCIMock(t, 0.05, 0, 200, nil)
+	cfg, gate, cli := dciExecDeps(t, ctx, mock, pool)
+	// 单卡径：名单外模板直执→纵深闸在一切 venue 调用前早退。
+	if err := binanceDCIExecCard(ctx, pool, cfg, gate, cli, 2, "bnd-dci-PROD9", "dcd_put"); err != nil {
+		t.Fatalf("名单外模板应静默跳过非败: %v", err)
+	}
+	if len(*mock.calls) != 0 {
+		t.Fatalf("名单外模板 venue 命中=%v 期望零", *mock.calls)
+	}
+	// beat 径：取卡 SQL 名单过滤——PUT 卡不取；CALL 卡（PROD1）照执。
+	if err := binanceDCIExecBeat(ctx, pool, cfg, gate, cli); err != nil {
+		t.Fatalf("beat 败: %v", err)
+	}
+	if len(*mock.calls) != 1 || (*mock.calls)[0] != "subscribe" {
+		t.Fatalf("beat 后 venue 命中=%v 期望 [subscribe]（仅 CALL 卡）", *mock.calls)
+	}
+	if n := execCredCount(t, pool); n != 1 {
+		t.Fatalf("凭据行=%d 期望 1（仅 CALL 卡执）", n)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log"
 
+	"o/internal/platform/config"
 	"o/internal/platform/execfam"
 	"o/internal/research/evalgate"
 )
@@ -26,7 +27,16 @@ func (r *Runner) persistEval(ctx context.Context, e Eval, tplOn map[string]bool)
 	// fin_opp_eval proposed 行；不走 fin_proposal 队列（legset 拦
 	// bnd-dci- inst 形=提案死信）不走 owner_domain condreq（业主域闸
 	// 为 OKX 手动件设计，binance 执行件自带 risk 闸+avail 闸）。
-	binanceExec := e.Verdict == "proposed" && e.Product.Venue == "binance"
+	// O-52778：自动申购授权范围=业主钦定名单（owner 键
+	// research.binance_dci.exec_templates——缺省 ["dcd_call"] 只裁
+	// BTC-C，ops_event#51029）：名单内=exec_direct 消费径；名单外
+	// binance proposed 卡照落 proposed 标 binance_exec_template_off
+	// 如实自释——不起提案不起 condreq（授权范围外不消费：PUT 申购
+	// 超裁范围零放行，判定函数单源=config.BinanceDCIExecTemplates）。
+	binanceCard := e.Verdict == "proposed" && e.Product.Venue == "binance"
+	binanceExec := binanceCard && config.BinanceDCIExecTemplateOn(
+		r.cfg.BinanceDCIExecTemplates(), e.Template)
+	binanceExecOff := binanceCard && !binanceExec
 	// O-33377：模板态闸——目录解钳后禁用模板评估卡照落 proposed（复核拍
 	// 证据面+提案前审计链），但不起 fin_proposal 行（钱径闸在模板态，
 	// 名册复核翻启用才放行——与 surfaces 声明闸解耦成对称两半）。
@@ -34,6 +44,8 @@ func (r *Runner) persistEval(ctx context.Context, e Eval, tplOn map[string]bool)
 	ev := e.Evidence()
 	if binanceExec {
 		ev["proposal_path"] = "binance_exec_direct"
+	} else if binanceExecOff {
+		ev["proposal_path"] = "binance_exec_template_off"
 	} else if owner {
 		ev["proposal_path"] = "condition_gap_owner_domain"
 	} else if tmplOff { // O-49818：业主域分流先于模板态闸——owner 标记不被
@@ -66,6 +78,9 @@ func (r *Runner) persistEval(ctx context.Context, e Eval, tplOn map[string]bool)
 	}
 	if binanceExec {
 		return nil // O-50205：执行件径——评估卡落账即提案载体，不起 fin_proposal
+	}
+	if binanceExecOff {
+		return nil // O-52778：名单外模板——授权范围外不消费不起分流
 	}
 	if owner {
 		return RequestOwnerDomain(ctx, r.fin, e, r.rej, "research/dcd")

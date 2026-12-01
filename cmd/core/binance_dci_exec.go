@@ -55,14 +55,16 @@ func binanceDCIExecRun(ctx context.Context, pool *pgxpool.Pool, cfg *config.Clie
 }
 
 // binanceDCIExecBeat 单拍：取鲜 proposed 卡逐张执（限 3 张/拍防长链
-// 堵拍——purchase 窗口小时级余量充足）。
+// 堵拍——purchase 窗口小时级余量充足）。O-52778：取卡名单=业主钦定
+// 授权面（config.BinanceDCIExecTemplates——名单外模板 SQL 层即不取，
+// 单卡执行前再验一次纵深双闸）。
 func binanceDCIExecBeat(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client,
 	gate *risk.Gate, cli *binanceexec.Client) error {
 	rows, err := pool.Query(ctx, `SELECT id,inst_id,template,net_apr FROM fin_opp_eval
 		WHERE verdict='proposed' AND evidence->>'venue'='binance'
-		AND template IN ('dcd_call','dcd_put')
+		AND template = ANY($1)
 		AND ts > now() - interval '6 hours'
-		ORDER BY ts DESC LIMIT 3`)
+		ORDER BY ts DESC LIMIT 3`, cfg.BinanceDCIExecTemplates())
 	if err != nil {
 		return err
 	}
@@ -97,6 +99,11 @@ func binanceDCIExecBeat(ctx context.Context, pool *pgxpool.Pool, cfg *config.Cli
 // →avail→purchaseEnd→risk→redeem→subscribe；任一闸拒=跳过不炸拍）。
 func binanceDCIExecCard(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client,
 	gate *risk.Gate, cli *binanceexec.Client, evalID int64, instID, template string) error {
+	// O-52778 纵深闸：名单外模板零 venue 调用（取卡 SQL 同名单——
+	// 双闸防名单漂移；授权范围=业主钦定裁 #51029 缺省 CALL-only）。
+	if !config.BinanceDCIExecTemplateOn(cfg.BinanceDCIExecTemplates(), template) {
+		return nil
+	}
 	prodID := strings.TrimPrefix(instID, "bnd-dci-")
 	if prodID == instID || prodID == "" {
 		return fmt.Errorf("inst_id 形不符: %s", instID)

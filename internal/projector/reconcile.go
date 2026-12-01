@@ -161,12 +161,13 @@ func (r *Runner) repairForwardGap(ctx context.Context, full bool) error {
 		return err
 	}
 	// 引用 eval 缺行（同径——eval 与 proposal 一起丢的杀连窗）。
+	// O-52778：谓词臂与 qEvalFresh 共吃 evalFreshArms 单源（执行卡
+	// A/B 两臂同覆盖——对账补漏不漏 exec_direct 卡）。
 	eMax, err := sgMax("fin_opp_eval")
 	if err != nil {
 		return err
 	}
-	q := `SELECT e.id FROM fin_opp_eval e WHERE e.id>$1
-		AND EXISTS (SELECT 1 FROM fin_proposal p WHERE p.eval_id=e.id)`
+	q := `SELECT e.id FROM fin_opp_eval e WHERE e.id>$1 AND ` + evalFreshArms
 	if r.dualwrite { // 旁写泵：全量增量（引用谓词不设——SG 旧行为保真）
 		q = `SELECT id FROM fin_opp_eval WHERE id>$1`
 	}

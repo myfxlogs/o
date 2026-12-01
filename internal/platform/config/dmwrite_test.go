@@ -143,6 +143,7 @@ func TestClassifyKeyDomain(t *testing.T) {
 		"feishu.chat_id", "notify.feishu.enabled", "okx.depth5.symbols",
 		"calendar.min_impact", "trx.stake_address", "trx.rental_payers",
 		"trx.trongrid_api_key", "cmc.account_id", "mt5.gateway_addr",
+		"research.binance_dci.exec_templates", // O-52778：research.* dm 通配下的 owner 例外——owner 行先于 dm 行判
 		"totally.unregistered.key",
 	}
 	for _, k := range dm {

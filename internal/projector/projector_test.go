@@ -1141,3 +1141,71 @@ func TestReverseValuationCcy(t *testing.T) {
 		t.Fatalf("退集币 LWPVC2 副本应删: %d", n)
 	}
 }
+
+// TestEvalBinanceExecCardBridge O-52778 投影缝根修锚：币安 DCI 执行卡
+// （evidence.proposal_path='binance_exec_direct'——无提案引用无策略键，
+// 原谓词结构性永不到 SG=执行件零卡可执实证断点）须投影；同自然键后续
+// rejected 新版经 B 臂（7 日 exec_direct 血缘）同步翻拒——SG 单行镜像
+// 不得残留陈旧 proposed 喂执行件；无 exec 血缘的 binance proposed 卡
+// （名单外/无标记）与无关评估行仍不投影（谓词不外扩）。增量镜像
+// （projectEvals/qEvalFresh）与对账补漏（repairForwardGap）共吃
+// evalFreshArms 单源——两径同断言。旧码下 a 不出现=本测红。
+func TestEvalBinanceExecCardBridge(t *testing.T) {
+	ctx := context.Background()
+	r, md, sg := runner(t) // serve 谓词面
+	for _, e := range []struct {
+		id       int64
+		inst     string
+		verdict  string
+		evidence string
+		ts       string
+	}{
+		{600, "bnd-dci-P9001", "proposed",
+			`{"venue":"binance","surface":"dci","proposal_path":"binance_exec_direct"}`,
+			"now()-interval '1 hour'"}, // a) exec_direct proposed 卡本体（臂A）
+		{601, "bnd-dci-P9001", "rejected",
+			`{"venue":"binance","surface":"dci","reason":"dist_thin"}`,
+			"now()"}, // b) 同键转拒新版（臂B——a 的 exec_direct 血缘 7 日窗内）
+		{602, "bnd-dci-P9002", "proposed",
+			`{"venue":"binance","surface":"dci","proposal_path":"binance_exec_template_off"}`,
+			"now()"}, // c) 名单外 binance proposed——无 direct 标记无血缘不投影
+		{603, "OKX-DCD-1", "proposed", `{"venue":"okx","surface":"dcd"}`,
+			"now()"}, // d) 无关 okx dcd 卡——零提案零策略零血缘不投影
+	} {
+		if _, err := md.Exec(ctx, `INSERT INTO fin_opp_eval(id,ts,inst_id,template,direction,
+			gross_apr,net_apr,verdict,legs,evidence)
+			VALUES ($1,`+e.ts+`,$2,'dcd_call','dcd_call',0.2,0.2,$3,'[]',$4::jsonb)`,
+			e.id, e.inst, e.verdict, e.evidence); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertBridge := func(stage string) {
+		t.Helper()
+		if n := count(t, sg, "SELECT count(*) FROM fin_opp_eval WHERE inst_id='bnd-dci-P9001'"); n != 1 {
+			t.Fatalf("%s: exec 卡键应恰 1 行（SG 单行镜像）: %d", stage, n)
+		}
+		var verdict string
+		if err := sg.QueryRow(ctx, `SELECT verdict FROM fin_opp_eval
+			WHERE inst_id='bnd-dci-P9001'`).Scan(&verdict); err != nil {
+			t.Fatal(err)
+		}
+		if verdict != "rejected" {
+			t.Fatalf("%s: 同键转拒新版应覆写 SG 行（verdict=rejected）: %s", stage, verdict)
+		}
+		if n := count(t, sg, "SELECT count(*) FROM fin_opp_eval WHERE inst_id IN ('bnd-dci-P9002','OKX-DCD-1')"); n != 0 {
+			t.Fatalf("%s: 无 exec 血缘卡不得投影: %d", stage, n)
+		}
+	}
+	if err := r.projectEvals(ctx); err != nil {
+		t.Fatalf("projectEvals: %v", err)
+	}
+	assertBridge("增量镜像")
+	// 对账补漏径同例：清 SG eval 行→repairForwardGap id 窗+同谓词臂补投。
+	if _, err := sg.Exec(ctx, "DELETE FROM fin_opp_eval"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.repairForwardGap(ctx, true); err != nil {
+		t.Fatalf("repairForwardGap: %v", err)
+	}
+	assertBridge("对账补漏")
+}

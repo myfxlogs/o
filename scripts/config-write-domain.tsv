@@ -85,6 +85,7 @@ okxgrid.max_invest_usd	dm	单bot投入帽USDT（工单#25840——业主闸下�
 okxgrid.kill_stop_type	dm	拔线回收形（工单#25840——1=卖基币回quote/2=留基币,钦定回收形缺省1）
 okxgrid.harvest_min_usd	dm	收割阈USDT（工单#25840——grid_profit达阈可withdraw-income,缺省5）
 okxgrid.live_switch	owner	venue原生bot真钱拉起首闸（工单#25840——手动期钦定：首批拉起须业主令显式放;缺/非true fail-closed）
+research.binance_dci.exec_templates	owner	币安DCI自动申购授权模板名单（O-52778——真钱自动申购范围=业主钦定裁#51029只裁BTC-C=dcd_call;名单外模板零venue调用零提案零分流,键缺/读败/空数组=CALL-only fail-closed）
 okxgrid.verdict_enabled	dm	bot判官环开关（业主令2026-11-21全域自判授权——判据O自定,缺省true）
 okxgrid.stop_loss_frac	dm	判平亏穿线frac×投额（判官判据,缺省0.15）
 okxgrid.stop_patience_h	dm	亏穿持续窗小时（窗内快照全穿才判平,缺省72）
