@@ -147,23 +147,29 @@ func attachVenueReaders(riskGate *risk.Gate, wd *guard.Warden, ledgerR *ledger.R
 		}
 		return eq, nil
 	}
+	// 升件#52098 根修：cfd 户 equity 派件名册驱动——原闭包硬编码 exness 支
+	// （exness 已 disabled=死支空挂）而名册唯一 active+execute 户 xmglobal
+	// 无支路,产线 mt5_dir_mom 毕业开仓 intent 入闸恒 deny equity_missing
+	// 死径。76be5a50f「venue→account 硬编码全撤」同口径:IsCfdProtoVenue
+	// 名册判定后逐 venue 路由 mt5SummaryOnce——名册轮换（户增退）派件
+	// 结构自闭,不再有幸存硬编码面。
 	riskGate.WithEquity(func(ctx context.Context, venue string) (float64, error) {
-		if venue == "exness" {
+		if venue == "okx" {
+			return okxEq(ctx)
+		}
+		if mt5.IsCfdProtoVenue(ctx, pool, venue) {
 			if openMt5For == nil {
 				return 0, fmt.Errorf("mt5 权益件缺席") // 件缺席≠读败——boot WARN 显缺径，不入闸
 			}
-			a, err := mt5SummaryOnce(ctx, pool, nil, "exness", openMt5For("exness"))
+			a, err := mt5SummaryOnce(ctx, pool, nil, venue, openMt5For(venue))
 			if err != nil {
-				vg.fail(ctx, "exness", err) // T-0352：风控权益面读败入闸
+				vg.fail(ctx, venue, err) // T-0352：风控权益面读败入闸
 				return 0, err
 			}
-			vg.ok("exness")
+			vg.ok(venue)
 			return a.Equity, nil
 		}
-		if venue != "okx" {
-			return 0, fmt.Errorf("venue 无权益件: %s", venue)
-		}
-		return okxEq(ctx)
+		return 0, fmt.Errorf("venue 无权益件: %s", venue)
 	})
 	wd.AttachEquity(okxEq)
 	// T-0055：savings 累计收益读件（利息事件化入账源——earnings 字段真源）。
