@@ -27,6 +27,20 @@ const SparseTickBoundDefS = 7200.0
 // 收编；legset=腿行情键归一 SSOT 域内唯一字面位，禁平行第二套）。
 func IsSwapInst(instID string) bool { return strings.HasSuffix(instID, "-SWAP") }
 
+// IsContractInst 合约类乐器判（SWAP 永续∪datedFUT 季度远期 -YYMMDD 尾——
+// 升件#52170：平仓腿 sizer 分派谓词单源,合约腿平仓量=合约净持仓张数
+// 走 ContractPos 非现货余额;期权 -YYMMDD-STRIKE-[CP] 段形尾非纯 6 位
+// 数字天然不收）。分派消费面 guard sizing/emergency+execwiring LotSz
+// instType 三处同钦此件,禁第二套平行谓词。
+func IsContractInst(instID string) bool { return IsSwapInst(instID) || DatedFutRe.MatchString(instID) }
+
+// ProdStratSQL 产线策略滤 SQL 谓词片段（升件#52171——simdrill% 演习族
+// 出局单源:guard posScope 与 risk 闸面四查询同钦一式防第三发;alias=
+// 查询内 fin_strategy 表别名,调用面只准静态字面量禁拼接外部输入）。
+func ProdStratSQL(alias string) string {
+	return `AND COALESCE(` + alias + `.template_ref,'') NOT LIKE 'simdrill%'`
+}
+
 // IsUSDTSwapInst USDT 本位永续判（'-USDT-SWAP' 尾——okxws 宇宙/回填闸同族
 // 谓词收编；比 IsSwapInst 窄——币本位 -USD-SWAP 形不收，语义勿混）。
 func IsUSDTSwapInst(instID string) bool { return strings.HasSuffix(instID, "-USDT-SWAP") }

@@ -19,7 +19,11 @@
 // 闸只约束可证实的方向书成员。
 package risk
 
-import "context"
+import (
+	"context"
+
+	"o/internal/platform/legset"
+)
 
 // dirBookDeny 方向书成员开仓判（open 径内嵌——Check 判序尾段）；
 // nil=过闸（非成员或三判俱过）。
@@ -47,11 +51,15 @@ func (g *Gate) dirBookDeny(ctx context.Context, in Intent) *Decision {
 		d := g.deny(ctx, in, "equity_missing")
 		return &d
 	}
+	// 升件#52171：断粮预算账只计产线仓——simdrill 钻件损益(venue=sim
+	// 演习币)混入则钻亏假阳性锁死/钻盈假阴性超亏(同族 simdrill-pos-
+	// warden-scope 异位;滤式=legset.ProdStratSQL 单源+venue<>'sim' 双闸)。
 	var dirPnl float64
 	_ = g.pool.QueryRow(ctx, `SELECT COALESCE(sum(c.amount),0)
 		FROM fin_cashflow c JOIN fin_position p ON p.id=c.position_ref
 		JOIN fin_strategy s ON s.id=p.strategy_ref
-		WHERE s.direction IN ('long_perp','short_perp')`).Scan(&dirPnl)
+		WHERE s.direction IN ('long_perp','short_perp')
+		AND c.venue<>'sim' `+legset.ProdStratSQL("s")).Scan(&dirPnl)
 	if dirPnl < -budgetPct*eq {
 		d := g.deny(ctx, in, "dir_budget_exhausted")
 		return &d
@@ -64,10 +72,10 @@ func (g *Gate) dirBookDeny(ctx context.Context, in Intent) *Decision {
 	_ = g.pool.QueryRow(ctx, `SELECT COALESCE(sum(x),0) FROM (
 		SELECT sum(p.notional_usd) x FROM fin_position p
 			JOIN fin_strategy s ON s.id=p.strategy_ref
-			WHERE p.state<>'closed' AND s.direction IN ('long_perp','short_perp')
+			WHERE p.state<>'closed' AND s.direction IN ('long_perp','short_perp') `+legset.ProdStratSQL("s")+`
 		UNION ALL SELECT sum(e.notional_usd) FROM fin_execution e
 			JOIN fin_strategy s ON s.id=e.strategy_ref
-			WHERE e.state='open' AND s.direction IN ('long_perp','short_perp')
+			WHERE e.state='open' AND s.direction IN ('long_perp','short_perp') `+legset.ProdStratSQL("s")+`
 			AND NOT EXISTS(SELECT 1 FROM fin_position p
 				WHERE p.execution_id=e.id)) t`).Scan(&dirExp)
 	if dirExp+in.NotionalUSD > notionalPct*eq {
