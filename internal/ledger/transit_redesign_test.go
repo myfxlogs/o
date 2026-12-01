@@ -19,11 +19,23 @@ import (
 // fin_risk_decision 生产同构）。
 func seedTransferEvidence(t *testing.T, ctx context.Context, r *Runner, op string, amt float64) {
 	t.Helper()
+	ageActivation(t, ctx, r)
 	// ts 老化 60s——inflightActive 30s 守卫窗外 reconcile 才真跑
 	// （窗内全跳=空转假绿坑）；预算 24h 窗不受影响。
 	if _, err := r.pool.Exec(ctx, `INSERT INTO fin_risk_decision(ts,reason,decision,kind,config_gen,intent)
 		VALUES(now()-interval '60 seconds','transfer','allow','open',1, jsonb_build_object('op',$1::text,'amt',$2::float8,'ccy','USDT','kind','transfer','venue','okx'))`,
 		op, amt); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ageActivation 激活基线夹具——迁移簿记 applied_at 老化 2h：测试库
+// setup 秒前刚跑迁移，而证据须 ts 老化 60s 出 inflight 守卫窗——不老化
+// 则证据落在激活前被闸除=空转假绿。生产部署序=迁移先服务后天然满足。
+func ageActivation(t *testing.T, ctx context.Context, r *Runner) {
+	t.Helper()
+	if _, err := r.pool.Exec(ctx, `UPDATE schema_migrations
+		SET applied_at=now()-interval '2 hours' WHERE version=303`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -258,4 +270,80 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// ④迁移期边界（打回#53946 验收钉）——预置激活前 trading 历史噪声
+// 数千腿（生产实读形 ±~3700/24h 缩放）：激活基线闸后真 redeem 链
+// 不饿盖（earn-40/trading+40 双腿照盖）、史噪不充上游不错盖
+// （续拍噪声零新增）；反向 earn_deposit 链同律。
+func TestTransitActivationBaselineMigrationNoise(t *testing.T) {
+	ctx, r := setup(t)
+	seedThreeBuckets(t, ctx, r)
+	ageActivation(t, ctx, r)
+	// 预置激活前史噪：trading 正负 acct_transfer 镜形腿 2000 条
+	//（Σ正~3800/Σ负~3600 缩放生产读面）+earn 正负数百——ts 钉 3h 前
+	//（激活 2h 前基线上=部署前历史）。
+	for _, e := range []Entry{
+		{Kind: "acct_transfer", Venue: "okx", Ccy: "USDT", Amount: 3800, AccountID: "okx:trading", SourceRef: 10, SourceTable: "md_account_events", OccurredAt: "2026-12-01 10:00:00+00"},
+		{Kind: "acct_transfer", Venue: "okx", Ccy: "USDT", Amount: -3600, AccountID: "okx:trading", SourceRef: 11, SourceTable: "md_account_events", OccurredAt: "2026-12-01 10:00:00+00"},
+		{Kind: "acct_transfer", Venue: "okx", Ccy: "USDT", Amount: 500, AccountID: "okx:earn", SourceRef: 12, SourceTable: "md_account_events", OccurredAt: "2026-12-01 10:00:00+00"},
+		{Kind: "acct_transfer", Venue: "okx", Ccy: "USDT", Amount: -480, AccountID: "okx:earn", SourceRef: 13, SourceTable: "md_account_events", OccurredAt: "2026-12-01 10:00:00+00"},
+	} {
+		if _, err := Post(ctx, r.pool, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// ts 列对齐 occurred_at 3h 前（消费查询谓词 ts>=activation——
+	// 激活 2h 前，3h 前史腿出窗）。账净须含史腿额=开户种子+净额
+	// 对齐 venue 读（trading 净=500+200=700/earn 净=100+20=120）。
+	if _, err := r.pool.Exec(ctx, `UPDATE fin_cashflow SET ts=occurred_at
+		WHERE kind='acct_transfer'`); err != nil {
+		t.Fatal(err)
+	}
+	// 真 redeem 链：证据 40→earn -40→trading +40 双腿照盖不饿。
+	seedTransferEvidence(t, ctx, r, "earn_redeem", 40)
+	ven := map[[2]string]float64{
+		{"okx:earn", "USDT"}:    80, // 净 120→读 80=孤 -40（在飞）
+		{"okx:funding", "USDT"}: 10,
+		{"okx:trading", "USDT"}: 700,
+	}
+	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
+		return ven, nil, nil
+	})
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := transitLegs(t, ctx, r)
+	if d := got["okx:earn"] - (-40); d > 1e-6 || d < -1e-6 {
+		t.Fatalf("史噪下真 redeem earn 应照盖-40不饿 got=%v", got)
+	}
+	ven = map[[2]string]float64{
+		{"okx:earn", "USDT"}:    80,
+		{"okx:funding", "USDT"}: 10,
+		{"okx:trading", "USDT"}: 740,
+	}
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got = transitLegs(t, ctx, r)
+	if d := got["okx:trading"] - 40; d > 1e-6 || d < -1e-6 {
+		t.Fatalf("史噪下真 redeem trading 应照盖+40不饿 got=%v", got)
+	}
+	// 续拍噪声——史噪不充上游：trading 正差/earn 负差皆零新增不错盖。
+	ven = map[[2]string]float64{
+		{"okx:earn", "USDT"}:    77, // earn 噪声孤 -3
+		{"okx:funding", "USDT"}: 10,
+		{"okx:trading", "USDT"}: 740,
+	}
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var transitN int
+	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow
+		WHERE kind='acct_transfer' AND transit`).Scan(&transitN); err != nil {
+		t.Fatal(err)
+	}
+	if transitN != 2 {
+		t.Fatalf("续拍噪声应零新增 transit=2（唯真链双腿）got=%d——史噪充上游错盖洞复", transitN)
+	}
 }
