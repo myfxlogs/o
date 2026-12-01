@@ -19,7 +19,7 @@ func mirrorVen() map[[2]string]float64 {
 		{"okx:earn", "USDT"}:      0,   // 账 100→读 0=降读腿 -100
 		{"okx:funding", "USDT"}:   50,  // 账 10→读 50=增读腿 +40
 		{"okx:trading", "USDT"}:   560, // 账 500→读 560=增读腿 +60（三桶Σ=0 守恒组——O-53018 闸后唯守恒形入镜）
-		{"okx:dcd", "USDT"}:       80,  // 边界——dcd 不入镜像面
+		{"okx:dcd", "USDT"}:       0,   // dcd 户入镜像面（O-53334）但零差不入组
 		{"exness:3001157", "USD"}: 999, // 边界——异 venue/异币
 	}
 }
