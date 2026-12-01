@@ -180,6 +180,93 @@ func TestFundingEntryGate(t *testing.T) {
 	}
 }
 
+// O-52666 锚：mt5_dir_mom=信号续存入场判词族（direction 词复用
+// long_perp/short_perp 族位约定——腿原语 cfd_* 才是真相面，
+// signalalive-hand-registry-drift canon 姊妹案）。族名册漏列落
+// default=fundingEntryGate 查不存在的 CFD funding 行=结构性锁死。
+// 三案：①proposed∧72h 内=放（不查 md_funding——BTCUSD# 零 funding 行
+// 夹具钉死，旧码必「funding 事实缺」红）；②rejected/行陈>72h=延评
+// （实证走 dirEntryGate 非无条件放）；③long_perp 至少一例防只修 short 向。
+func TestEntryConditionMT5DirMom(t *testing.T) {
+	r, ctx := frictionFixture(t)
+	// 钉死无 funding 事实面——CFD 键 md_funding 结构性零行（插行=虚构
+	// 事实违 fail-closed 律，本测禁种）。
+	seedEval := func(verdict string, age string) {
+		if _, err := r.pool.Exec(ctx, `DELETE FROM fin_opp_eval WHERE inst_id='BTCUSD#'`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.pool.Exec(ctx, `INSERT INTO fin_opp_eval(inst_id,template,direction,net_apr,verdict,legs,evidence,ts)
+			VALUES('BTCUSD#','mt5_dir_mom',$1,0.08,$2,'{}','{}',now()-$3::interval)`,
+			"short_perp", verdict, age); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 案①：short_perp 本向 proposed∧72h 内=放（旧码落 fundingEntryGate
+	// →「funding 事实缺」必拦——本断言对旧码先红）。
+	seedEval("proposed", "1 hour")
+	if ok, why := r.entryCondition(ctx, "BTCUSD#", "mt5_dir_mom", "short_perp", 0); !ok {
+		t.Fatalf("mt5_dir_mom 信号续存应放（旧码 funding 事实缺病灶）: %s", why)
+	} else if !strings.Contains(why, "信号续存") {
+		t.Fatalf("放行判词应=信号续存（实证走 dirEntryGate）: %s", why)
+	}
+	// 案③：long_perp 同判词放（双向各至少一例）。
+	if _, err := r.pool.Exec(ctx, `INSERT INTO fin_opp_eval(inst_id,template,direction,net_apr,verdict,legs,evidence)
+		VALUES('BTCUSD#','mt5_dir_mom','long_perp',0.08,'proposed','{}','{}')`); err != nil {
+		t.Fatal(err)
+	}
+	if ok, why := r.entryCondition(ctx, "BTCUSD#", "mt5_dir_mom", "long_perp", 0); !ok {
+		t.Fatalf("mt5_dir_mom long_perp 应放: %s", why)
+	}
+	// 案②a：最新判词 rejected=信号弱化延评（dirEntryGate 判词如实非无条件放）。
+	seedEval("rejected", "1 hour")
+	if ok, why := r.entryCondition(ctx, "BTCUSD#", "mt5_dir_mom", "short_perp", 0); ok {
+		t.Fatal("rejected 本向应延评（信念消亡不进）")
+	} else if !strings.Contains(why, "信号弱化") {
+		t.Fatalf("延评判词应=信号弱化（dirEntryGate 判词如实）: %s", why)
+	}
+	// 案②b：行陈>72h=臂停/断供分型延评。
+	seedEval("proposed", "80 hours")
+	if ok, why := r.entryCondition(ctx, "BTCUSD#", "mt5_dir_mom", "short_perp", 0); ok {
+		t.Fatal("评估行陈>72h 应延评")
+	} else if !strings.Contains(why, "评估行陈") {
+		t.Fatalf("延评判词应=评估行陈: %s", why)
+	}
+	// 案②c：eval 行全缺=延评不虚构。
+	seedEval("proposed", "1 hour")
+	if _, err := r.pool.Exec(ctx, `DELETE FROM fin_opp_eval WHERE inst_id='BTCUSD#'`); err != nil {
+		t.Fatal(err)
+	}
+	if ok, why := r.entryCondition(ctx, "BTCUSD#", "mt5_dir_mom", "short_perp", 0); ok {
+		t.Fatal("eval 行缺应延评不虚构")
+	} else if !strings.Contains(why, "评估行缺") {
+		t.Fatalf("延评判词应=评估行缺: %s", why)
+	}
+}
+
+// O-52666 名册单源锚：dirSignalEntryTmpl 六族集=entryCondition/
+// signalAlive 双消费面同册——族新增忘册=本锚红（名册平行漂移病灶免疫件）。
+func TestDirSignalEntryRoster(t *testing.T) {
+	want := map[string]bool{
+		"dir_perp_mom": true, "perp-trend-daily": true, "mt5_dir_mom": true,
+		"xsec-perp-mom-basket": true, "funding-extreme-fade": true,
+		"mark-last-disloc-fade": true,
+	}
+	if len(dirSignalEntryTmpl) != len(want) {
+		t.Fatalf("名册规模漂: got=%v want=%v", dirSignalEntryTmpl, want)
+	}
+	for tmpl := range want {
+		if !dirSignalEntryTmpl[tmpl] {
+			t.Fatalf("名册漏族 %s（漏列=落 default fundingEntryGate 结构性锁死）", tmpl)
+		}
+	}
+	// 册外 carry/影子族不得误入（名册语义=信号续存判词非方向全集）。
+	for _, tmpl := range []string{"funding-hedge", "xvenue-carry", "grid_cfd"} {
+		if dirSignalEntryTmpl[tmpl] {
+			t.Fatalf("册外族误入名册: %s", tmpl)
+		}
+	}
+}
+
 func TestVolEntryGate(t *testing.T) {
 	r, ctx := frictionFixture(t)
 	// 立项 APR 缺=拦（基准不虚构）；快照缺=拦。
