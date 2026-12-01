@@ -97,7 +97,7 @@ func (m *Matrix) execSingleLeg(ctx context.Context, res *CellResult, vs *simvenu
 	}
 	res.CloseExecID = closeExecIDOf(ctx, m.Pool, stratID)
 	// 结算对账（产线径同 execTwoLeg）。
-	if err := ledger.NewRunner(m.Pool, m.Cfg).ScanOnce(ctx); err != nil {
+	if err := ledger.NewRunner(m.Pool, m.Cfg).WithSettleGrace(0).ScanOnce(ctx); err != nil {
 		res.Verdict, res.Detail = "fail", res.Detail+" 结算拍败: "+err.Error()
 		return
 	}

@@ -82,6 +82,7 @@ func TestPostmortemFastCloseBigLossCase(t *testing.T) {
 	pmGuardClose(t, ctx, r, pid, "funding_flip")
 	pmDecisionClose(t, ctx, r, pid, "funding_flip", "funding_flip：latest=-0.01×sign=1 |率|100bps>flip_bps=5")
 	pmCash(t, ctx, r, pid, -49)
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -115,6 +116,7 @@ func TestPostmortemExpectedOutcome(t *testing.T) {
 	pmGuardClose(t, ctx, r, pid, "funding_flip")
 	pmDecisionClose(t, ctx, r, pid, "funding_flip", "funding_flip：latest=-0.01×sign=1 |率|100bps>flip_bps=5")
 	pmCash(t, ctx, r, pid, 1.2)
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -145,6 +147,7 @@ func TestPostmortemAnomalyClasses(t *testing.T) {
 	// ③ 手平正常件（无 guard 行无决策行——trigger 归一 manual 在认知集）
 	pid3 := pmPos(t, ctx, r, 100, now.Add(-2*time.Hour), now)
 	pmCash(t, ctx, r, pid3, 0.5)
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -191,6 +194,7 @@ func TestPostmortemMissingParamFailClosed(t *testing.T) {
 	now := time.Now()
 	pid := pmPos(t, ctx, r, 100, now.Add(-15*time.Second), now) // 秒级即平本必异常——键缺跳判不产案
 	pmCash(t, ctx, r, pid, -49)
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -218,6 +222,7 @@ func TestPostmortemTriggerVerdictWriteback(t *testing.T) {
 	pid2 := pmPos(t, ctx, r, 100, now.Add(-10*time.Hour), now)
 	pmGuardClose(t, ctx, r, pid2, "funding_flip")
 	pmCash(t, ctx, r, pid2, 1.2)
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -280,6 +285,7 @@ func TestPostmortemPnlAttributionWriteback(t *testing.T) {
 	// ④ 零锚正常件（manual 触发+判据内——unattributed 显式判词）
 	pid4 := pmPos(t, ctx, r, 100, now.Add(-10*time.Hour), now.Add(-5*time.Hour))
 	pmCash(t, ctx, r, pid4, 1.2)
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -311,6 +317,7 @@ func TestPostmortemSimDrillDomainSkip(t *testing.T) {
 	}
 	pmGuardClose(t, ctx, r, pid, "funding_flip")
 	pmCash(t, ctx, r, pid, -49)
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}
