@@ -52,6 +52,15 @@ WHERE dispatchable AND tkind='工单' ORDER BY COALESCE(level,2), deadline LIMIT
 N=app_config dm.cog.wip_limit)——窗外backlog在账不可拣,不是失踪,
 由唤知统管;窗内没票就收口,别去窗外翻活干。
 
+**自域票 skip 契**（工单#53878）：窗内 slug 中自域剔除族
+（单一真源=`scripts/cognition/selfdomain_regex.sh` 的
+SELFDOMAIN_SLUG_RE——dispatch_worker/batchdesk 同源消费）的票=
+认知/派发/队列机制自身的唤知道件，纵 dispatchable=true 露窗
+**不可拣**——修派生机件之机件归唤知自裁面；拾桌 SQL 不带
+剔除谓词是有意（窗面全见可观测），skip 判别归会话自律：
+序首票 slug 中族=跳过拣下一张。非自域修修票立案禁用保留
+前缀（候选③防线——slug 首词撞表=机制票误判归唤知道）。
+
 拣**序首 OPEN 票一张**（级=P1 先→期限逾者先→立案龄——
 级=判据: P1堵钱径/堵他票/凭据断供,P2常态工程,P3清洁文档;
 未标=P2。级判错不是你的事——干就是,判级归唤知/自我）。
