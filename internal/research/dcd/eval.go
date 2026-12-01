@@ -24,17 +24,18 @@ type Params struct {
 
 // Eval 单品评估结论。
 type Eval struct {
-	Product   Product
-	Template  string // dcd_call / dcd_put
-	Spot      float64
-	TermDays  float64
-	DistPct   float64
-	APR       float64
-	Avail     float64 // 锁仓侧币种可动余量（C=基础币、P=计价币）
-	Verdict   string  // proposed / rejected / unevaluable
-	Reason    string  // 拒因/不可评估因（evidence.reason）
-	lockedCcy string  // 锁仓侧币种
-	Arm       string  // 评估律源标（O-49274：dual_condition=双条件放行律臂——evidence.arm 落卡可溯）
+	Product     Product
+	Template    string // dcd_call / dcd_put
+	Spot        float64
+	TermDays    float64
+	DistPct     float64
+	APR         float64
+	Avail       float64 // 锁仓侧币种可动余量（C=基础币、P=计价币）
+	Verdict     string  // proposed / rejected / unevaluable
+	Reason      string  // 拒因/不可评估因（evidence.reason）
+	lockedCcy   string  // 锁仓侧币种
+	Arm         string  // 评估律源标（O-49274：dual_condition=双条件放行律臂——evidence.arm 落卡可溯）
+	notionalPct float64 // 名义上限比（O-52057：notional_cap_below_min 证据载项）
 }
 
 // lockedCcyOf 锁仓侧币种（C=锁基础币卖 call；P=锁计价币卖 put——quoteCcy
@@ -62,7 +63,7 @@ func firstSeg(uly string) string {
 // <0=判据缺位——unevaluable fail-closed）。
 func Evaluate(p Product, spot, avail float64, params Params) Eval {
 	e := Eval{Product: p, Spot: spot, APR: p.AnnualizedYield,
-		Avail: avail, lockedCcy: lockedCcyOf(p)}
+		Avail: avail, lockedCcy: lockedCcyOf(p), notionalPct: params.NotionalPct}
 	e.Template = "dcd_put" // venue 方言 C/P→模板名 call/put
 	if p.Direction == "C" {
 		e.Template = "dcd_call"
@@ -96,13 +97,15 @@ func Evaluate(p Product, spot, avail float64, params Params) Eval {
 	}
 	// T-0208①：可支付币种闸——锁仓币种非户持仓集（C 锁基币户内≈0
 	// =申购币种与持仓币种错配实证）→unevaluable ccy_unfundable 钉
-	//（avail=0 与 insufficient_balance 分流：零币种=不可支付定性非余量不足）。
+	//（avail=0 与 notional_cap_below_min 分流：零币种=不可支付定性非余量不足）。
 	if avail == 0 && p.Direction == "C" {
 		e.Verdict, e.Reason = "unevaluable", "ccy_unfundable"
 		return e
 	}
+	// O-52057 更名：insufficient_balance→notional_cap_below_min——语义=
+	// avail×notional_pct 名义上限低于最小申购额（本金×阈双因非纯余量不足）。
 	if avail*params.NotionalPct/100 < p.MinSize {
-		e.Verdict, e.Reason = "rejected", "insufficient_balance"
+		e.Verdict, e.Reason = "rejected", "notional_cap_below_min"
 		return e
 	}
 	if e.APR < params.MinAPR {
@@ -122,12 +125,18 @@ func (e Eval) Evidence() map[string]any {
 		"dist_pct": e.DistPct, "spot": e.Spot, "apr": e.APR,
 		"locked_ccy": e.lockedCcy, "avail": e.Avail,
 		"min_size": e.Product.MinSize, "reason": e.Reason,
+		"notional_pct": e.notionalPct,
 		// T-0205②甲案：减项分解显式在场（分解过且为零≠没分解——
 		// DCD 宣告 APR 为唯一收益源，无腿费/fee/滑点结构薄=0 钉实）。
 		"fee_bps": 0, "slippage_bps": 0, "settle_cost_bps": 0, "deduction_mode": "declared_apr",
 	}
 	if e.Arm != "" {
 		ev["arm"] = e.Arm
+	}
+	// O-52057：notional_cap=avail×notional_pct/100 显式载（拒因
+	// notional_cap_below_min 的分子——余量缺位（<0）不造负值幻影）。
+	if e.Avail >= 0 {
+		ev["notional_cap"] = e.Avail * e.notionalPct / 100
 	}
 	return ev
 }

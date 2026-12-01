@@ -4,9 +4,9 @@ id: binance-dci-surface-dialect
 kind: pitfall
 risk: medium
 status: verified
-keywords: [binance, DCI, dual-investment, dci/product/list, optType, exercisedCoin, investCoin, apr百分数, canPurchase, bnd-dci, PartnerPayable, applyTime方言, IP白名单, O-49818]
+keywords: [binance, DCI, dual-investment, dci/product/list, optionType, exercisedCoin, investCoin, apr百分数, canPurchase, bnd-dci, PartnerPayable, applyTime方言, IP白名单, O-49818]
 scope: [internal/trading/binanceexec dci/capital, cmd/research binance_dci, internal/research/dcd venue分派]
-summary: Binance DCI 目录面=/sapi/v1/dci/product/list（签名只读，须 optType+exercisedCoin+investCoin 三参+pageIndex 翻页至 total）——apr=百分数串须÷100 对齐 OKX annualizedYield 小数口径、optionType=CALL/PUT 全称映 C/P、canPurchase=false 滤出、inst_id 须 bnd-dci- 前缀防与 OKX productId 撞 fin_opp_eval.inst_id；avail=Account 全额−fin_partner_payable（复用 legfunding.PartnerPayable 不重算）；applyTime 是 string|number 双态（int64 钉死=withdraw 史连败应付虚高）；签名 API IP 白名单=sg+OCI 通、dev -2015。
+summary: Binance DCI 目录面=/sapi/v1/dci/product/list（签名只读，须 optionType+exercisedCoin+investCoin 三参+pageIndex 翻页至 total——参名勘误在案：本档先记 optType 系照抄病灶码，实探 -1102，详 binance-dci-optiontype-dialect）——apr=百分数串须÷100 对齐 OKX annualizedYield 小数口径、optionType=CALL/PUT 全称映 C/P、canPurchase=false 滤出、inst_id 须 bnd-dci- 前缀防与 OKX productId 撞 fin_opp_eval.inst_id；avail=Account 全额−fin_partner_payable（复用 legfunding.PartnerPayable 不重算）；applyTime 是 string|number 双态（int64 钉死=withdraw 史连败应付虚高）；签名 API IP 白名单=sg+OCI 通、dev -2015。
 first_seen: 2026-12-01
 last_verified: 2026-12-01
 skills: []
@@ -22,9 +22,11 @@ evidence_refs:
 ## 端点与参数（生产实证）
 
 - `GET /sapi/v1/dci/product/list`——**签名** SAPI 只读（api_key 读权限即可，
-  不需 trade 权限）。必参三元组：`optType`(CALL|PUT)+`exercisedCoin`+
-  `investCoin`；分页 `pageSize≤100`+`pageIndex` 从 1 起，翻至 `total` 收齐
-  （BTC-USDT 对实测 total=443/434）。
+  不需 trade 权限）。必参三元组：**`optionType`**(CALL|PUT)+`exercisedCoin`+
+  `investCoin`（勘误：本档先版记 `optType`——系照抄 O-49818 病灶码非实探；
+  O-52057 复探 `optType`=-1102 Mandatory parameter 'optionType'，
+  `optionType`=200 双谱在案）；分页 `pageSize≤100`+`pageIndex` 从 1 起，
+  翻至 `total` 收齐（BTC-USDT 对实测 total≈500+ 档）。
 - 方向语义（swagger+实证）：CALL 高卖=exercisedCoin=quote(USDT)/
   investCoin=base(BTC) 锁基币；PUT 低买=exercisedCoin=base/investCoin=
   quote 锁计价币。投影 `Uly=base-quote`、`QuoteCcy=quote` 使

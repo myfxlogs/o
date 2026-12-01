@@ -113,7 +113,7 @@ func (r *Runner) emitQuoteFace(ctx context.Context, s Surface, yp YieldParams,
 	rows []QuoteRow) error {
 	if r.fin == nil {
 		r.rej.Inc("gap_writer_missing")
-		log.Printf("WARN [research/dcd] 面 %s 报价面写径缺（fin 池未挂）", s.Surface)
+		log.Printf("WARN [research/dcd] 面 %s/%s 报价面写径缺（fin 池未挂）", s.Venue, s.Surface)
 		return nil // 写径缺不炸评估主径——提案链已各自显形
 	}
 	sortQuoteRows(rows)

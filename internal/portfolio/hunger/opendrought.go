@@ -117,13 +117,15 @@ func (s *Sensor) droughtCard(ctx context.Context, ageDays float64) (string, erro
 
 // droughtPoint 断点推定（阈内派生——顺序=漏斗自上而下，先中先出）：
 // 鲜票率<15%=上游枯（采集死∨市场旱——两因同段不分流，分流归席）；
-// 拒因首 insufficient_balance=本金层；提案零且拒非零=评估层全拒；
-// 提案在而开仓零=闸门层；余=复合未明。
+// 拒因首本金类=本金层（O-52057 双词兼容：旧名 insufficient_balance∨
+// 新名 notional_cap_below_min——史卡不迁移新旧共存）；提案零且拒非零=
+// 评估层全拒；提案在而开仓零=闸门层；余=复合未明。
 func droughtPoint(fresh, total, prop, rej int, reasons string, openNow int) string {
 	if total > 0 && float64(fresh)/float64(total) < 0.15 {
 		return "上游层(鲜票率<15%)"
 	}
-	if strings.HasPrefix(reasons, "insufficient_balance") {
+	if strings.HasPrefix(reasons, "insufficient_balance") ||
+		strings.HasPrefix(reasons, "notional_cap_below_min") {
 		return "本金层"
 	}
 	if prop == 0 && rej > 0 {

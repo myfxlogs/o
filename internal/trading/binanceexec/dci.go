@@ -61,14 +61,16 @@ type DCIProduct struct {
 	PurchaseDecimal flexNum `json:"purchaseDecimal"`
 }
 
-// DCIProductList GET /sapi/v1/dci/product/list?optType=&exercisedCoin=&
+// DCIProductList GET /sapi/v1/dci/product/list?optionType=&exercisedCoin=&
 // investCoin=（O-49818 BTC 挖矿收益臂扫货面——签名只读，IP 白名单约束
 // 下仅 sg 源可达；pageSize 上限 100 翻页至 total 收齐）。
-func (c *Client) DCIProductList(ctx context.Context, optType, exercisedCoin, investCoin string) ([]DCIProduct, error) {
+// O-52057：参数名=optionType——optType=OKX DCD 方言串面，实探 -1102
+// Mandatory parameter 'optionType'（两键 binance.ro 只读凭据 OCI 实拉）。
+func (c *Client) DCIProductList(ctx context.Context, optionType, exercisedCoin, investCoin string) ([]DCIProduct, error) {
 	var out []DCIProduct
-	for page := 1; ; page++ {
+	for page := 1; page <= 50; page++ { // 50 页封顶=5000 行（total 漂移防死循环——实探 total≈500 档）
 		raw, err := c.Get(ctx, "/sapi/v1/dci/product/list", url.Values{
-			"optType":       {optType},
+			"optionType":    {optionType},
 			"exercisedCoin": {exercisedCoin},
 			"investCoin":    {investCoin},
 			"pageSize":      {"100"},
@@ -89,6 +91,7 @@ func (c *Client) DCIProductList(ctx context.Context, optType, exercisedCoin, inv
 			return out, nil
 		}
 	}
+	return out, nil // 50 页封顶触达——截断全集如实返（total 漂非常态）
 }
 
 // DCIPositions GET /sapi/v1/dci/product/positions（status 缺省=全态——

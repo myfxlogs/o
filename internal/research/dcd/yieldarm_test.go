@@ -83,7 +83,7 @@ func TestDualConditionLaw(t *testing.T) {
 			1.0, 0, "unevaluable", "earn_rate_absent"},
 		{"名义不足机械闸", Product{ProductID: "c6", Uly: "BTC-USD", Direction: "C",
 			Strike: 118000, Expiry: d7, AnnualizedYield: 0.20, MinSize: 0.5},
-			0.5, yTestAP, "rejected", "insufficient_balance"}, // 0.5×50%<0.5
+			0.5, yTestAP, "rejected", "notional_cap_below_min"}, // 0.5×50%<0.5
 		{"avail缺位unevaluable", Product{ProductID: "c7", Uly: "BTC-USD", Direction: "C",
 			Strike: 118000, Expiry: d7, AnnualizedYield: 0.20, MinSize: 0.001},
 			-1, yTestAP, "unevaluable", "coins_absent"},
