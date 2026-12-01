@@ -19,11 +19,54 @@ source "$(dirname "$0")/oci_ssh_route.sh" "$MD_HOST" # OCI 路由自愈(直连�
 fail=0
 red() { echo "FAIL[bridge-audit] $1" >&2; fail=1; }
 
-sg_q() { timeout 60 ssh -n -o BatchMode=yes -o ConnectTimeout=8 "$SG_HOST" \
-	"docker exec o-postgres psql -U o -d o -Atc \"$1\"" 2>/dev/null | tr -d ' '; }
-md_q() { timeout 60 ssh -n -o BatchMode=yes -o ConnectTimeout=8 $O_OCI_JARG "$MD_HOST" \
-	"sudo docker exec o-postgres-md psql -U o -d o -Atc \"$1\"" 2>/dev/null | tr -d ' '; }
-oci_f() { timeout 30 ssh -n -o BatchMode=yes -o ConnectTimeout=8 $O_OCI_JARG "$MD_HOST" "cat $1" 2>/dev/null; }
+# ── 桥查询执行径（O-51979 根修——传输瞬断零诊断静默杀壳病灶）──────
+# 旧形 `… 2>/dev/null | tr -d ' '` 双病灶：stderr 全吞 + pipefail/set-e
+# 下 ssh rc=255/124 令 $(sg_q …) 赋值语句直接杀壳——落地尾只剩
+# [oci-route] 直连通、零 FAIL 行（#51954 复发签名）。根修=_bq_exec：
+# stdout/stderr/rc 三分捕获（stderr 落 $BQ_ERR 供 FAIL 摘要不再吞）；
+# 传输型失败（ssh rc=255 / timeout rc=124——远端命令自身 rc 原样上抛，
+# 255/124=ssh 层独占）只退避重试一次，终败产可定位 FAIL[bridge-audit]
+# （侧别/逻辑/rc/stderr尾）返空 rc0——调用方按空判 fail-closed，绝不
+# 静默杀壳；SQL 语义/权限/远端 psql 败不重试（不洗绿）。状态面走文件
+# 不走变量：$( ) 子壳内赋值不跨父壳——dead-<侧> 熔断标记让传输死确认
+# 后本拍该侧查询短路返空（防每查询 ConnectTimeout×2 重试把闸拖成分钟
+# 级，check_all/pre-push/合并点验共享径）；failed 标记在收口行并入
+# fail=1（子壳 red() 的赋值同样不跨——文件面补传保 fail-closed）。
+BQ_STATE=$(mktemp -d /tmp/bridge-audit-state-XXXXXX) || exit 1
+BQ_OUT=$(mktemp /tmp/bridge-audit-out-XXXXXX) || exit 1
+BQ_ERR=$(mktemp /tmp/bridge-audit-err-XXXXXX) || exit 1
+trap 'rm -rf "$BQ_STATE" "$BQ_OUT" "$BQ_ERR"' EXIT
+
+_bq_red() { # $1=侧别 $2=逻辑名 $3=rc —— FAIL 行（逻辑截110/err尾160）
+	local lcut etail
+	lcut=$(printf '%s' "$2" | tr '\n\r\t' '   ' | tr -d '[:cntrl:]' | cut -c1-110)
+	etail=$(tail -c 240 "$BQ_ERR" | tr '\n\r\t' '   ' | tr -d '[:cntrl:]' | cut -c1-160)
+	echo "FAIL[bridge-audit] 桥查询败: side=$1 logic=${lcut:-<空>} rc=$3 stderr=[${etail:-<空>}]" >&2
+}
+_bq_exec() { # $1=侧别 $2=逻辑名 $3=tmo秒 $4=squash(1=tr -d ' ') $5..=ssh argv
+	local side="$1" logic="$2" tmo="$3" squash="$4" rc attempt
+	shift 4
+	[ -f "$BQ_STATE/dead-$side" ] && return 0
+	for attempt in 1 2; do
+		rc=0; : > "$BQ_ERR"
+		timeout "$tmo" "$@" >"$BQ_OUT" 2>"$BQ_ERR" || rc=$?
+		[ "$rc" -eq 0 ] && break
+		if [ "$attempt" -eq 1 ] && { [ "$rc" -eq 255 ] || [ "$rc" -eq 124 ]; }; then
+			sleep 2   # 传输型失败唯一退避重试（O-51979——只一次）
+			continue
+		fi
+		: > "$BQ_STATE/failed"   # 任一查询终败→收口并入 fail=1（跨子壳）
+		if [ "$rc" -eq 255 ] || [ "$rc" -eq 124 ]; then : > "$BQ_STATE/dead-$side"; fi
+		_bq_red "$side" "$logic" "$rc"
+		return 0
+	done
+	if [ "$squash" = "1" ]; then tr -d ' ' < "$BQ_OUT"; else cat "$BQ_OUT"; fi
+}
+sg_q() { _bq_exec sg "$1" 60 1 ssh -n -o BatchMode=yes -o ConnectTimeout=8 "$SG_HOST" \
+	"docker exec o-postgres psql -U o -d o -Atc \"$1\""; }
+md_q() { _bq_exec md "$1" 60 1 ssh -n -o BatchMode=yes -o ConnectTimeout=8 $O_OCI_JARG "$MD_HOST" \
+	"sudo docker exec o-postgres-md psql -U o -d o -Atc \"$1\""; }
+oci_f() { _bq_exec oci "cat:$1" 30 0 ssh -n -o BatchMode=yes -o ConnectTimeout=8 $O_OCI_JARG "$MD_HOST" "cat $1"; }
 
 # ── ① 授权列 ─────────────────────────────────────────────
 # domain.tsv 桥域表集（bridge+bridge-reverse——登记表=名册唯一真源）。
@@ -33,10 +76,12 @@ mapfile -t fwd_tables < <(grep -P '\tbridge$' migrations/domain.tsv | cut -f1)
 #  projector_rw:SELECT×全桥表（反向源读+正向源读）；research_rw:SELECT×reverse 表
 want() { echo "$1"; }
 for t in "${rev_tables[@]}" "${fwd_tables[@]}"; do
+	[ -f "$BQ_STATE/dead-sg" ] && break   # 传输死熔断——首个 FAIL 行已定位，余表全不可验
 	# 部署窗 grace（fin_0226/0229/0252 同律推广到①授权列——O-38820
 	# 实证：新桥表出生即红=先有鸡先有蛋死锁；表未落实机=迁移未施
 	# 授权无从谈起。仅显式 'f' 跳——查询败空值照断言 fail-closed）。
 	exists=$(sg_q "SELECT to_regclass('public.$t') IS NULL")
+	if [ -z "$exists" ]; then red "授权列存在性读空: $t（桥查询败 fail-closed）"; continue; fi
 	if [ "$exists" = "t" ]; then
 		echo "[bridge-audit] 授权列: $t 未部署——grace 跳（部署窗）"
 		continue
@@ -44,16 +89,20 @@ for t in "${rev_tables[@]}" "${fwd_tables[@]}"; do
 	for g in "projector_rw|SELECT"; do
 		role="${g%%|*}"; priv="${g##*|}"
 		n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='$role' AND table_name='$t' AND privilege_type='$priv'")
+		if [ -z "$n" ]; then red "授权列对拍读空: $t $role.$priv（桥查询败 fail-closed）"; continue; fi
 		[ "$n" = "1" ] || red "授权缺: SG $role.$priv on $t（domain.tsv 桥域册有、实机无——T-0214 同型漏配）"
 	done
 done
 for t in "${rev_tables[@]}"; do
+	[ -f "$BQ_STATE/dead-sg" ] && break
 	exists=$(sg_q "SELECT to_regclass('public.$t') IS NULL")
+	if [ -z "$exists" ]; then red "授权列存在性读空: $t（桥查询败 fail-closed）"; continue; fi
 	if [ "$exists" = "t" ]; then
 		echo "[bridge-audit] 授权列: $t 未部署——grace 跳（部署窗）"
 		continue
 	fi
 	n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='research_rw' AND table_name='$t' AND privilege_type='SELECT'")
+	if [ -z "$n" ]; then red "授权列对拍读空: $t research_rw.SELECT（桥查询败 fail-closed）"; continue; fi
 	[ "$n" = "1" ] || red "授权缺: SG research_rw.SELECT on $t（reverse 源表研究面按需读）"
 done
 echo "OK[bridge-audit] 授权列: $((${#rev_tables[@]}+${#fwd_tables[@]})) 桥表×projector_rw.SELECT + ${#rev_tables[@]} reverse×research_rw.SELECT 齐"
@@ -62,9 +111,12 @@ echo "OK[bridge-audit] 授权列: $((${#rev_tables[@]}+${#fwd_tables[@]})) 桥�
 # 迁移在案才断言:部署窗内 schema_migrations 无 0226=grace 跳,
 # 已迁移缺权=红——授权回潮 CI 拦）─────────────────────────────
 HAS226=$(sg_q "SELECT count(*) FROM schema_migrations WHERE version=226")
-if [ "$HAS226" = "1" ]; then
+if [ -z "$HAS226" ]; then
+	red "法证读面列探针读空: fin_0226（桥查询败 fail-closed）"
+elif [ "$HAS226" = "1" ]; then
 	for t in fin_bot_order fin_bot_equity_snap fin_paper_fill fin_holding; do
 		n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='o_fin_ro' AND table_name='$t' AND privilege_type='SELECT'")
+		if [ -z "$n" ]; then red "法证读面对拍读空: $t"; continue; fi
 		[ "$n" = "1" ] || red "法证读面授权缺: SG o_fin_ro.SELECT on $t（fin_0226 在案而实机无——宣告vs物理对拍断径回潮）"
 	done
 	echo "OK[bridge-audit] 法证读面列: 4 表×o_fin_ro.SELECT 齐（fin_0226 在案）"
@@ -76,9 +128,13 @@ fi
 # SELECT 钉；审计 audit/1122-forensic 实证：底表 4 件授权齐而视图漏授
 # =对拍面自身黑盒。同律：已迁移缺权=红）──────────────────────────────
 HAS229=$(sg_q "SELECT count(*) FROM schema_migrations WHERE version=229")
-if [ "$HAS229" = "1" ]; then
+if [ -z "$HAS229" ]; then
+	red "域视图读面列探针读空: fin_0229（桥查询败 fail-closed）"
+elif [ "$HAS229" = "1" ]; then
 	n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='o_fin_ro' AND table_name='fin_cashflow_domain' AND privilege_type='SELECT'")
-	[ "$n" = "1" ] || red "域视图读面授权缺: SG o_fin_ro.SELECT on fin_cashflow_domain（fin_0229 在案而实机无——劈⑤对拍面自身黑盒回潮）"
+	if [ -z "$n" ]; then red "域视图读面对拍读空: fin_cashflow_domain"; else
+		[ "$n" = "1" ] || red "域视图读面授权缺: SG o_fin_ro.SELECT on fin_cashflow_domain（fin_0229 在案而实机无——劈⑤对拍面自身黑盒回潮）"
+	fi
 	echo "OK[bridge-audit] 域视图读面列: fin_cashflow_domain×o_fin_ro.SELECT 齐（fin_0229 在案）"
 else
 	echo "[bridge-audit] 域视图读面列: fin_0229 未迁移——grace 跳（部署窗）"
@@ -89,9 +145,12 @@ fi
 # 豁免册/演习凭据/关停判词全盲。同律：已迁移缺权=红，断言脚本
 # scripts/audit/asserts/finro-declared-face-grants.sh 同义异构双轨）────
 HAS252=$(sg_q "SELECT count(*) FROM schema_migrations WHERE version=252")
-if [ "$HAS252" = "1" ]; then
+if [ -z "$HAS252" ]; then
+	red "法证宣告面列探针读空: fin_0252（桥查询败 fail-closed）"
+elif [ "$HAS252" = "1" ]; then
 	for t in fin_report fin_pnl_net fin_park_baseline fin_known_residual fin_exec_drill fin_guard_close fin_strategy_transition; do
 		n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='o_fin_ro' AND table_name='$t' AND privilege_type='SELECT'")
+		if [ -z "$n" ]; then red "法证宣告面对拍读空: $t"; continue; fi
 		[ "$n" = "1" ] || red "法证宣告面授权缺: SG o_fin_ro.SELECT on $t（fin_0252 在案而实机无——grant-base-forget-view 三发回潮）"
 	done
 	echo "OK[bridge-audit] 法证宣告面列: 7 面×o_fin_ro.SELECT 齐（fin_0252 在案）"
@@ -204,20 +263,16 @@ while IFS=$'\t' read -r side tg tbl; do
 	[ "$is_bridge" = 1 ] || continue
 	# 部署窗 grace（O-41395——授权列同律推广：表未落实机=迁移未施，
 	# 触发器无从存在；仅显式 'f' 跳——查询败空值照断言 fail-closed）。
-	if [ "$side" = fin ]; then
-		exists=$(sg_q "SELECT to_regclass('public.$tbl') IS NULL")
-	else
-		exists=$(md_q "SELECT to_regclass('public.$tbl') IS NULL")
-	fi
+	if [ "$side" = fin ]; then qs=sg; qf=sg_q; else qs=md; qf=md_q; fi
+	[ -f "$BQ_STATE/dead-$qs" ] && break
+	exists=$($qf "SELECT to_regclass('public.$tbl') IS NULL")
+	if [ -z "$exists" ]; then red "触发器列存在性读空: $side.$tbl（桥查询败 fail-closed）"; continue; fi
 	if [ "$exists" = "t" ]; then
 		echo "[bridge-audit] 触发器列: $side.$tbl 未部署——grace 跳（部署窗）"
 		continue
 	fi
-	if [ "$side" = fin ]; then
-		n=$(sg_q "SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE NOT t.tgisinternal AND c.relname='$tbl' AND t.tgname='$tg'")
-	else
-		n=$(md_q "SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE NOT t.tgisinternal AND c.relname='$tbl' AND t.tgname='$tg'")
-	fi
+	n=$($qf "SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE NOT t.tgisinternal AND c.relname='$tbl' AND t.tgname='$tg'")
+	if [ -z "$n" ]; then red "触发器列对拍读空: $side.$tbl.$tg（桥查询败 fail-closed）"; continue; fi
 	[ "$n" = "1" ] || red "触发器缺: $side 侧 $tbl.$tg（迁移册声明在、pg_trigger 实查无——T-0194 同型静默丢失）"
 done < "$TRG_LIST"
 rm -f "$TRG_LIST"
@@ -241,6 +296,7 @@ tpl_field() { # $1=file $2=key —— env 形 KEY= 与 compose 形 KEY: 双兼�
 	| sed -E "s|$2[=:] ?postgres://([a-z_]+)(:[^@\" ]*)?@([0-9.]+:[0-9]+)|\1@\3|" | head -1; }
 while IFS='|' read -r tpl key envf; do
 	[ -n "$tpl" ] || continue
+	[ -f "$BQ_STATE/dead-oci" ] && break   # 传输死熔断——首个 FAIL 行已定位
 	tv=$(tpl_field "$tpl" "$key" || true)  # || true 防 grep miss rc=1 杀壳
 	av=$(env_field "$envf" "$key" || true)  # T-0318 静默死根修——显报径可达
 	if [ -z "$av" ]; then red "模板对拍实机读缺: $envf $key（漂移面 fail-closed）"; continue; fi
@@ -256,20 +312,20 @@ wm() { # $1=侧(fin|md) $2=源表 $3=arch表
 	# 水印取末行 src_ts——arch_id pkey 单调递同向时间序（2026-11-11 病灶:
 	# max(src_ts) 对 7GB arch_eval 全扫 >20s 闸限,表长把闸顶死=闸自身
 	# 扩展性缺陷非数据病;ORDER BY pkey DESC LIMIT 1 同语义零扫描）。
-	if [ "$1" = fin ]; then
-		lag=$(sg_q "SELECT COALESCE(EXTRACT(EPOCH FROM (SELECT max(ts) FROM $2)-(SELECT src_ts FROM $3 ORDER BY arch_id DESC LIMIT 1)),0)")
-		srcn=$(sg_q "SELECT count(*) FROM $2")
-		archn=$(sg_q "SELECT count(*) FROM $3")
-	else
-		lag=$(md_q "SELECT COALESCE(EXTRACT(EPOCH FROM (SELECT max(ts) FROM $2)-(SELECT src_ts FROM $3 ORDER BY arch_id DESC LIMIT 1)),0)")
-		srcn=$(md_q "SELECT count(*) FROM $2")
-		archn=$(md_q "SELECT count(*) FROM $3")
-	fi
-	if [ -z "$lag" ] || [ -z "$srcn" ] || [ -z "$archn" ]; then
+	# O-51979：源/arch「有行/零行」布尔列 count(*)→EXISTS…LIMIT 1——
+	# GB 级表 count 全扫放大面根修（非空表 EXISTS 命中首行即返 O(1)；
+	# 空表扫页=闸死红本就要报的径）。「源有行∧arch 零行=闸死红」语义不变，
+	# 消息行数退化为有/无；max(ts) 全扫由 md_1116/fin_0297 ts btree 索引消。
+	local qf
+	if [ "$1" = fin ]; then qf=sg_q; else qf=md_q; fi
+	lag=$($qf "SELECT COALESCE(EXTRACT(EPOCH FROM (SELECT max(ts) FROM $2)-(SELECT src_ts FROM $3 ORDER BY arch_id DESC LIMIT 1)),0)")
+	src_has=$($qf "SELECT EXISTS(SELECT 1 FROM $2 LIMIT 1)")
+	arch_has=$($qf "SELECT EXISTS(SELECT 1 FROM $3 LIMIT 1)")
+	if [ -z "$lag" ] || [ -z "$src_has" ] || [ -z "$arch_has" ]; then
 		red "水印对拍读败: $1 $2→$3（fail-closed）"; return
 	fi
-	if [ "$srcn" -gt 0 ] && [ "$archn" = "0" ]; then
-		red "arch 闸死: $1 $2 源有 ${srcn} 行 $3 零行（触发器失效/未迁——历史正在丢）"
+	if [ "$src_has" = "t" ] && [ "$arch_has" = "f" ]; then
+		red "arch 闸死: $1 $2 源有行 $3 零行（触发器失效/未迁——历史正在丢）"
 	elif [ "${lag%.*}" -gt 86400 ] 2>/dev/null; then
 		red "水印滞: $1 $2→$3 lag=${lag%.*}s>86400s（arch 追不上源写）"
 	fi
@@ -279,4 +335,5 @@ wm md md_signal arch_signal
 wm fin fin_eval_reject arch_eval_reject
 echo "OK[bridge-audit] 水印列: arch×源三对日级滞 ≤24h"
 
+[ -f "$BQ_STATE/failed" ] && fail=1   # 桥查询终败文件面补传（$( ) 子壳赋值不跨父壳——O-51979 fail-closed）
 [ "$fail" = 0 ] && echo "OK[bridge-audit] 四列全绿" || exit 1
