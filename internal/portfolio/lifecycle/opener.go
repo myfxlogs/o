@@ -84,6 +84,11 @@ func (r *Runner) openLive(ctx context.Context) {
 			r.rej.Inc("grid_bot_owned")
 			continue
 		}
+		// O-52777 spec-12 一策略一仓：onset 族名下任一 closed 仓=本信号期
+		// 入场权已消费——不再开仓+retired（reason=最近平仓 trigger_kind）。
+		if r.onsetRetireIfClosed(ctx, c.spec) {
+			continue
+		}
 		// T-0103 ③同键振荡保险丝：1h 内开平轮次 ≥3=判据分裂振荡兜底——
 		// 降级+告警，不再喂下一轮（#1662 每分钟开平刷费实证）。
 		var rounds int

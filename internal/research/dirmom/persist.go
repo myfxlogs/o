@@ -73,11 +73,25 @@ func (r *Runner) writeEval(ctx context.Context, tx pgx.Tx, inst, dir, verdict, r
 	if verdict == "proposed" && !execfam.Has(r.template) {
 		verdict, reason = "rejected", "exec_family_missing" // T-0330 前置拒同闸
 	}
+	// O-52777 单次入场律:onset 族 proposed 只放行「新鲜初现」——
+	// 龄可证∧age≤onset_max 才起提案;不新鲜卡照落 proposed（翻面出场/
+	// 信号续存判词读它,verdict 语义不动）,evidence.proposal_path 载因。
+	propPath := ""
+	if verdict == "proposed" && onsetEntry(r.template) {
+		switch {
+		case !c.ageKnown:
+			propPath = "age_unknown"
+		case c.age > p.onsetMax:
+			propPath = "episode_not_fresh"
+		}
+	}
 	ev, _ := json.Marshal(map[string]any{
 		"z": c.z, "sigma_d": c.sigma, "mom": c.mom, "n_bars": c.bars,
 		"lookback": p.Lookback, "hold_days": p.HoldDays, "persist": p.Persist,
 		"friction_rt": p.FrictionRT, "net_apr": c.netAPR,
 		"last_bar_ts": c.lastTs, "reason": reason,
+		"signal_age_bars": c.age, "signal_age_known": c.ageKnown,
+		"onset_max_age_bars": p.onsetMax, "proposal_path": propPath,
 	})
 	legs, _ := json.Marshal([]string{r.legName(dir)})
 	// 工单#22904 指纹闸：同(inst,template,direction)最新行 verdict+net_apr
@@ -94,8 +108,8 @@ func (r *Runner) writeEval(ctx context.Context, tx pgx.Tx, inst, dir, verdict, r
 			return err
 		}
 	}
-	if verdict != "proposed" {
-		return nil
+	if verdict != "proposed" || propPath != "" {
+		return nil // 拒词/龄不鲜——卡已落,提案径止于此
 	}
 	var open int
 	if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM fin_proposal
@@ -116,4 +130,16 @@ func (r *Runner) writeEval(ctx context.Context, tx pgx.Tx, inst, dir, verdict, r
 			inst, dir, c.z, c.netAPR)
 	}
 	return err
+}
+
+// onsetEntry 本 Runner 评估的模板是否属「单次入场律」族（O-52777）。
+// 册=onsetEntryTmpl 生命周期册（lifecycle 包单源册——研究域不引 portfolio,
+// 本件只收编本 Runner 的两个模板 dir_perp_mom/mt5_dir_mom,皆在册=恒真;
+// 显式判=防模板面后加非 onset 族悄悄吃到新鲜律）。
+func onsetEntry(tmpl string) bool {
+	switch tmpl {
+	case "dir_perp_mom", "mt5_dir_mom":
+		return true
+	}
+	return false
 }

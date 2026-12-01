@@ -85,6 +85,10 @@ func (r *Runner) deadSignature(ctx context.Context, tmpl, inst, dir string) (dea
 // （消费动作必须可审计——先审后抑不留无证抑制）；未命中/闸关/
 // 读败=放行（fail-open）。返 true=调用方 continue 跳过开户。
 func (r *Runner) deadSigSuppress(ctx context.Context, proposalID int64, tmpl, inst, dir string) bool {
+	if onsetEntryTmpl[tmpl] {
+		return false // O-52777 spec-9：单次入场律已在上游消除同信号期重复进场,
+		// 按单具随机亏损尸体永禁=把噪声当教训——onset 族不查尸签
+	}
 	if !r.deadSigGateOn(ctx) {
 		return false
 	}

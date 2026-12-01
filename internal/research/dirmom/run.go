@@ -44,13 +44,16 @@ const (
 	Template    = "dir_perp_mom" // execfam 册键同源
 	bar         = "1D"
 	minDataBars = 12 // 棒数下界（sigma 稳定性——不足=unevaluable 不虚构）
+	ageCap      = 10 // 信号龄回溯上界——scan 取棒 Lookback+1+ageCap（O-52777
+	// 单次入场律：信号=状态非事件,龄>onset_max 不再起提案；当前判词
+	// 仍用末 Lookback+1 根逐位等值,余棒只供龄回溯窗）
 )
 
 var paramKeys = []string{
 	"research.dirmom.scan_interval_min", "research.dirmom.lookback_days",
 	"research.dirmom.z_entry", "research.dirmom.hold_days",
 	"research.dirmom.persist", "research.dirmom.friction_rt",
-	"research.dirmom.min_net_apr",
+	"research.dirmom.min_net_apr", "research.dirmom.onset_max_age_bars",
 }
 
 type Params struct {
@@ -61,14 +64,17 @@ type Params struct {
 	Persist    float64
 	FrictionRT float64
 	MinNetAPR  float64
+	onsetMax   int // 单次入场律新鲜阈（龄≤此才起提案）——未导出,lifecycle 册同语义
 }
 
-// card 一 inst 一拍评估中间件（信号+判词+证据载荷）。
+// card 一 inst 一拍评估中间件（信号+判词+证据载荷+信号龄）。
 type card struct {
 	inst, dir, opp, verdict, reason string
 	z, sigma, mom, netAPR           float64
 	bars                            int
 	lastTs                          time.Time
+	age                             int  // signal_age_bars——信号期龄（含当前棒≥1；信号不成立=0）
+	ageKnown                        bool // 龄可证=false=向前棒算不了（棒数不足/σ病态）
 }
 
 // Runner 方向评估岗（md 池——fin_opp_eval/fin_proposal/fin_opp_template
@@ -170,6 +176,10 @@ func (r *Runner) params() (Params, error) {
 	if p.MinNetAPR, err = get(paramKeys[6]); err != nil {
 		return p, fmt.Errorf("%s: %w", paramKeys[6], err)
 	}
+	p.onsetMax = 1 // 键缺/读败按 1（fin_0301 种键——新键不属判词硬闸,缺省同缺省键值）
+	if om, err2 := get(paramKeys[7]); err2 == nil {
+		p.onsetMax = int(om)
+	}
 	if p.Lookback < minDataBars-1 {
 		return p, fmt.Errorf("lookback=%d<%d（sigma 窗下界）", p.Lookback, minDataBars-1)
 	}
@@ -214,7 +224,7 @@ func (r *Runner) scan(ctx context.Context) error {
 	var cards []card
 	var nThin, nStale, nFlat int
 	for _, inst := range insts {
-		cl, ts, n, err := r.closes(ctx, inst, p.Lookback+1)
+		cl, ts, n, err := r.closes(ctx, inst, p.Lookback+1+ageCap)
 		if err != nil {
 			return err
 		}
@@ -228,27 +238,13 @@ func (r *Runner) scan(ctx context.Context) error {
 			nStale++
 			continue // 陈棒面不评估（快照禁令同 funding 新鲜度语义）
 		}
-		rets := make([]float64, 0, n-1)
-		for i := 1; i < n; i++ {
-			rets = append(rets, math.Log(cl[i]/cl[i-1]))
-		}
-		var mean float64
-		for _, x := range rets {
-			mean += x
-		}
-		mean /= float64(len(rets))
-		var sd float64
-		for _, x := range rets {
-			sd += (x - mean) * (x - mean)
-		}
-		sigma := math.Sqrt(sd / float64(len(rets)-1))
-		if sigma <= 0 {
+		z, sigma, mom, ok := momZ(cl[n-p.Lookback-1:], p.Lookback)
+		if !ok {
 			nFlat++
 			continue // 零波动=不可评（除零禁——样本病态如实跳过）
 		}
-		mom := math.Log(cl[n-1] / cl[0])
-		z := mom / (sigma * math.Sqrt(float64(p.Lookback)))
 		c := card{inst: inst, z: z, sigma: sigma, mom: mom, bars: n, lastTs: ts}
+		c.age, c.ageKnown = signalAge(cl, p.Lookback, z, p.ZEntry)
 		if z > 0 {
 			c.dir, c.opp = "long_perp", "short_perp"
 		} else {

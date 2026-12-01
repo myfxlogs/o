@@ -102,6 +102,11 @@ func (r *Runner) promote(ctx context.Context, minH, minNet, maxDD float64, liveS
 	}
 	rows.Close()
 	for _, c := range cs {
+		if onsetEntryTmpl[c.tmpl] && fasttrackTmpl[c.tmpl] {
+			r.rej.Inc("paper_control_only")
+			continue // O-52777 spec-10：dir_perp_mom 纸面策略=对照簿只记账,
+			// 不再是迟到入场通道（mt5_dir_mom 无直通真单径,本段行为不变）
+		}
 		if c.hours < minH || c.net < minNet || c.minCum < -maxDD {
 			continue // 判据未满不晋升（不缺省放行）
 		}
@@ -135,7 +140,9 @@ func (r *Runner) promote(ctx context.Context, minH, minNet, maxDD float64, liveS
 	prows, err := r.pool.Query(ctx, `SELECT s.id, s.inst_id, s.template_ref, s.direction,
 		EXTRACT(EPOCH FROM (now()-s.entered_at))/3600.0, s.notional_usd,
 		COALESCE((SELECT sum(amount_usd) FROM fin_paper_fill f WHERE f.strategy_id=s.id),0),
-		COALESCE((SELECT p.net_apr FROM fin_proposal p WHERE p.id=s.proposal_ref),0)
+		COALESCE((SELECT p.net_apr FROM fin_proposal p WHERE p.id=s.proposal_ref),0),
+		COALESCE(s.criteria->>'fasttrack','false'),
+		EXISTS(SELECT 1 FROM fin_position p WHERE p.strategy_ref=s.id AND p.state<>'closed')
 		FROM fin_strategy s WHERE s.state='probe'`)
 	if err != nil {
 		return err
@@ -148,11 +155,14 @@ func (r *Runner) promote(ctx context.Context, minH, minNet, maxDD float64, liveS
 		notional   float64
 		net        float64
 		refAPR     float64
+		fasttrack  string
+		openPos    bool
 	}
 	var pcs []pc
 	for prows.Next() {
 		var c pc
-		if err := prows.Scan(&c.id, &c.inst, &c.tmpl, &c.dir, &c.hours, &c.notional, &c.net, &c.refAPR); err != nil {
+		if err := prows.Scan(&c.id, &c.inst, &c.tmpl, &c.dir, &c.hours, &c.notional, &c.net, &c.refAPR,
+			&c.fasttrack, &c.openPos); err != nil {
 			prows.Close()
 			return err
 		}
@@ -161,6 +171,18 @@ func (r *Runner) promote(ctx context.Context, minH, minNet, maxDD float64, liveS
 	prows.Close()
 	nav := &shapeGateNavLazy{} // #26436 判例#1形态闸：本金线本拍懒读（bounded 直过零 DB 成本）
 	for _, c := range pcs {
+		if c.tmpl == "dir_perp_mom" && c.fasttrack != "true" {
+			// O-52777 spec-11：非 fasttrack probe=存量迟到通道——无未平仓
+			// 退役收口（reason=onset_path_superseded）；有仓不动随仓走完。
+			if !c.openPos {
+				if terr := Transition(ctx, r.pool, c.id, "retired",
+					"onset_path_superseded", liveSw); terr != nil {
+					r.rej.Inc("illegal_transition")
+					return terr
+				}
+			}
+			continue
+		}
 		if c.hours < minH || c.net < minNet {
 			continue
 		}
