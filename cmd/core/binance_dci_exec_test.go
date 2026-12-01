@@ -48,7 +48,7 @@ func newDCIMock(t *testing.T, spotBTC, earnBTC float64, subscribeStatus int,
 		fmt.Fprintf(w, `{"balances":[{"asset":"BTC","free":"%v","locked":"0"},{"asset":"USDT","free":"100","locked":"0"}]}`, spot)
 	})
 	mux.HandleFunc("/sapi/v1/dci/product/list", func(w http.ResponseWriter, r *http.Request) {
-		opt := r.URL.Query().Get("optType")
+		opt := r.URL.Query().Get("optionType")
 		inv := r.URL.Query().Get("investCoin")
 		if opt != "CALL" || inv != "BTC" {
 			w.Write([]byte(`{"total":0,"list":[]}`))
