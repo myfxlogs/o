@@ -59,6 +59,15 @@ func firstSeg(uly string) string {
 	return uly
 }
 
+// availForProduct 锁仓侧可动余量取币（C=基础币、P=计价币 quoteCcy）——
+// 纯映射件；coins 读/缓存/败因显形归 scanSurface 面级单点。
+func availForProduct(coins map[string]float64, p Product) float64 {
+	if p.Direction == "P" {
+		return coins[lockedCcyOf(p)]
+	}
+	return coins[firstSeg(p.Uly)]
+}
+
 // Evaluate 单品评估（spot=现价 md_ticks 同源；avail=锁仓侧可动余量，
 // <0=判据缺位——unevaluable fail-closed）。
 func Evaluate(p Product, spot, avail float64, params Params) Eval {
@@ -173,23 +182,6 @@ func SpotPx(ctx context.Context, pool *pgxpool.Pool, uly string) float64 {
 		}
 	}
 	return 0
-}
-
-// availOf 锁仓侧可动余量（C=基础币、P=计价币 quoteCcy）；venue 分派
-// 读件（O-49818——binance=全额−应付合计）；读件缺=ok=false（unevaluable）。
-func (r *Runner) availOf(ctx context.Context, venue string, p Product) (float64, bool) {
-	if r.coins == nil {
-		return 0, false
-	}
-	coins, err := r.coins(ctx, venue)
-	if err != nil {
-		r.rej.Inc("dcd_coins_absent")
-		return 0, false
-	}
-	if p.Direction == "P" {
-		return coins[lockedCcyOf(p)], true
-	}
-	return coins[firstSeg(p.Uly)], true
 }
 
 // directionStacked 单 uly 方向不叠闸（在途提案/策略任一在案=叠）。

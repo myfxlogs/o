@@ -4,8 +4,10 @@
 package dcd
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"testing"
 	"time"
@@ -328,6 +330,62 @@ func TestScopeCcyGateSkipsEval(t *testing.T) {
 	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM md_dcd_product
 		WHERE product_id='BTC-USDG-261101-92000-C'`).Scan(&nProd); err != nil || nProd == 0 {
 		t.Fatalf("产品行应照留宇宙可见性: %d", nProd)
+	}
+}
+
+// O-52057 复产取证锚：coins 判据源面级懒载一次——Binance 目录大集
+// 逐品直读会把 Account/Earn/payable 放大成 API/DB 风暴；同一 scanSurface
+// 多品只许一次调用，重扫另拍才准重取。
+func TestCoinsLoadedOncePerSurfaceScan(t *testing.T) {
+	ctx, r := setup(t)
+	if _, err := r.pool.Exec(ctx,
+		`INSERT INTO md_ticks(ts,inst_id,last) VALUES(now(),'BTC-USDT',80000)`); err != nil {
+		t.Fatal(err)
+	}
+	r.AttachFeed(func(context.Context, Surface) ([]Product, error) { return fixtureProducts(), nil })
+	calls := 0
+	r.AttachCoins(func(context.Context, string) (map[string]float64, error) {
+		calls++
+		return map[string]float64{"BTC": 1, "USDT": 500}, nil
+	})
+	if err := r.ScanOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("coins 应面级懒载一次——实际 %d 次", calls)
+	}
+}
+
+// O-52057 复产取证锚②：coins 读败原因必须面级显形——permission denied
+// 不得只剩 coins_absent 哑词；且同一面连败调用也压成一次。
+func TestCoinsErrorSurfacedOnce(t *testing.T) {
+	ctx, r := setup(t)
+	if _, err := r.pool.Exec(ctx,
+		`INSERT INTO md_ticks(ts,inst_id,last) VALUES(now(),'BTC-USDT',80000)`); err != nil {
+		t.Fatal(err)
+	}
+	r.AttachFeed(func(context.Context, Surface) ([]Product, error) { return fixtureProducts()[:2], nil })
+	calls := 0
+	r.AttachCoins(func(context.Context, string) (map[string]float64, error) {
+		calls++
+		return nil, errors.New("permission denied for table fin_partner_payable")
+	})
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+	if err := r.ScanOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("coins 读败应面级一次——实际 %d 次", calls)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "coins 读败") || !strings.Contains(out, "permission denied for table fin_partner_payable") {
+		t.Fatalf("coins 败因未显形: %q", out)
+	}
+	if n := count(t, ctx, r, `SELECT count(*) FROM fin_opp_eval WHERE evidence->>'reason'='coins_absent'`); n == 0 {
+		t.Fatal("coins 读败仍应落 coins_absent 评估卡")
 	}
 }
 

@@ -180,6 +180,30 @@ func (r *Runner) scanSurface(ctx context.Context, s Surface, ps []Product, p Par
 	skipCcy := 0 // T-0117 修4：USDT 计价硬闸（业主令 10-25——非 USDT 产品
 	// 枚举期挡不入 eval：异币评出 notional_cap_below_min=误导性条件缺口；
 	// 产品行照留宇宙可见性保留）。
+	// O-52057 复产取证根修：coins 读件面级懒载一次——Binance 目录 545 件
+	// 若逐品调用=545×(Account+Earn+payable SQL) API/DB 风暴；读败原因面级
+	// WARN 显形一次（permission denied 不再只剩 coins_absent 哑词）。
+	var coins map[string]float64
+	var coinsOK, coinsLoaded bool
+	loadCoins := func() (map[string]float64, bool) {
+		if coinsLoaded {
+			return coins, coinsOK
+		}
+		coinsLoaded = true
+		if r.coins == nil {
+			log.Printf("WARN [research/dcd] 面 %s/%s coins 读件缺席——eval 全列 coins_absent", s.Venue, s.Surface)
+			return nil, false
+		}
+		var err error
+		coins, err = r.coins(ctx, s.Venue)
+		if err != nil {
+			r.rej.Inc("dcd_coins_absent")
+			log.Printf("WARN [research/dcd] 面 %s/%s coins 读败（%v）——eval 全列 coins_absent", s.Venue, s.Surface, err)
+			return nil, false
+		}
+		coinsOK = true
+		return coins, true
+	}
 	var items []scanItem // O-49274：USDT 计价集收集——yield 段复用 spot/avail 零重取
 	for _, prod := range ps {
 		prod.Venue, prod.Surface = s.Venue, s.Surface // O-49818：面归属盖章——evidence/分流/avail 分派判据
@@ -192,7 +216,11 @@ func (r *Runner) scanSurface(ctx context.Context, s Surface, ps []Product, p Par
 			}
 			continue // 行留痕不评估
 		}
-		avail, ok := r.availOf(ctx, s.Venue, prod)
+		avail, ok := 0.0, false
+		if cs, yes := loadCoins(); yes {
+			ok = true
+			avail = availForProduct(cs, prod)
+		}
 		e := Evaluate(prod, spot, avail, p)
 		if !ok {
 			e.Verdict, e.Reason = "unevaluable", "coins_absent"
