@@ -638,7 +638,10 @@ git -C "$T/o" add m2.txt && git -C "$T/o" commit -qm "master 进位" \
 cat > "$T/stub_check_red.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "preable noise line"
-echo "FAIL[stub-gate] injected-red-first-cause"
+# ❌ 恰落第 220 字符（前缀16+padding203=219）——字节截会留半个 UTF-8
+# 序列，字符截须保完整 emoji；回归 digest 非法 UTF-8 防 PG 整句拒插。
+pad=$(printf '%203s' '' | tr ' ' a)
+echo "FAIL[stub-gate] ${pad}❌multibyte-boundary"
 echo "tail-line-one"
 echo "tail-line-two"
 exit 1
@@ -650,8 +653,12 @@ if landed "$T/o" "$TIP"; then bad "check_all红支竟落"; else ok "check_all红
 # 落地败行：tips=须载 40 位全 sha（recent_fail 冷却 note~'$tip' 咬合面）
 grep -q "落地败 列车1支 tips=$TIP " "$T/psql.log" \
   && ok "落地败行tips=40位全sha" || bad "落地败行缺全sha: $(grep '落地败' "$T/psql.log" | head -1)"
-grep -q 'digest=首败=\[FAIL\[stub-gate\] injected-red-first-cause\]' "$T/psql.log" \
+grep -q 'digest=首败=\[FAIL\[stub-gate\] ' "$T/psql.log" \
   && ok "digest首败关键行可读" || bad "digest缺首败: $(grep 'digest=' "$T/psql.log" | head -1)"
+grep -q 'digest=首败=.*❌' "$T/psql.log" \
+  && ok "digest字符界截保完整多字节" || bad "digest多字节被截断: $(grep 'digest=' "$T/psql.log" | head -1)"
+grep 'digest=' "$T/psql.log" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 \
+  && ok "digest UTF-8 合法可入PG" || bad "digest UTF-8 非法(PG将拒插)"
 grep -q '尾=.*tail-line-one.*tail-line-two\|尾=.*tail-line-two' "$T/psql.log" \
   && ok "digest末行在账" || bad "digest缺尾行"
 grep -q 'landq_merge_red' "$T/psql.log" && ok "合红升件在案" || bad "合红无升件"

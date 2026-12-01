@@ -78,20 +78,24 @@ esc() { # 可处置败类升件——无头世界静默晾死根修（工单#dep
 	&& "$PSQL" "$DSN" -c "INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)
 		VALUES('探测席','升件','','$n','部署','$s')" >/dev/null 2>&1 || true # tolerate: 升件写败只剩下拍重试，无二级径
 }
+lq_cut_chars() { # $1=字符上限——GNU cut -c 即使 C.utf8 仍按字节切
+	# （实证 ❌ 被切成非法 UTF-8 半成品）；gawk substr 在 UTF-8 locale 按字符界。
+	LC_ALL=C.utf8 awk -v n="$1" 'NR==1{print substr($0,1,n)}'
+}
 lq_fail_digest() { # $1=check_all 全量输出 → stdout 单行 digest：
 	# 首个关键失败行（FAIL/❌/panic/fatal/error 类）+末 2 行——「首因可读」
 	# 非全量入库（O-51979：旧 tail-3/tail-2 把真 FAIL 行截掉，机器只能
-	# 重跑定性）。ANSI/控制字符剥除；720 字符上限按字符界截（LC_ALL=
-	# C.utf8——❌/⏎ 多字节不断字，PG text 非法 UTF-8 拒插防丢行）。
+	# 重跑定性）。ANSI/控制字符剥除；720 字符上限按字符界截（❌/⏎ 多字节
+	# 不断字——PG text 非法 UTF-8 会整句拒插，digest 行反而丢失）。
 	local clean key last d
 	clean=$(printf '%s\n' "$1" | sed "s/$(printf '\033')\[[0-9;?]*[a-zA-Z]//g" \
 		| tr -d '\000-\010\013-\037\177')
 	key=$(printf '%s\n' "$clean" | grep -m1 -iE 'FAIL|❌|panic|fatal|error' || true) # tolerate: 无关键行=空合法
 	last=$(printf '%s\n' "$clean" | tail -2 | awk '{printf "%s%s", (NR>1?" ⏎ ":""), $0}')
-	key=$(printf '%s' "$key" | LC_ALL=C.utf8 cut -c1-220)
-	last=$(printf '%s' "$last" | LC_ALL=C.utf8 cut -c1-440)
+	key=$(printf '%s' "$key" | lq_cut_chars 220)
+	last=$(printf '%s' "$last" | lq_cut_chars 440)
 	d="首败=[${key:-<无关键行>}] 尾=[${last}]"
-	printf '%s' "$d" | LC_ALL=C.utf8 cut -c1-720
+	printf '%s' "$d" | lq_cut_chars 720
 }
 
 cleanup() {
