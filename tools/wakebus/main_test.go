@@ -190,3 +190,57 @@ func TestSweepLoopFires(t *testing.T) {
 		t.Fatal("sweepLoop 未周期续拍")
 	}
 }
+
+// TestReworkRejectRoutesWorker —— 工单#53862 验收钉：处置行
+// 「工单#N 打回复修——复审拒 sha=...」落库后 kick 必含
+// o-worker-dispatch.service（返修路由）；对照=普通处置行无打回词面
+// 零踹（洪泛界——「打回复修|复审拒」稀发专用词）。
+func TestReworkRejectRoutesWorker(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.Pool(t)
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	t.Setenv("WAKEBUS_LAG_SEC", "1")
+	t.Setenv("WAKEBUS_LOOKBACK_ID", "1")
+	wm0 := maxEventID(t, ctx, pool) + 1
+	// 处置席 seat 直插（sem 闸 seat×event 合法阵——insRow 硬编
+	// wakebus-test 不配处置 event；生产打回行 seat=处置席同形）。
+	var id int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO ops_event(seat,event,note,ts) VALUES('处置席','处置',$1,now()) RETURNING id`,
+		"工单#53707 打回复修——复审拒 sha=3609d4ee60a1c8de72be571f3688e8565f3419dd,三反证皆生产可核").Scan(&id); err != nil {
+		t.Fatalf("insert 打回行: %v", err)
+	}
+	t.Cleanup(func() { pool.Exec(ctx, `DELETE FROM ops_event WHERE id=$1`, id) })
+	time.Sleep(1200 * time.Millisecond) // sched-exempt-ok 滞后窗老化等待——被测谓词语义本体非调度原语
+	st := &batchState{wm: wm0, seen: map[int64]struct{}{}}
+	kick := &kickRec{}
+	if err := processBatch(ctx, pool, st, kick.fn); err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+	if kick.count("o-worker-dispatch.service") != 1 {
+		t.Fatalf("打回行应踹 worker 一次 got=%v（行 id=%d）", kick.unit, id)
+	}
+	if kick.count("o-cognition-dispatch.service") != 0 {
+		t.Fatalf("打回行禁踹 cognition——唤知已裁毕非其下一拍 got=%v", kick.unit)
+	}
+	// 对照——普通处置行（升件销判词无打回词面）零踹。
+	wm1 := maxEventID(t, ctx, pool) + 1
+	var id2 int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO ops_event(seat,event,note,ts) VALUES('处置席','处置',$1,now()) RETURNING id`,
+		"升件#53999 销——实证在案非打回类").Scan(&id2); err != nil {
+		t.Fatalf("insert 对照行: %v", err)
+	}
+	t.Cleanup(func() { pool.Exec(ctx, `DELETE FROM ops_event WHERE id=$1`, id2) })
+	time.Sleep(1200 * time.Millisecond) // sched-exempt-ok 同上
+	st2 := &batchState{wm: wm1, seen: map[int64]struct{}{}}
+	kick2 := &kickRec{}
+	if err := processBatch(ctx, pool, st2, kick2.fn); err != nil {
+		t.Fatalf("batch2: %v", err)
+	}
+	if len(kick2.unit) != 0 {
+		t.Fatalf("普通处置行应零踹 got=%v", kick2.unit)
+	}
+}

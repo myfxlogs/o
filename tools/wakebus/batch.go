@@ -30,8 +30,12 @@ var (
 	workEvents = map[string]bool{
 		"工单": true, "升件": true, "完工回执": true, "候审回执": true, "复审过": true,
 	}
-	notePat   = regexp.MustCompile(`完工回执|完工推支候审|候审回执|复审过\s+sha=`)
+	notePat   = regexp.MustCompile(`完工回执|完工推支候审|候审回执|复审过\s+sha=|打回复修|复审拒`)
 	reviewSHA = regexp.MustCompile(`复审过\s+sha=`)
+	// reworkPat 复审打回行词面（O-53862——处置席「工单#N 打回复修——
+	// 复审拒 sha=...」行路由 worker 返修；与 fin_0304 触发器 WHEN/
+	// pending() 三处同文）。
+	reworkSHA = regexp.MustCompile(`打回复修|复审拒`)
 )
 
 type wakeRow struct {
@@ -64,6 +68,11 @@ func routeRow(event, note string) []string {
 			return []string{unitCognition}
 		case reviewSHA.MatchString(note):
 			return []string{unitLandq}
+		case reworkSHA.MatchString(note):
+			// 复审打回=作者席返修信号（工单#N 打回复修/复审拒 sha= 词面）
+			// ——路由 worker 非 cognition：唤知已裁毕（打回即裁定），
+			// 施工机返修是下一拍活（O-53862 实证缺此径票回桌零唤起）。
+			return []string{unitWorker}
 		}
 		return nil
 	}
@@ -103,7 +112,7 @@ func pending(ctx context.Context, pool *pgxpool.Pool, wm int64) ([]wakeRow, erro
 SELECT id, event, seat, note FROM ops_event
 WHERE id > $1 AND ts < now() - interval '%d seconds'
   AND (event IN ('工单','升件','完工回执','候审回执','复审过')
-       OR note ~ '完工回执|完工推支候审|候审回执|复审过[[:space:]]+sha=')
+       OR note ~ '完工回执|完工推支候审|候审回执|复审过[[:space:]]+sha=|打回复修|复审拒')
 ORDER BY id`, lagSec()), wm-lookbackID())
 	if err != nil {
 		return nil, err
