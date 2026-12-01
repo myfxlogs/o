@@ -58,7 +58,9 @@ func (s *DepositScanner) Scan(ctx context.Context) (int, error) {
 	// 全史前身时代入金非基金注资）；occurred_at ≤ fin_cashflow 最早行=
 	// skip 不入账不留 bill；postdate 基线=入账面无损。
 	var baseline time.Time
-	_ = s.pool.QueryRow(ctx, `SELECT COALESCE(min(occurred_at),now()) FROM fin_cashflow`).Scan(&baseline)
+	_ = s.pool.QueryRow(ctx, `SELECT GREATEST(COALESCE(min(occurred_at),now()),
+			COALESCE((SELECT max(occurred_at) FROM fin_cashflow WHERE source_table='rebase_owner_decree'),'-infinity'::timestamptz))
+		FROM fin_cashflow`).Scan(&baseline)
 	var n int
 	for _, r := range rows {
 		if r.State != "2" {

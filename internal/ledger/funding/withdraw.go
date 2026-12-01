@@ -64,7 +64,9 @@ func (s *WithdrawalScanner) Scan(ctx context.Context) (int, error) {
 	// 账基线截止谓词（T-0149 范式镜像）——账基线前 venue 史出金=非基金
 	// 出向（2026-11-01 实证：wdId 433855125 等 pre-baseline 旧提币在册）。
 	var baseline time.Time
-	_ = s.pool.QueryRow(ctx, `SELECT COALESCE(min(occurred_at),now()) FROM fin_cashflow`).Scan(&baseline)
+	_ = s.pool.QueryRow(ctx, `SELECT GREATEST(COALESCE(min(occurred_at),now()),
+			COALESCE((SELECT max(occurred_at) FROM fin_cashflow WHERE source_table='rebase_owner_decree'),'-infinity'::timestamptz))
+		FROM fin_cashflow`).Scan(&baseline)
 	var n int
 	for _, r := range rows {
 		if r.State != "2" {
