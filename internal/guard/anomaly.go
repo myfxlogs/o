@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+
+	"o/internal/platform/escpost"
 )
 
 // markLegAnomaly 腿形态异常定性行（工单#22845）：legs.one 仓反向平径恒
@@ -40,23 +42,15 @@ func (w *Warden) markLegAnomaly(ctx context.Context, posID int64, trig string) {
 			AND x.note ~ ('升件#'||e.id::text||'([^0-9]|$)')))`, strconv.FormatInt(posID, 10)).Scan(&open); err != nil || open {
 		return
 	}
-	// 工单#24838：票抑同契补——本径自写 INSERT 原绕 escInsert 票抑闸
-	// （销一件火一件三火实证：同 scope OPEN 票在案仍每拍复燃）。
-	// 钦定候选①：升件前查同 scope 开工单，SQL 照 escInsert 票抑段
-	// 同契——开工单=无处置引「工单#id」∨挂票期限内；销票/挂票过期
-	// =抑撤条件存自然复火。读败 fail-open 升件优先不吞。
-	var tick int
-	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event t
-		WHERE t.event='工单' AND t.ts>now()-interval '30 days'
-		AND t.note ~ ('(^|[^a-zA-Z0-9_])scope='||$1||'([^a-zA-Z0-9_]|$)')
-		AND (NOT EXISTS (SELECT 1 FROM ops_event d WHERE d.event='处置'
-				AND d.id>t.id AND d.note ~ ('工单#'||t.id||'([^0-9]|$)') AND d.note !~ ('工单#'||t.id||' ?接续'))
-			OR (t.ts + COALESCE((substring(t.note from '期限=([0-9]+)h'))::int,24)*interval '1 hour' > now()
-				AND EXISTS (SELECT 1 FROM ops_event d WHERE d.event='处置'
-					AND d.id>t.id AND d.note ~ ('工单#'||t.id||'([^0-9]|$)')
-					AND d.note LIKE '%挂起条件=%')))`,
-		"guard_leg_anomaly").Scan(&tick); err == nil && tick > 0 {
-		return // 开工单在案——票管催,探针静默(读败不抑=fail-open升件优先)
+	// 工单#24838：票抑同契补——升件前查同 scope 开工单。
+	// 工单#52625：词面轨收编 escpost.TicketSuppressed 单源——原自写
+	// 词面轨（处置行词面猜销/挂）与 escpost act 语义层双轨脱层实证：
+	// 补载类处置行（52454 not-before 键载）杀词面轨第一支路致仓42
+	// 升件 17min 复火双发（#52531/#52589），escpost 版同刻 tick=1 仍活。
+	// 单源语义：开工单（act='close' 未销且期限未过∨未挂起）=抑；
+	// 读败 fail-open 升件优先不吞。
+	if escpost.TicketSuppressed(ctx, w.pool, "guard_leg_anomaly") {
+		return // 开工单在案——票管催,探针静默
 	}
 	if _, err := w.pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)
 		VALUES('仓巡','升件','',$1,'守卫环','guard_leg_anomaly')`,

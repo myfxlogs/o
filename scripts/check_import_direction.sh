@@ -44,6 +44,7 @@ internal/trading/mtexec -> internal/gen/mtapi/mt5
 internal/trading/mtexec -> internal/trading/execution
 internal/earn -> internal/platform/events
 internal/guard -> internal/platform/events
+internal/guard -> internal/platform/escpost
 internal/ledger -> internal/platform/events
 internal/ledger -> internal/platform/escpost
 internal/ledger/holding -> internal/platform/events

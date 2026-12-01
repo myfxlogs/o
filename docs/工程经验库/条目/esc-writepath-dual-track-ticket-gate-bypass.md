@@ -33,6 +33,18 @@ source: 工单#47357（internal/ledger/diff_brief.go 裸 INSERT ops_event 升件
 - import 方向白名单加 `internal/ledger -> internal/platform/escpost`
   （D-514 分层门禁，scripts/check_import_direction.sh）。
 
+
+## 补强实例（工单#52625，2026-12-01）
+
+词面轨变体：`internal/guard/anomaly.go` 票抑段自写 SQL「处置行词面
+猜销/挂」——不裸 INSERT 但**谓词本身再实现**=同源脱层：词面轨把
+任意 act='note' 纯注处置行（52454 not-before 补载键行）当销票杀抑
+第一支路，仓42 升件 17min 复火双发（#52531/#52589）；escpost act
+语义层同刻 tick=1 仍活=双轨脱层实锤。修=anomaly.go 票抑段整段替换
+escpost.TicketSuppressed 调用（A007 锚测：开工单抑/补载不杀抑/销票
+复火）。判据加固：**禁再实现票抑谓词**（词面猜 act 语义=必脱层，
+ops_event_act 触发器解析层是唯一真源面）——调用 escpost 或加 demand。
+
 ## 免疫判据
 
 - 新升件写径禁裸 INSERT ops_event(event='升件')——一律 escpost.Insert；
