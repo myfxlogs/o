@@ -8,6 +8,9 @@
 # deploy.ocore_window_utc，缺省 19:00-21:00）；窗外=入窗队列让位（不换
 # o-core，OCI 臂面照走），越窗未放（最老待放 commit 龄>max_hold）升件；
 # 首次部署（DEPLOYED 空）与会话紧急径（deploy_at_sha/deploy_image）不入窗。
+# 工单O-51896 源码树面独立 reconcile：master ff 收敛后即跑 deploy_tree_sync
+# （先于窗/锁/CI/clean/臂一切早退判——nondeploy 件不再搭 image 便车滞留
+# SG）；水位 o-tree-sync:<sha> 幂等+败退避封在件内，成败不翻部署面判。
 # 测试时钟缝：O_DEPLOY_NOW_EPOCH（秒——窗内/窗外/越窗可重放，同 O_MIRROR_NOW 先例）。
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
@@ -306,22 +309,20 @@ image_face_clean() {
 	done <<< "$files"
 	return 0
 }
-# 工单#51848 谱外件归树——证空跳部署≠谱外滞树：scripts/*类nondeploy
-# 「检出即生效」件归synced树靠deploy_sync（deploy_image尾步⑧），clean
-# 路径exit 0永不达=惰性滞留至凑巧real deploy（8fe99692 23:20合→/opt/o
-# dispatch仍Nov29实证）。deploy_sync幂等低风险——水位径两出（水位在案/
-# 水位新落）皆补跑；败=升件显形不翻跳部署（跳部署判据=谱系证空本身非
-# sync成败；水位在案径每拍重跑sync——败拍自愈于ssh/rsync复通日）。
-clean_sync() {
-	if bash scripts/deploy_sync.sh; then
-		say "谱外件归树 deploy_sync 已跑"
-	else
-		esc "deploy_sync_clean_fail" "部署/deploy_sync_clean_fail: 谱系证空路径 deploy_sync 败 rc=$?——谱外件滞树（scripts/*检出即生效类归不了synced树）,下拍自动重试,归唤知会话查 ssh/rsync 径"
-	fi
-}
 HEAD=$(git rev-parse master)
 DEPLOYED=$([ -n "$DSN" ] && psql "$DSN" -qAt -c "SELECT (regexp_match(note,'o-core:([0-9a-f]+)'))[1] FROM ops_event WHERE seat='DEPLOY' AND event='部署' AND note LIKE '%rc=0%' AND note LIKE '%o-core:%' ORDER BY id DESC LIMIT 1" 2>/dev/null) # T-13283：行类滤先——deploy-oci 臂行同 seat/event/rc=0 无 o-core: 标记，取最新行后 extract 必空(假滞差→多余部署)
 SHORT=${HEAD:0:12}
+# ── 工单O-51896 源码树面独立 reconcile（部署架构三面=tree/image/OCI——
+# tree 面不再搭 image 尾步/clean 便车：master ff 收敛后即对账，先于一切
+# 滞差/窗/锁/CI/clean/OCI臂早退判；HEAD 精确 archive+水位幂等+败退避
+# 全封在 deploy_tree_sync.sh 件内，本拍成败不反过来改 image_face_clean/
+# 窗/锁/CI/OCI 臂判——败=升件显形（退避窗内自压重试，密集拍不放大
+# rsync/ssh storm），部署面各判据照旧独立）──
+TSOUT=$(bash scripts/deploy_tree_sync.sh 2>&1); TSRC=$?
+echo "$TSOUT" | tail -2 | while read -r l; do say "$l"; done
+if [ $TSRC -ne 0 ]; then
+	esc "deploy_tree_sync_fail" "部署/deploy_tree_sync_fail: tree-sync rc=$TSRC（master=$SHORT）尾=$(echo "$TSOUT" | tail -2 | tr '\n' ' ' | cut -c1-160)——谱外件滞 SG synced 树（退避窗内自压重试），不翻部署面判，归唤知会话查 ssh/rsync/水位径"
+fi
 # ── 工单#25903 脏树连拍升件（拒部 esc_row 与滞差探并行不替）：deploy-gate
 # 脏树拒* 行 45min(3拍窗)≥2→deploy_blocked 载 stray——连拍阈防瞬时脏
 # （单拍即升被否）；行计数唤起面无关，每拍必经段置（早退径全覆）。
@@ -339,7 +340,6 @@ if [ -z "$DEPLOYED" ] || [ "${HEAD:0:${#DEPLOYED}}" != "$DEPLOYED" ]; then
 	CLEANWM=$([ -n "$DSN" ] && psql "$DSN" -qAt -c "SELECT (regexp_match(note,'o-core-clean:([0-9a-f]+)'))[1] FROM ops_event WHERE seat='DEPLOY' AND event='部署' AND note LIKE '%o-core-clean:%' ORDER BY id DESC LIMIT 1" 2>/dev/null) # tolerate: DSN缺=空——退正常滞差部署
 	if [ -n "$CLEANWM" ] && [ "${HEAD:0:${#CLEANWM}}" = "$CLEANWM" ]; then
 		HB_STATE=clean水位; say "谱系证空水位在案(o-core-clean:$CLEANWM)——跳部署"
-		clean_sync
 		exit 0
 	fi
 	if image_face_clean "$DEPLOYED"; then
@@ -347,7 +347,6 @@ if [ -z "$DEPLOYED" ] || [ "${HEAD:0:${#DEPLOYED}}" != "$DEPLOYED" ]; then
 			VALUES('DEPLOY','部署','','o-core-clean:$SHORT rc=0 base=$DEPLOYED 谱系证空——diff全件在cmd/core依赖闭包(go list -deps实算)∪构建输入外,镜像面零重启')" >/dev/null 2>&1 \
 			|| say "水位行写败（不阻断）" # tolerate: 水位写败=下拍重判重发同一跳，不翻部署
 		HB_STATE=证空跳部署; say "谱系证空——o-core-clean:$SHORT 水位落,SG零重启"
-		clean_sync
 		exit 0
 	fi
 	# ── 工单#25760 o-core 换件部署窗（谱系证内=镜像必换+钱径重启）──

@@ -11,8 +11,10 @@
 #     不证空保守换）。
 #
 # class 词表：
-#   nondeploy   两部署面皆否（检出即生效/docs/工具面——与
-#               deploy_window_due.sh is_image_path 白名单同源钉列，改单双同步）
+#   nondeploy   不触发镜像/OCI 二进制重启面（nondeploy≠不部署——件由
+#               tree-sync 面（deploy_tree_sync.sh）独立同步到 SG synced
+#               树，检出即生效；docs/工具面——与 deploy_window_due.sh
+#               is_image_path 白名单同源钉列，改单双同步）
 #   image_only  镜像专属（进 o-core 镜像/非 OCI 主件——web 前端/Docker 件/
 #               cmd 下非 OCI 二进制主件）
 #   collecto|projector|research|eventbus|sweeper
