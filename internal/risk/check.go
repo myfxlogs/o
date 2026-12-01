@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"o/internal/platform/config"
+	"o/internal/platform/legset"
 	"o/internal/platform/rejects"
 )
 
@@ -133,24 +134,26 @@ func (g *Gate) Check(ctx context.Context, in Intent) Decision {
 		// 升件#9802①：exec state='open' 持仓期恒 open（markClosed 才迁）——
 		// 在持分态须以「无 fin_position 挂行」谓词互斥，否则同仓 position+exec
 		// 双计敞口，venue 集中度/总敞口实阈打半折误拒。
+		// 升件#52171：钻件仓瞬态顶占额度——集中度分子只计产线仓(legset.ProdStratSQL 单源滤)。
 		_ = g.pool.QueryRow(ctx,
 			`SELECT COALESCE(sum(p.notional_usd),0) FROM fin_position p
 			WHERE p.state<>'closed' AND EXISTS(
-			  SELECT 1 FROM fin_strategy s WHERE s.id=p.strategy_ref AND s.venue=$1)`,
+			  SELECT 1 FROM fin_strategy s WHERE s.id=p.strategy_ref AND s.venue=$1 `+legset.ProdStratSQL("s")+`)`,
 			in.Venue).Scan(&vExp)
 		var inflight float64
 		_ = g.pool.QueryRow(ctx,
 			`SELECT COALESCE(sum(e.notional_usd),0) FROM fin_execution e
 			WHERE e.state='open' AND NOT EXISTS(
 			  SELECT 1 FROM fin_position p WHERE p.execution_id=e.id) AND EXISTS(
-			  SELECT 1 FROM fin_strategy s WHERE s.id=e.strategy_ref AND s.venue=$1)`,
+			  SELECT 1 FROM fin_strategy s WHERE s.id=e.strategy_ref AND s.venue=$1 `+legset.ProdStratSQL("s")+`)`,
 			in.Venue).Scan(&inflight)
 		vExp += inflight
 		_ = g.pool.QueryRow(ctx,
 			`SELECT COALESCE(sum(x),0) FROM (
-			  SELECT sum(notional_usd) x FROM fin_position WHERE state<>'closed'
-			  UNION ALL SELECT sum(e.notional_usd) FROM fin_execution e
-			  WHERE e.state='open' AND NOT EXISTS(
+			  SELECT sum(p.notional_usd) x FROM fin_position p JOIN fin_strategy s ON s.id=p.strategy_ref
+			    WHERE p.state<>'closed' `+legset.ProdStratSQL("s")+`
+			  UNION ALL SELECT sum(e.notional_usd) FROM fin_execution e JOIN fin_strategy s ON s.id=e.strategy_ref
+			    WHERE e.state='open' `+legset.ProdStratSQL("s")+` AND NOT EXISTS(
 			    SELECT 1 FROM fin_position p WHERE p.execution_id=e.id)) t`).Scan(&tExp)
 		if eq > 0 && (vExp+in.NotionalUSD) > eq*maxPct {
 			return g.deny(ctx, in, "venue_concentration")

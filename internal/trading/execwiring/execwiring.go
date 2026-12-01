@@ -86,6 +86,8 @@ func (s OkxSizer) LotSz(ctx context.Context, instID string) (float64, error) {
 	it := "SPOT"
 	if legset.IsSwapInst(instID) {
 		it = "SWAP"
+	} else if legset.DatedFutRe.MatchString(instID) {
+		it = "FUTURES" // 升件#52170：datedFUT 乐器 SPOT 查=instruments 空读败整单锁死,季度远期 instType=FUTURES
 	}
 	m, err := s.C.InstrumentMeta(ctx, it, instID)
 	if err != nil {
