@@ -44,7 +44,16 @@ if [[ "$sql" == *"SELECT seat FROM ops_event"* && "$sql" == *"seat NOT IN"* ]]; 
         [[ "$rnote" =~ ^复审过[[:space:]]*sha= || "$rseat" == "复审席" || "$rseat" == "落地件" ]] && continue
         match=0
         if [ -z "${T_BRANCH:-}" ] && [ -z "${T_TIP9:-}" ]; then match=1; else
-          [ -n "${T_BRANCH:-}" ] && [[ "$rnote" == *"$T_BRANCH"* ]] && match=1
+          # O-53394：支名匹配从 SQL 抽真 regex 评（sqlrx.py）——naive 子串
+          # 不能评边界语义（fix/a 是 fix/ax 子串=假绿；CJK 粘连=假红），
+          # mock 须复演 PG 正则判定否则锚测空转。抽取败落子串旧径。
+          if [ -n "${T_BRANCH:-}" ]; then
+            if python3 "${T_SQLRX:-/nonexistent}" "$sql" "$rnote" 2>/dev/null; then
+              match=1
+            elif [ $? = 2 ]; then
+              [[ "$rnote" == *"$T_BRANCH"* ]] && match=1
+            fi
+          fi
           [ -n "${T_TIP9:-}" ] && [[ "$rnote" == *"$T_TIP9"* ]] && match=1
         fi
         [ "$match" = 1 ] && seat="$rseat"
@@ -98,6 +107,19 @@ case "$sql" in
 esac
 exit 0
 EOF
+cat > "$T/bin/sqlrx.py" <<'PYEOF'
+# sqlrx.py —— 从 aseat SQL 抽 note~拼接正则并评 note（O-53394 mock  fidelity：
+# PG POSIX ARE 与 python re 对本式支名+边界类同构；rc0=中 rc1=否 rc2=抽败）。
+import re, sys
+sql, note = sys.argv[1], sys.argv[2]
+m = re.search(r"note ~ \('((?:[^'\\]|\\.)*)' \|\| '((?:[^'\\]|\\.)*)'\)", sql)
+if not m:
+    sys.exit(2)
+pat = m.group(1) + m.group(2)
+sys.exit(0 if re.search(pat, note) else 1)
+PYEOF
+# T 未导出 mock 运行期不可见——sqlrx 径走环境变量（rc2 恒抽败=锚测空转实证）。
+export T_SQLRX="$T/bin/sqlrx.py"
 chmod +x "$T/bin/psql"
 cat > "$T/stub_check.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -285,6 +307,30 @@ TIP=$(tip_of "$T/o" fix/aseat-noreceipt); stamp "$T/o" "$TIP"
 printf '%s\t%s\t%s\t%s\n' 1 复审席 复审过 "复审过 sha=$TIP fix/aseat-noreceipt 候审回执在案" >> "$T/aseat_rows.tsv"
 run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/aseat-noreceipt T_TIP9="${TIP:0:9}" T_REVIEW_OK=1 T_REVIEW_SEAT=唤知 T_AUTHOR_SEAT=施工席
 if landed "$T/o" "$TIP"; then bad "回执行缺竟落"; else ok "回执行缺aseat空仍fail-closed"; fi
+
+# ═══ O-53394：支名边界负匹配——CJK 粘连认回执/ASCII 前缀延串仍拒 ═══
+echo "== aseat CJK粘连支名认回执（O-53394）=="
+new_case
+mk_branch "$T/o" fix/aseat-cjk feat_acjk.txt acjk
+TIP=$(tip_of "$T/o" fix/aseat-cjk); stamp "$T/o" "$TIP"
+: > "$T/aseat_rows.tsv"
+# 纯支名径（无 sha 旁路）——「支=fix/aseat-cjk已推」CJK「已」粘连支尾：
+# 旧分隔符白名单「已」不在集永失配（53394 实证 fix/52778 rc3 永滞）；
+# 负匹配形「已」非支名字符=边界成立。
+printf '%s\t%s\t%s\t%s\n' 1 施工席 记事 "完工回执——支=fix/aseat-cjk已推 origin 候审" >> "$T/aseat_rows.tsv"
+run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/aseat-cjk T_TIP9="${TIP:0:9}" T_REVIEW_OK=1 T_REVIEW_SEAT=唤知 T_AUTHOR_SEAT=施工席
+if landed "$T/o" "$TIP"; then ok "CJK粘连支名认回执"; else bad "CJK粘连支名仍失配——53394病复"; fi
+
+echo "== aseat 支名前缀延串仍拒（负锚）=="
+new_case
+mk_branch "$T/o" fix/aseat-pre feat_apre.txt apre
+TIP=$(tip_of "$T/o" fix/aseat-pre); stamp "$T/o" "$TIP"
+: > "$T/aseat_rows.tsv"
+# 文本载更长支名 fix/aseat-prex（x=支名字符延串）——短支名不得
+# 在前缀处误配（负匹配 charset 内字符=非边界，语义完整性保存）。
+printf '%s\t%s\t%s\t%s\n' 1 施工席 记事 "完工回执——支=fix/aseat-prex已推 origin 候审" >> "$T/aseat_rows.tsv"
+run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/aseat-pre T_TIP9="${TIP:0:9}" T_REVIEW_OK=1 T_REVIEW_SEAT=唤知 T_AUTHOR_SEAT=施工席
+if landed "$T/o" "$TIP"; then bad "支名前缀延串竟误配"; else ok "支名前缀延串仍fail-closed"; fi
 
 # ═══ O-38132：元行引契词不充回执/取行序首配/异形交付行不参选 ═══
 echo "== aseat 元行引述契词不充回执 =="
