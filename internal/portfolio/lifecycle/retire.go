@@ -155,9 +155,9 @@ func (r *Runner) signalAlive(ctx context.Context, inst, tmpl, dir string, refAPR
 		tmpl == "vol_sell_single_call" || tmpl == "vol_sell_strangle":
 		ok, _ := r.volEntryGate(ctx, inst, refAPR)
 		return ok
-	case tmpl == "dir_perp_mom" || tmpl == "perp-trend-daily" ||
-		tmpl == "xsec-perp-mom-basket" || tmpl == "funding-extreme-fade" ||
-		tmpl == "mark-last-disloc-fade":
+	case dirSignalEntryTmpl[tmpl]:
+		// O-52666：与 entryCondition 同册消费——mt5_dir_mom 旧靠 default
+		// 泛化径恰落 dirEntryGate（语义碰巧对），显式收编防下一族再漂。
 		ok, _ := r.dirEntryGate(ctx, inst, tmpl, dir)
 		return ok
 	default:

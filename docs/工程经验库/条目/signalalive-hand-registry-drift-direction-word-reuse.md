@@ -1,7 +1,7 @@
 ---
 id: signalalive-hand-registry-drift-direction-word-reuse
 title: signalAlive 手工族谱漏收编=armed_ttl 全杀类病——判据须从通用产物推导非登记册；direction 词复用≠语义同族
-keywords: [signalAlive, armed_ttl, 族谱, 漏收编, direction前缀, mt5_dir_mom, fundingEntryGate, 泛化判据, migrate_table派生]
+keywords: [signalAlive, armed_ttl, 族谱, 漏收编, direction前缀, mt5_dir_mom, fundingEntryGate, 泛化判据, migrate_table派生, entryCondition, dirSignalEntryTmpl, 族分类半更新, 名册单源]
 ---
 
 # 坑：signalAlive switch 手工族谱随新族注册漂移——8 族 armed 4h 机械死刑
@@ -38,6 +38,24 @@ perp 族位约定，**腿原语 `cfd_long`/`cfd_short` 才在 legs 证据面**�
   本票判据从通用产物=eval 行推导，登记册不再是单点）。
 - funding 族非 perp 向（xvenue cfd 副腿 dir=short_cfd）落泛化 eval
   判——行缺=死不虚构豁免（防「判词平凡真」变永生）。
+
+## 新证（O-52666）：同病灶在 entryCondition 名册复发——修一面漏一面
+
+O-41370 只修了 signalAlive 一切面；`entryCondition`（gradgate.go）
+留着**同形手工族谱**且其 default 臂=fundingEntryGate（无泛化径兜底）
+——mt5_dir_mom 被 `dirAlphaTmpl`（confGate 收入流册）收编后，探针
+→live 毕业链 entryCondition 落 default →fundingEntryGate 查 CFD inst
+结构性缺席的 `md_funding` 行=「funding 事实缺」恒延评；一旦 confGate
+统计闸过线，毕业链在此步**永久锁死**（比 armed_ttl 更隐蔽——不死
+但永不进场）。定性=族分类半更新：dirAlphaTmpl 册已收编、信号续存册
+漏列，两处切面名册语义正交（收流选择 vs 入场判词），禁为「统一」互拷。
+
+修法（钦定单源）：新建 `dirSignalEntryTmpl` 六族名册（dir_perp_mom/
+perp-trend-daily/mt5_dir_mom/xsec-perp-mom-basket/funding-extreme-fade/
+mark-last-disloc-fade）为信号续存判词**唯一册**——entryCondition 与
+signalAlive 显式 case 双消费同册；signalAlive 的 default 泛化径保留
+（双层防：册列=显式收编，泛化=未来族兜底）。名册锚测试
+`TestDirSignalEntryRoster` 锁册规模+册外族防误入。
 
 ## 教训
 

@@ -15,9 +15,9 @@
 //	  付租；md_funding 行缺=事实缺 fail-closed 延评不虚构。
 //	dcd/vol_sell 族=申报 APR 分位判词——最新 annualized_yield 须≥自身
 //	  30d 史中位（IV 穷不卖波动率）；史样本缺/最新缺=延评。
-//	dir 方向族（dir_perp_mom/perp-trend-daily/O-35489 三族骨架）=信号续存
-//	  判词——本向最新评估行仍 proposed 且 72h 内（毕业再进场=信念续存核验；
-//	  信号弱化/翻面=延评）。
+//	dir 方向族（dirSignalEntryTmpl 册——dir_perp_mom/perp-trend-daily/
+//	  mt5_dir_mom/O-35489 三族骨架）=信号续存判词——本向最新评估行仍
+//	  proposed 且 72h 内（毕业再进场=信念续存核验；信号弱化/翻面=延评）。
 package lifecycle
 
 import (
@@ -63,6 +63,21 @@ func tQ975At(df int) float64 {
 var dirAlphaTmpl = map[string]bool{
 	"dir_perp_mom": true, "mt5_dir_mom": true, "perp-trend-daily": true,
 	"xsec-perp-mom-basket": true, "mark-last-disloc-fade": true,
+}
+
+// dirSignalEntryTmpl 「信号续存入场判词」适用族名册（O-52666 单源根修——
+// entryCondition 与 retire.signalAlive 双消费面共享一册，禁第二份平行
+// 清单：mt5_dir_mom 曾在 dirAlphaTmpl 收编但本切面名册漏列，落 default
+// fundingEntryGate 查结构性缺席的 CFD funding 行=毕业链恒延评——族分类
+// 半更新病灶 canon signalalive-hand-registry-drift 姊妹案）。
+// 语义正交注记：dirAlphaTmpl=confGate 收入流选择册（funding-extreme-fade
+// 的 funding 收租=alpha 成分故彼册不收留混采）；本册=入场判词判「现在
+// 该不该进」名册（funding-extreme-fade 仍走 dirEntryGate 信号续存判——
+// 两切面语义不同，禁为「统一」互拷成员）。
+var dirSignalEntryTmpl = map[string]bool{
+	"dir_perp_mom": true, "perp-trend-daily": true, "mt5_dir_mom": true,
+	"xsec-perp-mom-basket": true, "funding-extreme-fade": true,
+	"mark-last-disloc-fade": true,
 }
 
 // confGate 置信下界证伪闸：收入流按结算笔序列（kind=funding/swap/pnl——
@@ -181,11 +196,11 @@ func (r *Runner) entryCondition(ctx context.Context, inst, tmpl, dir string, ref
 	case tmpl == "dcd_call" || tmpl == "dcd_put" ||
 		tmpl == "vol_sell_single_call" || tmpl == "vol_sell_strangle":
 		return r.volEntryGate(ctx, inst, refAPR)
-	case tmpl == "dir_perp_mom" || tmpl == "perp-trend-daily" ||
-		tmpl == "xsec-perp-mom-basket" || tmpl == "funding-extreme-fade" ||
-		tmpl == "mark-last-disloc-fade":
-		// O-35489 三族骨架同判词——eval→proposal→paper 链评估驱动族，
-		// 信号续存核验同构（篮族=再平衡信号续存；eval 行缺=延评不虚构）。
+	case dirSignalEntryTmpl[tmpl]:
+		// O-35489 三族骨架+mt5_dir_mom 同判词——eval→proposal→paper 链
+		// 评估驱动族，信号续存核验同构（篮族=再平衡信号续存；mt5_dir_mom
+		// direction 词复用 long_perp/short_perp 族位约定但腿原语 cfd_*
+		// 无 funding 事实面——落 default=结构性锁死；eval 行缺=延评不虚构）。
 		return r.dirEntryGate(ctx, inst, tmpl, dir)
 	default: // perp 腿 carry 族（funding-hedge/basis/xvenue——方向判词）
 		return r.fundingEntryGate(ctx, inst, dir)
