@@ -23,6 +23,9 @@
 #   批量上界=app_config dm.worker.batch_max（缺省 4——缺键/读败/
 #   非数字回落缺省，同 dm.cog.wip_limit 族热配件语义）。
 set -u
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# 自域剔除正则单一真源（工单#53878——双消费点同源非同步）
+. "$SCRIPT_DIR/selfdomain_regex.sh"
 ENVF="${REPORT_ENV_FILE:-/opt/o-research/env}"
 DSN=$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"')
 [ -n "$DSN" ] || { echo "[batchdesk] FIN_PG_DSN 读不出($ENVF)——fail-closed" >&2; exit 1; }
@@ -69,7 +72,7 @@ is_free_obj() {
 ROWS=$(psql "$DSN" -qAt -F $'\x1f' -c "
 SELECT id, note FROM ops_ticket_desk
 WHERE dispatchable AND tkind='工单'
-AND note !~ '^工单/(dispatch|spawn|runbook|selfwatch|self-|stall|stuck|session|seat|pin-refuse|landq|queue|host-consol|close-finality|meta-|digest-|canon|kb-|org-|frame|probe|watch|beat|ticket-|worker-|cognition-|audit-|review-|lease|monologue|alert|feed-)'
+AND note !~ '$SELFDOMAIN_SLUG_RE'
 ORDER BY COALESCE(level,2), deadline LIMIT 10" 2>/dev/null)
 
 n=0
