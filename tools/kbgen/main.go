@@ -29,7 +29,7 @@ var (
 )
 
 const (
-	maxLines    = 620    // 索引行数硬顶（~365 条容量，触顶再上浮——grep 检索面预算；T-0416 321→320→360/T-0456 361→400/11-12 400→440/工单#21745+11-16 440→460/11-20 460→480/11-22 480→500 mt5-oldver案触顶/工单#37649 500→520 simdrill-shape-default-misroute 触顶/O-37450 testutil渗漏案触顶/O-33206 rebase同源行集案触顶/O-41390 docker-logopts案触顶/O-47344+O-47405 gocache孤儿+venue死键双案触顶 560→600/O-48087 mirror-predicate-domain-blind-probe 触顶/O-47126 dedup-key-must-carry-trigger-fingerprint 触顶/O-53018 mirror-absorb-needs-conservation-decomp 触顶 600→620/O-52777 state-signal-as-event-entry-churn 同顶）
+	maxLines    = 620    // 索引行数硬顶（~365 条容量，触顶再上浮——grep 检索面预算；T-0416 321→320→360/T-0456 361→400/11-12 400→440/工单#21745+11-16 440→460/11-20 460→480/11-22 480→500 mt5-oldver案触顶/工单#37649 500→520 simdrill-shape-default-misroute 触顶/O-37450 testutil渗漏案触顶/O-33206 rebase同源行集案触顶/O-41390 docker-logopts案触顶/O-47344+O-47405 gocache孤儿+venue死键双案触顶 560→600/O-48087 mirror-predicate-domain-blind-probe 触顶/O-47126 dedup-key-must-carry-trigger-fingerprint 触顶/O-53018 mirror-absorb-needs-conservation-decomp 触顶 600→620/O-52777 state-signal-as-event-entry-churn 同顶/O-52778 eval-card-as-proposal-bridge-gap 同顶）
 	maxBytes    = 262144 // 索引字节硬顶（grep 廉价面预算；T-0442归并日 131298 触顶上浮 128KB→192KB——T-0416 行顶同例/O-49732+O-49818 合并日 196960 触顶 192KB→256KB）
 	maxKeywords = 5
 )
