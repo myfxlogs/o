@@ -115,6 +115,12 @@ cat > "$T/bin/ssh" <<'EOF'
 case "$*" in
   *"test -d /opt/o/.deploy-lock"*)
     [ "${T_SSH_LOCK:-0}" = 1 ] && exit 0 || exit 1;;
+  *"find ."*)
+    [ "${T_SSH_FIND_STALE:-0}" = 1 ] && { echo './stale.go'; exit 0; }
+    exit 1;;
+  *"xargs -d"*)
+    [ "${T_SSH_PRUNE_FAIL:-0}" = 1 ] && exit 1
+    exit 0;;
 esac
 exit 1
 EOF
@@ -122,8 +128,8 @@ chmod +x "$T/bin/ssh"
 cat > "$T/bin/rsync" <<'EOF'
 #!/usr/bin/env bash
 # rsync 桩（O-51896 tree-sync 真件夹具）：调用次数落 RSYNC_LOG；
-# T_RSYNC_FAIL=1 注败；--files-from=<list> 真拷 src→dest（dest 剥
-# host: 前缀映 T_SYNC_DEST——本地树当 SG synced 树替身，内容级断言
+# T_RSYNC_FAIL=1 注败；--files-from=<list> 真拷 src→T_SYNC_DEST
+# （目的地强制显式注入，缺失 fail-closed——本地树当 SG synced 树替身，内容级断言
 # HEAD 精确同步面）。
 echo rsync >> "${RSYNC_LOG:-/dev/null}"
 [ "${T_RSYNC_FAIL:-0}" = 1 ] && { echo "rsync: stub fail" >&2; exit 1; }
@@ -136,7 +142,11 @@ for a in "$@"; do
   esac
 done
 src=${pos[0]}; dst=${pos[1]}
-dst="${T_SYNC_DEST:-${dst##*:}}"
+# T_SYNC_DEST 缺失=夹具装配败，必须 fail-closed；严禁回退剥 host 写
+# 调用机真实 /opt/o（O-51896 实证：心跳写败案漏注 T_SYNC_DEST，rsync 桩
+# 把夹具 stub deploy_image/arm_faces/docs 拷进部署树=测试反向污染生产面）。
+[ -n "${T_SYNC_DEST:-}" ] || { echo "rsync stub: T_SYNC_DEST missing" >&2; exit 2; }
+dst="$T_SYNC_DEST"
 [ -n "$ff" ] || exit 1
 while IFS= read -r f; do
   [ -n "$f" ] || continue
@@ -259,6 +269,8 @@ run_dw() { # $1=now epoch [$2=T_WIN] [$3=T_MAXH] [$4=T_CLEANWM] [$5=T_QUEUED] [$
 		O_TREE_SYNC_BACKOFF_FILE="$T/backoff" \
 		O_TREE_SYNC_BACKOFF_S="${T_BACKOFF:-300}" \
 		T_RSYNC_FAIL="${T_RSYNC_FAIL:-0}" T_SSH_LOCK="${T_SSH_LOCK:-0}" \
+		T_HB_FAIL="${T_HB_FAIL:-0}" \
+		T_SSH_FIND_STALE="${T_SSH_FIND_STALE:-0}" T_SSH_PRUNE_FAIL="${T_SSH_PRUNE_FAIL:-0}" \
 		O_DEPLOY_NOW_EPOCH="$1" T_DEPLOYED="$BASE" \
 		T_WIN="${2:-19:00-21:00}" T_MAXH="${3:-26}" \
 		T_CLEANWM="${4:-}" T_QUEUED="${5:-0}" T_DIRTYN="${T_DIRTYN:-0}" \
@@ -339,10 +351,7 @@ has "心跳 证空跳部署" "$T/psql.log" && ok "判词随行（证空跳部署
 has '心跳: 证空跳部署' "$T/out" && ok "say 心跳判词" || bad "say 心跳缺"
 # 写败容忍：psql 桩 INSERT 败→脚本仍 rc0（心跳非钱径不翻部署判）
 new_repo; second_commit docs/note.md "doc" "2026-11-20T03:00:00"
-( cd "$T/o" && env PATH="$T/bin:$PATH" FIN_PG_DSN=stub REPORT_ENV_FILE=/dev/null \
-	PSQL_LOG="$T/psql.log" CALL_LOG="$T/calls.log" O_DEPLOY_NOW_EPOCH="$(now_of '2026-11-20 10:00:00')" \
-	T_DEPLOYED="$BASE" T_WIN=19:00-21:00 T_MAXH=26 T_CLEANWM= T_QUEUED=0 \
-	T_HB_FAIL=1 bash scripts/deploy_watch.sh >"$T/out" 2>&1 ); rc=$?
+T_HB_FAIL=1 run_dw "$(now_of '2026-11-20 10:00:00')"; rc=$?
 [ "$rc" = 0 ] && ok "心跳写败不翻部署判 rc=0" || bad "心跳写败翻判 rc=$rc"
 has '心跳写败' "$T/out" && ok "写败如实报" || bad "写败静默"
 
@@ -557,6 +566,15 @@ T_RSYNC_FAIL=0 T_BACKOFF=0 run_dw "$(now_of '2026-11-20 10:02:00')"
 [ "$(grep -c . "$T/rsync.log" 2>/dev/null)" = 2 ] && ok "退避过后恢复同步" || bad "恢复未同步"
 has 'o-tree-sync:' "$T/psql_ok.log" && ok "恢复水位落" || bad "恢复水位缺"
 [ ! -f "$T/backoff" ] && ok "成功退避戳复位" || bad "退避戳未复位"
+
+# ⑤b stale-prune 败也入退避（失败径全覆盖——不只 rsync 主步；
+# 否则 ssh/rm 尾步败绕开 sync_fail，密集拍仍可 storm）。
+echo "== ㉚b stale-prune败退避 =="
+new_repo; second_commit docs/note.md "doc" "2026-11-20T03:00:00"
+T_SSH_FIND_STALE=1 T_SSH_PRUNE_FAIL=1 run_dw "$(now_of '2026-11-20 10:00:00')"
+[ -f "$T/backoff" ] && ok "prune败退避戳落" || bad "prune败退避戳缺"
+has 'stale-prune' "$T/out" && ok "prune败因显形" || bad "prune败因缺"
+has 'o-tree-sync:' "$T/psql_ok.log" && bad "prune败竟落水位" || ok "prune败水位不落"
 
 # ⑥本地未提交 tracked 修改不得进同步内容（git archive HEAD 精确径——
 # 「应净」不押「恒净」）。

@@ -100,7 +100,10 @@ stale_n=$(wc -l < "$TMPD/stale")
 if [ "${1:-}" = "-n" ]; then
 	[ "$stale_n" -gt 0 ] && { say "干跑差集 $stale_n 件:"; cat "$TMPD/stale"; } || say "干跑零差集"
 else
-	[ "$stale_n" -gt 0 ] && ssh "$SG" "cd $DEST && xargs -d '\n' rm -v" < "$TMPD/stale" | tail -5
+	if [ "$stale_n" -gt 0 ]; then
+		ssh "$SG" "cd $DEST && xargs -d '\n' rm -v" < "$TMPD/stale" | tail -5 \
+			|| sync_fail "stale-prune rc=$?"
+	fi
 fi
 
 # 成功面——退避戳复位；水位落账写败如实报缺（下拍同 HEAD 重跑——
