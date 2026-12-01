@@ -36,21 +36,13 @@ func ftCfg(t *testing.T, ctx context.Context, pool *pgxpool.Pool, cfg *config.Cl
 }
 
 // mkFTProp eval+proposal 对插（dir 族形——eval verdict=proposed 供
-// dirEntryGate 信号续存判词；proposal.net_apr=直通强度判词源）。
+// dirEntryGate 信号续存判词；proposal.net_apr=他族直通强度判词源）。
+// O-52777：dir_perp_mom 属 onsetEntryTmpl——evidence 须载龄=1 鲜发
+// 才过 not_fresh 准入闸（桩形=研究臂初现棒产出态）。
 func mkFTProp(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 	inst, tmpl, dir string, evalAPR, propAPR float64) int64 {
 	t.Helper()
-	var eid, pid int64
-	if err := pool.QueryRow(ctx, `INSERT INTO fin_opp_eval(inst_id,template,direction,net_apr,verdict,legs,evidence)
-		VALUES($1,$2,$3,$4,'proposed','{}','{}') RETURNING id`, inst, tmpl, dir, evalAPR).Scan(&eid); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx,
-		"INSERT INTO fin_proposal(eval_id,inst_id,direction,net_apr) VALUES($1,$2,$3,$4) RETURNING id",
-		eid, inst, dir, propAPR).Scan(&pid); err != nil {
-		t.Fatal(err)
-	}
-	return pid
+	return mkPropEv(t, ctx, pool, inst, tmpl, dir, propAPR, evFresh)
 }
 
 func ftClean(t *testing.T, ctx context.Context, pool *pgxpool.Pool, inst string) {
@@ -103,8 +95,9 @@ func TestFasttrackProbeMint(t *testing.T) {
 	}
 }
 
-// 案②：亚阈 eval（net_apr=5<8）→mint paper+paper notional=100+无旗标
-// （旧径零回归——慢信号照走慢证明）。
+// 案②（O-52777 律改锚）：亚阈 net_apr=5<8 但信号鲜发（age=1）且有槽
+// →probe 直通——直通判由「强度极值」改「信号期初现+均匀抽样」，
+// net_apr 不再是 dir_perp_mom 入场权因子。
 func TestFasttrackSubThresholdPaper(t *testing.T) {
 	ctx, pool, cfg := setup(t)
 	ftClean(t, ctx, pool, "FT2-USDT-SWAP")
@@ -121,11 +114,11 @@ func TestFasttrackSubThresholdPaper(t *testing.T) {
 		WHERE inst_id='FT2-USDT-SWAP'`).Scan(&state, &notional, &crit); err != nil {
 		t.Fatal(err)
 	}
-	if state != "paper" || notional != 100 {
-		t.Fatalf("亚阈应走 paper+paper notional=100: state=%s notional=%v", state, notional)
+	if state != "probe" || notional != 50 {
+		t.Fatalf("鲜发亚阈应直通 probe+阈件 notional=50: state=%s notional=%v", state, notional)
 	}
-	if strings.Contains(crit, "fasttrack") {
-		t.Fatalf("paper 径不应沾 fasttrack 旗标: %s", crit)
+	if !strings.Contains(crit, `"fasttrack":true`) && !strings.Contains(crit, `"fasttrack": true`) {
+		t.Fatalf("直通件 criteria 应载 fasttrack 旗标: %s", crit)
 	}
 }
 

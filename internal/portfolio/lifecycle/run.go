@@ -54,7 +54,7 @@ func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
 			"exec_drill_unshaped", "exec_drill_err",
 			"conf_lb_fail", "entry_cond_defer", "dir_mark_stale", "inst_form_mismatch",
 			"grid_bot_owned", "xvenue_cfd_venue_missing",
-			"stake_yield_stale", "cmc_swap_stale"), // O-41370：grid_bot_owned=grid_spot 开仓消费面归 okxgrid.Runner——openLive 跳过计数；xvenue_cfd_venue_missing=O-41383 名册零活 CFD 户 pair skip 计数 // 工单#21612：stake-carry 双腿率缺/陈让位拦词 // T-0521 毕业闸判词拒因；exec_drill_unshaped=#15291 消费域收窄拦词、exec_drill_err=#15292 断库上抛拒因；dir_mark_stale=方向面 MTM 价缺/陈让位（棒1）；inst_form_mismatch=#15943 inst 构型不配族拦词
+			"stake_yield_stale", "cmc_swap_stale", "paper_control_only"), // O-41370：grid_bot_owned=grid_spot 开仓消费面归 okxgrid.Runner——openLive 跳过计数；xvenue_cfd_venue_missing=O-41383 名册零活 CFD 户 pair skip 计数 // 工单#21612：stake-carry 双腿率缺/陈让位拦词 // T-0521 毕业闸判词拒因；exec_drill_unshaped=#15291 消费域收窄拦词、exec_drill_err=#15292 断库上抛拒因；dir_mark_stale=方向面 MTM 价缺/陈让位（棒1）；inst_form_mismatch=#15943 inst 构型不配族拦词
 		sensor: hunger.New(pool, cfg),
 		chainV: opschain.New(pool)}
 }
@@ -161,7 +161,9 @@ func (r *Runner) scan(ctx context.Context) error {
 // 模板门闸：join fin_opp_eval 取模板，无 paper 径族拦下不建策略）。
 func (r *Runner) admitProposals(ctx context.Context, notional, minH, minNet, maxDD float64) error {
 	rows, err := r.pool.Query(ctx, `SELECT p.id,p.inst_id,p.direction,e.template,p.eval_id,p.net_apr,
-		COALESCE(t.venue,'okx')
+		COALESCE(t.venue,'okx'),
+		(e.evidence->>'signal_age_bars')::int,
+		(e.evidence->>'signal_age_known')::boolean
 		FROM fin_proposal p
 		JOIN fin_opp_eval e ON e.id=p.eval_id
 		LEFT JOIN fin_opp_template t ON t.template=e.template
@@ -173,7 +175,8 @@ func (r *Runner) admitProposals(ctx context.Context, notional, minH, minNet, max
 	var ps []admitProp
 	for rows.Next() {
 		var x admitProp
-		if err := rows.Scan(&x.id, &x.inst, &x.dir, &x.tmpl, &x.evalID, &x.netApr, &x.venue); err != nil {
+		if err := rows.Scan(&x.id, &x.inst, &x.dir, &x.tmpl, &x.evalID, &x.netApr, &x.venue,
+			&x.ageBars, &x.ageKnown); err != nil {
 			rows.Close()
 			return err
 		}
@@ -188,6 +191,10 @@ func (r *Runner) admitProposals(ctx context.Context, notional, minH, minNet, max
 	if ft.enabled {
 		ft.open = r.probeFasttrackCount(ctx)
 	}
+	omax := r.onsetMaxAge() // O-52777 新鲜阈——准入闸与槽位分配同读一键
+	// O-52777 spec-8：槽位无偏分配前置一拍——合格候选按 FNV-1a(id) 序
+	// 取前 K（禁 id 序=inst 字典序偏置）；未中签者照常开 paper 对照簿。
+	ftWin := ft.allotFasttrack(ps, omax)
 	for _, x := range ps {
 		if admitBlocked(rules, x.tmpl, x.inst, x.dir) {
 			blocked["econ_rule:"+x.tmpl]++
@@ -201,10 +208,15 @@ func (r *Runner) admitProposals(ctx context.Context, notional, minH, minNet, max
 			blocked[x.tmpl+"/inst形不符"]++
 			continue // inst 构型不合族腿构型=看见了做不了——提案留 proposed（工单#15943：DCD 期权形误进 funding-hedge 实证）
 		}
-		ftN, isFT := ft.allow(x) // O-41014：极值∧白名单∧槽未满→probe 直通
-		mn := notional           // paper 径 notional 原样；直通=阈件小仓
+		if onsetEntryTmpl[x.tmpl] && !x.fresh(omax) {
+			blocked["not_fresh:"+x.tmpl]++
+			continue // O-52777 spec-6：信号期不鲜（龄未知∨超阈）——不开户,
+			// 提案留 fin_proposed 由陈旧退役径回收（纵深第二层,研究臂已前置过滤）
+		}
+		isFT := ftWin[x.id] // O-41014/O-52777：白名单∧槽中签→probe 直通
+		mn := notional      // paper 径 notional 原样；直通=阈件小仓
 		if isFT {
-			mn = ftN
+			mn = ft.notional
 		}
 		if ok, why := r.shapeGateBlock(ctx, fmt.Sprintf("proposal=#%d", x.id), x.tmpl, mn, nav); !ok {
 			blocked["shape_gate:"+x.tmpl]++

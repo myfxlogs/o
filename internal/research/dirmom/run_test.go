@@ -87,11 +87,11 @@ func TestScanE2E(t *testing.T) {
 			}
 		}
 	}
-	// 趋势面：UP=日均+1.5%（vol 1%——z 高分多）；DN=日均-1.5%（空侧）；
-	// FLAT=零漂纯噪（z≈0 拒）。
-	seedKlines(t, ctx, pool, "TESTUP-USDT-SWAP", 21, 0.015, 0.010)
-	seedKlines(t, ctx, pool, "TESTDN-USDT-SWAP", 21, -0.015, 0.010)
-	seedKlines(t, ctx, pool, "TESTFLAT-USDT-SWAP", 21, 0.0, 0.010)
+	// 趋势面（O-52777 起棒数须 ≥Lookback+1+ageCap 且信号期「初现」才起
+	// 提案——UP/DN 用 ramp 列 z≈1.89 age=1 鲜发；FLAT=零漂纯噪 z≈0 拒）。
+	seedCloses(t, ctx, pool, "okx", "TESTUP-USDT-SWAP", rampRets(30, 0.002))
+	seedCloses(t, ctx, pool, "okx", "TESTDN-USDT-SWAP", rampRets(30, -0.002))
+	seedKlines(t, ctx, pool, "TESTFLAT-USDT-SWAP", 31, 0.0, 0.010)
 	cfg := config.New(pool)
 	if err := cfg.Load(ctx); err != nil {
 		t.Fatal(err)
