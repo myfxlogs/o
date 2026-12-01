@@ -373,6 +373,8 @@ func TestReconcileOffLedgerExempt(t *testing.T) {
 	// 白名单豁免锚须在镜像域外）；账外 DOGE/Earn-BTC 钉巨额→零告警。
 	ven = map[[2]string]float64{
 		{"okx:dcd", "USDT"}:     101,
+		{"okx:funding", "USDT"}: 100, // O-53018：deposit 落 funding——读面补对齐
+		// （守恒闸后无差别吸收死，夹具自造差不再被镜像遮——账外豁免锚须自净）
 		{"okx:funding", "DOGE"}: 999999,
 		{"okx:funding", "BTC"}:  8888,
 	}

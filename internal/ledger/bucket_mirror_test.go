@@ -16,9 +16,9 @@ import (
 // （阶梯赎回在飞形）；dcd/exness 大差在案=边界零腿对照。
 func mirrorVen() map[[2]string]float64 {
 	return map[[2]string]float64{
-		{"okx:earn", "USDT"}:      60,  // 账 100→读 60=降读腿 -40
+		{"okx:earn", "USDT"}:      0,   // 账 100→读 0=降读腿 -100
 		{"okx:funding", "USDT"}:   50,  // 账 10→读 50=增读腿 +40
-		{"okx:trading", "USDT"}:   560, // 账 500→读 560=增读腿 +60
+		{"okx:trading", "USDT"}:   560, // 账 500→读 560=增读腿 +60（三桶Σ=0 守恒组——O-53018 闸后唯守恒形入镜）
 		{"okx:dcd", "USDT"}:       80,  // 边界——dcd 不入镜像面
 		{"exness:3001157", "USD"}: 999, // 边界——异 venue/异币
 	}
@@ -66,7 +66,7 @@ func TestBucketMirrorBooksLegs(t *testing.T) {
 	// 三桶各落一腿 delta=eq−net；dcd/exness 边界零腿。
 	got := mirrorLegs(t, ctx, r)
 	want := map[string]float64{
-		"okx:earn": -40, "okx:funding": 40, "okx:trading": 60,
+		"okx:earn": -100, "okx:funding": 40, "okx:trading": 60,
 	}
 	for acct, w := range want {
 		if d := got[acct] - w; d > 1e-6 || d < -1e-6 {
@@ -153,24 +153,43 @@ func TestBucketMirrorIdempotent(t *testing.T) {
 
 func TestBucketMirrorVenueMoveRelegs(t *testing.T) {
 	ctx, r := setup(t)
-	if _, err := Post(ctx, r.pool, Entry{Kind: "deposit", Venue: "okx", Ccy: "USDT",
-		Amount: 100, AccountID: "okx:earn", SourceRef: 1, SourceTable: "t"}); err != nil {
-		t.Fatal(err)
+	// 跨拍收敛锚（O-53018 守恒闸）：earn/funding 各存底——在飞首拍
+	// earn 孤降读零和不成=让位零腿；次拍 funding 增读到齐=守恒成组
+	// 双腿同落（venue 真搬移终态守恒——闸杀孤差不杀真搬移）。
+	for _, e := range []Entry{
+		{Kind: "deposit", Venue: "okx", Ccy: "USDT", Amount: 100, AccountID: "okx:earn", SourceRef: 1, SourceTable: "t"},
+		{Kind: "deposit", Venue: "okx", Ccy: "USDT", Amount: 10, AccountID: "okx:funding", SourceRef: 1, SourceTable: "t"},
+	} {
+		if _, err := Post(ctx, r.pool, e); err != nil {
+			t.Fatal(err)
+		}
 	}
-	ven := map[[2]string]float64{{"okx:earn", "USDT"}: 60}
+	ven := map[[2]string]float64{
+		{"okx:earn", "USDT"}:    60, // 账 100→读 60=孤 -40（对家未动）
+		{"okx:funding", "USDT"}: 10, // 账读齐零差
+	}
 	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
 		return ven, nil, nil
 	})
 	if err := r.reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// venue 再降读台阶 60→20——账本同拍再出腿 -40（阶梯赎回续段锚）。
-	ven = map[[2]string]float64{{"okx:earn", "USDT"}: 20}
+	if got := mirrorLegs(t, ctx, r); len(got) != 0 {
+		t.Fatalf("在飞首拍孤差应零腿（守恒闸拒——真钱差形让位告警径）got=%v", got)
+	}
+	// 次拍 funding +40 到齐——earn -40 持续（net 未变重算）+funding +40
+	// 零和成组→双腿同拍落。
+	ven = map[[2]string]float64{
+		{"okx:earn", "USDT"}:    60,
+		{"okx:funding", "USDT"}: 50,
+	}
 	if err := r.reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
 	got := mirrorLegs(t, ctx, r)
-	if d := got["okx:earn"] - (-80); d > 1e-6 || d < -1e-6 {
-		t.Fatalf("earn 累计搬移腿应=-80（-40×2 台阶）got=%.4f", got["okx:earn"])
+	for acct, w := range map[string]float64{"okx:earn": -40, "okx:funding": 40} {
+		if d := got[acct] - w; d > 1e-6 || d < -1e-6 {
+			t.Fatalf("守恒成组后 %s 搬移腿=%.4f 应=%.4f（全量 %v）", acct, got[acct], w, got)
+		}
 	}
 }

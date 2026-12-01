@@ -54,13 +54,47 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 	if len(mirror) == 0 {
 		return
 	}
+	// O-53018 守恒分解闸（spec「镜像个案限搬移形差」钦定面）：搬移形=
+	// 同 venue+ccy 跨桶有向差守恒（Σdelta≈0——钱在三桶间移位零和外）；
+	// 孤差（无对家抵销）=未释真钱差形（费/盗失/口径外损/真在飞段），
+	// 禁镜像吸收——留 net≠eq 原差走 ledger_diff 告警显形（闸前无差别
+	// 吸收=哨兵结构死+acct_transfer 语义蚀+噪声幻腿风暴三尸病灶）。
+	// 跨拍收敛径：在飞段首拍孤差让位→对家桶读到位拍守恒成组→双腿同拍
+	// 落（venue 真搬移终态必守恒；哨兵 debounce 窗吸收瞬态在飞不报）。
+	type cand struct {
+		idx   int
+		delta float64
+	}
+	groups := map[string][]cand{}
 	for i := range rs {
 		x := &rs[i]
 		if x.ccy != "USDT" || !mirror[x.acct] {
 			continue
 		}
-		delta := x.eq - x.net
-		if math.Abs(delta) <= tol {
+		if delta := x.eq - x.net; math.Abs(delta) > tol {
+			groups[x.venue+"/"+x.ccy] = append(groups[x.venue+"/"+x.ccy], cand{i, delta})
+		}
+	}
+	conserved := map[int]float64{}
+	for gkey, mem := range groups {
+		var sum float64
+		for _, c := range mem {
+			sum += c.delta
+		}
+		// 组和容差按成员数放（逐腿读面舍入累积——3 桶上界 3·tol）。
+		if math.Abs(sum) <= tol*float64(len(mem)) {
+			for _, c := range mem {
+				conserved[c.idx] = c.delta
+			}
+		} else {
+			log.Printf("[ledger] 桶镜像守恒闸拒 %s——Σdelta=%.4f 非零和（%d 桶孤差形=真钱差嫌疑，留差走 ledger_diff 告警）",
+				gkey, sum, len(mem))
+		}
+	}
+	for i := range rs {
+		x := &rs[i]
+		delta, ok := conserved[i]
+		if !ok {
 			continue
 		}
 		oldNet := x.net

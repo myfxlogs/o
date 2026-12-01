@@ -86,7 +86,9 @@ func (s *BinanceScanner) Scan(ctx context.Context) (int, error) {
 		return 0, nil // 读件未挂（凭据缺席）——让位非误报
 	}
 	var baseline time.Time
-	_ = s.pool.QueryRow(ctx, `SELECT COALESCE(min(occurred_at),now()) FROM fin_cashflow`).Scan(&baseline)
+	_ = s.pool.QueryRow(ctx, `SELECT GREATEST(COALESCE(min(occurred_at),now()),
+			COALESCE((SELECT max(occurred_at) FROM fin_cashflow WHERE source_table='rebase_owner_decree'),'-infinity'::timestamptz))
+		FROM fin_cashflow`).Scan(&baseline)
 	n := 0
 	deps, err := s.src.DepositHistory(ctx, s.coin)
 	if err != nil {
