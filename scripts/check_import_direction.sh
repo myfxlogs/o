@@ -30,6 +30,11 @@ internal/ledger -> internal/platform/config
 internal/ledger -> internal/platform/rejects
 internal/ledger/holding -> internal/platform/rejects
 internal/ledger/funding -> internal/platform/rejects
+# O-52774：滞留升件显形走 escpost 唯一 Go 写径（diff_brief 同径姊妹边）；
+# funding→ledger 父包边=测试消费真读面 DcdBaselineAmt/FundCcy（锚测
+# 断言走真函数非 SQL 复写——读面语义漂移随函件同轨）。
+internal/ledger/funding -> internal/platform/escpost
+internal/ledger/funding -> internal/ledger
 internal/ledger/retention -> internal/platform/legset
 internal/ledger/retention -> internal/platform/rejects
 internal/ledger/report -> internal/platform/config
