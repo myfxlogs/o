@@ -111,7 +111,9 @@ func dciProductToDCD(p binanceexec.DCIProduct, uly, quoteCcy string) (dcd.Produc
 
 // binanceDCIFeed DCI 产品目录枚举（每对两向：CALL exercised=quote/
 // invest=base 高卖锁基币；PUT exercised=base/invest=quote 低买锁计价币
-// ——swagger 参数方言实证钉死）。
+// ——O-52057 OCI 实探钉死：参名 optionType/双向语义/包络{total,list}
+// /pageSize 上限 100 全谱实证）。败因携 venue/surface/pair/方向/
+// exercised/invest 三段——无面归属的裸错曾误混 okx/dcd 失败日志。
 func binanceDCIFeed(bcli *binanceexec.Client, pairs []string) dcd.Feed {
 	return func(ctx context.Context, s dcd.Surface) ([]dcd.Product, error) {
 		if bcli == nil {
@@ -129,7 +131,8 @@ func binanceDCIFeed(bcli *binanceexec.Client, pairs []string) dcd.Feed {
 			} {
 				rows, err := bcli.DCIProductList(ctx, q.opt, q.ex, q.inv)
 				if err != nil {
-					return nil, fmt.Errorf("dci %s %s/%s: %w", q.opt, q.ex, q.inv, err)
+					return nil, fmt.Errorf("binance/dci pair=%s %s exercised=%s invest=%s: %w",
+						pair, q.opt, q.ex, q.inv, err)
 				}
 				for _, pr := range rows {
 					if dp, ok := dciProductToDCD(pr, pair, quote); ok {

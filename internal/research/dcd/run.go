@@ -125,11 +125,11 @@ func (r *Runner) scan(ctx context.Context) error {
 		if err != nil {
 			if ctx.Err() == context.DeadlineExceeded { // 期界触达显形（驳回修①——超时专用计数非通用败；工单#45761 超时分型上抛判死账外）
 				r.rej.Inc("dcd_scan_timeout")
-				return scanTimeoutError{surface: s.Surface, err: err}
+				return scanTimeoutError{venue: s.Venue, surface: s.Surface, err: err}
 			}
 			r.rej.Inc("dcd_feed_failed")
 			if firstErr == nil {
-				firstErr = fmt.Errorf("面 %s 读败 fail-closed（不造零快照）: %w", s.Surface, err)
+				firstErr = fmt.Errorf("面 %s/%s 读败 fail-closed（不造零快照）: %w", s.Venue, s.Surface, err)
 			}
 			continue
 		}
@@ -158,12 +158,13 @@ func (r *Runner) scan(ctx context.Context) error {
 // 「端点慢」与「臂真败」分账：超时不入 failStreak 判死账，拍距走
 // timeoutStreak 指数退避；真 venue 败/读败照旧连败计）。
 type scanTimeoutError struct {
+	venue   string
 	surface string
 	err     error
 }
 
 func (e scanTimeoutError) Error() string {
-	return fmt.Sprintf("面 %s 期界超时（端点慢非臂死）: %v", e.surface, e.err)
+	return fmt.Sprintf("面 %s/%s 期界超时（端点慢非臂死）: %v", e.venue, e.surface, e.err)
 }
 func (e scanTimeoutError) Unwrap() error { return e.err }
 
@@ -177,8 +178,8 @@ func (r *Runner) scanSurface(ctx context.Context, s Surface, ps []Product, p Par
 		return err
 	}
 	skipCcy := 0 // T-0117 修4：USDT 计价硬闸（业主令 10-25——非 USDT 产品
-	// 枚举期挡不入 eval：异币评出 insufficient_balance=误导性条件缺口；产品
-	// 行照留宇宙可见性保留）。
+	// 枚举期挡不入 eval：异币评出 notional_cap_below_min=误导性条件缺口；
+	// 产品行照留宇宙可见性保留）。
 	var items []scanItem // O-49274：USDT 计价集收集——yield 段复用 spot/avail 零重取
 	for _, prod := range ps {
 		prod.Venue, prod.Surface = s.Venue, s.Surface // O-49818：面归属盖章——evidence/分流/avail 分派判据
@@ -222,11 +223,11 @@ func (r *Runner) scanSurface(ctx context.Context, s Surface, ps []Product, p Par
 	}
 	if skipCcy > 0 {
 		r.rej.Inc("dcd_skip_scope_ccy") // T-0243 层①：skip 集黑盒修——计数可见非仅日志
-		log.Printf("[research/dcd] 面 %s skipped_scope_ccy=%d（非 USDT 计价产品枚举期挡——范围硬闸）", s.Surface, skipCcy)
+		log.Printf("[research/dcd] 面 %s/%s skipped_scope_ccy=%d（非 USDT 计价产品枚举期挡——范围硬闸）", s.Venue, s.Surface, skipCcy)
 	}
 	if len(ps) == 0 { // T-0243 层②：feed 空集显形（如实报空非静默零帧——真空/解析落两可皆须可见）
 		r.rej.Inc("dcd_feed_empty")
-		log.Printf("WARN [research/dcd] 面 %s feed 空集（products=0——OKX 面真空或上游断供，如实呈）", s.Surface)
+		log.Printf("WARN [research/dcd] 面 %s/%s feed 空集（products=0——上游断供或真空，如实呈）", s.Venue, s.Surface)
 	}
 	return nil
 }

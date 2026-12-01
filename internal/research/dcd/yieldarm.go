@@ -74,11 +74,12 @@ func floorOf(p Product, spot float64, yp YieldParams) float64 {
 // EvaluateYield 单品双条件律评估（复用 Eval 落卡形——Template/锁仓币
 // 语义与 Evaluate 同源，提案链 persistEval 零改动消费）。avail<0=
 // 判据缺位 unevaluable；avail==0&&C=ccy_unfundable；名义不足=
-// insufficient_balance——机械闸与 Evaluate 同序在阈值闸前。
+// notional_cap_below_min——机械闸与 Evaluate 同序在阈值闸前。
 func EvaluateYield(p Product, spot, avail, earnAPY float64,
 	yp YieldParams, np Params) Eval {
 	e := Eval{Product: p, Spot: spot, APR: p.AnnualizedYield,
-		Avail: avail, lockedCcy: lockedCcyOf(p), Arm: "dual_condition"}
+		Avail: avail, lockedCcy: lockedCcyOf(p), Arm: "dual_condition",
+		notionalPct: np.NotionalPct}
 	e.Template = "dcd_put"
 	if p.Direction == "C" {
 		e.Template = "dcd_call"
@@ -109,7 +110,7 @@ func EvaluateYield(p Product, spot, avail, earnAPY float64,
 		return e
 	}
 	if avail*np.NotionalPct/100 < p.MinSize {
-		e.Verdict, e.Reason = "rejected", "insufficient_balance"
+		e.Verdict, e.Reason = "rejected", "notional_cap_below_min"
 		return e
 	}
 	e.DistPct = math.Abs(p.Strike-spot) / spot * 100

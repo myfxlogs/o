@@ -1,8 +1,15 @@
-// dci_test.go —— O-49818 产品目录面方言桩测（list 信封+字段双态）。
+// dci_test.go —— O-49818 产品目录面方言桩测（list 信封+字段双态）+
+// O-52057 请求参名/包络分页桩锚。
 package binanceexec
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"testing"
 )
 
@@ -32,6 +39,88 @@ func TestDCIProductDialect(t *testing.T) {
 	}
 	if p.APR.Num() != 12.3456 || p.SettleDate.Num() != 1767225600000 {
 		t.Fatalf("数值双态错: apr=%v settle=%v", p.APR.Num(), p.SettleDate.Num())
+	}
+}
+
+// O-52057 桩锚：发往 venue 的实参名=optionType（optType=OKX DCD 方言串面——
+// OCI binance.ro 实探 -1102 Mandatory parameter 'optionType' 在案）；应答
+// {total,list} 包络解+pageSize=100/pageIndex 分页收齐。
+func TestDCIProductListRequestOptionType(t *testing.T) {
+	var gotQueries []url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		gotQueries = append(gotQueries, q)
+		var list string
+		for i := 0; i < 100; i++ {
+			if i > 0 {
+				list += ","
+			}
+			list += fmt.Sprintf(`{"id":"pg%s-%d","optionType":"%s","canPurchase":false}`,
+				q.Get("pageIndex"), i, q.Get("optionType"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"total":100,"list":[%s]}`, list)
+	}))
+	defer srv.Close()
+	c := NewClientWithBase(Credentials{Key: "k", Secret: "s"}, srv.URL)
+	ps, err := c.DCIProductList(context.Background(), "CALL", "USDT", "BTC")
+	if err != nil {
+		t.Fatalf("list 调用败: %v", err)
+	}
+	if len(ps) != 100 {
+		t.Fatalf("应收 100 行: %d", len(ps))
+	}
+	if len(gotQueries) != 1 {
+		t.Fatalf("单页应收一发: %d 发", len(gotQueries))
+	}
+	q := gotQueries[0]
+	if q.Get("optionType") != "CALL" {
+		t.Fatalf("参名应 optionType=CALL——实发 query=%s", q.Encode())
+	}
+	if _, has := q["optType"]; has {
+		t.Fatalf("禁发 optType 方言参（-1102 病灶）——query=%s", q.Encode())
+	}
+	if q.Get("exercisedCoin") != "USDT" || q.Get("investCoin") != "BTC" {
+		t.Fatalf("exercised/invest 参位错: %s", q.Encode())
+	}
+	if q.Get("pageSize") != "100" || q.Get("pageIndex") != "1" {
+		t.Fatalf("分页参缺（实探钉死 pageSize 上限 100）: %s", q.Encode())
+	}
+}
+
+// 分页收齐锚：total=150>pageSize=100——pageIndex 逐页至收齐（第二页短页收摊）。
+func TestDCIProductListPagination(t *testing.T) {
+	var pages []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		pages = append(pages, q.Get("pageIndex"))
+		n := 100
+		if q.Get("pageIndex") == "2" {
+			n = 50
+		}
+		var list string
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				list += ","
+			}
+			list += fmt.Sprintf(`{"id":"%s-%s","optionType":"CALL"}`, q.Get("pageIndex"), strconv.Itoa(i))
+		}
+		fmt.Fprintf(w, `{"total":150,"list":[%s]}`, list)
+	}))
+	defer srv.Close()
+	c := NewClientWithBase(Credentials{Key: "k", Secret: "s"}, srv.URL)
+	ps, err := c.DCIProductList(context.Background(), "CALL", "USDT", "BTC")
+	if err != nil {
+		t.Fatalf("分页调用败: %v", err)
+	}
+	if len(ps) != 150 {
+		t.Fatalf("应收齐 150 行: %d", len(ps))
+	}
+	if len(pages) != 2 || pages[0] != "1" || pages[1] != "2" {
+		t.Fatalf("应逐页 pageIndex=1,2: %v", pages)
+	}
+	if string(ps[149].ID) != "2-49" {
+		t.Fatalf("末行应第二页末件: %s", ps[149].ID)
 	}
 }
 

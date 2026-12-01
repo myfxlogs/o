@@ -140,11 +140,14 @@ func TestDroughtPointOrder(t *testing.T) {
 	}{
 		{24, 511, 5, 90, 0, "net_apr×90", "上游层(鲜票率<15%)"},
 		{400, 500, 5, 40, 0, "insufficient_balance×40", "本金层"},
+		// O-52057：新名 notional_cap_below_min 同归本金层——史卡不迁移新旧共存
+		{400, 500, 5, 40, 0, "notional_cap_below_min×40", "本金层"},
 		{400, 500, 0, 40, 1, "net_apr×40", "评估层(提案0/全拒)"},
 		{400, 500, 3, 10, 0, "dist_thin×10", "闸门层"},
 		{400, 500, 3, 10, 2, "dist_thin×10", "复合/未明"},
-		// 混合拒因序：insufficient_balance 非首因=非本金主导——HasPrefix 语义钉死
+		// 混合拒因序：本金类拒因非首因=非本金主导——HasPrefix 语义钉死
 		{400, 500, 3, 40, 0, "dist_thin×30,insufficient_balance×10", "闸门层"},
+		{400, 500, 3, 40, 0, "dist_thin×30,notional_cap_below_min×10", "闸门层"},
 	}
 	for i, c := range cases {
 		if got := droughtPoint(c.fresh, c.total, c.prop, c.rej, c.reasons, c.openNow); got != c.want {

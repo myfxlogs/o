@@ -428,7 +428,7 @@
     history 实测）：结算近拍=0=市场枯→定性销「供给枯非断供」+记案
     （BWET 11-16 先例——517% 是零费率票停推帧的冻值幻觉）；
     结算非零而 md_funding 陈=采集断→要码修；
-  - 本金层（insufficient_balance 首因）→ 本金顶是物理边界非病灶，
+  - 本金层（insufficient_balance/notional_cap_below_min 首因——新旧双词）→ 本金顶是物理边界非病灶，
     定性销+记案；资本重配=system 域自裁径非本档；
   - 评估层（提案0/全拒）→ 看拒因主导：net_apr 系=市场数学对（定性
     销）,stale/缺腿系=上游数据面病灶（要码修）；

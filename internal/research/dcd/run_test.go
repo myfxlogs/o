@@ -41,7 +41,7 @@ func setup(t *testing.T) (context.Context, *Runner) {
 }
 
 // fixtureProducts 合格品两（C/P）+越界品四（dist_thin/apr_thin/term_over/
-// insufficient_balance）——spot=80000 锚（md_ticks 夹具）。
+// notional_cap_below_min）——spot=80000 锚（md_ticks 夹具）。
 func fixtureProducts() []Product {
 	d7 := time.Now().UTC().Add(7 * 24 * time.Hour).Truncate(time.Second)
 	d45 := time.Now().UTC().Add(45 * 24 * time.Hour).Truncate(time.Second)
@@ -129,11 +129,27 @@ func TestDCDEnumerateEvaluatePropose(t *testing.T) {
 	if spot != 80000 || strike != 92000 || dist < 14.9 || dist > 15.1 || term < 6 || term > 8 {
 		t.Fatalf("证据不齐: spot=%v strike=%v dist=%v term=%v", spot, strike, dist, term)
 	}
-	for _, reason := range []string{"dist_thin", "apr_thin", "term_over", "insufficient_balance"} {
+	for _, reason := range []string{"dist_thin", "apr_thin", "term_over", "notional_cap_below_min"} {
 		if n := count(t, ctx, r, `SELECT count(*) FROM fin_opp_eval
 			WHERE evidence->>'reason'=$1 AND verdict='rejected'`, reason); n < 1 {
 			t.Fatalf("阈拒因 %s 缺行", reason)
 		}
+	}
+	// O-52057：notional_cap_below_min 证据五段——locked_ccy/avail/
+	// notional_pct/notional_cap/min_size 全载（拒因可复算非裸词）。
+	var ncap, npct, navail, nminsz float64
+	var nlocked string
+	if err := r.pool.QueryRow(ctx, `SELECT (evidence->>'notional_cap')::numeric,
+		(evidence->>'notional_pct')::numeric, (evidence->>'avail')::numeric,
+		(evidence->>'min_size')::numeric, evidence->>'locked_ccy' FROM fin_opp_eval
+		WHERE evidence->>'reason'='notional_cap_below_min' LIMIT 1`).
+		Scan(&ncap, &npct, &navail, &nminsz, &nlocked); err != nil {
+		t.Fatalf("名义上限拒因证据段缺: %v", err)
+	}
+	if nlocked != "BTC" || navail != 1 || nminsz != 5 ||
+		ncap != navail*npct/100 || ncap >= nminsz {
+		t.Fatalf("名义上限证据值错: ccy=%s avail=%v pct=%v cap=%v min=%v",
+			nlocked, navail, npct, ncap, nminsz)
 	}
 	if n := count(t, ctx, r, `SELECT count(*) FROM fin_proposal
 		WHERE inst_id LIKE 'BTC-USDT%' AND state='fin_proposed'`); n != 1 {
@@ -279,7 +295,7 @@ func TestUlyDialectNormalizedEvaluable(t *testing.T) {
 }
 
 // T-0117 返修④锚：USDT 计价硬闸——USDG/USDC 产品行照留不入 eval
-// （异币余量误评 insufficient_balance 禁）。
+// （异币余量误评 notional_cap_below_min 禁）。
 func TestScopeCcyGateSkipsEval(t *testing.T) {
 	ctx, r := setup(t)
 	if _, err := r.pool.Exec(ctx,
