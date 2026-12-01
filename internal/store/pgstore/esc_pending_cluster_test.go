@@ -140,3 +140,67 @@ func TestOpsEscPendingClusterFold(t *testing.T) {
 		t.Fatal("簇内余行被误并灭——h2 应存活为簇折后唯一行")
 	}
 }
+
+// TestEscPendingRefcloseEventGate —— 工单#54032 验收钉（fin_0305）：
+// 叙事行引 id 不消 pending（工单立案源引/在办开工提及/认领行），
+// 处置行引升件#id 才消（销判语义唯处置载）。
+func TestEscPendingRefcloseEventGate(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM ops_event"); err != nil {
+		t.Fatal(err)
+	}
+	inPending := func(id int64) bool {
+		var ok bool
+		if err := pool.QueryRow(ctx,
+			`SELECT EXISTS(SELECT 1 FROM ops_esc_pending WHERE id=$1)`, id).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	ins := func(seat, event, note string) {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO ops_event(seat,event,note) VALUES($1,$2,$3)`, seat, event, note); err != nil {
+			t.Fatalf("insert %s/%s: %v", seat, event, err)
+		}
+	}
+	// 升件三枚——分别对靶叙事三类。
+	var escIDs [3]int64
+	for i, note := range []string{"对靶甲 现象行", "对靶乙 现象行", "对靶丙 现象行"} {
+		var id int64
+		if err := pool.QueryRow(ctx, `INSERT INTO ops_event(seat,event,note,esc_class,esc_scope)
+			VALUES('探测席','升件',$1,'对账','refclose_gate') RETURNING id`, note).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		escIDs[i] = id
+	}
+	for _, id := range escIDs {
+		if !inPending(id) {
+			t.Fatalf("升件 %d 初始应在 pending", id)
+		}
+	}
+	// 叙事三类引 id——皆不得消（工单源引/在办提及/认领行）。
+	ins("唤知席", "工单", fmt.Sprintf("工单/repair-x: 源=升件#%d 现象在案……", escIDs[0]))
+	ins("唤知席", "在办", fmt.Sprintf("升件#%d 处置中——取证开工", escIDs[1]))
+	ins("施工席", "认领", fmt.Sprintf("工单#99999 认领:开修（参升件#%d 链）——unit=t", escIDs[2]))
+	for i, id := range escIDs {
+		if !inPending(id) {
+			t.Fatalf("叙事引不消钉破——升件#%d（靶%d）被叙事行误消", id, i)
+		}
+	}
+	// 处置行引升件#id——真销（唯销判语义径）。
+	ins("处置席", "处置", fmt.Sprintf("升件#%d 销——实证修复在案", escIDs[0]))
+	if inPending(escIDs[0]) {
+		t.Fatalf("处置行引 id 应销升件#%d", escIDs[0])
+	}
+	// 区间引同律——处置行区间销乙丙。
+	ins("处置席", "处置", fmt.Sprintf("升件#%d-%d 销——同根修复批量", escIDs[1], escIDs[2]))
+	for _, id := range escIDs[1:] {
+		if inPending(id) {
+			t.Fatalf("处置区间引应销升件#%d", id)
+		}
+	}
+}
