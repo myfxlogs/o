@@ -76,6 +76,7 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 		}
 	}
 	conserved := map[int]float64{}
+	transit := map[int]bool{}
 	for gkey, mem := range groups {
 		var sum float64
 		for _, c := range mem {
@@ -86,9 +87,37 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 			for _, c := range mem {
 				conserved[c.idx] = c.delta
 			}
-		} else {
-			log.Printf("[ledger] 桶镜像守恒闸拒 %s——Σdelta=%.4f 非零和（%d 桶孤差形=真钱差嫌疑，留差走 ledger_diff 告警）",
-				gkey, sum, len(mem))
+			continue
+		}
+		// O-53707 在途覆盖重修（O-53334 设计缺陷生产事故后——88 伪腿
+		// gross$104 16分钟实证）：三钉同做——
+		// ①预算核销化：额度=窗内 transfer 留痕 Σamt − 已记在途镜腿
+		//   Σ|amount|（fin_cashflow transit=true 同侧同窗——腿即核销
+		//   凭据 append-only，每拍不重载；覆盖一次即耗绝，exactly-once）；
+		// ②方向与账户匹配：op 方向表钦定源户负差/目的户正差才可盖——
+		//   earn_redeem=earn 负+funding 正、earn_deposit=funding 负+
+		//   earn 正；trading 无任何 op 角色=MTM 噪声结构性不入（噪声
+		//   振荡正负交替方向不配+无预算双保险）；未知 op=零覆盖
+		//   fail-closed；
+		// 无盖/超额孤差仍走 ledger_diff 告警径（真钱差形不被在途名吞）。
+		budget := r.transitSideBudget(ctx, gkey)
+		for _, c := range mem {
+			x := &rs[c.idx]
+			sign := 1.0
+			if c.delta < 0 {
+				sign = -1.0
+			}
+			avail := budget[sideKey{x.acct, sign}]
+			if avail > 0 && math.Abs(c.delta) <= avail+tol {
+				conserved[c.idx] = c.delta
+				transit[c.idx] = true
+				budget[sideKey{x.acct, sign}] = avail - math.Abs(c.delta)
+				log.Printf("[ledger] 在途覆盖 %s delta=%.4f（%s侧预算 %.4f→%.4f 核销）",
+					x.acct, c.delta, map[float64]string{1: "正", -1: "负"}[sign], avail, budget[sideKey{x.acct, sign}])
+			} else {
+				log.Printf("[ledger] 桶镜像守恒闸拒 %s——%s delta=%.4f 方向不配/预算竭（avail=%.4f）=真钱差嫌疑留差走 ledger_diff",
+					gkey, x.acct, c.delta, avail)
+			}
 		}
 	}
 	for i := range rs {
@@ -101,7 +130,8 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 		// 镜像帧行——读值快照锚（upsert 末帧=该户最新镜像读；data 载
 		// eq/net/delta 全量供对拍复核与审计回放）。
 		data, _ := json.Marshal(map[string]any{
-			"acct": x.acct, "eq": x.eq, "net": oldNet, "delta": delta})
+			"acct": x.acct, "eq": x.eq, "net": oldNet, "delta": delta,
+			"transit": transit[i]})
 		var evID int64
 		if err := r.pool.QueryRow(ctx, `INSERT INTO md_account_events(ts,venue,channel,ccy,inst_id,data)
 			VALUES(now(),'okx',$1,'USDT',$2,$3)
@@ -114,7 +144,7 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 			continue
 		}
 		if _, err := Post(ctx, r.pool, Entry{Kind: "acct_transfer", Venue: x.venue,
-			Ccy: x.ccy, Amount: delta, AccountID: x.acct,
+			Ccy: x.ccy, Amount: delta, AccountID: x.acct, Transit: transit[i],
 			SourceRef: evID, SourceTable: "md_account_events"}); err != nil {
 			r.rej.Inc("write_err")
 			log.Printf("WARN [ledger] 搬移腿写败 %s delta=%.4f——本键让位下拍重试: %v", x.acct, delta, err)
@@ -124,4 +154,5 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 		log.Printf("[ledger] 搬移腿 %s USDT delta=%.4f（venue读 %.4f−账净 %.4f→%.4f）",
 			x.acct, delta, x.eq, oldNet, x.net)
 	}
+	r.transitStuckCheck(ctx, tol)
 }
