@@ -9,6 +9,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -111,6 +113,55 @@ func diffBriefText(depo, wdr float64, legs, ccy string) string {
 	return fmt.Sprintf("%s；72h簿记构成: %s", external, legs)
 }
 
+// noiseFloor 滞回参（O-53413——常数钉：窗 72h/边 1.2/史行上限 50。
+// 窗与 dedupWindow 独立——滞回消费销案后史行，去重只管未销）。
+const (
+	noiseFloorWindow  = 72 * time.Hour
+	noiseFloorMargin  = 1.2
+	noiseFloorMaxRows = 50
+)
+
+var noiseFloorAmtRx = regexp.MustCompile(`账实差 \$([0-9]+(?:\.[0-9]+)?)`)
+
+// noiseFloorSuppress 噪声滞回判：同 scope trailing 窗升件史行机读幅度
+// 峰值成带——本次 diffUSD ≤ 带峰×滞回边=true（压火）。**双侧噪声顶
+// （tol×10）界**（产线实证洞：史行含 $43837 幻腿风暴峰/$512 rebase
+// 差——裸峰值成带会把 $52k 以下一切真差压死=visibility 灾难）：额超
+// 顶的史行不带入带（大额史=真事件非噪声源），本次额超顶恒照火（大额
+// 差=真信号无可压）。读败/零史行/全解析败=false（fail-open——压火闸
+// 失灵方向=多报非漏报）。
+func (r *Runner) noiseFloorSuppress(ctx context.Context, scope string, diffUSD, tol float64) bool {
+	ceiling := tol * 10
+	if diffUSD > ceiling {
+		return false // 大额差恒照火——滞回是噪声底机制非信号阻尼
+	}
+	rows, err := r.pool.Query(ctx, `SELECT note FROM ops_event
+		WHERE esc_class='对账' AND esc_scope=$1 AND ts > now() - $2::interval
+		ORDER BY id DESC LIMIT $3`, scope,
+		fmt.Sprintf("%d seconds", int64(noiseFloorWindow/time.Second)), noiseFloorMaxRows)
+	if err != nil {
+		log.Printf("WARN [ledger] 噪声滞回史行读败 %s——fail-open 照火: %v", scope, err)
+		return false
+	}
+	defer rows.Close()
+	var peak float64
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			continue
+		}
+		if m := noiseFloorAmtRx.FindStringSubmatch(n); len(m) == 2 {
+			if v, perr := strconv.ParseFloat(m[1], 64); perr == nil && v <= ceiling && v > peak {
+				peak = v
+			}
+		}
+	}
+	if peak <= 0 {
+		return false // 零史行/零解析/史皆大额——无带可滞
+	}
+	return diffUSD <= peak*noiseFloorMargin
+}
+
 // alertLedgerDiff 账实差告警+升件双写（工单O-34997 双载荷落地点：
 // payload=机读诊断原文只喂唤知分诊径/指纹；plain=业主面人话摘要——
 // 黑话词 venue读/账本净/容差/豁免/簿记构成/recon_adjust/spot_* 永不出
@@ -173,7 +224,20 @@ func (r *Runner) alertLedgerDiff(ctx context.Context, acct, venue, ccy string,
 	// O-47357：写径归 escpost.Insert 统一件——票抑闸补建（原裸 INSERT
 	// 漏过工单抑闸致对账类升件不认开工单，#47358/#43866 同根实证），
 	// 窗内未销去重=dedupWindow=24h。
-	_, _ = escpost.Insert(ctx, r.pool, "对账", scope,
-		fmt.Sprintf("对账/%s: %s——%s", scope, human, tail), 24*time.Hour)
+	note := fmt.Sprintf("对账/%s: %s——%s", scope, human, tail)
+	// O-53413 噪声滞回闸（费尘残差振荡复火根修——实证链 #53306 $1.54→
+	// #53332 $0.55→#53384 $0.50→#53396 $0.92 二时四火，销后带内振荡
+	// 每 30min 烧唤知一拍）：同 scope  trailing 窗升件史峰值成带——
+	// 本次 diffUSD 未越带×滞回边（1.2）=带内振荡/持平不火只计数，
+	// 增长越带才升（visibility 保存=超额新信息必达；被否径=容差上调/
+	// 豁免小额——毙 visibility 治噪声=治聋）。幅度从史行 note「账实差
+	// $x.xx」机读段解析（新旧行同构——human/tail 双段同值首配即中）；
+	// 解析不出（非本位键异形/史行缺）=不带入带——fail-open 照火不静默。
+	if r.noiseFloorSuppress(ctx, scope, diffUSD, tol) {
+		r.rej.Inc("diff_noise_floor")
+		log.Printf("[ledger] 对账差噪声滞回 %s/%s diff=$%.2f 未越史带——压火计数（增长越带才升）", venue, ccy, diffUSD)
+		return
+	}
+	_, _ = escpost.Insert(ctx, r.pool, "对账", scope, note, 24*time.Hour)
 	log.Printf("ALERT [ledger] 对账差 %s/%s venue=%.4f ledger=%.4f（容差 %.2f）", venue, ccy, eq, net, tol)
 }
