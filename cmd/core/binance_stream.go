@@ -15,13 +15,11 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"o/internal/platform/condreq"
 	"o/internal/platform/config"
 	"o/internal/risk"
 	"o/internal/trading/binanceexec"
@@ -42,15 +40,6 @@ func wireBinanceDCI(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client,
 // streamFreshMin 余额缓存鲜度窗（o-research 读面同窗——10min 内事件
 // 视为流活；窗外回落 REST Account()）。
 const streamFreshMin = 10
-
-// binanceStreamState 流宿主态（余额缓存+断供旗——WS 读协程写/beat
-// 协程读，互斥锁护）。
-type binanceStreamState struct {
-	mu        sync.Mutex
-	balances  map[string][2]float64 // ccy→{free,locked}
-	lastEvent time.Time
-	down      bool // 断供旗（feed断更 行一次报/恢复复位）
-}
 
 // binanceStreamRun 流宿主主循环（o-core SG 宿主——Binance API IP 白
 // 名单仅 sg 源可达；凭据缺席=调用方让位不进）。boot 即权限探针
@@ -80,32 +69,6 @@ func binanceStreamRun(ctx context.Context, pool *pgxpool.Pool, cfg *config.Clien
 	}
 }
 
-// binancePermProbe 修法0 权限探针（验收①）：apiRestrictions 九宫格
-// 落 ops_event 行；enableSpotAndMarginTrading≠true→condreq 请业主
-// 开权限+return false 全让位。读败=保守让位（err 上抛不误判权限）。
-func binancePermProbe(ctx context.Context, pool *pgxpool.Pool, cli *binanceexec.Client) bool {
-	m, err := cli.APIPermissions(ctx)
-	if err != nil {
-		log.Printf("[binance-stream] apiRestrictions 读败（让位待下拍）: %v", err)
-		return false
-	}
-	spot, _ := m["enableSpotAndMarginTrading"].(bool)
-	note := fmt.Sprintf("binance apiRestrictions: spotMargin=%v withdrawals=%v universalTransfer=%v ipRestrict=%v",
-		spot, m["enableWithdrawals"], m["permitsUniversalTransfer"], m["ipRestrict"])
-	if _, err := pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note)
-		VALUES('探测席','权限探针','O-50205',$1)`, note); err != nil {
-		log.Printf("[binance-stream] 权限探针行落账败: %v", err)
-	}
-	if !spot {
-		if err := condreq.Request(ctx, pool, "permission", "binance", "dci",
-			`{"ask":"enableSpotAndMarginTrading=false——DCI 申购写径物理前提缺席，请业主 App 开 spot&margin 交易权限（ withdrawals 恒关不动）"}`); err != nil {
-			log.Printf("[binance-stream] condreq 落账败: %v", err)
-		}
-		return false
-	}
-	return true
-}
-
 // binanceStreamOnce 单会话：WS-API 连接→subscribe.signature 握手→
 // 事件读环至断（订阅随连接存活——24h 上限/断线由外环退避重连；
 // venue WS ping 20s/pong 由 gorilla 默认应答径自动覆）。
@@ -120,6 +83,21 @@ func binanceStreamOnce(ctx context.Context, pool *pgxpool.Pool, cli *binanceexec
 		return fmt.Errorf("subscribe: %w", err)
 	}
 	log.Printf("[binance-stream] WS-API 订阅成立 subscriptionId=%d", subID)
+	// 复产取证根修：余额事件只载变动资产——未先取全账户快照就把
+	// 增量当全量落缓存，会把未动资产隐形清零（research 侧 ccy_unfundable
+	// 批量假拒实证）。boot 播种败不毁流：首个 outboundAccountPosition
+	// 全量快照仍可补种；在此之前事件只更内存不落 md_account_events。
+	if acc, err := cli.Account(ctx); err != nil {
+		log.Printf("[binance-stream] boot 余额快照播种败（%v）——待全量事件补种", err)
+	} else {
+		st.mu.Lock()
+		for ccy, total := range acc {
+			st.balances[ccy] = [2]float64{total, 0}
+		}
+		st.seeded = true
+		st.mu.Unlock()
+		binanceStreamPersistBalances(ctx, pool, st)
+	}
 	st.mu.Lock()
 	st.down = false
 	st.mu.Unlock()
@@ -177,31 +155,32 @@ func binanceStreamConsume(ctx context.Context, pool *pgxpool.Pool, st *binanceSt
 		}
 		st.balances[ev.DeltaAsset] = bl
 	}
+	if len(ev.Bals) > 0 {
+		st.seeded = true // outboundAccountPosition=全账户快照，可作补种
+	}
+	seeded := st.seeded
 	if len(ev.Bals) == 0 && !ev.HasDelta {
 		st.mu.Unlock()
 		return
 	}
 	st.mu.Unlock()
+	if !seeded {
+		return // 只有增量无全量种——禁把局部缓存冒充全量余额
+	}
+	binanceStreamPersistBalances(ctx, pool, st)
+}
+
+// binanceStreamPersistBalances 余额缓存落账（md_account_events=latest-state
+// 表 PK venue/channel/ccy/inst_id——upsert 径；plain INSERT 次事件起
+// duplicate key 静默死=首事件冻结实证病灶）。
+func binanceStreamPersistBalances(ctx context.Context, pool *pgxpool.Pool, st *binanceStreamState) {
 	data, _ := json.Marshal(map[string]any{"balances": st.snapshotBalances()})
-	// md_account_events=latest-state 表（PK venue/channel/ccy/inst_id——
-	// fin_0049 形）——upsert 径；plain INSERT 次事件起 duplicate key
-	// 静默死=首事件冻结实证病灶。
 	if _, err := pool.Exec(ctx, `INSERT INTO md_account_events(ts,venue,channel,ccy,inst_id,data)
 		VALUES(now(),'binance','user_stream','','balance',$1)
 		ON CONFLICT (venue,channel,ccy,inst_id) DO UPDATE SET ts=EXCLUDED.ts,
 		data=EXCLUDED.data,recv_ts=now()`, data); err != nil {
 		log.Printf("[binance-stream] 余额缓存落账败: %v", err)
 	}
-}
-
-func (st *binanceStreamState) snapshotBalances() map[string]any {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	out := make(map[string]any, len(st.balances))
-	for ccy, bl := range st.balances {
-		out[ccy] = map[string]float64{"free": bl[0], "locked": bl[1]}
-	}
-	return out
 }
 
 // binanceStreamDown 断供处理：feed断更 行一次报（恢复复位可再报）+
