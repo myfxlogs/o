@@ -30,8 +30,13 @@ package ledger
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"math"
+	"strings"
+	"time"
+
+	"o/internal/platform/escpost"
 )
 
 // bucketMirrorChannel md_account_events 镜像帧 channel——读值快照锚
@@ -76,6 +81,7 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 		}
 	}
 	conserved := map[int]float64{}
+	transit := map[int]bool{}
 	for gkey, mem := range groups {
 		var sum float64
 		for _, c := range mem {
@@ -86,9 +92,37 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 			for _, c := range mem {
 				conserved[c.idx] = c.delta
 			}
-		} else {
-			log.Printf("[ledger] 桶镜像守恒闸拒 %s——Σdelta=%.4f 非零和（%d 桶孤差形=真钱差嫌疑，留差走 ledger_diff 告警）",
-				gkey, sum, len(mem))
+			continue
+		}
+		// O-53707 在途覆盖重修（O-53334 设计缺陷生产事故后——88 伪腿
+		// gross$104 16分钟实证）：三钉同做——
+		// ①预算核销化：额度=窗内 transfer 留痕 Σamt − 已记在途镜腿
+		//   Σ|amount|（fin_cashflow transit=true 同侧同窗——腿即核销
+		//   凭据 append-only，每拍不重载；覆盖一次即耗绝，exactly-once）；
+		// ②方向与账户匹配：op 方向表钦定源户负差/目的户正差才可盖——
+		//   earn_redeem=earn 负+funding 正、earn_deposit=funding 负+
+		//   earn 正；trading 无任何 op 角色=MTM 噪声结构性不入（噪声
+		//   振荡正负交替方向不配+无预算双保险）；未知 op=零覆盖
+		//   fail-closed；
+		// 无盖/超额孤差仍走 ledger_diff 告警径（真钱差形不被在途名吞）。
+		budget := r.transitSideBudget(ctx, gkey)
+		for _, c := range mem {
+			x := &rs[c.idx]
+			sign := 1.0
+			if c.delta < 0 {
+				sign = -1.0
+			}
+			avail := budget[sideKey{x.acct, sign}]
+			if avail > 0 && math.Abs(c.delta) <= avail+tol {
+				conserved[c.idx] = c.delta
+				transit[c.idx] = true
+				budget[sideKey{x.acct, sign}] = avail - math.Abs(c.delta)
+				log.Printf("[ledger] 在途覆盖 %s delta=%.4f（%s侧预算 %.4f→%.4f 核销）",
+					x.acct, c.delta, map[float64]string{1: "正", -1: "负"}[sign], avail, budget[sideKey{x.acct, sign}])
+			} else {
+				log.Printf("[ledger] 桶镜像守恒闸拒 %s——%s delta=%.4f 方向不配/预算竭（avail=%.4f）=真钱差嫌疑留差走 ledger_diff",
+					gkey, x.acct, c.delta, avail)
+			}
 		}
 	}
 	for i := range rs {
@@ -101,7 +135,8 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 		// 镜像帧行——读值快照锚（upsert 末帧=该户最新镜像读；data 载
 		// eq/net/delta 全量供对拍复核与审计回放）。
 		data, _ := json.Marshal(map[string]any{
-			"acct": x.acct, "eq": x.eq, "net": oldNet, "delta": delta})
+			"acct": x.acct, "eq": x.eq, "net": oldNet, "delta": delta,
+			"transit": transit[i]})
 		var evID int64
 		if err := r.pool.QueryRow(ctx, `INSERT INTO md_account_events(ts,venue,channel,ccy,inst_id,data)
 			VALUES(now(),'okx',$1,'USDT',$2,$3)
@@ -114,7 +149,7 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 			continue
 		}
 		if _, err := Post(ctx, r.pool, Entry{Kind: "acct_transfer", Venue: x.venue,
-			Ccy: x.ccy, Amount: delta, AccountID: x.acct,
+			Ccy: x.ccy, Amount: delta, AccountID: x.acct, Transit: transit[i],
 			SourceRef: evID, SourceTable: "md_account_events"}); err != nil {
 			r.rej.Inc("write_err")
 			log.Printf("WARN [ledger] 搬移腿写败 %s delta=%.4f——本键让位下拍重试: %v", x.acct, delta, err)
@@ -123,5 +158,115 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 		x.net = x.eq // 镜像后净额=实读——告警判据同拍见齐
 		log.Printf("[ledger] 搬移腿 %s USDT delta=%.4f（venue读 %.4f−账净 %.4f→%.4f）",
 			x.acct, delta, x.eq, oldNet, x.net)
+	}
+	r.transitStuckCheck(ctx, tol)
+}
+
+// sideKey 在途预算侧键（账户+方向——source 户负差/dest 户正差角色位）。
+type sideKey struct {
+	acct string
+	sign float64
+}
+
+// transitOpDir 在途证据 op 方向表（O-53707②钦定——okx 面唯二真划转
+// op：earn_redeem=earn 出→funding 入、earn_deposit=funding 出→earn 入。
+// 表外 op（dcd_settle=binance 域/dcd_baseline/residual 族=非划转语义）
+// 零覆盖 fail-closed；trading 无角色=MTM 噪声结构性不入）。
+var transitOpDir = map[string][2]string{
+	"earn_redeem":  {"earn", "funding"},
+	"earn_deposit": {"funding", "earn"},
+}
+
+// transitSideBudget 在途侧预算=证据 Σamt 按 op 方向表归侧 − 同窗同侧
+// 已记在途镜腿 Σ|amount|（核销扣减——预算核销化①：腿即核销凭据
+// append-only 每拍不重载，exactly-once 语义数学保证）。gkey=venue/ccy。
+// 读败=空图（fail-closed 无盖孤差照走告警径）。
+func (r *Runner) transitSideBudget(ctx context.Context, gkey string) map[sideKey]float64 {
+	out := map[sideKey]float64{}
+	venue, ccy, _ := strings.Cut(gkey, "/")
+	evRows, err := r.pool.Query(ctx, `SELECT intent->>'op',
+		COALESCE(sum((intent->>'amt')::float8),0)
+		FROM fin_risk_decision WHERE reason='transfer' AND decision='allow'
+		AND intent->>'venue'=$1 AND intent->>'ccy'=$2
+		AND ts>now()-interval '24 hours' GROUP BY 1`, venue, ccy)
+	if err != nil {
+		log.Printf("WARN [ledger] 在途证据读败 %s——本组按无盖处理: %v", gkey, err)
+		return out
+	}
+	defer evRows.Close()
+	for evRows.Next() {
+		var op string
+		var amt float64
+		if err := evRows.Scan(&op, &amt); err != nil || amt <= 0 {
+			continue
+		}
+		dir, ok := transitOpDir[op]
+		if !ok {
+			continue // 未知 op 零覆盖 fail-closed
+		}
+		srcAcct := venue + ":" + dir[0]
+		dstAcct := venue + ":" + dir[1]
+		out[sideKey{srcAcct, -1}] += amt // 源户负差侧
+		out[sideKey{dstAcct, 1}] += amt  // 目的户正差侧
+	}
+	// 核销扣减：同窗同 venue+ccy 在途镜腿按账户+符号归侧。
+	coRows, err := r.pool.Query(ctx, `SELECT account_id, sign(amount),
+		COALESCE(sum(abs(amount)),0) FROM fin_cashflow
+		WHERE kind='acct_transfer' AND source_table='md_account_events' AND transit
+		AND venue=$1 AND ccy=$2 AND ts>now()-interval '24 hours'
+		GROUP BY 1,2`, venue, ccy)
+	if err != nil {
+		log.Printf("WARN [ledger] 在途核销读败 %s——保守按零预算处理: %v", gkey, err)
+		return map[sideKey]float64{}
+	}
+	defer coRows.Close()
+	for coRows.Next() {
+		var acct string
+		var sgn, used float64
+		if err := coRows.Scan(&acct, &sgn, &used); err != nil {
+			continue
+		}
+		k := sideKey{acct, sgn}
+		out[k] -= used
+		if out[k] < 0 {
+			out[k] = 0 // 核销不超负——负预算语义=零（历史既成不追索）
+		}
+	}
+	return out
+}
+
+// transitStuckCheck 在途滞留升件（O-53707③钉：只算 source_table=
+// 'md_account_events' AND transit=true 在途镜腿——守恒配对腿/fin_venue_bill
+// 单边账/他源 acct_transfer 概不入集）。同 venue+ccy 净额=在途段挂账
+// 未完（配对自抵零），最老腿过 24h 结算截止且净额超容差=滞留实锤升件
+// （dedup 24h 同 scope；销案后续漂=新事证重升）。
+func (r *Runner) transitStuckCheck(ctx context.Context, tol float64) {
+	rows, err := r.pool.Query(ctx, `SELECT venue,ccy,sum(amount),min(ts)
+		FROM fin_cashflow WHERE kind='acct_transfer'
+		AND source_table='md_account_events' AND transit
+		GROUP BY venue,ccy`)
+	if err != nil {
+		r.rej.Inc("recon_probe_failed")
+		log.Printf("WARN [ledger] 在途滞留探测读败: %v", err)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var venue, ccy string
+		var sum float64
+		var oldest time.Time
+		if err := rows.Scan(&venue, &ccy, &sum, &oldest); err != nil {
+			continue
+		}
+		if math.Abs(sum) <= tol || time.Since(oldest) <= 24*time.Hour {
+			continue
+		}
+		scope := fmt.Sprintf("transit_stuck_%s_%s", venue, ccy)
+		note := fmt.Sprintf("在途结算滞留升件 %s/%s: 在途镜腿净额 %.4f 超容差 %.2f 且最老腿 %s 过 24h 结算截止窗——Earn 在途段挂账未完，定性归唤知会话",
+			venue, ccy, sum, tol, oldest.Format("01-02 15:04"))
+		if _, err := escpost.Insert(ctx, r.pool, "对账", scope, note, 24*time.Hour); err != nil {
+			r.rej.Inc("write_err")
+			log.Printf("WARN [ledger] transit_stuck 升件写败 %s: %v", scope, err)
+		}
 	}
 }

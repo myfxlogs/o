@@ -88,6 +88,10 @@ type Entry struct {
 	// AccountID 账户域键（O-39440——空=按 (venue,kind) 规则归户;
 	// 知户写径直填如 'mt5:3001157',禁再落无账户行）。
 	AccountID string
+	// Transit 在途覆盖镜腿标记（O-53707——仅 acct_transfer 在途预算
+	// 核销腿置 true；守恒配对腿与一切他 kind 恒 false。消费面=
+	// 预算核销扣减/transit_stuck 滞留探测同柱取）。
+	Transit bool
 }
 
 // Post 入账：闭集+来源行校验（source_ref<=0 或杂币/kind 非法=拒写上抛）。
@@ -112,10 +116,10 @@ func Post(ctx context.Context, pool *pgxpool.Pool, e Entry) (int64, error) {
 	if e.AccountID != "" {
 		acct = e.AccountID
 	}
-	err := pool.QueryRow(ctx, `INSERT INTO fin_cashflow(kind,venue,ccy,amount,position_ref,source_ref,source_table,occurred_at,account_id)
-		VALUES($1,$2,$3,$4,$5,$6,$7,COALESCE($8,now()),$9) RETURNING id`,
+	err := pool.QueryRow(ctx, `INSERT INTO fin_cashflow(kind,venue,ccy,amount,position_ref,source_ref,source_table,occurred_at,account_id,transit)
+		VALUES($1,$2,$3,$4,$5,$6,$7,COALESCE($8,now()),$9,$10) RETURNING id`,
 		e.Kind, e.Venue, e.Ccy, e.Amount, e.PositionRef, e.SourceRef, e.SourceTable, ts,
-		acct).Scan(&id)
+		acct, e.Transit).Scan(&id)
 	return id, err
 }
 
