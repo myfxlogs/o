@@ -66,7 +66,6 @@ var dmWritableGlobs = []string{
 	"trx.vote_enabled",                  // Tron 投票开关（Earn 族）
 	"trx.vote_max_rebal_per_day",        // Tron 再平衡频次（Earn 族）
 	"trx.poll_seconds",                  // Tron 轮询间隔（Earn 族）
-	"ledger.fee_dust_usd",               // 费尘分级阈（O-53334——可归因费粒度降量表行）
 	"okxws.tick_scan_s",                 // 粗扫节拍秒（T-0401 两级采集制——60s 钦定值覆写键）
 	"okxws.kline_watchlist",             // 日K观察名单（业主令 2026-11-15 感知面扩集——破活跃集闭环失明，DM 可自扩）
 	"okxws.kline_topn",                  // 日K宇宙动扩额度（工单#18314①——volCcy24h 降序 topN 并扫集,0=关）

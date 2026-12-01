@@ -60,7 +60,7 @@ func (r *Runner) WithMTM(fn func(ctx context.Context) (map[[2]string]float64, er
 func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
 	return &Runner{pool: pool, cfg: cfg,
 		rej: rejects.New("ledger", "diff_alert", "missing_param", "bal_missing", "write_err",
-			"recon_probe_failed", "postmortem_anomaly", "diag_task_err", "fee_dust")}
+			"recon_probe_failed", "postmortem_anomaly", "diag_task_err")}
 }
 
 // ScanOnce 一拍账务的外部驱动缝（T-0426 执行径演习——simdrill 跨包驱动
