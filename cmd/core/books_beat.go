@@ -2,7 +2,8 @@
 // ΔNAV 三桶归因——外部净流 + 盈亏 + 未释残差。
 //
 //	净流=fin_venue_bill deposit/withdraw（外部进出,内部 type=1 划转不入）;
-//	盈亏=fin_cashflow 六族（同 profitDailyBeat 钦定口径,Earn 息不入账已剔）;
+//	盈亏=fin_pnl_bucket 全桶（O-52775——对账须 ΔNAV=净流+盈亏+未释
+//	  机械咬合,对冲/金库/bot 成本留在盈亏桶不甩进未释;Earn 息不入账已剔）;
 //	残差=Δ-净流-盈亏——|残差|>阈=账面闹鬼→escEdgeUV 升件 class='对账'
 //	scope='nav_residual'（残差值为指纹:同值已阅不火,异值=新鬼）。
 //
@@ -44,7 +45,7 @@ func (c coreService) booksBeat(ctx context.Context, deadSince map[string]time.Ti
 	_ = c.pool.QueryRow(ctx, `SELECT coalesce(sum(bal_chg),0) FROM fin_venue_bill
 		WHERE type IN ('deposit','withdraw') AND ts>$1 AND ts<=$2`,
 		tsPrev, tsNow).Scan(&flow)
-	_ = c.pool.QueryRow(ctx, `SELECT coalesce(sum(amount),0) FROM fin_pnl_net
+	_ = c.pool.QueryRow(ctx, `SELECT coalesce(sum(amount),0) FROM fin_pnl_bucket
 		WHERE occurred_at>$1 AND occurred_at<=$2 `,
 		tsPrev, tsNow).Scan(&earned)
 	delta := navNow - navPrev

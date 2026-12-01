@@ -26,13 +26,14 @@ func TestFinPnlNetCaliber(t *testing.T) {
 		amount float64
 		pos    any
 	}{
-		{"trade_pnl", "USDT", 5, nil},         // 真损益——计
+		{"trade_pnl", "USDT", 5, 888},         // 真损益带仓——计（O-52775:正向归因无仓行不再默认计策略）
 		{"spot_sell", "USDT", 9999, nil},      // 无取得腿清仓卖——排除（幻影病灶形）
 		{"spot_buy", "USDT", -100, 777},       // 带仓买腿——计
 		{"spot_sell", "USDT", 90, 777},        // 带仓卖腿——计（净差 -10）
 		{"spot_sell", "BTC", -0.5, nil},       // native 域腿——ccy 闸外
 		{"spot_sell", "BTC", -0.5, 777},       // native 域带仓腿——ccy 闸外
-		{"fee", "USDT", -1, nil},              // 费腿——计
+		{"fee", "USDT", -1, 888},              // 带仓费腿——计
+		{"fee", "USDT", -3, nil},              // 无仓无链费腿——unattributed 桶不计策略（O-52775）
 		{"recon_adjust", "USDT", -10000, nil}, // 非损益 kind——天然不入
 	}
 	for i, l := range legs {
