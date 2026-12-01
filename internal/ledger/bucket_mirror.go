@@ -168,19 +168,33 @@ type sideKey struct {
 	sign float64
 }
 
-// transitOpDir 在途证据 op 方向表（O-53707②钦定——okx 面唯二真划转
-// op：earn_redeem=earn 出→funding 入、earn_deposit=funding 出→earn 入。
+// transitOpDir 在途证据 op 方向表（O-53707②返修——生产 35796 链实证：
+// earn_redeem=RedeemToTrading 开仓/网格赎回链（mover.go——赎回穿 funding
+// 摆渡→trading 终户，funding 穿行段 venue 账单腿自抵如#11648/#11649
+// 同刻±2.06）；earn_deposit=depositIdle 闲扫回存链反向 trading→earn。
 // 表外 op（dcd_settle=binance 域/dcd_baseline/residual 族=非划转语义）
-// 零覆盖 fail-closed；trading 无角色=MTM 噪声结构性不入）。
+// 零覆盖 fail-closed）。
 var transitOpDir = map[string][2]string{
-	"earn_redeem":  {"earn", "funding"},
-	"earn_deposit": {"funding", "earn"},
+	"earn_redeem":  {"earn", "trading"},
+	"earn_deposit": {"trading", "earn"},
 }
 
-// transitSideBudget 在途侧预算=证据 Σamt 按 op 方向表归侧 − 同窗同侧
-// 已记在途镜腿 Σ|amount|（核销扣减——预算核销化①：腿即核销凭据
-// append-only 每拍不重载，exactly-once 语义数学保证）。gkey=venue/ccy。
-// 读败=空图（fail-closed 无盖孤差照走告警径）。
+// transitSideBudget 在途侧预算（O-53707③返修——exactly-once 闭合+
+// 链序约束）。三维构成：
+//
+//	负侧（源户）预算=Σ证据amt（该户任源角 op）−Σ负向完成腿——证据核销制：
+//	  盖一次耗一绝，每拍不重载；
+//	正侧（目的户）预算=上游源户负向累计消耗−本户正向累计消耗——**链序约束**：
+//	  钱须先离源户（负侧消耗在账）才可言到目的户；trading MTM 噪声无上游
+//	  消耗=零预算结构性不盖（噪声正反交替纵有证据在案亦不入——O-53334
+//	  88腿事故形数学死亡）；
+//	消耗=侧户**全** acct_transfer 腿按符号分档累计（transit 镜腿+守恒配对
+//	  非transit镜腿+fin_venue_bill 账单腿同算——完成路径不问谁写，O-53707
+//	  打回③「非transit镜腿/正常入账腿不扣」残盖洞闭）；T-0060 后停泊链
+//	  无正常入账腿（earn_in/earn_out 停写在案），完成腿族=镜腿+账单腿。
+//
+// 严格加性不净值（反向腿不复原预算——自我纠正 reversal 腿计入对侧消耗，
+// 有界漏损方向=欠盖告警非过盖吸噪，fail-safe 向）。读败=空图 fail-closed。
 func (r *Runner) transitSideBudget(ctx context.Context, gkey string) map[sideKey]float64 {
 	out := map[sideKey]float64{}
 	venue, ccy, _ := strings.Cut(gkey, "/")
@@ -194,6 +208,8 @@ func (r *Runner) transitSideBudget(ctx context.Context, gkey string) map[sideKey
 		return out
 	}
 	defer evRows.Close()
+	srcEv := map[string]float64{} // 源户证据累计（负侧预算底料）
+	dstOf := map[string]string{}  // 源户→目的户链联（正侧上游查径）
 	for evRows.Next() {
 		var op string
 		var amt float64
@@ -205,14 +221,16 @@ func (r *Runner) transitSideBudget(ctx context.Context, gkey string) map[sideKey
 			continue // 未知 op 零覆盖 fail-closed
 		}
 		srcAcct := venue + ":" + dir[0]
-		dstAcct := venue + ":" + dir[1]
-		out[sideKey{srcAcct, -1}] += amt // 源户负差侧
-		out[sideKey{dstAcct, 1}] += amt  // 目的户正差侧
+		srcEv[srcAcct] += amt
+		dstOf[srcAcct] = venue + ":" + dir[1]
 	}
-	// 核销扣减：同窗同 venue+ccy 在途镜腿按账户+符号归侧。
+	// 消耗累计：同窗同 venue+ccy 全 acct_transfer 腿按户+符号分档
+	//（transit 与否/何源概不区——完成路径中性）。
+	negUse := map[string]float64{} // 户负向累计消耗
+	posUse := map[string]float64{} // 户正向累计消耗
 	coRows, err := r.pool.Query(ctx, `SELECT account_id, sign(amount),
 		COALESCE(sum(abs(amount)),0) FROM fin_cashflow
-		WHERE kind='acct_transfer' AND source_table='md_account_events' AND transit
+		WHERE kind='acct_transfer'
 		AND venue=$1 AND ccy=$2 AND ts>now()-interval '24 hours'
 		GROUP BY 1,2`, venue, ccy)
 	if err != nil {
@@ -226,10 +244,20 @@ func (r *Runner) transitSideBudget(ctx context.Context, gkey string) map[sideKey
 		if err := coRows.Scan(&acct, &sgn, &used); err != nil {
 			continue
 		}
-		k := sideKey{acct, sgn}
-		out[k] -= used
-		if out[k] < 0 {
-			out[k] = 0 // 核销不超负——负预算语义=零（历史既成不追索）
+		if sgn < 0 {
+			negUse[acct] += used
+		} else {
+			posUse[acct] += used
+		}
+	}
+	// 负侧预算=证据−负向消耗；正侧预算=上游负向消耗−正向消耗（链序）。
+	for srcAcct, ev := range srcEv {
+		if b := ev - negUse[srcAcct]; b > 0 {
+			out[sideKey{srcAcct, -1}] = b
+		}
+		dst := dstOf[srcAcct]
+		if b := negUse[srcAcct] - posUse[dst]; b > 0 {
+			out[sideKey{dst, 1}] = b
 		}
 	}
 	return out

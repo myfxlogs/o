@@ -1,9 +1,12 @@
 package ledger
 
-// transit_redesign_test.go —— 工单#53707 在途镜像重修验收三钉：
-// ①构造 MTM 噪声 10 拍零 acct_transfer（trading 无 op 角色=结构性不入）；
-// ②真实在途额内恰好一次覆盖（earn_redeem 证据 X——earn 负差盖一次
-//   核销尽+funding 正差盖一次，续拍零新增=exactly-once）；
+// transit_redesign_test.go —— 工单#53707 在途镜像重修验收钉（返修 r2——
+// 打回#53816 三反证对齐）：
+// ①构造 MTM 噪声 10 拍零 acct_transfer（链序约束——trading 正侧预算=
+//   上游 earn 负向消耗成链方开，噪声无上游消耗=结构性零盖）；
+// ②真实在途额内恰好一次覆盖（生产 35796 链形——funding 穿行终户 trading）；
+// ②b exactly-once 闭合——守恒配对完成腿（transit=false）同核销预算，
+//   后续噪声零新增；
 // ③transit_stuck 只吃 source_table=md_account_events AND transit 腿
 //   （fin_venue_bill 单边账/守恒配对腿不入集）。
 
@@ -58,8 +61,10 @@ func seedThreeBuckets(t *testing.T, ctx context.Context, r *Runner) {
 	}
 }
 
-// ①MTM 噪声 10 拍零腿——trading 上下振荡孤差（噪声指纹）纵有 earn
-// 证据在案亦不入盖（方向不配：trading 无 op 角色）。
+// ①MTM 噪声 10 拍零腿——trading 上下振荡孤差（噪声指纹）。纵有 earn
+// 证据在案：负向差方向不配（trading 非任何 op 源户负角之外形——实链
+// trading 可为 deposit 源户，但本测无 deposit 证据）；正向差链序不开
+// （earn 负向消耗零=正侧预算零）——双向结构性不入。
 func TestTransitMtmNoiseTenBeatsZeroLegs(t *testing.T) {
 	ctx, r := setup(t)
 	seedThreeBuckets(t, ctx, r)
@@ -96,9 +101,11 @@ func TestTransitMtmNoiseTenBeatsZeroLegs(t *testing.T) {
 	}
 }
 
-// ②真实在途额内恰好一次覆盖——earn_redeem X=40：拍1 earn 孤降 40
-// 盖一次（源户负差方向配+预算 40 核销尽）；拍2 funding +40 到步孤升
-// 盖一次（目的户正差）；拍3-5 同读零新增（核销尽=exactly-once）。
+// ②真实在途额内恰好一次覆盖（生产 35796 链形——funding 穿行可到
+// trading 终户）：earn_redeem X=40：拍1 earn 孤降 40 盖一次（源户负差
+// 证据核销+上游消耗成链）；拍2 trading +40 到步孤升盖一次（链序约束——
+// 上游 earn 负向消耗 40 在账正侧预算方开）；拍3-5 同读零新增
+// （双侧核销尽=exactly-once）。
 func TestTransitRealInflightExactlyOnce(t *testing.T) {
 	ctx, r := setup(t)
 	seedThreeBuckets(t, ctx, r)
@@ -116,19 +123,20 @@ func TestTransitRealInflightExactlyOnce(t *testing.T) {
 	}
 	got := transitLegs(t, ctx, r)
 	if d := got["okx:earn"] - (-40); d > 1e-6 || d < -1e-6 {
-		t.Fatalf("拍1 earn 在途腿应=-40（源户负差方向配一次盖）got=%v", got)
+		t.Fatalf("拍1 earn 在途腿应=-40（源户负差证据核销一次盖）got=%v", got)
 	}
-	// 拍2 funding 增读到步——正差方向配盖一次。
+	// 拍2 trading 增读到步——正差链序开盖一次（funding 穿行终户 trading
+	// 形=35796 实证链；funding 读不变=穿行段账单腿自抵净零不入镜）。
 	ven = map[[2]string]float64{
 		{"okx:earn", "USDT"}:    60,
-		{"okx:funding", "USDT"}: 50,
-		{"okx:trading", "USDT"}: 500,
+		{"okx:funding", "USDT"}: 10,
+		{"okx:trading", "USDT"}: 540,
 	}
 	if err := r.reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
 	got = transitLegs(t, ctx, r)
-	for acct, w := range map[string]float64{"okx:earn": -40, "okx:funding": 40} {
+	for acct, w := range map[string]float64{"okx:earn": -40, "okx:trading": 40} {
 		if d := got[acct] - w; d > 1e-6 || d < -1e-6 {
 			t.Fatalf("拍2 双腿应齐 %s=%.4f 应=%.4f（全量 %v）", acct, got[acct], w, got)
 		}
@@ -146,6 +154,58 @@ func TestTransitRealInflightExactlyOnce(t *testing.T) {
 	}
 	if n != 2 {
 		t.Fatalf("在途腿总数应=2（双侧各一次）续拍零新增 got=%d——预算重载病复", n)
+	}
+}
+
+// ②b exactly-once 闭合（打回③验收——预算被完成腿核销后续拍零新增）：
+// 链守恒配对完成（transit=false 镜腿）亦核销预算——拍1 earn/trading 同拍
+// 双动零和成对吸收（非 transit 腿）；拍2-4 earn/trading 噪声孤差皆零盖
+// （负侧证据 40−负向消耗 40=竭；正侧上游 40−正向消耗 40=竭）。
+func TestTransitCompletionLegsConsumeBudget(t *testing.T) {
+	ctx, r := setup(t)
+	seedThreeBuckets(t, ctx, r)
+	seedTransferEvidence(t, ctx, r, "earn_redeem", 40)
+	ven := map[[2]string]float64{
+		{"okx:earn", "USDT"}:    60, // -40
+		{"okx:funding", "USDT"}: 10,
+		{"okx:trading", "USDT"}: 540, // +40——同拍零和=守恒配对完成径
+	}
+	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
+		return ven, nil, nil
+	})
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var pairN int
+	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow
+		WHERE kind='acct_transfer' AND NOT transit`).Scan(&pairN); err != nil {
+		t.Fatal(err)
+	}
+	if pairN != 2 {
+		t.Fatalf("拍1 守恒配对腿应=2（transit=false 完成径）got=%d", pairN)
+	}
+	// 拍2-4 噪声孤差——双侧预算皆竭零盖（完成腿已核销=闭合钉）。
+	// 单户噪声形（trading 读恒定）——禁跨户零和配对待吸收径混入：
+	// 本测专验在途预算闭合，守恒配对噪声吸收属另一机制面不入断言。
+	for _, eq := range []float64{55, 58, 53} { // earn 噪声孤差序列 -5/+3/-5
+		ven = map[[2]string]float64{
+			{"okx:earn", "USDT"}:    eq,
+			{"okx:funding", "USDT"}: 10,
+			{"okx:trading", "USDT"}: 540,
+		}
+		if err := r.reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var totalN, transitN int
+	if err := r.pool.QueryRow(ctx, `SELECT count(*),
+		count(*) FILTER (WHERE transit) FROM fin_cashflow
+		WHERE kind='acct_transfer'`).Scan(&totalN, &transitN); err != nil {
+		t.Fatal(err)
+	}
+	if totalN != 2 || transitN != 0 {
+		t.Fatalf("噪声拍应零新增：总腿=2（守恒配对）transit=0 got total=%d transit=%d——完成腿未核销残盖洞复",
+			totalN, transitN)
 	}
 }
 
