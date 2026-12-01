@@ -74,7 +74,7 @@ func NewBinanceScanner(pool *pgxpool.Pool, src BinanceSrc) *BinanceScanner {
 	return &BinanceScanner{pool: pool, src: src,
 		rej: rejects.New("binance_deposit", "write_err", "bad_binance_ccy",
 			"bad_binance_amt", "pre_baseline", "dup_skip",
-			"dci_read_err", "dci_write_err"),
+			"dci_read_err", "dci_write_err", "dci_pre_epoch_skip"),
 		venue: "binance", coin: "BTC", acctID: "binance:main"}
 }
 
