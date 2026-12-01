@@ -90,6 +90,17 @@ func ledgerDiffBrief(ctx context.Context, r *Runner, acct, venue, ccy string) st
 	} else {
 		comp += "；豁免在账=0"
 	}
+	// O-53334② 豁免过期自动复报显形：24h 内到期豁免件数显名——到期
+	// 即回未豁免态（exempt 扣减自动失效），复报升件载到期史供定性。
+	var expN int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM fin_known_residual
+		WHERE venue=$1 AND ccy=$2 AND state='active'
+		AND expires_at<=now() AND expires_at>now()-interval '24 hours'
+		AND coalesce(account_id,'')=$3`,
+		venue, ccy, acct).Scan(&expN)
+	if expN > 0 {
+		comp += fmt.Sprintf("；24h内到期豁免复现=%d件", expN)
+	}
 	return diffBriefText(depo, wdr, legs, ccy) + "；" + comp
 }
 
@@ -120,6 +131,11 @@ func diffBriefText(depo, wdr float64, legs, ccy string) string {
 func (r *Runner) alertLedgerDiff(ctx context.Context, acct, venue, ccy string,
 	eq, net, tol, exempt, diffUSD float64, over bool, parts []BalPart, dout *diffOut) {
 	if !over {
+		return
+	}
+	// O-53334③ 费尘分级：|残差|≤$2 且全构成可归因费粒度→量表行不
+	// 升件（fee_dust.go——>$2 或不可归因照旧升件径零改）。
+	if r.feeDustDowngrade(ctx, acct, venue, ccy, diffUSD, tol, exempt, dout) {
 		return
 	}
 	r.rej.Inc("diff_alert")

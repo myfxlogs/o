@@ -25,13 +25,24 @@
 // 单户写败=计数+WARN+该行 net 不回写——告警径照旧见差（fail-visible
 // 非静默吞）；腿落=fin_cashflow INSERT→ev_cashflow→下拍 scan
 // delta≈0 自止不活环。
+//
+// O-53334① 过渡期失明根修：守恒闸拒的孤差组非皆真钱差——Earn 赎回/
+// DCD 结算 venue 侧已动、对家桶未落段（venue 可查在途态）同被闸拒=每
+// 结算周期 ~$512 假差升件（升件#48334 实证）。根修=在途证据窗内按额
+// 覆盖镜像簿过渡腿（transfer 留痕 24h=结算完成截止；transitStuckCheck
+// 未结清净额过窗自动回无盖态升件——豁免过期自动复报同律）。
 package ledger
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"math"
+	"strings"
+	"time"
+
+	"o/internal/platform/escpost"
 )
 
 // bucketMirrorChannel md_account_events 镜像帧 channel——读值快照锚
@@ -41,13 +52,15 @@ const bucketMirrorChannel = "bucket_mirror"
 // mirrorBucketTransfers 三桶搬移腿当拍簿记（reconAccounts 对拍行集
 // 装配后、告警判据循环前调用——rs[i].net 原地回写使告警见镜像后净额）。
 // 范围钉死 spec 边界：venue=okx ∧ ccy=USDT ∧ sub_type∈{earn,funding,
-// trading}——dcd/legacy/main 与非 USDT 币量面照旧走豁免/告警旧径。
+// trading,dcd}（O-53334① dcd 户入镜像面——DCD 结算在途孤差同律覆盖）；
+// legacy/main 与非 USDT 币量面照旧走豁免/告警旧径。
 func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 	accts []AccountRow, tol float64) {
 	mirror := map[string]bool{}
 	for _, a := range accts {
 		if a.Venue == "okx" &&
-			(a.SubType == "earn" || a.SubType == "funding" || a.SubType == "trading") {
+			(a.SubType == "earn" || a.SubType == "funding" || a.SubType == "trading" ||
+				a.SubType == "dcd") {
 			mirror[a.ID] = true
 		}
 	}
@@ -76,6 +89,7 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 		}
 	}
 	conserved := map[int]float64{}
+	transit := map[int]bool{}
 	for gkey, mem := range groups {
 		var sum float64
 		for _, c := range mem {
@@ -86,9 +100,35 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 			for _, c := range mem {
 				conserved[c.idx] = c.delta
 			}
-		} else {
+			continue
+		}
+		// O-53334① 在途腿簿记：守恒闸拒的孤差组先查在途证据——venue 侧
+		// Earn/DCD 结算在飞（earn→funding→trading 阶梯赎回/dcd 结算在途）
+		// 是 venue 可查的过渡态：transfer 留痕窗内按额覆盖即镜像当拍簿记
+		// （过渡腿=acct_transfer 真簿非豁免挂名——桶镜像钦定律「venue 可见
+		// 差腿簿」延展）。证据窗 24h=结算完成截止：陈证自动回无盖态→孤差
+		// 走 ledger_diff 升件（豁免过期自动复报同律）。覆盖按 transfer
+		// 留痕 Σamt 限额逐腿扣——无据/超额孤差仍孤差让位告警径（真钱差
+		// 形不被在途名吞）。
+		budget := r.transitBudget(ctx, gkey)
+		if budget <= 0 {
 			log.Printf("[ledger] 桶镜像守恒闸拒 %s——Σdelta=%.4f 非零和（%d 桶孤差形=真钱差嫌疑，留差走 ledger_diff 告警）",
 				gkey, sum, len(mem))
+			continue
+		}
+		var lone float64
+		for _, c := range mem {
+			if math.Abs(c.delta) <= budget+tol {
+				conserved[c.idx] = c.delta
+				transit[c.idx] = true
+				budget -= math.Abs(c.delta)
+			} else {
+				lone += c.delta
+			}
+		}
+		if math.Abs(lone) > 0 {
+			log.Printf("[ledger] 在途镜像覆盖 %s %d 腿余孤差 %.4f（超 transfer 留痕额=真钱差嫌疑照报）",
+				gkey, len(mem), lone)
 		}
 	}
 	for i := range rs {
@@ -99,9 +139,12 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 		}
 		oldNet := x.net
 		// 镜像帧行——读值快照锚（upsert 末帧=该户最新镜像读；data 载
-		// eq/net/delta 全量供对拍复核与审计回放）。
+		// eq/net/delta 全量供对拍复核与审计回放）。transit 腿载 transit
+		// 标记供滞留探测与审计回放（未结清净额判据=acct_transfer 同币
+		// Σ≠0 且最老腿过窗——配对镜腿自抵零，见 transitStuckCheck）。
 		data, _ := json.Marshal(map[string]any{
-			"acct": x.acct, "eq": x.eq, "net": oldNet, "delta": delta})
+			"acct": x.acct, "eq": x.eq, "net": oldNet, "delta": delta,
+			"transit": transit[i]})
 		var evID int64
 		if err := r.pool.QueryRow(ctx, `INSERT INTO md_account_events(ts,venue,channel,ccy,inst_id,data)
 			VALUES(now(),'okx',$1,'USDT',$2,$3)
@@ -121,7 +164,62 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 			continue
 		}
 		x.net = x.eq // 镜像后净额=实读——告警判据同拍见齐
-		log.Printf("[ledger] 搬移腿 %s USDT delta=%.4f（venue读 %.4f−账净 %.4f→%.4f）",
-			x.acct, delta, x.eq, oldNet, x.net)
+		mark := ""
+		if transit[i] {
+			mark = "（在途覆盖——transfer 留痕窗内按额扣）"
+		}
+		log.Printf("[ledger] 搬移腿 %s USDT delta=%.4f%s（venue读 %.4f−账净 %.4f→%.4f）",
+			x.acct, delta, mark, x.eq, oldNet, x.net)
+	}
+	r.transitStuckCheck(ctx, tol)
+}
+
+// transitBudget 在途证据额度（fin_risk_decision reason='transfer' 留痕
+// intent->>'venue'/'ccy' 窗内 Σamt——Earn 赎回/划转/DCD 结算发起凭据）。
+// gkey='venue/ccy' 组键。读败/无据=0（fail-closed 无盖孤差照走告警径）。
+func (r *Runner) transitBudget(ctx context.Context, gkey string) float64 {
+	venue, ccy, _ := strings.Cut(gkey, "/")
+	var b float64
+	err := r.pool.QueryRow(ctx, `SELECT COALESCE(sum((intent->>'amt')::float8),0)
+		FROM fin_risk_decision WHERE reason='transfer'
+		AND intent->>'venue'=$1 AND intent->>'ccy'=$2
+		AND ts>now()-interval '24 hours'`, venue, ccy).Scan(&b)
+	if err != nil {
+		log.Printf("WARN [ledger] 在途证据读败 %s——本组按无盖处理: %v", gkey, err)
+		return 0
+	}
+	return b
+}
+
+// transitStuckCheck 在途滞留升件（O-53334② 豁免过期自动复报同源律）：
+// acct_transfer 腿同 venue+ccy Σ——配对守恒腿自抵零，未结清净额=在途
+// 段挂账未完。最老腿过 24h 结算截止窗且净额仍超容差=滞留实锤→transit_
+// stuck 升件（dedup 24h 同 scope；销案后续漂=新事证重升）。
+func (r *Runner) transitStuckCheck(ctx context.Context, tol float64) {
+	rows, err := r.pool.Query(ctx, `SELECT venue,ccy,sum(amount),min(ts)
+		FROM fin_cashflow WHERE kind='acct_transfer' GROUP BY venue,ccy`)
+	if err != nil {
+		r.rej.Inc("recon_probe_failed")
+		log.Printf("WARN [ledger] 在途滞留探测读败: %v", err)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var venue, ccy string
+		var sum float64
+		var oldest time.Time
+		if err := rows.Scan(&venue, &ccy, &sum, &oldest); err != nil {
+			continue
+		}
+		if math.Abs(sum) <= tol || time.Since(oldest) <= 24*time.Hour {
+			continue
+		}
+		scope := fmt.Sprintf("transit_stuck_%s_%s", venue, ccy)
+		note := fmt.Sprintf("在途结算滞留升件 %s/%s: acct_transfer 过渡腿净额 %.4f 超容差 %.2f 且最老腿 %s 过 24h 结算截止窗——Earn/DCD 在途段挂账未完，对账豁免窗已自动失效，定性归唤知会话",
+			venue, ccy, sum, tol, oldest.Format("01-02 15:04"))
+		if _, err := escpost.Insert(ctx, r.pool, "对账", scope, note, 24*time.Hour); err != nil {
+			r.rej.Inc("write_err")
+			log.Printf("WARN [ledger] transit_stuck 升件写败 %s: %v", scope, err)
+		}
 	}
 }
