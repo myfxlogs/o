@@ -17,6 +17,7 @@ func (c coreService) metricBeats(ctx context.Context, deadSince map[string]time.
 	c.selfStateBeat(ctx)             // 量表探（自态账——会话冷启动即读件,工单#10358 C）
 	c.booksBeat(ctx, deadSince)      // 账房（ΔNAV三桶对账+鬼账升件,业主令11-12立件）
 	c.pnlAttrBeat(ctx, deadSince)    // 策略盈亏归因（11-12①——分列+账房咬合,账房器官零改动）
+	c.famEdgeBeat(ctx, deadSince)    // 族证据账（O-52776——按日聚类量表,证据非判据）
 	c.selfAwareBeat(ctx)             // 自我意识器官帧（工单#13540 业主令件——本体觉三问量表）
 	c.regimeBeat(ctx)                // 世模环境帧（棒3——市场态量表,世面=冷启动即见件）
 	c.seatKpiBeat(ctx)               // 各岗KPI量表（工单#19121——唤知钦定八口径日行照）

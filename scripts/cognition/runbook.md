@@ -72,6 +72,10 @@ psql "$FIN_DSN" -qAt -c "SELECT note FROM ops_event
 # 与求助数;「我擅长什么哪类活总砸」的事实源,拣票先看自己短板域）:
 psql "$FIN_DSN" -qAt -c "SELECT note FROM ops_event
   WHERE event='量表' AND ticket='self_model' ORDER BY id DESC LIMIT 1"
+# 族证据账（O-52776——族 edge 判读先读本行末行:证据单位=族、按日聚类
+# 归一/R倍数,判读词=证据标签非判据;策略评估与仓位 skill ⑤）:
+psql "$FIN_DSN" -qAt -c "SELECT note FROM ops_event
+  WHERE event='量表' AND ticket='family_edge' ORDER BY id DESC LIMIT 1"
 # 懂你口径页（工单#11384 器官——业主意图十键口径账:红线/放权/读面/亏损
 # 预算/解锁/自裁/成年判据/问≠令/目的锚/生成径;判词引 口径:<键> 即锚业主令）:
 psql "$FIN_DSN" -qAt -c "SELECT note FROM ops_event
