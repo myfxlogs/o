@@ -29,3 +29,4 @@ ops_ticket_state|view|-|-|-|存量普查2026-11-24
 
 # ── 新生面登记（O-35484 闸后首批——三件套齐）────────────────────────
 fin_park_baseline|view|earn_principal NULL=earn_parking 快照缺席（fail-closed 非零——判词层不得按 0 载）|单行基线无折叠（asof 单值——earn_snap/earn_int/dcd_live 各末行锚）|fin_0245：earn_parking 末行 earn_bal=在停本金；fin_cashflow interest 30d 窗累计÷本金×12=实收年化；dcd_live 末行 orders 聚合=在仓；息流 last_ts 载鲜度|
+fin_pnl_bucket|view|bucket∈闭集{strategy,drill,hedge,bot,treasury,unattributed}——集外值=归因臂漏编（CASE 臂新增未补桶名同闸）|Σ全桶=Σ行集（fin_0236 判别式同集等值锚——pnl_bucket_test 等值锚①机械证）|fin_0300：bucket 七臂 CASE 正序归因（position链→strategy/drill∧clOrdId回指→strategy/drill∧hdge/对冲funding→hedge∧bot tag→bot∧SPOT账单→treasury∧余→unattributed）；fin_pnl_net=bucket='strategy' 派生面|

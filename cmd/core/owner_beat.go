@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -104,11 +105,53 @@ func (c coreService) profitDailyBeat(ctx context.Context) {
 	if annOK {
 		target = fmt.Sprintf(" 年化%.2f%%vs目标≥8%%%s", ann, annTag)
 	}
-	note := fmt.Sprintf("v=%s 盈利报告: 24h净%.4f 30d累%.4f 在仓%d live+probe%d%s——纯账页件,空转/负产出告警面归 commercial 探针",
-		fp, net24, net30, openPos, liveN, target)
+	note := fmt.Sprintf("v=%s 盈利报告: 24h净%.4f 30d累%.4f 在仓%d live+probe%d%s——纯账页件,空转/负产出告警面归 commercial 探针%s",
+		fp, net24, net30, openPos, liveN, target, c.bucketSeg30(ctx))
 	if _, err := c.pool.Exec(ctx,
 		`INSERT INTO ops_event(seat,event,ticket,note) VALUES('探测席','量表','profit_daily',$1)`,
 		note); err != nil {
 		return
 	}
+}
+
+// bucketSeg30 分桶30d读面行（O-52775——净值口径收窄策略桶后,非策略
+// 成本在账页仍见其归属显形不显形混淆;息=fin_cashflow kind='interest'
+// venue<>'sim' 30d 合计仅展示不入任何判据——canon
+// econ-earn-interest-as-strategy-profit）。零值桶不显;读败=空串
+// fail-open 同本文件惯例;指纹不含本段防噪声重报。
+func (c coreService) bucketSeg30(ctx context.Context) string {
+	sums := map[string]float64{}
+	rows, err := c.pool.Query(ctx, `SELECT bucket,sum(amount) FROM fin_pnl_bucket
+		WHERE occurred_at>now()-interval '30 days' GROUP BY bucket`)
+	if err != nil {
+		return ""
+	}
+	for rows.Next() {
+		var b string
+		var s float64
+		if rows.Scan(&b, &s) == nil {
+			sums[b] = s
+		}
+	}
+	rows.Close()
+	var interest float64
+	_ = c.pool.QueryRow(ctx, `SELECT coalesce(sum(amount),0) FROM fin_cashflow
+		WHERE kind='interest' AND venue<>'sim' AND occurred_at>now()-interval '30 days'`).
+		Scan(&interest)
+	var segs []string
+	if s, ok := sums["strategy"]; ok && (s > 0.005 || s < -0.005) {
+		segs = append(segs, fmt.Sprintf("策略%+.2f", s))
+	}
+	for _, kn := range pnlBucketNames {
+		if s, ok := sums[kn.key]; ok && (s > 0.005 || s < -0.005) {
+			segs = append(segs, fmt.Sprintf("%s%+.2f", kn.name, s))
+		}
+	}
+	if interest > 0.005 || interest < -0.005 {
+		segs = append(segs, fmt.Sprintf("息%+.2f", interest))
+	}
+	if len(segs) == 0 {
+		return ""
+	}
+	return "｜分桶30d: " + strings.Join(segs, " ")
 }
