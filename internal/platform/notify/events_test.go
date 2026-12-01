@@ -70,7 +70,7 @@ func TestEventPushSimdrillFiltered(t *testing.T) {
 	if len(f.sent) != 1 {
 		t.Fatalf("open 件未关 pushClosed 应零推 got=%v", f.sent)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE fin_position SET closed_at=now(),settled_amount=1.0,settled_ccy='USDT'`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE fin_position SET closed_at=now(),settled_amount=1.0,settled_ccy='USDT',settled_at=now()`); err != nil {
 		t.Fatal(err)
 	}
 	e.pushClosed(ctx)
@@ -104,5 +104,39 @@ func TestEventPushBotCovered(t *testing.T) {
 	e.pushBotStopped(ctx)
 	if len(f.sent) != 2 || !strings.Contains(f.sent[1], "网格收单") {
 		t.Fatalf("bot 停应推网格收单 got=%v", f.sent)
+	}
+}
+
+// TestPushClosedWaitsSettle O-53410：平仓腿未齐（settled_at=NULL 在
+// 延迟窗）不推假净——settled 落位后才推且净额=实现合计（仓#190 报
+// +0.0000 假净病灶报径锚）。
+func TestPushClosedWaitsSettle(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	var eid, pid int64
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_execution(inst_id,notional_usd,state)
+		VALUES('COAI-USDT-SWAP',50,'closed') RETURNING id`).Scan(&eid); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_position(execution_id,inst_id,notional_usd,closed_at)
+		VALUES($1,'COAI-USDT-SWAP',50,now()) RETURNING id`, eid).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeSender{}
+	e := NewEventPush(pool, f, func() string { return "oc_x" }, func() bool { return true })
+	e.pushClosed(ctx)
+	if len(f.sent) != 0 {
+		t.Fatalf("未结仓（settled_at NULL）平仓报应零推 got=%v", f.sent)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE fin_position
+		SET settled_amount=-7.4944,settled_ccy='USDT',settled_at=now() WHERE id=$1`, pid); err != nil {
+		t.Fatal(err)
+	}
+	e.pushClosed(ctx)
+	if len(f.sent) != 1 || !strings.Contains(f.sent[0], "-7.4944") {
+		t.Fatalf("settled 落位应推净额=合计 got=%v", f.sent)
 	}
 }

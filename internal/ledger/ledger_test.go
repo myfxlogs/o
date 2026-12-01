@@ -78,6 +78,7 @@ func TestSettleAndBreakdown(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -550,6 +551,7 @@ func TestSettleBareBagSuspense(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}

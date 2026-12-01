@@ -241,7 +241,7 @@ func (d *Drill) leggedDrill(ctx context.Context, res Result, inst string, notion
 	// 费流水入账（bills 钩同径——开+平全fills 一次归仓；USDT 域同 ingest）。
 	d.postSimFees(ctx, posID)
 	// 结算对账（产线径：settle 落位+postmortem 判）。
-	if err := ledger.NewRunner(d.Pool, d.Cfg).ScanOnce(ctx); err != nil {
+	if err := ledger.NewRunner(d.Pool, d.Cfg).WithSettleGrace(0).ScanOnce(ctx); err != nil {
 		return res, fmt.Errorf("演习结算拍败: %w", err)
 	}
 	// 账实对拍四锚（venue 真相×台账——任一锚破=fail+升件）。

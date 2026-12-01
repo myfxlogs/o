@@ -109,7 +109,7 @@ func (d *Drill) runCFDDrill(ctx context.Context, res Result, inst, templateRef s
 	res.CloseExecID = closeExecIDOf(ctx, d.Pool, drillStrat)
 	_ = d.Pool.QueryRow(ctx, `SELECT COALESCE(trigger_kind::text,'') FROM fin_guard_close
 		WHERE position_id=$1`, posID).Scan(&res.Trigger)
-	if err := ledger.NewRunner(d.Pool, d.Cfg).ScanOnce(ctx); err != nil {
+	if err := ledger.NewRunner(d.Pool, d.Cfg).WithSettleGrace(0).ScanOnce(ctx); err != nil {
 		return res, fmt.Errorf("演习结算拍败: %w", err)
 	}
 	res.Detail, res.Verdict = d.cfdRecon(ctx, res, mt)

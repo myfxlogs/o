@@ -32,6 +32,10 @@ type Runner struct {
 	pool     *pgxpool.Pool
 	cfg      *config.Client
 	rej      *rejects.Door
+	// settleGrace/settleCap 结算延迟窗/兜底时帽（O-53410——SQL interval
+	// 字面量；缺省 settleGraceDef/settleCapDef，simdrill 同拍即结置 0）。
+	settleGrace string
+	settleCap   string
 }
 
 // WithAlerter 挂告警器（nil=静默降级）。
@@ -60,7 +64,18 @@ func (r *Runner) WithMTM(fn func(ctx context.Context) (map[[2]string]float64, er
 func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
 	return &Runner{pool: pool, cfg: cfg,
 		rej: rejects.New("ledger", "diff_alert", "missing_param", "bal_missing", "write_err",
-			"recon_probe_failed", "postmortem_anomaly", "diag_task_err")}
+			"recon_probe_failed", "postmortem_anomaly", "diag_task_err"),
+		settleGrace: settleGraceDef, settleCap: settleCapDef}
+}
+
+// WithSettleGrace 结算延迟窗覆写（O-53410——simdrill 腿同拍簿齐无须
+// 等 venue 滞后域，置 0=即结；产线 Run 缺省 90s 不变）。d≤0 视 0。
+func (r *Runner) WithSettleGrace(d time.Duration) *Runner {
+	if d < 0 {
+		d = 0
+	}
+	r.settleGrace = fmt.Sprintf("%d seconds", int64(d.Seconds()))
+	return r
 }
 
 // ScanOnce 一拍账务的外部驱动缝（T-0426 执行径演习——simdrill 跨包驱动

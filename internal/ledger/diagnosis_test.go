@@ -150,6 +150,7 @@ func TestPostmortemEmitsDiagTask_pos34Replay(t *testing.T) {
 		bare_bag_qty=5737.95,bare_bag_usd=74.89 WHERE id=$1`, pid); err != nil {
 		t.Fatal(err)
 	}
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +179,7 @@ func TestPostmortemEmitsDiagTask_pos34Replay(t *testing.T) {
 		t.Fatalf("案卷源缺守卫环: %s", srcs)
 	}
 	// 幂等：settle 重放不重行（UNIQUE(kind,entity_ref)）。
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -200,6 +202,7 @@ func TestPostmortemNoDiagTask_marketShape(t *testing.T) {
 	pid := pmPos(t, ctx, r, 100, now.Add(-2*time.Hour), now)
 	pmGuardClose(t, ctx, r, pid, "funding_flip")
 	pmCash(t, ctx, r, pid, -30)
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -433,6 +436,7 @@ func TestPostmortemFastCloseRepeatGate(t *testing.T) {
 	now := time.Now()
 	pid1 := pmPosFC(t, ctx, r, inst, 50, now.Add(-15*time.Second), now)
 	pmCash(t, ctx, r, pid1, 1.23)
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -459,6 +463,7 @@ func TestPostmortemFastCloseRepeatGate(t *testing.T) {
 	}
 	pid2 := pmPosFC(t, ctx, r, inst, 50, now.Add(-15*time.Second), now)
 	pmCash(t, ctx, r, pid2, 0.88)
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -499,6 +504,7 @@ func TestPostmortemFastCloseKeyMissing(t *testing.T) {
 	now := time.Now()
 	pid := pmPosFC(t, ctx, r, inst, 50, now.Add(-15*time.Second), now)
 	pmCash(t, ctx, r, pid, 1.0)
+	ageSettle(t, ctx, r)
 	if err := r.settle(ctx); err != nil {
 		t.Fatal(err)
 	}
