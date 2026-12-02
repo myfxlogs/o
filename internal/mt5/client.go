@@ -70,6 +70,11 @@ func Dial(gatewayAddr string) (*Client, error) {
 // 测试可短缩注入）。调用方已带更短 budget 则继承不覆写。
 var connectBudget = 30 * time.Second
 
+// rpcBudget 一元 RPC 超时闸（O-54601：sessCtx 无 deadline——网关哑死时一元
+// RPC 永阻塞=goroutine 卡死零日志静默死）。流式 On* 面禁走本闸（流寿命=
+// 会话寿命非单次调用——OnQuote/OnOrderProfit 仍走裸 authed）。
+var rpcBudget = 90 * time.Second
+
 // Connect 登录换 token（Server 名径优先；Host 多候选逐试）。
 func (c *Client) Connect(ctx context.Context, cr Credentials) error {
 	if _, ok := ctx.Deadline(); !ok {
@@ -127,14 +132,16 @@ func (c *Client) authed(ctx context.Context) context.Context {
 
 // AccountSummary 权益/保证金实读（md_account_events 事件行——USD 本位）。
 func (c *Client) AccountSummary(ctx context.Context) (equity, freeMargin, balance float64, err error) {
-	s, err := c.mt5.AccountSummary(c.authed(ctx), &mt5pb.AccountSummaryRequest{Id: c.token})
+	uctx, cancel := c.CallCtx(ctx)
+	defer cancel()
+	s, err := c.mt5.AccountSummary(uctx, &mt5pb.AccountSummaryRequest{Id: c.token})
 	if err != nil {
 		return 0, 0, 0, err
 	}
 	if s.Result != nil {
 		return s.Result.Equity, s.Result.FreeMargin, s.Result.Balance, nil
 	}
-	if a, err := c.mt5.Account(c.authed(ctx), &mt5pb.AccountRequest{Id: c.token}); err == nil && a.Result != nil {
+	if a, err := c.mt5.Account(uctx, &mt5pb.AccountRequest{Id: c.token}); err == nil && a.Result != nil {
 		return a.Result.Balance, 0, a.Result.Balance, nil
 	}
 	return 0, 0, 0, fmt.Errorf("AccountSummary 空体")
@@ -147,7 +154,9 @@ func (c *Client) AccountSummary(ctx context.Context) (equity, freeMargin, balanc
 func (c *Client) SymbolConfirm(ctx context.Context, candidates []string) []string {
 	var out []string
 	for _, sym := range candidates {
-		r, err := c.mt5.SymbolParams(c.authed(ctx), &mt5pb.SymbolParamsRequest{Id: c.token, Symbol: sym})
+		uctx, cancel := c.CallCtx(ctx)
+		r, err := c.mt5.SymbolParams(uctx, &mt5pb.SymbolParamsRequest{Id: c.token, Symbol: sym})
+		cancel()
 		if err != nil || r.Error != nil || r.Result == nil {
 			continue // 不存在候选弃（venue 判）
 		}
@@ -159,7 +168,9 @@ func (c *Client) SymbolConfirm(ctx context.Context, candidates []string) []strin
 // SymbolList venue 符号自报表（SymbolList RPC——broker 接入探测源：
 // 名字一律 venue 实读禁猜，符号方言硬坑锚）。
 func (c *Client) SymbolList(ctx context.Context) ([]string, error) {
-	r, err := c.mt5.SymbolList(c.authed(ctx), &mt5pb.SymbolListRequest{Id: c.token})
+	uctx, cancel := c.CallCtx(ctx)
+	defer cancel()
+	r, err := c.mt5.SymbolList(uctx, &mt5pb.SymbolListRequest{Id: c.token})
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +182,9 @@ func (c *Client) SymbolList(ctx context.Context) ([]string, error) {
 
 // Subscribe 行情订阅（幂等——会话订阅状态在网关侧）。
 func (c *Client) Subscribe(ctx context.Context, symbol string) error {
-	r, err := c.subs.Subscribe(c.authed(ctx), &mt5pb.SubscribeRequest{Id: c.token, Symbol: symbol})
+	uctx, cancel := c.CallCtx(ctx)
+	defer cancel()
+	r, err := c.subs.Subscribe(uctx, &mt5pb.SubscribeRequest{Id: c.token, Symbol: symbol})
 	if err != nil {
 		return err
 	}
@@ -189,7 +202,9 @@ func (c *Client) OnQuote(ctx context.Context) (grpc.ServerStreamingClient[mt5pb.
 // SubscribeOrderProfit 账户权益推送订阅（回执 Result=在册仓全档——boot 仓态首拍；
 // 幂等。败≠流死：OnOrderProfit 实测免订阅自推，订阅仅取回执语义）。
 func (c *Client) SubscribeOrderProfit(ctx context.Context) (int, error) {
-	r, err := c.subs.SubscribeOrderProfit(c.authed(ctx), &mt5pb.SubscribeOrderProfitRequest{Id: c.token})
+	uctx, cancel := c.CallCtx(ctx)
+	defer cancel()
+	r, err := c.subs.SubscribeOrderProfit(uctx, &mt5pb.SubscribeOrderProfitRequest{Id: c.token})
 	if err != nil {
 		return 0, err
 	}
@@ -211,7 +226,9 @@ func (c *Client) Disconnect(ctx context.Context) {
 	if c.token == "" || c.shared {
 		return
 	}
-	_, _ = c.connM.Disconnect(c.authed(ctx), &mt5pb.DisconnectRequest{Id: c.token})
+	uctx, cancel := c.CallCtx(ctx)
+	_, _ = c.connM.Disconnect(uctx, &mt5pb.DisconnectRequest{Id: c.token})
+	cancel()
 	time.Sleep(200 * time.Millisecond) // 在飞 Recv 观察取消窗（QUOTE-RECONNECT-LOOP 坑）
 	c.token = ""
 }
@@ -226,6 +243,11 @@ func (c *Client) MT5() mt5pb.MT5Client { return c.mt5 }
 
 // Authed 携 token ctx（读面调用共用——token 体域携行）。
 func (c *Client) Authed(ctx context.Context) context.Context { return c.authed(ctx) }
+
+// CallCtx authed+rpcBudget 一元 RPC 上下文（超时闸语义见 rpcBudget）。
+func (c *Client) CallCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(c.authed(ctx), rpcBudget)
+}
 
 // Token 会话 token（请求体 Id 字段双位同填用——探针/工具面自构 Request 时取；
 // Authed 只携 header，体域 Id 须调用方填本值，mt5-gateway-admin 双位契约）。
@@ -258,39 +280,4 @@ func splitHostPort(h string) (string, int32) {
 		}
 	}
 	return h, 443
-}
-
-// AccountFacts 户层事实（Account 实读——login/leverage；AccountSummary 补
-// leverage/method/ccy 面；server 名=Credentials 侧装配注记——AccountRec 无此字段）。
-func (c *Client) AccountFacts(ctx context.Context) (login, leverage int64, ccy string, err error) {
-	r, err := c.mt5.Account(c.authed(ctx), &mt5pb.AccountRequest{Id: c.token})
-	if err != nil || r.Result == nil {
-		if err == nil {
-			err = fmt.Errorf("account 空体")
-		}
-		return 0, 0, "", err
-	}
-	s, err := c.mt5.AccountSummary(c.authed(ctx), &mt5pb.AccountSummaryRequest{Id: c.token})
-	if err != nil || s.Result == nil {
-		return int64(r.Result.Login), int64(r.Result.Leverage), "", nil
-	}
-	return int64(r.Result.Login), int64(r.Result.Leverage), s.Result.Currency, nil
-}
-
-// SymbolFacts 乐器层事实（SymbolParams 实读——ContractSize/MinLots/LotsStep/
-// TradeMode/spread/digits；T-0041 决策输入层）。
-func (c *Client) SymbolFacts(ctx context.Context, sym string) (map[string]any, error) {
-	r, err := c.mt5.SymbolParams(c.authed(ctx), &mt5pb.SymbolParamsRequest{Id: c.token, Symbol: sym})
-	if err != nil || r.Result == nil {
-		if err == nil {
-			err = fmt.Errorf("symbolParams %s 空体", sym)
-		}
-		return nil, err
-	}
-	si, sg := r.Result.SymbolInfo, r.Result.SymbolGroup
-	return map[string]any{
-		"contractSize": si.GetContractSize(), "minLots": sg.GetMinLots(),
-		"lotsStep": sg.GetLotsStep(), "tradeMode": int32(sg.GetTradeMode()),
-		"spread": si.GetSpread(), "digits": si.GetDigits(),
-	}, nil
 }

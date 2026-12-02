@@ -1,5 +1,6 @@
 // klines.go —— MT5 D1 日K喂径（工单#25563 异因子数据面扩）：全目录
-// PriceHistoryExMany 分批拉 D1 棒→md_klines venue='mt5' 同键 upsert
+// PriceHistoryExMany 分批拉 D1 棒→md_klines venue=venueKey()（xmglobal/
+// exness 户键——fin_0257 前代签名 'mt5' 已改名归户）同键 upsert
 // （venue 正本=broker 服务端棒——共写语义同键最新帧赢）。
 // 判词面：末棒=形成中帧 confirm=false（次日扫覆写至收线——okxws klines
 // 同款语义）；timeFrame=1440 分钟制日棒（O-38593 实测钉死——网关非
@@ -72,6 +73,7 @@ func (c *BridgeCollector) klineSweep(ctx context.Context, cl *Client) {
 	if list == nil {
 		list = func(ctx context.Context, cl *Client) ([]string, error) { return cl.SymbolList(ctx) }
 	}
+	log.Printf("[mt5bridge] 日K扫起拍（venue=%s）", c.venueKey()) // 静默死防御——起拍行在先,RPC 挂死/超时有末行可指
 	syms, err := list(ctx, cl)
 	if err != nil {
 		c.rej.Inc("kline_symbols_failed")
@@ -132,10 +134,12 @@ func (c *BridgeCollector) klineWriteAdaptive(ctx context.Context, cl *Client, sy
 
 // klineBatchWrite 单批:ExMany→逐符逐棒 upsert;返落棒数+败样（批败=why非空）。
 func (c *BridgeCollector) klineBatchWrite(ctx context.Context, cl *Client, batch []string) (int, string) {
-	r, err := mt5pb.NewQuoteHistoryClient(cl.Conn()).PriceHistoryExMany(cl.Authed(ctx),
+	uctx, cancel := cl.CallCtx(ctx)
+	r, err := mt5pb.NewQuoteHistoryClient(cl.Conn()).PriceHistoryExMany(uctx,
 		&mt5pb.PriceHistoryExManyRequest{
 			Id: cl.Token(), Symbol: batch, From: klineFrom(time.Now()),
 			NumBars: klineNumBars, TimeFrame: mt5FrameD1})
+	cancel()
 	if err != nil {
 		c.rej.Inc("kline_read_failed")
 		return 0, err.Error()

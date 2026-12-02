@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/metadata"
+
 	"o/internal/platform/testutil"
 	"o/internal/store/pgstore"
 )
@@ -181,5 +183,27 @@ func TestSetTokenReattachKey(t *testing.T) {
 	}
 	if err := cl.CheckAlive(context.Background()); err == nil {
 		t.Fatal("空 conn CheckAlive 应返错非悬挂")
+	}
+}
+
+// TestCallCtxDeadline 一元 RPC 超时闸锚（O-54601）：无死线 ctx→CallCtx 落
+// rpcBudget 死线+token 元数据携行；裸 authed 仍无死线（流式 On* 面不受闸杀）。
+func TestCallCtxDeadline(t *testing.T) {
+	cl := &Client{token: "tk"}
+	ctx, cancel := cl.CallCtx(context.Background())
+	defer cancel()
+	d, ok := ctx.Deadline()
+	if !ok {
+		t.Fatal("CallCtx 未落死线")
+	}
+	if got := time.Until(d); got <= 0 || got > rpcBudget {
+		t.Fatalf("死线超 budget: %v", got)
+	}
+	md, _ := metadata.FromOutgoingContext(ctx)
+	if got := md.Get("id"); len(got) == 0 || got[0] != "tk" {
+		t.Fatalf("token 元数据丢失: %v", md)
+	}
+	if _, ok := cl.authed(context.Background()).Deadline(); ok {
+		t.Fatal("authed 携死线——流式 On* 面会被闸杀")
 	}
 }
