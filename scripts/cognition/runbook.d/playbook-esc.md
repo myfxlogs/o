@@ -631,3 +631,72 @@
   根修在工单#49841;②真饿死=派发道断供→查 worker 席存活
   (认领行鲜度/唤起败面)→外派∨加座∨判废清票;③阈失配=
   dm.hunger.dispstarve_p{2,3}_hours app_config 热改无部署窗。
+
+- **mech_three_col**（seat=探测席 esc_class=mech_three_col scope=<票id>
+  ——hunger desklife_mechcol ④机制票三栏契机检产物：近7d未销机制票
+  （note含修法∨机制）四标记全缺（修法候选/∨/①/被否）即升,
+  deskEscOnce单次无窗刷）→ 处置写到点名机制票不在本件:①**补栏交裁**
+  ——票面修法面真有题则补「修法候选≥2/被否方案/取舍理由」三栏
+  （runbook.md:455契,凭印象空补=毒票——三栏须真取舍）;②**退件**
+  ——票面题不成立/非机制票误中谓词（叙事散文含「修法」字样）=
+  载据退票或改票面;③谓词误伤族频发（散文撞词）=要码修径修
+  desklife谓词非逐票裱。**禁裸销**——三栏缺=裁定者面对单方案
+  无取舍可裁,民主化裁权机制空转。
+- **pnl_unattributed**（seat=探测席 esc_class=pnl_unattributed
+  scope=fin_pnl_bucket——pnlAttrBeat归因日帧产物:7d |Σ unattributed|
+  >1USD=净产归因单源 fin_pnl_bucket 漏项显形,底噪实测<0.05阈取
+  二十倍余量）→ 分诊归因链断点:①查未归因构成——fin_pnl_bucket
+  未归因桶行集按venue/inst聚类,找主贡献品种;②溯源归属——clOrdId
+  回指链∨仓链∨venue簿记kind对拍,定位是哪族实盘/手续费/资金费
+  漏入册;③**新漏项族入归因册**=要码修径扩归因规则（入册前不
+  静默计入策略——票面明契）;④一次性历史遗留（迁移/手工干预）
+  =载据销。证据锚=fin_pnl_bucket行集+Σ金额走向;销件判据=
+  归因规则入册后连续帧|Σ unattributed|回落<阈。
+- **dci_settle_stuck**（seat=探测席 esc_class=dci_settle_stuck
+  scope=<ordKey>——binance_dci_epoch结算滞留显形:纪元内SETTLED仓
+  bookDCISettle败且settleDate距今>24h,30d窗同scope未销抑）→
+  **此件=钱阻塞实损非噪声**：滞留基线仍计入策略敞口与部署分母,
+  静默重试锁死全系统开仓（票面实证形）。处置序:①核venue结算
+  实相——binance DCI仓settleDate过=venue侧必已结算,查成交/
+  结算记录实收额;②核bookDCISettle败因（升件note载cause）——
+  数据面缺行∨幂等键撞∨账面漂移;③修因后手工补结算簿记
+  （dcd_in现金流行+基线平仓——按既有结算簿记形,禁裸改数）;
+  ④venue侧无结算实（商品异常）=升Binance工单面取证载据。
+  销件判据=结算腿落账+敞口/分母回正实测。
+- **margin_ratio_warn**（seat=探测席 esc_class=margin_ratio_warn
+  scope=okx——margin_loan预警档:marginRatio=loanUSD/adjEq≥warn阈,
+  6h同级去重不刷;note载ratio/负债/抵押实数）→ **逼近kill平仓
+  序线=钱径预警,处置有窗无拖**:①核ratio趋势+负债构成——
+  哪些仓在借（marginLoan行集）,adjEq跌因=浮亏∨抵押品贬值;
+  ②判截距——warn→kill还有多少buffer,kill档触发=自动flatten
+  +repay强平序（ marginKillAll 在码）;③主动减负优先于被动
+  挨平——平浮亏大/杠杆高仓∨提前repay缩loanUSD∨补抵押;
+  ④rate/抵押率参数面失真=要码修径。销件判据=ratio回落<warn
+  实测∨负债已清;**禁以「 kill未触发」为由裸销**——warn存在的
+  意义就是kill前的行动窗。
+- **钱径**（esc_class=钱径 scope=okxgrid_*族——okxgrid钱径 critical
+  态升件集:launch_ambiguous拉起歧态势/verdict_stop_fail停败/
+  scale_hold·scale_fail加减仓败/harvest_fail收割败/kill杀线）
+  → **钱径不确定态=人工核查钱态第一铁律,歧态势禁补单**:①
+  launch_ambiguous——fin_bot_launch_hold行在案=拉起半途不确定,
+  禁自动重试;核venue真仓/真单实盘态后,确仓账一致才删hold行
+  放行（票面明载）;②verdict/stop/scale/harvest败——核执行径
+  venue响应实据,判重试安全否（幂等键在案否、部分成交否）;
+  ③kill——杀线触发的紧急处置,先核仓账平仓实态再谈复起;
+  ④凡涉及真钱移动,证据锚=venue实拍（positions/orders/bills
+  三通道交叉,生产取证skill契）非日志一面词。销件判据=钱态
+  三方一致（venue实仓∥台账∥策略态）+hold/阻塞件清除。
+- **eval_pulse_stale**（seat=探测席 esc_class=eval_pulse_stale
+  scope=eval:<template>——pulseGateScan评臂活性脉搏闸产物
+  （O-54603）:last_scan_ts脉搏超龄(缺省12h)∧>2×阈=升件;
+  未接脉搏面回退last_eval_ts保守阈(36h>1D roll合法冻结);
+  escEdgeUV指纹去重+复绿自闭）→ 先分真伪死——**fin_opp_eval
+  冻结≠臂死**（指纹闸合法冻结语义在案,KB recon级判例）:
+  ①真活性核=fin_employee_registry roster心跳（席=方向评估/
+  趋势评估/网格评估等显示名,30s拍）+o-research进程/journal
+  拍摘要——心跳鲜=臂活,冻结合法→销引心跳龄;②心跳陈/
+  进程亡=真死→查o-research日志errc面（臂fatal=log.Fatalf
+  全进程亡同形）∨goroutine静默卡死（零fatal零日志=卡死形）
+  →要码修径;③md_eval_beat桥接面断（projector未桥/迁移未
+  随迁）=last_scan_ts NULL回退误报形→查projector桥接日志。
+  销件判据=复绿自闭行在案∨活性证据（心跳龄<1min）引载。
