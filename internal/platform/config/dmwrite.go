@@ -54,6 +54,7 @@ var dmWritableGlobs = []string{
 	"margin.collateral_reserve_usd",     // margin 抵押保底 USD——exec_enabled∧低于此=泊资+停扫（O-41364）
 	"hedge.*",                           // BTC挖矿对冲覆盖件自参数（O-41030——inst_id/ratio/拍距/死区/陈旧阈/告警间隔）
 	"riskunit.*",                        // 风险单位 shadow 旁路参数（O-54602——度量层键域：shadow 拍参/ref_f 网格/族-inst R_unit 种子）
+	"grid.inventory.*",                  // 网格库存 skew 代理 observe 参数（O-54607——target/band/action 三键观察档影子件）
 	"gapscan.scan_timeout_s",            // gap 扫描超时
 	"oppsurface.scan_timeout_s",         // 机会面扫描超时（O-49732）
 	"dm.hunger.*",                       // 饥饿响应自参数（检测窗）

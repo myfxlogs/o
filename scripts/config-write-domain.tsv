@@ -108,3 +108,4 @@ margin.flatten_retry_ivl_s	dm	margin-short flatten_failed 重试防抖间隔秒�
 margin.collateral_reserve_usd	dm	margin 抵押保底 USD——exec_enabled∧trading 可用低于此=泊资+停扫（O-41364）
 hedge.*	dm	BTC挖矿对冲覆盖件自参数（inst_id/ratio/beat_ivl_s/min_diff_btc/inv_stale_h/gap_alert_ivl_s——O-41030）
 riskunit.*	dm	风险单位 canonical shadow 旁路参数（O-54602 B1——度量层键域：shadow 拍参+族/inst R_unit 种子+单位名义）
+grid.inventory.*	dm	网格库存 skew 代理 observe 参数（O-54607——target_base_pct/band_pct/action 三键；观察档影子件非判据）
