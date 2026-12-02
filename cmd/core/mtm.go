@@ -90,6 +90,14 @@ func mtmReader(pool *pgxpool.Pool,
 		// legs 径不重复入册=双簿防线）：unreal=sign×lots×contract_size×
 		// (mark−open_px)，mark=md_ticks venue×inst 最新 (bid+ask)/2
 		// （CFD 符号 venue 键同域；价缺按 0 加不减同腿径）。
+		// 工单#53748①优先链翻排（快照错位噪声根修）：mtm_off 快照直给
+		// 退为末位回退——venuePosEvery=60s 陈快照 upl 与 venue equity
+		// 实时含 upl 时间基错位=对账每拍 eq/net 不同刻，价差跳变窗内
+		// 假差 −$8.417→快照刷新跳齐 +$0.563 实证。优先=鲜 mark 重算
+		// （对账判时点消费点重算候选①钦定——与 balances 同刻对齐）；
+		// 鲜度界 5min——死 feed 陈价比 60s 快照更毒视同读败；读败/
+		// entry 缺/价非正才回退 mtm_off 快照（fail-closed 保 visibility
+		// 候选②补充位——噪声风险<失明风险）。
 		vrows, verr := pool.Query(ctx, `SELECT venue,symbol,side,lots,contract_size,open_px,ccy,mtm_off
 			FROM fin_venue_position WHERE state='open' AND (open_px IS NOT NULL OR mtm_off IS NOT NULL)`)
 		if verr != nil {
@@ -98,27 +106,35 @@ func mtmReader(pool *pgxpool.Pool,
 		defer vrows.Close()
 		for vrows.Next() {
 			var venue, symbol, side, ccy string
-			var lots, cs, entry float64
-			var off *float64
-			if err := vrows.Scan(&venue, &symbol, &side, &lots, &cs, &entry, &ccy, &off); err != nil {
+			var lots, cs float64
+			var entryp, off *float64 // open_px NULL 须可达 mtm_off 回退径——指针扫防 NULL 扫败整行弃
+			if err := vrows.Scan(&venue, &symbol, &side, &lots, &cs, &entryp, &ccy, &off); err != nil {
 				continue
 			}
-			if off != nil {
-				out[[2]string{venue, ccy}] += *off // OKX upl 直给径——venue 现成 uPnL 带号
-				continue
+			entry := 0.0
+			if entryp != nil {
+				entry = *entryp
 			}
 			sign := 1.0
 			if side == "sell" {
 				sign = -1.0
 			}
 			var mark float64
+			fresh := true
 			if err := pool.QueryRow(ctx,
 				`SELECT (bid+ask)/2 FROM md_ticks WHERE venue=$1 AND inst_id=$2
+				   AND ts > now()-interval '5 minutes'
 				 ORDER BY ts DESC LIMIT 1`,
 				venue, symbol).Scan(&mark); err != nil || mark <= 0 {
+				fresh = false
+			}
+			if fresh && entry > 0 {
+				out[[2]string{venue, ccy}] += sign * lots * cs * (mark - entry)
 				continue
 			}
-			out[[2]string{venue, ccy}] += sign * lots * cs * (mark - entry)
+			if off != nil {
+				out[[2]string{venue, ccy}] += *off // 读败回退快照直给（fail-closed 补充位）
+			}
 		}
 		return out, nil
 	}
