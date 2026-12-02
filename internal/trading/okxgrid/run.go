@@ -219,13 +219,7 @@ func (r *Runner) launchGate(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, c := range cs {
-		var ev struct {
-			BandLo     float64 `json:"band_lo"`
-			BandHi     float64 `json:"band_hi"`
-			NLines     int     `json:"n_lines"`
-			Capital    float64 `json:"capital"`
-			LineNotion float64 `json:"line_notional_usd"`
-		}
+		var ev launchEvidence
 		if err := json.Unmarshal(c.ev, &ev); err != nil ||
 			ev.BandLo <= 0 || ev.BandHi <= ev.BandLo || ev.NLines < 2 {
 			log.Printf("[okxgrid] #%d 判词证据参数不合（band/档数缺）——fail-closed 不拉起", c.sid)
@@ -238,6 +232,13 @@ func (r *Runner) launchGate(ctx context.Context) error {
 		if inv > maxInv {
 			inv = maxInv // 投入帽=业主闸下二次保险（live_switch 已放仍帽）
 		}
+		// O-54613 B2 风险单位帽 active 段（launchcap.go 挂点件）。
+		rc := r.capLaunchInv(ctx, c.sid, c.inst, inv, ev)
+		if rc.Reject {
+			log.Printf("[okxgrid] #%d %s 风险单位帽拒开（n_cap<1 层——量表行在案）", c.sid, c.inst)
+			continue
+		}
+		inv = rc.Eff
 		// 前置资金闸（工单#26337）：交易户 quote 不足 quoteSz 则同棒内
 		// earn 赎回补缺口——余额读败=非钱动 log 让位下拍；赎回败=任一败
 		// hold 禁自动重试（歧态势禁补单铁律，launchfund.go 钉注）。
