@@ -18,19 +18,24 @@ import (
 // 3min~5h 一跳当活性=假红灯——对拍环每拍实调 funding/savings，成功戳才真）。
 var restOKAt atomic.Int64
 
-// tradingFundMap 交易户逐币原生权益（O-34287 验收②：对拍径=币种原生量——
-// details[].eq 原币字段逐 ccy 求和，eqUsd=USD 估值字段禁入簿记径；
-// 全币种收——对账白名单/基线凭据层裁域，venue 真值不藏）。
-// 帧 details 逐 ccy 聚，帧缺/零和→REST /account/balance 兜底同口径
-// （fail-closed 上抛禁静默跳腿）。
+// tradingFundMap 交易户逐币原生现金（O-34287 验收②+工单#58664 现金基
+// 对拍根修：details[].cashBal 逐 ccy 求和——upl 浮盈两侧同不入对账。
+// 原取 eq 含 upl=venue 帧时刻浮盈 vs 台账 mtm 重算时刻错位，volatile
+// 小币仓 ±2~4 振荡假差实证（#58544/#58645 反向振荡而现金侧残差
+// +0.31 两拍一字不差）；#54944 cfd 现基化同哲学延伸——cross 保证金
+// 制下 cashBal 开仓不动/平仓 realized+fee+funding 才动=簿记同基
+// 不变量，upl 浮盈面归权益闸/NAV 径非对账径。
+// eqUsd=USD 估值字段禁入簿记径；全币种收——对账白名单/基线凭据层
+// 裁域，venue 真值不藏）。帧 details 逐 ccy 聚，帧缺/零和→REST
+// /account/balance 兜底同口径（fail-closed 上抛禁静默跳腿）。
 func tradingFundMap(ctx context.Context, pool *pgxpool.Pool, okcli *okxexec.Client) (map[string]float64, error) {
 	sumRows := func(rows []struct {
-		Ccy string `json:"ccy"`
-		Eq  string `json:"eq"`
+		Ccy     string `json:"ccy"`
+		CashBal string `json:"cashBal"`
 	}) map[string]float64 {
 		out := map[string]float64{}
 		for _, d := range rows {
-			if v := parseNum(d.Eq); v != 0 {
+			if v := parseNum(d.CashBal); v != 0 {
 				out[d.Ccy] += v
 			}
 		}
@@ -41,8 +46,8 @@ func tradingFundMap(ctx context.Context, pool *pgxpool.Pool, okcli *okxexec.Clie
 		WHERE channel IN ('account','balance_and_position') ORDER BY ts DESC LIMIT 1`).Scan(&data); err == nil {
 		var top struct {
 			Details []struct {
-				Ccy string `json:"ccy"`
-				Eq  string `json:"eq"`
+				Ccy     string `json:"ccy"`
+				CashBal string `json:"cashBal"`
 			} `json:"details"`
 		}
 		if json.Unmarshal(data, &top) == nil && len(top.Details) > 0 {
@@ -60,8 +65,8 @@ func tradingFundMap(ctx context.Context, pool *pgxpool.Pool, okcli *okxexec.Clie
 	}
 	var rows []struct {
 		Details []struct {
-			Ccy string `json:"ccy"`
-			Eq  string `json:"eq"`
+			Ccy     string `json:"ccy"`
+			CashBal string `json:"cashBal"`
 		} `json:"details"`
 	}
 	if uerr := json.Unmarshal(raw, &rows); uerr != nil || len(rows) == 0 {

@@ -199,7 +199,7 @@ func attachVenueReaders(riskGate *risk.Gate, wd *guard.Warden, ledgerR *ledger.R
 	// 「读件缺席跳过本轮」与「真差超限」两文本分径）。
 	// T-0095 v2：交易户贡献=基金口径过滤求和（USDT∪open 腿基币行 eqUsd——
 	// 不按全账户取，账外尘口径内天然排除），白名单 FundCcy 同源。
-	ledgerR.WithMTM(mtmReader(pool, ctValReader(okcli))) // T-0076 盯市偏移
+	ledgerR.WithMTM(mtmReader(pool)) // 现货量镜像（T-0076 upl 径工单#58664 退役——现金基对拍）
 	// O-36422：dcd_mtm_drift resolver 退役（custody 纯币量裁示）——
 	// WithDcdOrders 读件缝随 resolver 三件套摘除。
 	ledgerR.WithBalances(func(ctx context.Context) (map[[2]string]float64, ledger.VenueParts, error) {

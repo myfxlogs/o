@@ -53,34 +53,29 @@ func TestMTMReaderSpotFullValueAndSwapIncrement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ctv := func(ctx context.Context, venue, inst string) (float64, bool) {
-		if inst == "ETH-USDT-SWAP" {
-			return 0.1, true
-		}
-		return 0, false
-	}
-	mv, err := mtmReader(pool, ctv)(ctx)
+	mv, err := mtmReader(pool)(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// O-34287 验收③：非 SWAP 腿偏移=基币原量入基币键（币量不折 USDT、
-	// 不需现价——量纲=币量非估值）；SWAP 增量仍 USDT 域。
+	// 不需现价——量纲=币量非估值）。
 	// ETH 买腿 +0.01 ETH；BTC 腿 +0.001 BTC（原币量径无价依赖）；
-	// 合约腿 USDT −1；quote 额腿缺 base 量仍跳过。
+	// 工单#58664：合约腿 upl 发射退役——USDT 键恒零（现金基对拍
+	// 浮盈两侧同不入）；quote 额腿缺 base 量仍跳过。
 	if d := mv[[2]string{"okx", "ETH"}]; d != 0.01 {
 		t.Fatalf("ETH 基币偏移=%v 应 0.01（qty_base 原币量）", d)
 	}
 	if d := mv[[2]string{"okx", "BTC"}]; d != 0.001 {
 		t.Fatalf("BTC 基币偏移=%v 应 0.001", d)
 	}
-	if d := mv[[2]string{"okx", "USDT"}]; d < -1.001 || d > -0.999 {
-		t.Fatalf("USDT 域应仅合约增量 -1（现货全值已归基币键）: %v", d)
+	if d := mv[[2]string{"okx", "USDT"}]; d != 0 {
+		t.Fatalf("USDT 域应恒零——合约 upl 退役（工单#58664 现金基对拍）: %v", d)
 	}
 	// closed 仓不入偏移。
 	if _, err := pool.Exec(ctx, `UPDATE fin_position SET closed_at=now() WHERE id=$1`, pid); err != nil {
 		t.Fatal(err)
 	}
-	if mv, err = mtmReader(pool, ctv)(ctx); err != nil {
+	if mv, err = mtmReader(pool)(ctx); err != nil {
 		t.Fatal(err)
 	} else if len(mv) != 0 {
 		t.Fatalf("closed 仓应零偏移: %v", mv)
@@ -107,111 +102,74 @@ func TestMTMReaderExcludesSimdrillLegs(t *testing.T) {
 	mkPos := func(sid int64, tag string) {
 		var xid, pid int64
 		if err := pool.QueryRow(ctx, `INSERT INTO fin_execution(inst_id,notional_usd,state)
-			VALUES($1,1,'open') RETURNING id`, "ETH-USDT-SWAP-"+tag).Scan(&xid); err != nil {
+			VALUES($1,1,'open') RETURNING id`, "ETH-USDT-"+tag).Scan(&xid); err != nil {
 			t.Fatal(err)
 		}
 		if err := pool.QueryRow(ctx, `INSERT INTO fin_position(execution_id,inst_id,notional_usd,strategy_ref)
-			VALUES($1,'ETH-USDT-SWAP',1,$2) RETURNING id`, xid, sid).Scan(&pid); err != nil {
+			VALUES($1,'ETH-USDT',1,$2) RETURNING id`, xid, sid).Scan(&pid); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, `INSERT INTO fin_order_leg(execution_id,leg_no,cl_ord_id,venue,side,inst_id,sz,px,state,sz_unit)
-			VALUES($1,1,$2,'okx','buy','ETH-USDT-SWAP',1,9999,'filled','contract')`,
+		if _, err := pool.Exec(ctx, `INSERT INTO fin_order_leg(execution_id,leg_no,cl_ord_id,venue,side,inst_id,sz,px,state,sz_unit,qty_base)
+			VALUES($1,1,$2,'okx','buy','ETH-USDT',0.01,2000,'filled','base',0.01)`,
 			xid, "cl-"+tag); err != nil {
 			t.Fatal(err)
 		}
 	}
 	mkPos(drillSid, "drill")
 	mkPos(liveSid, "live")
-	if _, err := pool.Exec(ctx, `INSERT INTO md_ticks(ts,venue,inst_id,last)
-		VALUES(now(),'okx','ETH-USDT-SWAP',2100)`); err != nil {
-		t.Fatal(err)
-	}
-	ctv := func(ctx context.Context, venue, inst string) (float64, bool) { return 0.1, true }
-	mv, err := mtmReader(pool, ctv)(ctx)
+	mv, err := mtmReader(pool)(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 仅 live 仓腿入偏移：1×0.1×(2100−9999)=−789.9；drill 腿 px=9999 同
-	// 构若泄漏会再叠 −789.9=−1579.8——断言恰为单份即排除实证。
-	if d := mv[[2]string{"okx", "USDT"}]; d < -790 || d > -789 {
-		t.Fatalf("USDT 偏移=%v 应仅 live 腿 −789.9（drill 腿已排）", d)
+	// 仅 live 仓腿入偏移：+0.01 ETH 基币量；drill 腿同构若泄漏会再叠
+	// +0.01=0.02——断言恰为单份即排除实证（工单#58664 后改现货腿夹具
+	// ——合约腿 upl 已退役零发射，simdrill 排除义须现货量镜像承托）。
+	if d := mv[[2]string{"okx", "ETH"}]; d != 0.01 {
+		t.Fatalf("ETH 偏移=%v 应仅 live 腿 +0.01（drill 腿已排）", d)
 	}
 }
 
-// 工单#53748 验收锚：手动仓 upl 快照 60s 陈+鲜价跳 $8 夹具——对账消费点
-// 须鲜 mark 重算（+8），不得用快照直给（−44.3415）；鲜度界/读败/entry 缺
-// 三回退径各钉。
-func TestMTMReaderManualPosFreshRecompute(t *testing.T) {
+// 工单#58664 退役钉：手动仓 fin_venue_position 在仓行 upl 发射全割——
+// 现金基对拍下 upl 两侧同不入对账（#53748 鲜 mark 重算链被本票吸收
+// 取代——upl 永不入对账=测量错位绝根）；fin_venue_position 行在册
+// 亦零偏移，合约/手动两族 upl 键恒缺。
+func TestMTMReaderUplRetired(t *testing.T) {
 	pool := testutil.Pool(t)
 	ctx := context.Background()
 	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO fin_account(account_id,venue,ccy,sub_type,state)
-		VALUES('acc-mtm53748','okx','USDT','trading','active')`); err != nil {
+		VALUES('acc-mtm58664','okx','USDT','trading','active')`); err != nil {
 		t.Fatal(err)
 	}
-	// 仓一行：快照 mtm_off=−44.3415（60s 陈旧值），entry=50000，cs=0.01，buy 1 手
 	if _, err := pool.Exec(ctx, `INSERT INTO fin_venue_position(account_id,venue,ticket,symbol,side,lots,contract_size,open_px,ccy,state,mtm_off,last_seen)
-		VALUES('acc-mtm53748','okx','t1','BTC-USDT-SWAP','buy',1,0.01,50000,'USDT','open',-44.3415,now()-interval '60 seconds')`); err != nil {
+		VALUES('acc-mtm58664','okx','t1','BTC-USDT-SWAP','buy',1,0.01,50000,'USDT','open',-44.3415,now())`); err != nil {
 		t.Fatal(err)
 	}
-	ctv := func(ctx context.Context, venue, inst string) (float64, bool) { return 0, false }
-
-	// 案①鲜价跳 +800（mid=50800）→重算 upl=1×0.01×800=+8 非快照 −44.3415
-	if _, err := pool.Exec(ctx, `INSERT INTO md_ticks(ts,venue,inst_id,bid,ask,last)
-		VALUES(now(),'okx','BTC-USDT-SWAP',50799,50801,50800)`); err != nil {
+	// 合约策略腿同栽——两族 upl 源齐在
+	var xid int64
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_execution(inst_id,notional_usd,state)
+		VALUES('BTC-USDT-SWAP',25,'open') RETURNING id`).Scan(&xid); err != nil {
 		t.Fatal(err)
 	}
-	mv, err := mtmReader(pool, ctv)(ctx)
-	if err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_position(execution_id,inst_id,notional_usd)
+		VALUES($1,'BTC-USDT-SWAP',25)`, xid); err != nil {
 		t.Fatal(err)
 	}
-	if d := mv[[2]string{"okx", "USDT"}]; d < 7.99 || d > 8.01 {
-		t.Fatalf("鲜价重算 upl 应 +8 非快照 −44.3415（快照错位噪声）: %v", d)
-	}
-
-	// 案②tick 陈化（10min 前=破 5min 鲜度界）→回退快照 −44.3415
-	if _, err := pool.Exec(ctx, `DELETE FROM md_ticks WHERE inst_id='BTC-USDT-SWAP'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO md_ticks(ts,venue,inst_id,bid,ask,last)
-		VALUES(now()-interval '10 minutes','okx','BTC-USDT-SWAP',50799,50801,50800)`); err != nil {
-		t.Fatal(err)
-	}
-	mv, err = mtmReader(pool, ctv)(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d := mv[[2]string{"okx", "USDT"}]; d < -44.35 || d > -44.33 {
-		t.Fatalf("陈 tick 破鲜度界应回退快照 −44.3415: %v", d)
-	}
-
-	// 案③tick 全缺→同回退快照（读败 fail-closed 保 visibility）
-	if _, err := pool.Exec(ctx, `DELETE FROM md_ticks WHERE inst_id='BTC-USDT-SWAP'`); err != nil {
-		t.Fatal(err)
-	}
-	mv, err = mtmReader(pool, ctv)(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d := mv[[2]string{"okx", "USDT"}]; d < -44.35 || d > -44.33 {
-		t.Fatalf("价缺应回退快照 −44.3415: %v", d)
-	}
-
-	// 案④open_px NULL∧mtm_off 在→快照回退径可达（NULL 扫败整行弃坑钉）
-	if _, err := pool.Exec(ctx, `UPDATE fin_venue_position SET open_px=NULL WHERE ticket='t1'`); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_order_leg(execution_id,leg_no,cl_ord_id,venue,side,inst_id,sz,px,state,sz_unit)
+		VALUES($1,1,'cl-58664','okx','buy','BTC-USDT-SWAP',1,50000,'filled','contract')`, xid); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO md_ticks(ts,venue,inst_id,bid,ask,last)
 		VALUES(now(),'okx','BTC-USDT-SWAP',50799,50801,50800)`); err != nil {
 		t.Fatal(err)
 	}
-	mv, err = mtmReader(pool, ctv)(ctx)
+	mv, err := mtmReader(pool)(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := mv[[2]string{"okx", "USDT"}]; d < -44.35 || d > -44.33 {
-		t.Fatalf("entry 缺应回退快照 −44.3415（鲜价在亦不可算价差）: %v", d)
+	if len(mv) != 0 {
+		t.Fatalf("两族 upl 源齐在亦应零偏移——现金基对拍浮盈两侧同不入（工单#58664）: %v", mv)
 	}
 }
