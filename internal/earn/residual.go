@@ -265,7 +265,7 @@ func (w *Worker) parkWhitelisted(ctx context.Context, ccy string, amt, usd float
 		w.persistCustody(ctx, ccy, amt)
 		return
 	}
-	w.afterMove(ctx, "residual_park", ccy, amt, "", 0,
+	w.afterMove(ctx, "residual_park", ccy, amt, "", 0, "", "",
 		fmt.Sprintf("白名单残币 %.8f %s 活期归口停泊 Earn（申购径零换手）", amt, ccy))
 }
 

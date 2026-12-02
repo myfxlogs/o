@@ -217,6 +217,7 @@ func (w *Worker) depositIdleFunding(ctx context.Context, amt float64) bool {
 		return false
 	}
 	w.afterMove(ctx, "earn_deposit", w.ccy, amt, "earn_out", -amt,
+		"funding", "earn",
 		fmt.Sprintf("funding 户闲资 %.8f USDT 直购 Earn 停泊（入金落 funding 径 T-0149）", amt))
 	return true
 }

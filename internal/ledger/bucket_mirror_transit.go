@@ -2,172 +2,243 @@ package ledger
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
-	"strings"
 	"time"
-
-	"o/internal/platform/escpost"
 )
 
-// bucket_mirror_transit.go —— 在途镜像三钉机件（O-53707 r3——打回#53816/
-// #53946 双返修）：预算核销化+链序约束+完成路径中性消耗+部署激活基线+
-// 正侧证据帽+transit_stuck 精确取。设计判例=KB inflight-budget-consumption-
-// not-reload（每拍重载无限透支/方向不匹噪声吸收/异链消耗虚充/史腿污染账基
-// 四坑定案）。行数闸拆分件——母件 bucket_mirror.go 守恒分解+镜像写径。
+// bucket_mirror_transit.go —— 在途逐笔 intent 闭环机件（O-53707 R4——
+// 验收打回 sha=4dbf4869b：正侧预算覆盖=bounded corruption，trading
+// 噪声被 earn 负侧消耗开预算误盖成账）。R4 根修形态（spec 钦定）：
+//
+//	①源侧临时抑制——孤立源户负差不写 fin_cashflow 腿，只开告警抑制
+//	  （rs.suppressed——影响显形不改账）；目的侧到位时源差仍在账上，
+//	  跨户零和守恒镜腿自然双腿落账；
+//	②逐笔 intent 闭环——fin_risk_decision.id 为键（fin_transit_intent
+//	  表，acct_transfer 永不复用作状态机）；op/venue/ccy/amt/src/dst/
+//	  initiated_at/deadline/completion 全字段，旧 intent 缺 src/dst
+//	  fail-closed 不登记；
+//	③transit_stuck 重造——逐笔 intent 到期未结清升件（occurred_at
+//	  业务龄口径钉死，禁 venue+ccy 净额互抵）；
+//	④日志节流——守恒闸拒/抑制按 key+符号+金额带状态变更制。
+//
+// 行数闸拆分件——母件 bucket_mirror.go 守恒分解+镜像写径。
 
-// sideKey 在途预算侧键（账户+方向——source 户负差/dest 户正差角色位）。
-type sideKey struct {
-	acct string
-	sign float64
+// transitOpWin 在途 op 窗表（spec②「按 Earn 现有语义优先考虑 15min
+// 量级窗 redeemInFlightWin 同语义」——earn 族两 op 同窗；表外 op
+// 零登记 fail-closed，DCD 链结算周期不同须真实证据另定窗=证不明
+// 不启用覆盖）。
+var transitOpWin = map[string]time.Duration{
+	"earn_redeem":  15 * time.Minute,
+	"earn_deposit": 15 * time.Minute,
 }
 
-// transitOpDir 在途证据 op 方向表（O-53707②返修——生产 35796 链实证：
-// earn_redeem=RedeemToTrading 开仓/网格赎回链（mover.go——赎回穿 funding
-// 摆渡→trading 终户，funding 穿行段 venue 账单腿自抵如#11648/#11649
-// 同刻±2.06）；earn_deposit=depositIdle 闲扫回存链反向 trading→earn。
-// 表外 op（dcd_settle=binance 域/dcd_baseline/residual 族=非划转语义）
-// 零覆盖 fail-closed）。
-var transitOpDir = map[string][2]string{
-	"earn_redeem":  {"earn", "trading"},
-	"earn_deposit": {"trading", "earn"},
+// transitIntent 在途 intent 投影行（fin_transit_intent——逐笔键
+// decision_id；src/dst_acct=登记时物化的 account_id 防读面漂移）。
+type transitIntent struct {
+	id          int64
+	decisionID  int64
+	venue, ccy  string
+	amt         float64
+	srcAcct     string
+	dstAcct     string
+	initiatedAt time.Time
+	deadline    time.Time
+	srcSettled  float64
+	dstSettled  float64
 }
 
-// transitSideBudget 在途侧预算（O-53707③返修——exactly-once 闭合+
-// 链序约束）。三维构成：
-//
-//	负侧（源户）预算=Σ证据amt（该户任源角 op）−Σ负向完成腿——证据核销制：
-//	  盖一次耗一绝，每拍不重载；
-//	正侧（目的户）预算=上游源户负向累计消耗−本户正向累计消耗——**链序约束**：
-//	  钱须先离源户（负侧消耗在账）才可言到目的户；trading MTM 噪声无上游
-//	  消耗=零预算结构性不盖（噪声正反交替纵有证据在案亦不入——O-53334
-//	  88腿事故形数学死亡）；
-//	消耗=侧户**全** acct_transfer 腿按符号分档累计（transit 镜腿+守恒配对
-//	  非transit镜腿+fin_venue_bill 账单腿同算——完成路径不问谁写，O-53707
-//	  打回③「非transit镜腿/正常入账腿不扣」残盖洞闭）；T-0060 后停泊链
-//	  无正常入账腿（earn_in/earn_out 停写在案），完成腿族=镜腿+账单腿。
-//
-// 严格加性不净值（反向腿不复原预算——自我纠正 reversal 腿计入对侧消耗，
-// 有界漏损方向=欠盖告警非过盖吸噪，fail-safe 向）。读败=空图 fail-closed。
-func (r *Runner) transitSideBudget(ctx context.Context, gkey string) map[sideKey]float64 {
-	out := map[sideKey]float64{}
-	venue, ccy, _ := strings.Cut(gkey, "/")
-	// 部署激活基线（O-53707 r3——打回#53946 迁移期预算污染根修）：
-	// 证据与消耗双腿只算 fin_0303 迁移生效后行——部署前噪声/旧镜腿
-	// 数千腿（生产实读 trading ±~3700/24h）不入账，否则正侧预算被史腿
-	// 压负=真赎回饿盖∨被史噪声充上游=53334 换向复活。基线源=
-	// schema_migrations append-only 簿记（零新增状态件）；迁移未在案
-	// =机制未激活零预算 fail-closed。
-	var activation time.Time
-	if err := r.pool.QueryRow(ctx, `SELECT applied_at FROM schema_migrations
-		WHERE version=303`).Scan(&activation); err != nil {
-		return out // 迁移未落地=在途机制未激活，零覆盖 fail-closed
-	}
-	evRows, err := r.pool.Query(ctx, `SELECT intent->>'op',
-		COALESCE(sum((intent->>'amt')::float8),0)
-		FROM fin_risk_decision WHERE reason='transfer' AND decision='allow'
-		AND intent->>'venue'=$1 AND intent->>'ccy'=$2
-		AND ts>=$3 AND ts>now()-interval '24 hours' GROUP BY 1`, venue, ccy, activation)
+// transitIntentBeat 在途 intent 生命周期拍上半（mirrorBucketTransfers
+// 入口单源——登记新证+载开账 intent 供当拍匹配）。stuck 升件判在
+// 腿写/结清收口之后跑（transitStuckCheck 尾拍——腿落账先于滞留判，
+// 当拍到期边界的完成腿不误升）。
+func (r *Runner) transitIntentBeat(ctx context.Context, accts []AccountRow) []transitIntent {
+	r.registerTransitIntents(ctx, accts)
+	return r.openTransitIntents(ctx)
+}
+
+// registerTransitIntents 新证登记：fin_risk_decision transfer 留痕行
+// →fin_transit_intent（decision_id 幂等）。字段钉死：intent 须载
+// op(窗表在册)/venue/ccy/amt>0/src/dst 子户名且解析到 distinct 活跃
+// 账户——缺任一字段=旧 intent 形 fail-closed 不登记（spec②「缺方向/
+// 账户/金额字段者不得参与覆盖」）。读败=本拍让位下拍重试（登记迟
+// 滞窗=deadline 自然收缩，方向=少抑制多告警 fail-visible）。
+func (r *Runner) registerTransitIntents(ctx context.Context, accts []AccountRow) {
+	rows, err := r.pool.Query(ctx, `SELECT id, ts, intent FROM fin_risk_decision
+		WHERE reason='transfer' AND decision='allow'
+		AND ts > now() - interval '26 hours'
+		AND NOT EXISTS (SELECT 1 FROM fin_transit_intent t
+			WHERE t.decision_id = fin_risk_decision.id)`)
 	if err != nil {
-		log.Printf("WARN [ledger] 在途证据读败 %s——本组按无盖处理: %v", gkey, err)
-		return out
+		r.rej.Inc("recon_probe_failed")
+		log.Printf("WARN [ledger] 在途 intent 证据读败——本拍登记让位: %v", err)
+		return
 	}
-	defer evRows.Close()
-	srcEv := map[string]float64{} // 源户证据累计（负侧预算底料）
-	dstOf := map[string]string{}  // 源户→目的户链联（正侧上游查径）
-	for evRows.Next() {
-		var op string
-		var amt float64
-		if err := evRows.Scan(&op, &amt); err != nil || amt <= 0 {
+	defer rows.Close()
+	// 子户名→account_id 解析面（fin_account 活跃册——compAccount 同
+	// 域；解析不出=该 intent fail-closed 跳过）。
+	subAcct := map[string]map[string]string{} // venue→sub→account_id
+	mirrorAcct := map[string]bool{}           // 镜像域账户集（okx 三桶）
+	for _, a := range accts {
+		if a.State != "active" {
 			continue
 		}
-		dir, ok := transitOpDir[op]
-		if !ok {
-			continue // 未知 op 零覆盖 fail-closed
+		if subAcct[a.Venue] == nil {
+			subAcct[a.Venue] = map[string]string{}
 		}
-		srcAcct := venue + ":" + dir[0]
-		srcEv[srcAcct] += amt
-		dstOf[srcAcct] = venue + ":" + dir[1]
+		subAcct[a.Venue][a.SubType] = a.ID
+		if a.Venue == "okx" && (a.SubType == "earn" || a.SubType == "funding" || a.SubType == "trading") {
+			mirrorAcct[a.ID] = true
+		}
 	}
-	// 消耗累计：同窗同 venue+ccy 全 acct_transfer 腿按户+符号分档
-	//（transit 与否/何源概不区——完成路径中性）。
-	negUse := map[string]float64{} // 户负向累计消耗
-	posUse := map[string]float64{} // 户正向累计消耗
-	coRows, err := r.pool.Query(ctx, `SELECT account_id, sign(amount),
-		COALESCE(sum(abs(amount)),0) FROM fin_cashflow
-		WHERE kind='acct_transfer'
-		AND venue=$1 AND ccy=$2 AND ts>=$3 AND ts>now()-interval '24 hours'
-		GROUP BY 1,2`, venue, ccy, activation)
-	if err != nil {
-		log.Printf("WARN [ledger] 在途核销读败 %s——保守按零预算处理: %v", gkey, err)
-		return map[sideKey]float64{}
+	type cand struct {
+		id     int64
+		ts     time.Time
+		op     string
+		venue  string
+		ccy    string
+		amt    float64
+		srcSub string
+		dstSub string
 	}
-	defer coRows.Close()
-	for coRows.Next() {
-		var acct string
-		var sgn, used float64
-		if err := coRows.Scan(&acct, &sgn, &used); err != nil {
+	var cands []cand
+	for rows.Next() {
+		var id int64
+		var ts time.Time
+		var raw []byte
+		if err := rows.Scan(&id, &ts, &raw); err != nil {
 			continue
 		}
-		if sgn < 0 {
-			negUse[acct] += used
-		} else {
-			posUse[acct] += used
+		var j struct {
+			Op    string  `json:"op"`
+			Venue string  `json:"venue"`
+			Ccy   string  `json:"ccy"`
+			Amt   float64 `json:"amt"`
+			Src   string  `json:"src"`
+			Dst   string  `json:"dst"`
 		}
+		if err := json.Unmarshal(raw, &j); err != nil {
+			continue
+		}
+		if _, ok := transitOpWin[j.Op]; !ok || j.Amt <= 0 ||
+			j.Venue == "" || j.Ccy == "" || j.Src == "" || j.Dst == "" {
+			continue // 表外 op/缺字段——fail-closed 不登记
+		}
+		srcID := subAcct[j.Venue][j.Src]
+		dstID := subAcct[j.Venue][j.Dst]
+		if srcID == "" || dstID == "" || srcID == dstID {
+			continue // 账户解析不出/同户自转——fail-closed
+		}
+		if j.Venue != "okx" || j.Ccy != "USDT" || !mirrorAcct[srcID] || !mirrorAcct[dstID] {
+			continue // 镜像域外 intent 不登记——覆盖面只吃 okx/USDT 三桶，
+			// 域外登记=到期假 stuck 升件（fail-closed 不启用覆盖同律）
+		}
+		cands = append(cands, cand{id, ts, j.Op, j.Venue, j.Ccy, j.Amt, j.Src, j.Dst})
 	}
-	// 负侧预算=证据−负向消耗；正侧预算=min(上游负向消耗,源户证据)−正向
-	// 消耗（链序+证据帽——打回#53946②钦定「正侧预算不得超过该证据链
-	// 上游已核销额」：消耗面含非证据链腿（守恒配对噪声对属异链同户）
-	// 可超证据额，帽防异链消耗虚充正侧预算）。
-	for srcAcct, ev := range srcEv {
-		if b := ev - negUse[srcAcct]; b > 0 {
-			out[sideKey{srcAcct, -1}] = b
+	for _, c := range cands {
+		win := transitOpWin[c.op]
+		if _, err := r.pool.Exec(ctx, `INSERT INTO fin_transit_intent
+			(decision_id,op,venue,ccy,amt,src_acct,dst_acct,initiated_at,deadline)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+			ON CONFLICT (decision_id) DO NOTHING`,
+			c.id, c.op, c.venue, c.ccy, c.amt,
+			subAcct[c.venue][c.srcSub], subAcct[c.venue][c.dstSub],
+			c.ts, c.ts.Add(win)); err != nil {
+			r.rej.Inc("write_err")
+			log.Printf("WARN [ledger] 在途 intent 登记写败 decision=%d: %v", c.id, err)
+			continue
 		}
-		dst := dstOf[srcAcct]
-		up := negUse[srcAcct]
-		if ev < up {
-			up = ev // 证据帽——上游核销归因以证据额为界
+		log.Printf("[ledger] 在途 intent 登记 #%d op=%s %s/%s %.4f %s→%s（窗 %s）",
+			c.id, c.op, c.venue, c.ccy, c.amt,
+			subAcct[c.venue][c.srcSub], subAcct[c.venue][c.dstSub], win)
+	}
+}
+
+// openTransitIntents 当前 open 集（登记后/结算后各拍重载——结算额
+// 以库为准不吃内存态，重启零丢）。
+func (r *Runner) openTransitIntents(ctx context.Context) []transitIntent {
+	rows, err := r.pool.Query(ctx, `SELECT id,decision_id,venue,ccy,amt,
+		src_acct,dst_acct,initiated_at,deadline,src_settled,dst_settled
+		FROM fin_transit_intent WHERE state='open' ORDER BY initiated_at`)
+	if err != nil {
+		r.rej.Inc("recon_probe_failed")
+		log.Printf("WARN [ledger] 在途 intent 开账读败——本拍按空集: %v", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []transitIntent
+	for rows.Next() {
+		var it transitIntent
+		if err := rows.Scan(&it.id, &it.decisionID, &it.venue, &it.ccy, &it.amt,
+			&it.srcAcct, &it.dstAcct, &it.initiatedAt, &it.deadline,
+			&it.srcSettled, &it.dstSettled); err != nil {
+			continue
 		}
-		if b := up - posUse[dst]; b > 0 {
-			out[sideKey{dst, 1}] = b
-		}
+		out = append(out, it)
 	}
 	return out
 }
 
-// transitStuckCheck 在途滞留升件（O-53707③钉：只算 source_table=
-// 'md_account_events' AND transit=true 在途镜腿——守恒配对腿/fin_venue_bill
-// 单边账/他源 acct_transfer 概不入集）。同 venue+ccy 净额=在途段挂账
-// 未完（配对自抵零），最老腿过 24h 结算截止且净额超容差=滞留实锤升件
-// （dedup 24h 同 scope；销案后续漂=新事证重升）。
-func (r *Runner) transitStuckCheck(ctx context.Context, tol float64) {
-	rows, err := r.pool.Query(ctx, `SELECT venue,ccy,sum(amount),min(ts)
-		FROM fin_cashflow WHERE kind='acct_transfer'
-		AND source_table='md_account_events' AND transit
-		GROUP BY venue,ccy`)
-	if err != nil {
-		r.rej.Inc("recon_probe_failed")
-		log.Printf("WARN [ledger] 在途滞留探测读败: %v", err)
-		return
+// transitCover 孤立差在途覆盖判（bucket_mirror.go 非守恒组逐成员
+// 消费——两分支互斥）：
+//
+//	负差（delta<0）→源侧抑制：acct=某 open intent src_acct 且
+//	  |delta|≤Σ该 intent src 余量+tol（全额可解释才抑——解释不全
+//	  整组照告警 fail-visible）→rs.suppressed=true 零腿零升件；
+//	正差（delta>0）→目的侧完成证据腿：acct=某 open intent dst_acct
+//	  且该 intent src 已结清（≥amt−tol——源腿在账=链序约束）且
+//	  |delta|≈其 dst 余量（±tol——精确额配对防噪声吸收，审计反证一
+//	  +3 噪声形数学死亡）→写 acct_transfer 腿（transit=false 真完成
+//	  腿）+dst_settled 归因；
+//	余者→守恒闸拒日志径（节流面）留差走 ledger_diff。
+//
+// open 集=transitIntentBeat 载入（venue/ccy 已在 intent 行物化）。
+func transitCover(open []transitIntent, acct, venue, ccy string,
+	delta, tol float64, now time.Time) (suppressed bool, complete *transitIntent) {
+	if delta < 0 {
+		var cover float64
+		for _, it := range open {
+			if it.srcAcct == acct && it.venue == venue && it.ccy == ccy &&
+				now.Before(it.deadline) {
+				cover += it.amt - it.srcSettled
+			}
+		}
+		if cover > 0 && math.Abs(delta) <= cover+tol {
+			return true, nil
+		}
+		return false, nil
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var venue, ccy string
-		var sum float64
-		var oldest time.Time
-		if err := rows.Scan(&venue, &ccy, &sum, &oldest); err != nil {
+	for i := range open {
+		it := &open[i]
+		if it.dstAcct != acct || it.venue != venue || it.ccy != ccy ||
+			!now.Before(it.deadline) {
 			continue
 		}
-		if math.Abs(sum) <= tol || time.Since(oldest) <= 24*time.Hour {
+		if it.srcSettled < it.amt-tol {
+			continue // 源腿未在账——链序约束（dst 正差先到=无源证不盖）
+		}
+		need := it.amt - it.dstSettled
+		if need <= tol {
 			continue
 		}
-		scope := fmt.Sprintf("transit_stuck_%s_%s", venue, ccy)
-		note := fmt.Sprintf("在途结算滞留升件 %s/%s: 在途镜腿净额 %.4f 超容差 %.2f 且最老腿 %s 过 24h 结算截止窗——Earn 在途段挂账未完，定性归唤知会话",
-			venue, ccy, sum, tol, oldest.Format("01-02 15:04"))
-		if _, err := escpost.Insert(ctx, r.pool, "对账", scope, note, 24*time.Hour); err != nil {
-			r.rej.Inc("write_err")
-			log.Printf("WARN [ledger] transit_stuck 升件写败 %s: %v", scope, err)
+		if math.Abs(math.Abs(delta)-need) <= tol {
+			return false, it
 		}
 	}
+	return false, nil
+}
+
+// mirrorSigKey 守恒闸拒/抑制日志节流键（key+符号+金额带状态变更制——
+// spec⑤「不得每秒刷同一形态」：同 key 同号同金额带=静默，变更/新现/
+// 消解各落一行）。
+func mirrorSigKey(kind, gkey, acct string, delta, tol float64) string {
+	sign := 1
+	if delta < 0 {
+		sign = -1
+	}
+	bandW := math.Max(tol, 1.0)
+	band := int64(math.Floor(math.Abs(delta) / bandW))
+	return fmt.Sprintf("%s|%s|%s|%d|%d", kind, gkey, acct, sign, band)
 }

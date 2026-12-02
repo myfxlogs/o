@@ -173,6 +173,14 @@ func (r *Runner) alertLedgerDiff(ctx context.Context, acct, venue, ccy string,
 	if !over {
 		return
 	}
+	// O-53334③ 费尘分级择回（O-53707 R4——审计要求明说替代关系：
+	// O-53413 滞回闸管「销案后带内振荡复火」，不管「首次小额噪声
+	// 升件」两轴正交不替代；本闸=升件前置分级，残差≤ledger.fee_dust_
+	// usd 且全构成可归因 24h 费腿粒度→落量表行不升件，不可归因/
+	// 超阈 fail-closed 照旧走下方升件径）。
+	if r.feeDustDowngrade(ctx, acct, venue, ccy, diffUSD, tol, exempt, dout) {
+		return
+	}
 	r.rej.Inc("diff_alert")
 	// 业主令 2026-11-10：告警载初诊（出入金标识+簿记构成——
 	// 「只报发现不答钱从哪来」病灶，见 diff_brief.go）。

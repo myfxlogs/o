@@ -16,6 +16,10 @@ import (
 type reconRow struct {
 	acct, venue, ccy string
 	eq, net          float64
+	// suppressed 在途源侧临时抑制标记（O-53707 R4——镜像机件置位：
+	// 孤立负差被 open intent 源侧覆盖→不写腿不告警，delta 留账上
+	// 待目的侧到位守恒配对；到期未结清走 intent stuck 升件径）。
+	suppressed bool
 }
 
 // reconRows 对拍行集装配（原 reconAccounts 前段原样——账户遍历/
@@ -90,7 +94,7 @@ func (r *Runner) reconRows(ctx context.Context, accts []AccountRow,
 			if tradingOf(v) == a.ID {
 				net += nativeBase[[2]string{v, ccy}] + mtmMap[[2]string{v, ccy}]
 			}
-			rs = append(rs, reconRow{a.ID, v, ccy, ven[k], net})
+			rs = append(rs, reconRow{acct: a.ID, venue: v, ccy: ccy, eq: ven[k], net: net})
 		}
 	}
 	return rs
@@ -114,6 +118,9 @@ func (r *Runner) reconAccounts(ctx context.Context,
 	// rs.net 原地回写使告警判据见镜像后净额（可见差腿簿非豁免）。
 	r.mirrorBucketTransfers(ctx, rs, accts, tol)
 	for _, x := range rs {
+		if x.suppressed {
+			continue // R4 源侧在途抑制——差显形归 intent 闭环/stuck 升件径
+		}
 		// T-0081 已知残差豁免：未过期豁免额补进容差——只压已定性部分，
 		// unexplained 超额仍即报（豁免≠白名单静默一切）。
 		var exempt float64

@@ -51,6 +51,7 @@ func (w *Worker) RedeemToTrading(ctx context.Context, usdAmt float64) error {
 	out, terr := w.transfer(ctx, w.ccy, amt, okxexec.AcctFunding, okxexec.AcctTrading)
 	if out == txMoved {
 		w.afterMove(ctx, "earn_redeem", w.ccy, amt, "earn_in", amt,
+			"earn", "trading",
 			fmt.Sprintf("开仓前赎回 %.4f USDT 回拢交易户（notional %.4f+buffer %.1f bps）", amt, usdAmt, bps))
 		return nil
 	}
@@ -87,6 +88,7 @@ func (w *Worker) depositIdle(ctx context.Context, amt float64) (moved bool) {
 		return false
 	}
 	w.afterMove(ctx, "earn_deposit", w.ccy, amt, "earn_out", -amt,
+		"trading", "earn",
 		fmt.Sprintf("闲资 %.8f USDT 回存 Earn 停泊（sweep_min_usd 阈上）", amt))
 	return true
 }
@@ -126,10 +128,15 @@ func (w *Worker) transfer(ctx context.Context, ccy string, amt float64, from, to
 
 // afterMove 钱动成：decision(transfer)+cashflow 双行留痕+停泊快照事件锚定刷。
 // ccy 显式传参（T-0095 v3 残币归口扩非本位币——intent 凭据行记真币种）。
+// src/dst=在途 intent 源/目的子户名（O-53707 R4 逐笔闭环原料——fin_
+// account.sub_type 词表；两跳链记净端点 trading→earn，funding 中间
+// 户瞬态孤差走守恒闸拒/ledger_diff 显形径不吞）；空串=无在途语义
+// （residual_park 等零换手归口——登记面 fail-closed 不收）。
 // 留痕写败不回滚钱动（ALERT+计数；对账环差即报兜底）。
-func (w *Worker) afterMove(ctx context.Context, op, ccy string, amt float64, kind string, cashAmount float64, msg string) {
+func (w *Worker) afterMove(ctx context.Context, op, ccy string, amt float64, kind string, cashAmount float64, src, dst, msg string) {
 	intent, _ := json.Marshal(map[string]any{
-		"kind": "transfer", "op": op, "venue": w.venue, "ccy": ccy, "amt": amt})
+		"kind": "transfer", "op": op, "venue": w.venue, "ccy": ccy, "amt": amt,
+		"src": src, "dst": dst})
 	var dID int64
 	if err := w.pool.QueryRow(ctx, `INSERT INTO fin_risk_decision(intent,decision,reason,config_gen)
 		VALUES($1,'allow','transfer',$2) RETURNING id`, intent, w.cfg.Generation()).Scan(&dID); err != nil {
