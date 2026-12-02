@@ -88,6 +88,13 @@ func compAccount(accts []AccountRow, venue, sub string) string {
 	return ""
 }
 
+// CompAccount=compAccount 只读导出件（工单#53947——tools/reconview 账户级
+// 归户对拍与 reconRows 同口径消费；纯函数零 Runner 态，导出非复制防
+// N写一致件漂移——归户规则改动单点生效）。
+func CompAccount(accts []AccountRow, venue, sub string) string {
+	return compAccount(accts, venue, sub)
+}
+
 // foldAcctKeys 账户域键→venue 域折叠（基线武装径用——native_baseline
 // intent 域键=venue+ccy 原样；eq 求和、wl 存在性折叠）。
 func foldAcctKeys(ven map[[2]string]float64, wl map[[2]string]bool) (venV map[[2]string]float64, wlV map[[2]string]bool) {
