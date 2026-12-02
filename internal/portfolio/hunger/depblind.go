@@ -39,6 +39,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 const (
@@ -118,6 +119,24 @@ func (s *Sensor) ProbeDeps(ctx context.Context) error {
 	if err := s.depCensus(ctx, pairs); err != nil {
 		return fmt.Errorf("依赖对清单行: %w", err)
 	}
+	// 工单#54473 腿族新入集键宽限册维护（coverage coverSeen 同构——键
+	// 入集→订阅→采集→桥投影全链分钟级，键龄内判盲=结构性假阳）：
+	// 每拍按当集重建——在集键保首见戳/新键落今戳/离集键除册复入重计。
+	{
+		now := s.now()
+		seen := make(map[string]time.Time)
+		for _, p := range pairs {
+			if p.family != "leg" {
+				continue
+			}
+			first, ok := s.depLegSeen[p.producer]
+			if !ok {
+				first = now
+			}
+			seen[p.producer] = first
+		}
+		s.depLegSeen = seen
+	}
 	var errs []error
 	for _, p := range pairs {
 		if err := s.probeDep(ctx, p); err != nil {
@@ -160,6 +179,15 @@ func (s *Sensor) probeDep(ctx context.Context, p depPair) error {
 	}
 	if !blind {
 		return nil
+	}
+	// 工单#54473 腿族新入集键宽限：键龄<coverNewGraceMin（coverage 同源
+	// 常数——订阅→采集→投影全链延迟上界同物理径）不判盲；册缺键=
+	// 保守照判（册维护在 ProbeDeps 拍首——缺键=非本拍新入形不虚构宽限）。
+	if p.family == "leg" {
+		if first, ok := s.depLegSeen[p.producer]; ok &&
+			s.now().Sub(first) < coverNewGraceMin*time.Minute {
+			return nil
+		}
 	}
 	// O-46378 修二：signal 对消费者族死活性闸——「族死≠眼瞎」（lesson#97
 	// canon）：消费者 template_ref 族 fin_strategy 零活员（有退役行∧
