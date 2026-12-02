@@ -121,6 +121,7 @@ func TestInstFitOKCoversExecFam(t *testing.T) {
 		"staking-defi-parking":    "okx:ETH",
 		"signal-bot-relay":        "BTC-USDT-SWAP",
 		"mt5_dir_mom":             "XAUUSDm",
+		"gold_donchian":           "GOLD#",
 		"xsec-perp-mom-basket":    "BTC-USDT-SWAP",
 		"funding-extreme-fade":    "BTC-USDT-SWAP",
 		"mark-last-disloc-fade":   "BTC-USDT-SWAP",
