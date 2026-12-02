@@ -66,6 +66,31 @@ oe_lock() { # $1=note
     >/dev/null 2>&1 || true # tolerate: 等锁行写败不阻断跑——审计件非硬闸（同纪元3已退 GC 行式）
 }
 
+# 工单#53534：整机互斥闸（fd6）——跨 worktree 并发跑共享测资无互斥
+# 致死实证（2026-12-01 20:03 列车合并点×20:07 施工盖戳互染双红,
+# 隔离复现全绿）。TOPKEY/fd9 只串同 checkout（跨 wt 并发=设计内合法
+# 恰是病灶）；fd10 只罩租约+go test 段；迁移排练/桥审计/env 探测等
+# 全链他段共享测资面=互染域。修法候选①采纳：入口整机 flock 串行化
+# ——成本=排队延迟（票面在案），收益=并发互染致死绝根。fd 谱重排:
+# 6=整机全局锁(最先拿防序倒)/9=TOPKEY/7=SHA戳域/8=DB租约/10=谱锁。
+# 阻塞上界 7200s（双跑链式最坏窗——超时 fail 报 holder 不假绿）；
+# flock OFD 语义=进程亡锁自释无尸占。
+MLOCK="/tmp/o-checkall-machine-global.lock"
+exec 6>"$MLOCK"
+if ! flock -n 6 2>/dev/null; then
+  MHOLDER=$(fuser "$MLOCK" 2>/dev/null | tr -s ' ' '\n' | grep -v "^$$\$" | head -3 | tr '\n' ' ' || true) # tolerate: 同 fd9 holder 取证形
+  MHPID=$(printf '%s' "$MHOLDER" | awk '{print $1}') # tolerate: 同上
+  MLOCK_AGE=$(ps -o etimes= -p "$MHPID" 2>/dev/null | tr -d ' ' || true) # tolerate: 同上
+  echo "⏳ [check-all] 整机互斥等锁——前跑在途 holder pid=[${MHOLDER:-?}]（票#53534 整机串；锁龄=${MLOCK_AGE:-?}s，阻塞上界 7200s）" >&2
+  oe_lock "check_all 整机互斥等锁 holder=[${MHOLDER:-?}] 锁龄=${MLOCK_AGE:-?}s"
+  if ! flock -w 7200 6; then
+    oe_lock "check_all 整机互斥等锁超时 holder=[${MHOLDER:-?}] 锁龄=${MLOCK_AGE:-?}s"
+    fail "整机互斥锁等锁超时 7200s——holder pid=[${MHOLDER:-?}]；前跑在途过或锁泄漏,ps核查后重试"
+  fi
+  oe_lock "check_all 整机互斥锁到手（前跑已退续跑）"
+  echo "✅ [check-all] 整机互斥锁到手（前跑已退）——续跑" >&2
+fi
+
 exec 9>"$LOCK"
 if ! flock -n 9 2>/dev/null; then
   HOLDER=$(fuser "$LOCK" 2>/dev/null | tr -s ' ' '\n' | grep -v "^$$\$" | head -3 | tr '\n' ' ' || true) # tolerate: fuser 败/空集=holder 未知如实报 ?
