@@ -223,12 +223,13 @@ func InstFitOK(template, instID string) bool {
 		// 同收——篮族成分腿/ fade 族标的腿皆 USDT 本位永续构型；篮复合
 		// 编码面归评估臂另件（inst 闸=可交易单元形核非篮成员数核）。
 		return classifyInst(instID) == formSwapPerp && IsUSDTInst(instID)
-	case "mt5_dir_mom":
+	case "mt5_dir_mom", "gold_donchian":
 		// O-35163 CFD 方向族——inst=venue='mt5' 官名实读（md_klines
 		// venue='mt5' inst 集本体：XAUUSDm/BTCUSDm 形——官名方言禁猜
 		// 枚举，结构闸=拒 OKX inst 形（-SWAP$/-\d{6}$/期权形/pseudo键），
 		// formOther 域放行即 CFD 官名域；评估臂只产 venue='mt5' 棒源
 		// inst，构型闸为提案侧二道防线非宇宙白名单）。
+		// gold_donchian=O-54600 xmglobal CFD 官名域同判（GOLD# 形）。
 		return classifyInst(instID) == formOther && !venueCcyRe.MatchString(instID)
 	case "quarter_basis_long", "perp_quarter_spread", "quarter-calendar-spread":
 		// basis 两族——腿=季度远期形（-\d{6}$ 尾，币/ USDT 本位皆可）。

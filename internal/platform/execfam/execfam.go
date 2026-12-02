@@ -23,8 +23,9 @@ var set = map[string]bool{
 	// 臂另棒(同quarter_basis_short缺margin册注先例),卡#531289复裁件
 	"xvenue-carry": true,
 	"stake-carry":  true,
-	"dir_perp_mom": true, "perp-trend-daily": true, "mt5_dir_mom": true, // T-0160/T-0215/T-0216 历次落位同集（原 lifecycle.paperTemplates 册归并——quarter_basis_short=spot_short 腿缺 margin 能力面不在册）；dcd_put=T-0353 件②④复役登记（USDT 计价腿=基金钱常径——executor DcdQuote/DcdTrade 方向无关、paper 摊提同式、open 派发同 case，全链贯通验证在案）；xvenue-carry=T-0377 paper 径贯通登记（T-0144 双腿开户全链可达：评估前置拒/模板门闸双闸开）——open 派发仍 opener 永拒显式禁（T-0144 armed→open 钉死，T-0145 真执行另票），登记语义=paper 结算域贯通非真单径；dir_perp_mom=方向族首发 paper-only 登记（棒1——eval→proposal→paper→MTM 记账链贯通；真单径=executor+单腿演习件另棒，Drillable=false 拦 probe→live 在位）；perp-trend-daily=方向趋势族 paper-only 登记（工单#11481——Donchian 突破+winrate-CI 评估臂，eval→proposal→paper→MTM 链同棒1贯通；真单径另棒同裁定）；mt5_dir_mom=O-35163 CFD 方向动量族 paper-only 登记（模板#2074 legs=cfd_long/cfd_short settle=mtm——dirmom venue='mt5' 评估臂在案，eval→proposal→paper→dirpaper MTM 链贯通；live 构型位 fail-closed 桩：eq=0+Drillable 未产能，真单径不建）
-	"grid_spot": true, // 工单#25840 OKX原生网格族登记——paper 域提案门开
+	"dir_perp_mom": true, "perp-trend-daily": true, "mt5_dir_mom": true, // T-0160/T-0215/T-0216 历次落位同集（原 lifecycle.paperTemplates 册归并
+	"gold_donchian": true, // 工单O-54600 GOLD# Donchian60/20 paper 探针——eval→proposal→paper→dirpaper MTM 链同 mt5_dir_mom 贯通；真单径未建（paper-only，excell Drillable=false 拦 probe→live 在案）——quarter_basis_short=spot_short 腿缺 margin 能力面不在册）；dcd_put=T-0353 件②④复役登记（USDT 计价腿=基金钱常径——executor DcdQuote/DcdTrade 方向无关、paper 摊提同式、open 派发同 case，全链贯通验证在案）；xvenue-carry=T-0377 paper 径贯通登记（T-0144 双腿开户全链可达：评估前置拒/模板门闸双闸开）——open 派发仍 opener 永拒显式禁（T-0144 armed→open 钉死，T-0145 真执行另票），登记语义=paper 结算域贯通非真单径；dir_perp_mom=方向族首发 paper-only 登记（棒1——eval→proposal→paper→MTM 记账链贯通；真单径=executor+单腿演习件另棒，Drillable=false 拦 probe→live 在位）；perp-trend-daily=方向趋势族 paper-only 登记（工单#11481——Donchian 突破+winrate-CI 评估臂，eval→proposal→paper→MTM 链同棒1贯通；真单径另棒同裁定）；mt5_dir_mom=O-35163 CFD 方向动量族 paper-only 登记（模板#2074 legs=cfd_long/cfd_short settle=mtm——dirmom venue='mt5' 评估臂在案，eval→proposal→paper→dirpaper MTM 链贯通；live 构型位 fail-closed 桩：eq=0+Drillable 未产能，真单径不建）
+	"grid_spot":     true, // 工单#25840 OKX原生网格族登记——paper 域提案门开
 	// （判词卡→提案→paper 链贯通）；真单径=okxgrid venue原生bot适配器非
 	// execution.Executor 腿语义——live 晋升双闸：O-41370 后 drill 径通
 	// （ShapeGridBot=bot 创建→挂单→喂价→kill 全径仿真凭据产能，
@@ -120,6 +121,7 @@ var paperOnly = map[string]bool{
 	// 另件——funding 通用臂照记不虚构 pnl，fail-closed 不晋升）。
 	"xsec-perp-mom-basket": true, "funding-extreme-fade": true,
 	"mark-last-disloc-fade": true,
+	"gold_donchian":         true, // 工单O-54600 GOLD# Donchian60/20 paper 探针族——dirpaper MTM/出场摊提域成员（价源 md_ticks CFD 户域构造参；出场=结构翻面 dir_signal_flip 单径——spec「无止损硬线靠结构出场」stop/take/ttl 豁免在 dirpaper 册）
 }
 
 // PaperOnly 模板属 paper-only 裁定族否。
@@ -155,6 +157,7 @@ var riskShapes = map[string]uint8{
 	"dir_perp_mom":            ShapeLeveraged | ShapeFunded, // 方向 perp——杠杆+资金费
 	"perp-trend-daily":        ShapeLeveraged | ShapeFunded,
 	"mt5_dir_mom":             ShapeLeveraged | ShapeFunded, // O-35163 CFD——保证金杠杆+swap 隔夜融资拖磨（杠杆把潜在亏推过本金线=越线归业主同判例#1）
+	"gold_donchian":           ShapeLeveraged | ShapeFunded, // O-54600 CFD 金趋势——保证金杠杆+swap 计费定性终审件②在途（SwapNone 自报与 canon 实收歧义未决前从严带标）
 	"signal-bot-relay":        ShapeLeveraged | ShapeFunded, // 卡#550054 骨架——信号载体=USDT 永续
 	"quarter_basis_long":      ShapeLeveraged,               // 季度远期腿=期货保证金形（无资金费位）
 	"perp_quarter_spread":     ShapeLeveraged | ShapeFunded, // perp 腿背资金费（basis.go:128 实证——perp_quarter_spread 专属 funding 记账臂）

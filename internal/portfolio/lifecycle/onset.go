@@ -12,7 +12,12 @@ import (
 // 新鲜判/死签放行/晋升收口/一仓律五消费面同读）。
 var onsetEntryTmpl = map[string]bool{
 	"dir_perp_mom": true, "mt5_dir_mom": true,
+	"gold_donchian": true, // O-54600：Donchian 信号期=状态非事件——60 破起一次入场、20 反破题殁，龄键 signal_age_bars 同域
 }
+
+// structureExitTmpl 结构出场族名册（dirpaper 消费——册内族免止/盈/TTL
+// 三机械闸，出场=信号翻面单径。O-54600 spec「无止损硬线靠结构出场」）。
+var structureExitTmpl = map[string]bool{"gold_donchian": true}
 
 // onsetMaxAge 新鲜阈读面（同键 research.dirmom.onset_max_age_bars——
 // 与研究臂 params 同语义同源；键缺/读败按 1，fin_0301 种键）。

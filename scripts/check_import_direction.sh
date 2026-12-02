@@ -182,6 +182,16 @@ internal/research/gridfit -> internal/platform/notify
 internal/research/gridfit -> internal/platform/rejects
 internal/research/gridfit -> internal/platform/roster
 internal/research/gridfit -> internal/research/armwatch
+# 工单O-54600 GOLD# Donchian60/20 探针评估臂（goldtr——dirtrend 同形
+# 臂壳边集+writefail 拍败通道）。
+internal/research/goldtr -> internal/platform/config
+internal/research/goldtr -> internal/platform/execfam
+internal/research/goldtr -> internal/platform/notify
+internal/research/goldtr -> internal/platform/rejects
+internal/research/goldtr -> internal/platform/roster
+internal/research/goldtr -> internal/platform/writefail
+internal/research/goldtr -> internal/research/armwatch
+internal/research/goldtr -> internal/research/evalgate
 internal/research/trendmech -> internal/platform/config
 internal/research/trendmech -> internal/platform/notify
 internal/research/trendmech -> internal/platform/rejects

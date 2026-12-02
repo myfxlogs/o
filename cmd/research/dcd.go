@@ -26,6 +26,7 @@ import (
 	"o/internal/research/evalgate"
 	"o/internal/research/funding"
 	"o/internal/research/gapscan"
+	"o/internal/research/goldtr"
 	"o/internal/research/grammar"
 	"o/internal/research/gridcfd"
 	"o/internal/research/gridfit"
@@ -142,6 +143,11 @@ func researchArms(ctx context.Context, errc chan<- error, pool *pgxpool.Pool,
 	go dirmom.NewRunnerVenue(pool, cfg, "xmglobal", "%", "mt5_dir_mom", "MT5方向评估-xm").
 		AttachAlerter(alerter).Run(ctx, errc)
 	go gridcfd.NewRunnerVenue(pool, cfg, "xmglobal", "grid_cfd", "网格评估-cfd-xm").
+		AttachAlerter(alerter).Run(ctx, errc)
+	// 工单O-54600 GOLD# Donchian60/20 paper 探针评估臂（O-54599 普查 rank1
+	// 交付件③——双通道态机：60 破起题/20 反破殁；verdict 持题 proposed
+	// +龄证据走 onset 律；题殁 rejected=dir_signal_flip 结构出场触发）。
+	go goldtr.NewRunnerVenue(pool, cfg, "xmglobal", "金趋势评估-xm").
 		AttachAlerter(alerter).Run(ctx, errc)
 	// T-0379 MT5 族 broker 接入标准径臂（凭据发现→探测→映射闸→paper 态——
 	// md=候选正本池/fin=凭据+ops_event+请求盒正本池；凭据域只读）。

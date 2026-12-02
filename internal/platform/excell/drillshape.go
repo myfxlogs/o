@@ -37,10 +37,12 @@ func LegShapeOf(tmpl string) (LegShape, bool) {
 		// （占用格出真演习格同 dir_perp_mom 先例；xsec 篮族=篮复合腿形
 		// 未册=drillUnsupported 白名单，勿虚开）。
 		return ShapeOKXSingleLeg, true
-	case tmpl == "mt5_dir_mom":
+	case tmpl == "mt5_dir_mom" || tmpl == "gold_donchian":
 		// O-41368 CFD 方向动量族——单 cfd 腿（venue=名册 cfd 户 exness/
 		// xmglobal，腿 venue 直记不并 mt5 键 fin_0257 律）；Drillable
 		// 同径产能=probe→live 毕业凭据面解锁（live 构型闸位不动）。
+		// gold_donchian=O-54600 金趋势 CFD 单腿同形（paper-only 族——
+		// 演习产能开、execfam.PaperOnly+live 构型闸分守）。
 		return ShapeCFDSingleLeg, true
 	case tmpl == "grid_spot":
 		// O-41370 venue 原生网格族——无腿可钻：bot=OKX tradingBot/grid
