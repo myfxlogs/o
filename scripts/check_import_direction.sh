@@ -81,6 +81,9 @@ internal/portfolio/hunger -> internal/platform/condreq
 internal/portfolio/hunger -> internal/platform/legset
 internal/portfolio/hunger -> internal/platform/selfprobe
 internal/portfolio/hunger -> internal/platform/escpost
+# O-54610：portcap=组合风险帽纯函数包——evstat 纯统计库（Pearson
+# 相关性输入）同 platform 基础件边，零 IO 零状态。
+internal/portfolio/portcap -> internal/platform/evstat
 internal/research/ctx -> internal/platform/selfprobe
 internal/risk -> internal/platform/config
 internal/trading/execution -> internal/platform/config

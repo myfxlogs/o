@@ -111,3 +111,4 @@ hedge.*	dm	BTC挖矿对冲覆盖件自参数（inst_id/ratio/beat_ivl_s/min_diff
 riskunit.*	dm	风险单位 canonical shadow 旁路参数（O-54602 B1——度量层键域：shadow 拍参+族/inst R_unit 种子+单位名义）
 grid.inventory.*	dm	网格库存 skew 代理 observe 参数（O-54607——target_base_pct/band_pct/action 三键；观察档影子件非判据）
 evidence.ladder.*	dm	证据→规模阶梯 shadow 判据键域（O-54608 C1——四维阈值/regime带/滞回拍数/档封顶；shadow 旁路零闸接）
+riskcap.*	dm	组合风险帽 shadow 度量键域（O-54610 B3——四维帽值 venue/coin/margin/corr+锁仓溢价+簇名单 tax.*+拍距/stale阈；shadow 旁路零闸接）

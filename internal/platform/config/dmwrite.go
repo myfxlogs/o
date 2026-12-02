@@ -56,6 +56,7 @@ var dmWritableGlobs = []string{
 	"riskunit.*",                        // 风险单位 shadow 旁路参数（O-54602——度量层键域：shadow 拍参/ref_f 网格/族-inst R_unit 种子）
 	"grid.inventory.*",                  // 网格库存 skew 代理 observe 参数（O-54607——target/band/action 三键观察档影子件）
 	"evidence.ladder.*",                 // 证据→规模阶梯 shadow 判据键域（O-54608 C1——四维阈值/regime带/滞回拍数/档封顶；shadow 旁路零闸接）
+	"riskcap.*",                         // 组合风险帽 shadow 度量键域（O-54610 B3——四维帽值/锁仓溢价/U上限/相关阈/簇名单/拍距/stale阈；shadow 旁路零闸接）
 	"gapscan.scan_timeout_s",            // gap 扫描超时
 	"oppsurface.scan_timeout_s",         // 机会面扫描超时（O-49732）
 	"dm.hunger.*",                       // 饥饿响应自参数（检测窗）
