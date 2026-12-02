@@ -107,11 +107,12 @@ func (r *Runner) projectProposalsByID(ctx context.Context, ids []int64) error {
 		var id, evalID int64
 		var inst, direction string
 		var netApr *string
+		var hypRef *int64
 		var created time.Time
-		if err := rows.Scan(&id, &evalID, &inst, &direction, &netApr, &created); err != nil {
+		if err := rows.Scan(&id, &evalID, &inst, &direction, &netApr, &created, &hypRef); err != nil {
 			return err
 		}
-		batch = append(batch, []any{id, evalID, inst, direction, netApr, created})
+		batch = append(batch, []any{id, evalID, inst, direction, netApr, created, hypRef})
 		evalIDs = append(evalIDs, evalID)
 		if id > maxID {
 			maxID = id

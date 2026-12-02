@@ -19,7 +19,7 @@ import (
 
 // admitXvenuePair 主从双腿开户（主 okx perp+副 mt5 CFD）。
 func (r *Runner) admitXvenuePair(ctx context.Context, proposalID int64, inst, dir string,
-	notional, minH, minNet, maxDD float64) error {
+	notional, minH, minNet, maxDD float64, hypRef *int64) error {
 	// 幂等：提案已挂任一腿=复用不叠仓。
 	var exists int
 	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM fin_strategy
@@ -58,10 +58,10 @@ func (r *Runner) admitXvenuePair(ctx context.Context, proposalID int64, inst, di
 	crit, _ := json.Marshal(map[string]float64{"min_hours": minH, "min_net": minNet, "max_dd": maxDD})
 	// 主行（okx perp——funding 端）。
 	var mainID int64
-	if err := r.pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,proposal_ref,state,notional_usd,criteria,direction,venue)
-		VALUES($1,'xvenue-carry',$2,'paper',$3,$4,$5,'okx')
+	if err := r.pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,proposal_ref,state,notional_usd,criteria,direction,venue,hypothesis_ref)
+		VALUES($1,'xvenue-carry',$2,'paper',$3,$4,$5,'okx',$6)
 		ON CONFLICT (venue,inst_id,direction,template_ref) WHERE state<>'retired' DO NOTHING
-		RETURNING id`, inst, proposalID, notional, crit, dir).Scan(&mainID); err != nil {
+		RETURNING id`, inst, proposalID, notional, crit, dir, hypRef).Scan(&mainID); err != nil {
 		if err.Error() == "no rows in result set" {
 			return nil // 同键主行在挂
 		}
@@ -74,10 +74,10 @@ func (r *Runner) admitXvenuePair(ctx context.Context, proposalID int64, inst, di
 	} else if dir == "short_perp_long_cfd" {
 		cfdDir = "long_cfd"
 	}
-	if _, err := r.pool.Exec(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,proposal_ref,state,notional_usd,criteria,direction,venue)
-		VALUES($1,'xvenue-carry',$2,'paper',$3,$4,$5,'mt5')
+	if _, err := r.pool.Exec(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,proposal_ref,state,notional_usd,criteria,direction,venue,hypothesis_ref)
+		VALUES($1,'xvenue-carry',$2,'paper',$3,$4,$5,'mt5',$6)
 		ON CONFLICT (venue,inst_id,direction,template_ref) WHERE state<>'retired' DO NOTHING`,
-		cfd, proposalID, notional, crit, cfdDir); err != nil {
+		cfd, proposalID, notional, crit, cfdDir, hypRef); err != nil {
 		return err
 	}
 	var cfdID int64

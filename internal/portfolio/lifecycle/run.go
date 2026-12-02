@@ -165,7 +165,8 @@ func (r *Runner) admitProposals(ctx context.Context, notional, minH, minNet, max
 	rows, err := r.pool.Query(ctx, `SELECT p.id,p.inst_id,p.direction,e.template,p.eval_id,p.net_apr,
 		COALESCE(t.venue,'okx'),
 		(e.evidence->>'signal_age_bars')::int,
-		(e.evidence->>'signal_age_known')::boolean
+		(e.evidence->>'signal_age_known')::boolean,
+		p.hypothesis_ref
 		FROM fin_proposal p
 		JOIN fin_opp_eval e ON e.id=p.eval_id
 		LEFT JOIN fin_opp_template t ON t.template=e.template
@@ -178,7 +179,7 @@ func (r *Runner) admitProposals(ctx context.Context, notional, minH, minNet, max
 	for rows.Next() {
 		var x admitProp
 		if err := rows.Scan(&x.id, &x.inst, &x.dir, &x.tmpl, &x.evalID, &x.netApr, &x.venue,
-			&x.ageBars, &x.ageKnown); err != nil {
+			&x.ageBars, &x.ageKnown, &x.hypRef); err != nil {
 			rows.Close()
 			return err
 		}
@@ -238,7 +239,7 @@ func (r *Runner) admitProposals(ctx context.Context, notional, minH, minNet, max
 			continue // O-38942 尸签抑制——提案已 fin_retired+「教训消费」审计行（非门闸拦——不入 blocked/template_blocked 计）
 		}
 		if x.tmpl == "xvenue-carry" {
-			if err := r.admitXvenuePair(ctx, x.id, x.inst, x.dir, notional, minH, minNet, maxDD); err != nil {
+			if err := r.admitXvenuePair(ctx, x.id, x.inst, x.dir, notional, minH, minNet, maxDD, x.hypRef); err != nil {
 				r.rej.Inc("write_err")
 				return err
 			}

@@ -14,7 +14,7 @@ import (
 )
 
 const qStrategyRev = `SELECT id,inst_id,template_ref,proposal_ref,state,notional_usd::text,
-	criteria::text,entered_at,created_at,venue,direction FROM fin_strategy`
+	criteria::text,entered_at,created_at,venue,direction,hypothesis_ref FROM fin_strategy`
 
 const qUntradeableRev = `SELECT inst_id,code,msg,first_rejected_at FROM fin_venue_untradeable`
 
@@ -30,12 +30,12 @@ const uEarnRateMirror = `INSERT INTO md_earn_rate(ts,venue,ccy,rate)
 
 // 副本落地面（md 侧 upsert——id/inst_id 键全列覆写，SG 正本赢）。
 const uStrategyMirror = `INSERT INTO fin_strategy(id,inst_id,template_ref,proposal_ref,state,
-	notional_usd,entered_at,criteria,created_at,venue,direction)
-	VALUES($1,$2,$3,$4,$5,$6::numeric,$7::timestamptz,$8::jsonb,$9::timestamptz,$10,$11)
+	notional_usd,entered_at,criteria,created_at,venue,direction,hypothesis_ref)
+	VALUES($1,$2,$3,$4,$5,$6::numeric,$7::timestamptz,$8::jsonb,$9::timestamptz,$10,$11,$12)
 	ON CONFLICT (id) DO UPDATE SET inst_id=EXCLUDED.inst_id,template_ref=EXCLUDED.template_ref,
 		proposal_ref=EXCLUDED.proposal_ref,state=EXCLUDED.state,notional_usd=EXCLUDED.notional_usd,
 		entered_at=EXCLUDED.entered_at,criteria=EXCLUDED.criteria,created_at=EXCLUDED.created_at,
-		venue=EXCLUDED.venue,direction=EXCLUDED.direction`
+		venue=EXCLUDED.venue,direction=EXCLUDED.direction,hypothesis_ref=EXCLUDED.hypothesis_ref`
 
 const uUntradeableMirror = `INSERT INTO fin_venue_untradeable(inst_id,code,msg,first_rejected_at)
 	VALUES($1,$2,$3,$4::timestamptz)
@@ -48,6 +48,7 @@ type strategyRow struct {
 	notional, crit    *string
 	entered, created  time.Time
 	venue, dir        string
+	hypRef            *int64
 }
 
 // reverseStrategies 策略正本→副本全表 diff（dedupe 闸读面——funding persist/
@@ -63,7 +64,7 @@ func (r *Runner) reverseStrategies(ctx context.Context) error {
 		var id int64
 		var s strategyRow
 		if err := sgRows.Scan(&id, &s.inst, &s.tmpl, &s.proposal, &s.state,
-			&s.notional, &s.crit, &s.entered, &s.created, &s.venue, &s.dir); err != nil {
+			&s.notional, &s.crit, &s.entered, &s.created, &s.venue, &s.dir, &s.hypRef); err != nil {
 			return err
 		}
 		want[id] = s
@@ -81,7 +82,7 @@ func (r *Runner) reverseStrategies(ctx context.Context) error {
 		var id int64
 		var s strategyRow
 		if err := mdRows.Scan(&id, &s.inst, &s.tmpl, &s.proposal, &s.state,
-			&s.notional, &s.crit, &s.entered, &s.created, &s.venue, &s.dir); err != nil {
+			&s.notional, &s.crit, &s.entered, &s.created, &s.venue, &s.dir, &s.hypRef); err != nil {
 			return err
 		}
 		have[id] = s
@@ -93,7 +94,7 @@ func (r *Runner) reverseStrategies(ctx context.Context) error {
 	for id, s := range want {
 		if h, ok := have[id]; !ok || h != s {
 			batch = append(batch, []any{id, s.inst, s.tmpl, s.proposal, s.state,
-				s.notional, s.entered, s.crit, s.created, s.venue, s.dir})
+				s.notional, s.entered, s.crit, s.created, s.venue, s.dir, s.hypRef})
 		}
 	}
 	return batchExec(ctx, r.md, uStrategyMirror, batch)

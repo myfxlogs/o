@@ -29,6 +29,7 @@ type admitProp struct {
 	venue      string
 	ageBars    *int64 // evidence.signal_age_bars（NULL=未知——O-52777 新鲜闸）
 	ageKnown   *bool  // evidence.signal_age_known（false=龄不可证=不鲜）
+	hypRef     *int64 // O-54617 假想卡血缘锚（NULL=无血缘来源——史谱不补填合法零值）
 }
 
 // fasttrackTmpl 直通白名单=dir 族∩单腿 perp∩direction∈{long_perp,
@@ -148,10 +149,10 @@ func (r *Runner) commitMint(ctx context.Context, x admitProp, state string,
 	}
 	critJ, _ := json.Marshal(crit)
 	var sid int64
-	err := r.pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,proposal_ref,state,notional_usd,criteria,direction,venue)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+	err := r.pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,proposal_ref,state,notional_usd,criteria,direction,venue,hypothesis_ref)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
 		ON CONFLICT (venue,inst_id,direction,template_ref) WHERE state<>'retired' DO NOTHING
-		RETURNING id`, x.inst, x.tmpl, x.id, state, notional, critJ, x.dir, x.venue).Scan(&sid)
+		RETURNING id`, x.inst, x.tmpl, x.id, state, notional, critJ, x.dir, x.venue, x.hypRef).Scan(&sid)
 	if err != nil {
 		if err.Error() == "no rows in result set" {
 			if _, err := r.pool.Exec(ctx,
