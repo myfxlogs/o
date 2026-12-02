@@ -60,6 +60,10 @@ var expectDecls = []expectDecl{
 		`SELECT count(*) FROM ops_event WHERE event='量表'
 			AND ticket='portfolio_riskcap' AND ts>now()-interval '4 hours'`, 1,
 		"riskcapBeat 断供——组合风险帽 shadow 量表停更（O-54610 B3）"},
+	{"alloc_inputs", "量表 alloc_inputs(20h拍)",
+		`SELECT count(*) FROM ops_event WHERE event='量表'
+			AND ticket='alloc_inputs' AND ts>now()-interval '30 hours'`, 1,
+		"allocinBeat 断供——引擎输入卡 shadow 量表停更（O-54616 D1）"},
 	{"self_aware", "量表 self_aware(6h拍)",
 		`SELECT count(*) FROM ops_event WHERE event='量表'
 			AND ticket='self_aware' AND ts>now()-interval '9 hours'`, 1,

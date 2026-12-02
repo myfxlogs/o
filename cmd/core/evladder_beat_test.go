@@ -26,7 +26,7 @@ func TestEvladderBeatSmoke(t *testing.T) {
 		`DELETE FROM fin_strategy`, `DELETE FROM fin_strategy_transition`,
 		`DELETE FROM fin_paper_fill`, `DELETE FROM fin_position`,
 		`DELETE FROM fin_execution`, `DELETE FROM fin_cashflow`,
-		`DELETE FROM fin_bot_order`, `DELETE FROM fin_bot_equity_snap`,
+		`DELETE FROM fin_bot_equity_snap`, `DELETE FROM fin_bot_order`,
 		`DELETE FROM fin_holding`,
 	} {
 		if _, err := pool.Exec(ctx, q); err != nil {
