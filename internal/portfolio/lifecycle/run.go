@@ -220,6 +220,9 @@ func (r *Runner) admitProposals(ctx context.Context, notional, minH, minNet, max
 		if isFT {
 			mn = ft.notional
 		}
+		// O-54613 B2 风险单位帽——dry-run 反事实拍：只记 riskunit_cap 量表
+		// 行不裁 sizing（paper/fasttrack 同一算点——isFT 载行如实分）。
+		r.riskcapDry(ctx, x, mn, isFT)
 		if ok, why := r.shapeGateBlock(ctx, fmt.Sprintf("proposal=#%d", x.id), x.tmpl, mn, nav); !ok {
 			blocked["shape_gate:"+x.tmpl]++
 			log.Printf("[lifecycle] 提案 #%d %s 形态闸拦：%s（留 fin_proposed 待判据面自解/业主处置）", x.id, x.tmpl, why)

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"o/internal/platform/excell"
 	"o/internal/platform/legset"
+	"o/internal/portfolio/riskcap"
 	"o/internal/portfolio/riskunit"
 )
 
@@ -129,37 +129,10 @@ func (r *Runner) shadowPositions(ctx context.Context, nav float64, refF []float6
 	return rows.Err()
 }
 
-// resolveRUnit 族口径 R_unit 解析序：①riskunit.fam.<tmpl>.r_unit_usd 钦定种子
-// ②dir 单腿族（LegShape 注册表判形非字面量）=unit_notional×(结构止损+往返摩擦)
-// ——canonical 口径「结构出场最坏+滑点」③inst 级键 riskunit.inst.<inst>.r_unit_usd。
+// resolveRUnit 族口径 R_unit 解析序——riskcap.ResolveRUnit 单源化
+// （O-54613 B2：shadow/active 同径消费，解析序改一处两边同效）。
 func (r *Runner) resolveRUnit(tmpl, inst string, stop, fric float64) (rUnit, uNot float64, src string) {
-	cfgF := func(k string) float64 {
-		v, err := r.cfg.GetFloat(k)
-		if err != nil {
-			return 0
-		}
-		return v
-	}
-	if tmpl != "" {
-		if rUnit = cfgF("riskunit.fam." + tmpl + ".r_unit_usd"); rUnit > 0 {
-			src = "fam_key"
-		}
-		uNot = cfgF("riskunit.fam." + tmpl + ".unit_notional_usd")
-		if rUnit <= 0 && uNot > 0 && stop > 0 {
-			if sh, ok := excell.LegShapeOf(tmpl); ok && (sh == excell.ShapeOKXSingleLeg || sh == excell.ShapeCFDSingleLeg) {
-				rUnit, src = uNot*(stop+fric), "dir_stop+fric"
-			}
-		}
-	}
-	if rUnit <= 0 {
-		if rUnit = cfgF("riskunit.inst." + inst + ".r_unit_usd"); rUnit > 0 {
-			src = "inst_key"
-		}
-	}
-	if uNot <= 0 {
-		uNot = cfgF("riskunit.inst." + inst + ".unit_notional_usd")
-	}
-	return
+	return riskcap.ResolveRUnit(r.cfg.GetFloat, tmpl, inst, stop, fric)
 }
 
 // shadowNote 量表行 note 体——k=v 单串（审计/研究席 grep 直读）。

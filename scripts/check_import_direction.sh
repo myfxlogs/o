@@ -348,6 +348,13 @@ internal/platform/excell -> internal/platform/execfam
 internal/portfolio/lifecycle -> internal/platform/excell
 # O-54602：riskunit shadow 旁路——lifecycle 消费纯函数换算层（portfolio 同域子包）
 internal/portfolio/lifecycle -> internal/portfolio/riskunit
+# O-54613 B2 帽约束层——riskcap 消费 riskunit 纯函数+excell 判形
+# （R_unit 解析单源化）；三决策点挂线：lifecycle/okxgrid/dcdexec。
+internal/portfolio/riskcap -> internal/platform/excell
+internal/portfolio/riskcap -> internal/portfolio/riskunit
+internal/portfolio/lifecycle -> internal/portfolio/riskcap
+internal/trading/okxgrid -> internal/portfolio/riskcap
+internal/trading/dcdexec -> internal/portfolio/riskcap
 internal/trading/dcdexec -> internal/risk
 internal/trading/dcdexec -> internal/trading/okxexec
 internal/trading/mt5sim -> internal/gen/mtapi/mt5
