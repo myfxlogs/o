@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"o/internal/data/cmc"
+	"o/internal/data/fact"
 	"o/internal/data/trx"
 	"o/internal/platform/condreq"
 	"o/internal/platform/config"
@@ -183,11 +184,13 @@ func cmcArm(ctx context.Context, errc chan<- error, w *trxWiring) {
 	// WS 事件流（T-0110：LiveState 内存态=对冲结构 freshLive 主源；ws_disabled
 	// 热启回退全 REST——nox wire_cmc 同语义）。
 	wsOff, _ := w.cfg.GetBool("cmc.ws_disabled")
+	var wsClient *cmc.WsClient
 	if !wsOff {
 		if wsBase == "" {
 			wsBase = cmc.DefaultWsBase
 		}
 		ws := cmc.NewWsClient(auth, acct, st, wsBase, restBase)
+		wsClient = ws
 		w.cmcLive = ws.LiveState
 		w.cmcWsHealth = ws.IsHealthy
 		go ws.Run(ctx) // sched-exempt-ok：WS 事件流（有流用流——断流自愈循环）
@@ -201,20 +204,27 @@ func cmcArm(ctx context.Context, errc chan<- error, w *trxWiring) {
 	prices := cmc.NewPricesCollector(auth, "X-AFQUL", st, restBase)
 	accts := cmc.NewAccountCollector(auth, acct, st, restBase)
 	hist := cmc.NewHistoryCollector(auth, acct, st, restBase)
+	beat := cmc.NewConsumeBeat(0) // 54609 消费龄心跳——空仓vs断供可分观察面
+	// 腿级 90s 时限：采集 HTTP 走 http.DefaultClient 无自超时——挂死楔 poll
+	// goroutine=静默死第四形态（54609 病灶机制）。腿 ctx 截断→败情可见+龄攀升件。
+	pollLeg := func(leg string, f func(context.Context) ([]fact.Fact, error)) {
+		lctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
+		if _, err := f(lctx); err != nil {
+			log.Printf("[cmc] %s 采集败: %v", leg, err)
+		} else {
+			beat.OK(leg)
+		}
+	}
 	poll := func() {
 		if err := auth.Login(ctx); err != nil {
 			log.Printf("[cmc] login 败（本轮采集让位）: %v", err)
 			return
 		}
-		if _, err := prices.Poll(ctx); err != nil {
-			log.Printf("[cmc] prices 采集败: %v", err)
-		}
-		if _, err := accts.Poll(ctx); err != nil {
-			log.Printf("[cmc] account 采集败: %v", err)
-		}
-		if _, err := hist.Poll(ctx); err != nil {
-			log.Printf("[cmc] history 采集败: %v", err)
-		}
+		pollLeg("prices", prices.Poll)
+		pollLeg("account", accts.Poll)
+		pollLeg("history", hist.Poll)
+		beat.Beat(ctx, w.pool, wsClient)
 	}
 	log.Printf("[cmc] 纯读采集臂上岗 acct=%d", acct)
 	poll()

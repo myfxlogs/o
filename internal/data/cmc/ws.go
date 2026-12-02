@@ -148,6 +148,17 @@ func (w *WsClient) SetMarketStatus(fn func() string) {
 func (w *WsClient) SetOnEvent(fn func(Snapshot)) { w.onEvent = fn }
 func (w *WsClient) IsHealthy() bool              { return w.healthy.Load() }
 
+// LastType6Age——末次 type6 事件距龄（54609 消费龄心跳读面;零值=未收过→返回
+// 极大龄,调用方注如实段不掩）。
+func (w *WsClient) LastType6Age() time.Duration {
+	w.lastEvent6Mu.Lock()
+	defer w.lastEvent6Mu.Unlock()
+	if w.lastEvent6.IsZero() {
+		return 24 * time.Hour // 未收过——心跳段如实示「≥24h 龄」不零值掩
+	}
+	return time.Since(w.lastEvent6)
+}
+
 // LatestSnapshot D-225 v2.1 S5：只读 accessor（R10 seam 复用）。
 func (w *WsClient) LatestSnapshot() Snapshot {
 	w.summaryMu.Lock()
