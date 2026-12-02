@@ -21,6 +21,8 @@ func (d *WriteDesk) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	switch req.URL.Path {
 	case "/write/intent":
 		d.serveIntent(w, req)
+	case "/write/cancel":
+		d.serveCancel(w, req)
 	case "/write/probe":
 		d.serveProbe(w, req)
 	default:
@@ -62,6 +64,11 @@ func (d *WriteDesk) serveIntent(w http.ResponseWriter, req *http.Request) {
 	var in WriteIntent
 	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
 		_ = json.NewEncoder(w).Encode(WriteResult{Status: "rejected", Detail: "body 解析: " + err.Error()})
+		return
+	}
+	// O-54615：triggerPrice>0=条件单 armed 径（空=市价即执行同现状）。
+	if in.TriggerPrice > 0 {
+		_ = json.NewEncoder(w).Encode(d.arm(ctx, in))
 		return
 	}
 	res := d.execute(ctx, in)

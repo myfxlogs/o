@@ -61,7 +61,8 @@ func (s *Service) Relay() *Relay { return s.browser.relay }
 
 // Run 编排主环（阻塞）。
 func (s *Service) Run(ctx context.Context) {
-	s.desk.SweepDangling(ctx) // 54612:重启前 submitted 疑单→ambiguous+全局闭锁
+	s.desk.SweepDangling(ctx)  // 54612:重启前 submitted 疑单→ambiguous+全局闭锁
+	go s.desk.TriggerLoop(ctx) // 54615:条件单监控拍内嵌（armed 期跨重启存活——armed 行即恢复载体,野生触发器禁外置）
 	bootOK := false
 	for i := 0; i < loginRetryMax; i++ {
 		if err := s.session(ctx); err != nil {

@@ -58,6 +58,7 @@ cmc.ws_disabled	owner	采集基建面（fail-closed）
 cmc.ws_base	owner	WS 端点拓扑（cmcweb 中继径覆写——基建面 fail-closed）
 cmc.rest_base	owner	REST 端点拓扑（cmcweb 页内 fetch 代理径覆写——基建面 fail-closed）
 cmc.write.max_units	owner	写面单笔上限 units（O-54612——写径爆炸半径帽归业主，与 risk.max_notional_usd 同类）
+cmc.write.trigger_interval_sec	dm	条件单监控拍距秒（O-54615——30~60s 界内 dm 自调,执行件缺省 45s 兜底）
 net.budget_kbps	owner	带宽预算（基建面）
 mt5.gateway_addr	owner	网关拓扑（基建面）
 mt5.gateway_fallbacks	owner	网关备用址链（基建面——JSON 字符串列,主址死自动切）

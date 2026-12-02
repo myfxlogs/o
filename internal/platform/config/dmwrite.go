@@ -58,6 +58,7 @@ var dmWritableGlobs = []string{
 	"evidence.ladder.*",                 // 证据→规模阶梯 shadow 判据键域（O-54608 C1——四维阈值/regime带/滞回拍数/档封顶；shadow 旁路零闸接）
 	"riskcap.*",                         // 组合风险帽 shadow 度量键域（O-54610 B3——四维帽值/锁仓溢价/U上限/相关阈/簇名单/拍距/stale阈；shadow 旁路零闸接）
 	"allocin.*",                         // 引擎输入卡 shadow 度量键域（O-54616 D1——六维估算参数：容量参与率/量窗/stale阈+流动性类常量+拍距；shadow 旁路零闸接）
+	"cmc.write.trigger_interval_sec",    // 条件单监控拍距秒（O-54615——30~60s 界内 dm 自调）
 	"gapscan.scan_timeout_s",            // gap 扫描超时
 	"oppsurface.scan_timeout_s",         // 机会面扫描超时（O-49732）
 	"dm.hunger.*",                       // 饥饿响应自参数（检测窗）
