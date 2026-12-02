@@ -56,7 +56,7 @@ func TestRetireLessonMineProducesOnce(t *testing.T) {
 	if kind != "retire_postmortem" || status != "pending" {
 		t.Fatalf("案类/态错位: %s %s", kind, status)
 	}
-	for _, k := range []string{"paper_ttl_expired", "funding-hedge", "paper_net_usd", "realized_usd", "age_days"} {
+	for _, k := range []string{"paper_ttl_expired", "funding-hedge", "paper_net_usd", "realized_usd", "age_days", "paper_fill_count"} {
 		if !strings.Contains(nums, k) {
 			t.Fatalf("numbers 载缺 %s: %s", k, nums)
 		}
@@ -66,6 +66,38 @@ func TestRetireLessonMineProducesOnce(t *testing.T) {
 	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM fin_econ_lesson
 		WHERE kind='retire_postmortem'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("重拍重产: n=%d err=%v", n, err)
+	}
+}
+
+// TestRetireLessonMinePaperFillCount 工单#55927 验收：numbers 载
+// paper_fill_count——有纸案 count>0 可证、哑弹案 count=0 机读可判哑
+// （positions 真仓径恒 0 不可分两态之盲根修）。
+func TestRetireLessonMinePaperFillCount(t *testing.T) {
+	r := retireRig(t)
+	ctx := context.Background()
+	papered := seedDead(t, r, "RM-PC1-USDT-SWAP")
+	dud := seedDead(t, r, "RM-PC2-USDT-SWAP")
+	// papered 三笔纸面成交；dud 零笔=哑弹
+	for i := 0; i < 3; i++ {
+		if _, err := r.pool.Exec(ctx, `INSERT INTO fin_paper_fill(strategy_id,kind,inst_id,amount_usd)
+			VALUES($1,'open','RM-PC1-USDT-SWAP',1.5)`, papered); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.retireLessonMine(ctx)
+	for _, tc := range []struct {
+		sid   int64
+		want  string
+		label string
+	}{{papered, `"paper_fill_count": 3`, "有纸案"}, {dud, `"paper_fill_count": 0`, "哑弹案"}} {
+		var nums string
+		if err := r.pool.QueryRow(ctx, `SELECT numbers::text FROM fin_econ_lesson
+			WHERE entity_ref=$1`, "strategy#"+strconv.FormatInt(tc.sid, 10)).Scan(&nums); err != nil {
+			t.Fatalf("%s验尸案缺: %v", tc.label, err)
+		}
+		if !strings.Contains(nums, tc.want) {
+			t.Fatalf("%s应载 %s: %s", tc.label, tc.want, nums)
+		}
 	}
 }
 
