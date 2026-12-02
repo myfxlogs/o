@@ -36,7 +36,9 @@ func (c *Client) CheckAlive(ctx context.Context) error {
 	if c.mt5 == nil {
 		return fmt.Errorf("conn 未立")
 	}
-	r, err := c.mt5.AccountSummary(c.authed(ctx), &mt5pb.AccountSummaryRequest{Id: c.token})
+	uctx, cancel := c.CallCtx(ctx)
+	defer cancel()
+	r, err := c.mt5.AccountSummary(uctx, &mt5pb.AccountSummaryRequest{Id: c.token})
 	if err != nil {
 		return err
 	}

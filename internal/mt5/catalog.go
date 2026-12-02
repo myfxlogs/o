@@ -102,8 +102,10 @@ func (c *BridgeCollector) catalogMids(ctx context.Context, cl *Client, syms []st
 	qm := c.quoteMany
 	if qm == nil {
 		qm = func(ctx context.Context, cl *Client, batch []string) map[string]float64 {
-			r, err := cl.MT5().GetQuoteMany(cl.Authed(ctx), &mt5pb.GetQuoteManyRequest{
+			uctx, cancel := cl.CallCtx(ctx)
+			r, err := cl.MT5().GetQuoteMany(uctx, &mt5pb.GetQuoteManyRequest{
 				Id: cl.Token(), Symbols: batch})
+			cancel()
 			out := map[string]float64{}
 			if err != nil || r.GetError() != nil {
 				return out // 批量败=空集降级（不阻 params 扫——缺席如实）
@@ -144,7 +146,9 @@ func (c *BridgeCollector) fetchSwapMid(ctx context.Context, cl *Client, sym stri
 	fetch := c.symFetch
 	if fetch == nil {
 		fetch = func(ctx context.Context, cl *Client, sym string) (*mt5pb.SymbolParamsReply, error) {
-			return cl.MT5().SymbolParams(cl.Authed(ctx), &mt5pb.SymbolParamsRequest{Id: cl.Token(), Symbol: sym})
+			uctx, cancel := cl.CallCtx(ctx)
+			defer cancel()
+			return cl.MT5().SymbolParams(uctx, &mt5pb.SymbolParamsRequest{Id: cl.Token(), Symbol: sym})
 		}
 	}
 	r, err := fetch(ctx, cl, sym)

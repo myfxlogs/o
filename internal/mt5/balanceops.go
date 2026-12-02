@@ -93,12 +93,14 @@ func (c *Collector) balancePollOnce(ctx context.Context, cl *Client, a *acctRun)
 		wm = time.Unix(0, v)
 	}
 	from, to := balanceWindow(wm, now)
-	rep, err := cl.MT5().OrderHistory(cl.Authed(ctx), &mt5pb.OrderHistoryRequest{
+	uctx, cancel := cl.CallCtx(ctx)
+	rep, err := cl.MT5().OrderHistory(uctx, &mt5pb.OrderHistoryRequest{
 		Id:        cl.Token(),
 		From:      from.UTC().Format("2006-01-02T15:04:05"),
 		To:        to.UTC().Format("2006-01-02T15:04:05"),
 		Ascending: proto.Bool(true),
 	})
+	cancel()
 	if err != nil {
 		return err
 	}

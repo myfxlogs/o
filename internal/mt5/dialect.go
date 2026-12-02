@@ -218,7 +218,9 @@ func (q QuoteSnapshot) SpreadBPS() float64 {
 
 // GetQuoteOne 单符报价快照（硬验机/漂移探针共用读径——QuoteService 单查非流）。
 func (c *Client) GetQuoteOne(ctx context.Context, symbol string) (QuoteSnapshot, error) {
-	r, err := c.mt5.GetQuote(c.authed(ctx), &mt5pb.GetQuoteRequest{Id: c.token, Symbol: symbol})
+	uctx, cancel := c.CallCtx(ctx)
+	defer cancel()
+	r, err := c.mt5.GetQuote(uctx, &mt5pb.GetQuoteRequest{Id: c.token, Symbol: symbol})
 	if err != nil {
 		return QuoteSnapshot{}, err
 	}
@@ -263,7 +265,9 @@ func (a ProbeAdapter) Close() { a.C.Close() }
 // SymbolSpec 符号语义全形（SymbolParams 实返裸面——硬验机对拍源；nil result=
 // 符号不存在如实——禁猜名判据的 venue 判原点）。
 func (c *Client) SymbolSpec(ctx context.Context, symbol string) (*mt5pb.SymbolInfo, *mt5pb.SymGroup, error) {
-	r, err := c.mt5.SymbolParams(c.authed(ctx), &mt5pb.SymbolParamsRequest{Id: c.token, Symbol: symbol})
+	uctx, cancel := c.CallCtx(ctx)
+	defer cancel()
+	r, err := c.mt5.SymbolParams(uctx, &mt5pb.SymbolParamsRequest{Id: c.token, Symbol: symbol})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -50,8 +50,10 @@ func (c *Collector) venuePosClose(ctx context.Context, a *acctRun, o *mt5pb.Orde
 // OrderHistory 后续翻 'closed';读败整拍跳过不清场=fail-closed）。
 // O 单 comment=clOrdID 命中排除——其仓走 fin_position+mtm 既有径。
 func (c *Collector) openPollOnce(ctx context.Context, cl *Client, a *acctRun) error {
-	rep, err := cl.MT5().OpenedOrders(cl.Authed(ctx),
+	uctx, cancel := cl.CallCtx(ctx)
+	rep, err := cl.MT5().OpenedOrders(uctx,
 		&mt5pb.OpenedOrdersRequest{Id: cl.Token()})
+	cancel()
 	if err != nil {
 		return err
 	}
