@@ -52,6 +52,10 @@ var expectDecls = []expectDecl{
 		`SELECT count(*) FROM ops_event WHERE event='量表'
 			AND ticket='family_edge' AND ts>now()-interval '30 hours'`, 1,
 		"famEdgeBeat 断供——族证据账量表停更"},
+	{"evidence_ladder", "量表 evidence_ladder(20h拍)",
+		`SELECT count(*) FROM ops_event WHERE event='量表'
+			AND ticket='evidence_ladder' AND ts>now()-interval '30 hours'`, 1,
+		"evladderBeat 断供——证据→规模阶梯 shadow 量表停更"},
 	{"self_aware", "量表 self_aware(6h拍)",
 		`SELECT count(*) FROM ops_event WHERE event='量表'
 			AND ticket='self_aware' AND ts>now()-interval '9 hours'`, 1,
