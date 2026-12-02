@@ -336,6 +336,8 @@ internal/trading/simdrill -> internal/trading/simvenue
 # 缝同消费）；simdrill 矩阵径=跨消费域组合根边集同 cmd 形）。
 internal/platform/excell -> internal/platform/execfam
 internal/portfolio/lifecycle -> internal/platform/excell
+# O-54602：riskunit shadow 旁路——lifecycle 消费纯函数换算层（portfolio 同域子包）
+internal/portfolio/lifecycle -> internal/portfolio/riskunit
 internal/trading/dcdexec -> internal/risk
 internal/trading/dcdexec -> internal/trading/okxexec
 internal/trading/mt5sim -> internal/gen/mtapi/mt5

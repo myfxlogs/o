@@ -51,6 +51,10 @@ const DirStopDefFrac = 0.15
 const DirTakeDefFrac = 0.30
 const DirTTLDefH = 240.0
 
+// DirFricRtDefFrac 往返摩擦缺省单源（O-54602 riskunit shadow R_unit 加项
+// ——lifecycle.friction_rt dm 键覆写径；滑点+费 0.2% 保守种子）。
+const DirFricRtDefFrac = 0.002
+
 // TickMaxAgeDefS exec.tick_max_age_s 缺省单源（五读点平行 120 字面回退
 // ——同族病 O-41383 收编；dm 键覆写径不变）。
 const TickMaxAgeDefS = 120.0
