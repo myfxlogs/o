@@ -1,4 +1,4 @@
--- fin_0307: O-54600 GOLD# Donchian60/20 paper 探针族播种（O-54599 普查
+-- fin_0310: O-54600 GOLD# Donchian60/20 paper 探针族播种（O-54599 普查
 --   rank1 交付件③）——research.goldtr.* 判据键+fin_opp_template 注册行。
 --   迁移只种键禁 UPDATE 既有值（ON CONFLICT DO NOTHING——同 fin_0301 例）。
 INSERT INTO app_config(key,value) VALUES
@@ -13,5 +13,5 @@ INSERT INTO app_config(key,value) VALUES
   ('research.goldtr.min_net_apr','0.05'),
   ('research.goldtr.symbols','["GOLD#"]')
 ON CONFLICT (key) DO NOTHING;
--- fin_opp_template 注册行归 md 链 md_1117（fin_0234 钦定：fin_opp_template
+-- fin_opp_template 注册行归 md 链 md_1118（fin_0234 钦定：fin_opp_template
 --   正本归 PG-md，fin 侧为镜像只读副本——两链对拍闸在案）。
