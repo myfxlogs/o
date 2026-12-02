@@ -63,9 +63,10 @@ func (r *Runner) verdictCfg(ctx context.Context) verdictCfg {
 	}
 }
 
-// snapRow 快照行（判官读面）。
+// snapRow 快照行（判官读面+skew 观察面）。
 type snapRow struct {
 	invest, gridP, floatP, totalP float64
+	baseSz, runPx                 float64 // skew 度量面（details.curBaseSz×runPx——O-54607）
 }
 
 // verdictKind 判词三态。
@@ -103,9 +104,11 @@ func (r *Runner) verdictBots(ctx context.Context) error {
 	rows, err := r.pool.Query(ctx,
 		`SELECT b.id,b.algo_id,b.inst_id,b.params,COALESCE(b.strategy_id,0),
 		        EXTRACT(EPOCH FROM (now()-b.launched_at))/3600.0,
-		        s.investment,s.grid_profit,s.float_profit,s.total_pnl
+		        s.investment,s.grid_profit,s.float_profit,s.total_pnl,s.cb,s.rp
 		 FROM fin_bot_order b JOIN LATERAL (
-		   SELECT investment,grid_profit,float_profit,total_pnl
+		   SELECT investment,grid_profit,float_profit,total_pnl,
+		          COALESCE(NULLIF(details->>'curBaseSz','')::numeric,0) cb,
+		          COALESCE(NULLIF(details->>'runPx','')::numeric,0) rp
 		   FROM fin_bot_equity_snap e WHERE e.bot_id=b.id ORDER BY ts DESC LIMIT 1
 		 ) s ON true WHERE b.state='launched'`)
 	if err != nil {
@@ -122,7 +125,7 @@ func (r *Runner) verdictBots(ctx context.Context) error {
 	for rows.Next() {
 		var c cand
 		if err := rows.Scan(&c.id, &c.algo, &c.inst, &c.params, &c.sid, &c.ageH,
-			&c.s.invest, &c.s.gridP, &c.s.floatP, &c.s.totalP); err != nil {
+			&c.s.invest, &c.s.gridP, &c.s.floatP, &c.s.totalP, &c.s.baseSz, &c.s.runPx); err != nil {
 			rows.Close()
 			return err
 		}
@@ -142,6 +145,7 @@ func (r *Runner) verdictBots(ctx context.Context) error {
 			log.Printf("[okxgrid] bot#%d 窗快照读败（判官让位下拍）: %v", c.id, err)
 			continue
 		}
+		r.skewObserve(ctx, c.id, c.algo, c.inst, c.s) // O-54607：库存 skew observe 影子档——度量+假想动作记账，零判决行为变更（置 switch 前——判词 continue 不跳过观察）
 		switch k, why := vc.judge(c.ageH, c.s, bad, all); k {
 		case vStop:
 			if kill {
