@@ -8,7 +8,9 @@
 # depends_on 合流时序闸（工单#25800）：依赖未合拒/同支自带放/
 # 已合放/无声明放 四态；
 # 列车级落地败行（工单O-51979）：tips=40位全sha载全列尖（recent_fail
-# 同尖冷却咬合）+check_all红 digest=首关键行+末2行（≤720字符）。
+# 同尖冷却咬合）+check_all红 digest=首关键行+末2行（≤720字符）；
+# 戳龄冻结（工单O-54606）：陈戳无入列仍拒/入列快照放行退全验不走快径/
+# 鲜戳快径零验不回归三案。
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 LQ="$HERE/land_queue.sh"
@@ -104,6 +106,15 @@ case "$sql" in
   *SELECT*note*ops_event*landq_starved*) echo "${T_STARVED_NOTE:-}";;
   *EXTRACT*landq_starved*) echo "${T_STARVED_AGE:-99999}";;
   *count*esc_scope*|*esc_scope*count*) echo "${T_ESC_ROWS:-0}";; # esc()去重计数桩——0=无在案升件→INSERT放行（列车冲突/合红升件断言面）
+  *列车入列*)
+    # 入列快照桩（O-54606）：T_ADMIT_SHAS=空格分隔已入列 tip 全sha——
+    # stamp_ok 陈戳回落查询 SQL 内嵌 note ~ '<sha>' 字面量，命中任一返1
+    # （7d 窗龄界由真 PG ts 谓词担，桩面只证 sha 命中语义）。
+    _ahit=0
+    for _as in ${T_ADMIT_SHAS:-}; do
+      case "$sql" in *"$_as"*) _ahit=1;; esac
+    done
+    [ "$_ahit" = 1 ] && echo 1;;
 esac
 exit 0
 EOF
@@ -717,6 +728,31 @@ _n2=$(grep -cE '落地败 (列车|支)' "$T/psql.log")
 [ "$_n2" -eq "$_n1" ] && ok "同尖24h败冷却跳支(败行数不变 $_n1)" \
   || bad "冷却失效新增落地败行 $_n1→$_n2"
 [ ! -s "$T/check.count" ] && ok "冷却跳支零重验" || bad "冷却跳支仍跑check_all"
+
+# ═══ O-54606：戳龄冻结——入列快照豁免陈戳（排队不计龄）+快径须鲜戳 ═══
+echo "== 入列快照 戳龄冻结 =="
+new_case
+mk_branch "$T/o" fix/queued feat_q.txt q-content
+TIP=$(tip_of "$T/o" fix/queued); stamp "$T/o" "$TIP" "7 hours ago"
+# 案①陈戳无入列行→仍拒（快照缺席=从未三件齐入队，龄冻结不生效）
+run_lq T_REVIEW_OK=1
+if landed "$T/o" "$TIP"; then bad "陈戳无入列竟落"; else ok "陈戳无入列不落"; fi
+# 案②陈戳+入列行在案→放行落成；合并树≡尖树但戳陈→退合并点全验不走快径
+rm -f "$T/check.count"
+run_lq T_REVIEW_OK=1 T_ADMIT_SHAS="$TIP" CHECK_COUNT_FILE="$T/check.count"
+if landed "$T/o" "$TIP"; then ok "入列快照陈戳放行落成"; else bad "入列快照陈戳未落"; fi
+[ "$(grep -c . "$T/check.count" 2>/dev/null || echo 0)" -eq 1 ] \
+	&& ok "陈戳支退合并点全验(快径拒)" || bad "陈戳支竟走快径验数=$(cat "$T/check.count" 2>/dev/null | wc -l)"
+grep -q "列车入列 支=fix/queued 尖=$TIP" "$T/psql.log" \
+	&& ok "入列快照行落账" || bad "入列快照行缺"
+# 案③对照：鲜戳支合并树≡尖树仍走快径零验（快径不回归）
+new_case
+mk_branch "$T/o" fix/freshq feat_fq.txt fq-content
+TIPF=$(tip_of "$T/o" fix/freshq); stamp "$T/o" "$TIPF"
+rm -f "$T/check.count"
+run_lq T_REVIEW_OK=1 CHECK_COUNT_FILE="$T/check.count"
+if landed "$T/o" "$TIPF"; then ok "鲜戳支落成"; else bad "鲜戳支未落"; fi
+[ ! -s "$T/check.count" ] && ok "鲜戳快径零验不回归" || bad "鲜戳支竟跑合并点验"
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]
