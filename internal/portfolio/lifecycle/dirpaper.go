@@ -125,12 +125,15 @@ func (r *Runner) dirPaperAccounting(ctx context.Context) error {
 		}
 		cum := x.cumPnl + delta
 		var reason string
+		// O-54600 spec 钦定：gold_donchian 无止损硬线靠结构出场——止/盈/
+		// TTL 三机械闸豁免，出场=翻面径单件（60/20 通道语义本体）。
+		hard := !structureExitTmpl[x.tmpl]
 		switch {
-		case cum <= -stop*x.notional:
+		case hard && cum <= -stop*x.notional:
 			reason = "dir_stop_loss"
-		case cum >= take*x.notional:
+		case hard && cum >= take*x.notional:
 			reason = "dir_take_profit"
-		case time.Since(x.entered) > time.Duration(ttl*float64(time.Hour)):
+		case hard && time.Since(x.entered) > time.Duration(ttl*float64(time.Hour)):
 			reason = "dir_ttl"
 		default:
 			// 信号翻面出场：自身方向最新评估已拒=持仓信念消亡（z 弱化/

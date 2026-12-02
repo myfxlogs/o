@@ -29,6 +29,7 @@ earn_term_spread	paper_only	none	none	okx	grammar候选族——execfam未册=ev
 funding-extreme-fade	paper_only	generic_eval	okx_single	okx	O-35489卡#578381未收养候选——真单径执行器未建；ShapeOKXSingleLeg演习形在案
 funding-hedge	live	fundingEntry	okx_two_leg	okx	双腿原子执行径+ShapeOKXTwoLeg演习产能——live可达（族级禁喂裁定复审O-41371判词(b)可解禁在案）
 grid_cfd	paper_only	none	none	exness	O-41369影子评估族——execfam未册=永不产提案策略不进漏斗；执行面零开通=点亮另票
+gold_donchian	paper_only	generic_eval	none	xmglobal	O-54600 GOLD# Donchian60/20 paper探针族——execfam册paper域贯通(eval→proposal→paper→dirpaper)；真单径未建Drillable=false拦probe→live
 grid_spot	live	generic_eval	bounded	okx	O-41370 ShapeGridBot=bot全径仿真演习产能+okxgrid.live_switch业主首闸——live可达（闸未翻=待命非paper_only）
 lending_spread	paper_only	none	none	okx	grammar候选族——execfam未册永不产策略；假想卡语义无执行器
 mark-last-disloc-fade	paper_only	generic_eval	okx_single	okx	O-35489卡#578382未收养候选——同funding-extreme-fade
