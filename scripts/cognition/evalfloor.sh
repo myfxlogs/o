@@ -45,11 +45,18 @@ SOLE=0; [ "${1:-}" = "--sole" ] && SOLE=1
 #    真未裁=proposed ∧ NOT EXISTS(fin_proposal p.eval_id=e.id)——
 #    fin_proposal 全行带 eval_id（2789/2789 实证），建行=消费落账，
 #    退役/armed 态皆已裁（裁果归 proposal 生命周期非 eval 积压）。
+#    工单#55787：binance DCI direct 卡剔出积压谓词——评估卡即提案
+#    载体钦定径（eval_persist evidence.proposal_path=binance_exec_
+#    direct 名单内自动申购消费/binance_exec_template_off 授权外不
+#    消费），双态皆不走 fin_proposal 队列=审批队列与执行队列分域，
+#    计积压倒果为因（实读 528/528 全 binance 假积压 evalage_h 25.6
+#    纯盲区）；direct 消费活性归 binance_dci_exec 面自证非本闸辖。
 read -r EVAL_N EVAL_AGE_H < <(psql "$RODSN" -qAt -c "
 SELECT count(*), COALESCE(round(EXTRACT(EPOCH FROM now()-min(e.ts))/3600,1),0)
 FROM fin_opp_eval e
 WHERE e.verdict='proposed'
-  AND NOT EXISTS (SELECT 1 FROM fin_proposal p WHERE p.eval_id=e.id)" 2>/dev/null | tr '|' ' ')
+  AND NOT EXISTS (SELECT 1 FROM fin_proposal p WHERE p.eval_id=e.id)
+  AND COALESCE(e.evidence->>'proposal_path','') NOT IN ('binance_exec_direct','binance_exec_template_off')" 2>/dev/null | tr '|' ' ')
 EVAL_N=${EVAL_N:-0}; EVAL_AGE_H=${EVAL_AGE_H:-0}
 case "$EVAL_N" in ''|*[!0-9]*) exit 0;; esac
 [ "$EVAL_N" -gt 0 ] || exit 0

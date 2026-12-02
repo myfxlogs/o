@@ -448,6 +448,41 @@ done < <(git for-each-ref --no-merged origin/master --format='%(refname:short)' 
 	'refs/heads/' 'refs/remotes/origin/' 2>/dev/null \
 	| sed 's|^origin/||' | grep -vxe master -vxe HEAD | sort -u)
 
+# 返修中支剔滞留（工单#53981——landq_starved探针识别返修免假火,
+# 实证#53963: r2打回15:55+认领r3返修15:58时间链支被误升）:支名数字
+# 前缀抽票号(fix/<tid>-slug契),票有打回行(处置note中机读词面契
+# 「打回复修|复审拒」——fin_0304 wakebus同源口径不另造词)且后随
+# 认领行<TTL(6h=21600s同戳鲜度窗,窗对齐=返修死了铃照响不永哑)
+# =返修迭代中件剔出滞留集。无票号支/无DSN=不剔(保守向滞留照报)。
+# 反例防面:完工回执行纵含「打回」叙事不撞机读词面(完工行无打回
+# 复修/复审拒动作词);认领须严格晚于打回——打回前的原认领不算数。
+if [ -n "$STRANDED" ] && [ -n "$DSN" ]; then
+	RWFIL=""
+	for sb in $STRANDED; do
+		bn="${sb%%(*}" # 剔(面外)/(依赖未合)标缀取裸支名
+		tid=$(printf '%s' "$bn" | sed -n 's|^[a-z][a-z]*/\([0-9][0-9]*\)-.*|\1|p' | head -1) # tolerate: 无票号前缀=空→不剔保守向
+		rw=0
+		if printf '%s' "$tid" | grep -qE '^[0-9]+$'; then
+			rw=$(q "WITH rj AS (
+				SELECT max(ts) ts FROM ops_event WHERE event='处置'
+					AND note ~ '打回复修|复审拒' AND note ~ '工单#${tid}([^0-9]|\$)'
+			), cl AS (
+				SELECT max(ts) ts FROM ops_event WHERE event='认领'
+					AND note ~ '工单#${tid}([^0-9]|\$)'
+			) SELECT CASE WHEN (SELECT ts FROM rj) IS NOT NULL
+				AND (SELECT ts FROM cl) > (SELECT ts FROM rj)
+				AND (SELECT ts FROM cl) > now() - interval '6 hours'
+				THEN 1 ELSE 0 END" 2>/dev/null) # tolerate: 查询败=空→不剔保守向
+		fi
+		if [ "$rw" = "1" ]; then
+			say "剔 $bn——返修中(工单#$tid 打回后随认领<6h,票#53981)"
+		else
+			RWFIL="$RWFIL $sb"
+		fi
+	done
+	STRANDED="$RWFIL"
+fi
+
 # 滞留支可见化（业主令2026-11-21断链根修——audit双修复支戳/复审缺在岸
 # 静默滞留实证:#27164/#27183 修复已推origin但无戳无复审,三事实闸外
 # 只 say 落日志=无人见的滞留）：缺戳或缺复审支集名件升件,归唤知会话

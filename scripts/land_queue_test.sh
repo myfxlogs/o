@@ -104,6 +104,15 @@ case "$sql" in
       && [ "${T_REVIEW_SEAT:-唤知}" != "$author" ] && echo 1;;
   *落地败*LIMIT*) [ "${T_FAILROW:-0}" = 1 ] && echo 1;;
   *SELECT*note*ops_event*landq_starved*) echo "${T_STARVED_NOTE:-}";;
+  *打回复修*)
+    # 返修剔查询桩（工单#53981）：SQL 内嵌 工单#<tid> 字面——T_REWORK_TIDS
+    # 空格分隔 tid 名单=「打回后随认领<6h」票返1余返0。时序谓词（认领晚于
+    # 打回/6h窗）由真 PG ts 评，桩面只证 tid 接线+剔/留分流语义（同
+    # 列车入列桩 sha 命中分工惯例）。
+    _tid=$(printf '%s' "$sql" | grep -oE '工单#[0-9]+' | head -1 | grep -oE '[0-9]+')
+    _rw=0
+    for _t in ${T_REWORK_TIDS:-}; do [ "$_t" = "$_tid" ] && _rw=1; done
+    echo "$_rw";;
   *EXTRACT*landq_starved*) echo "${T_STARVED_AGE:-99999}";;
   *count*esc_scope*|*esc_scope*count*) echo "${T_ESC_ROWS:-0}";; # esc()去重计数桩——0=无在案升件→INSERT放行（列车冲突/合红升件断言面）
   *列车入列*)
@@ -503,6 +512,18 @@ grep -q "landq_starved.*wtactive" "$T/psql.log" && bad "在办支误标滞留" |
 grep -q "landq_starved.*fix/oldbranch(面外)" "$T/psql.log" && ok "超窗前缀支入面外" || bad "超窗支漏报"
 grep -q "fix/ev''il" "$T/psql.log" && ok "支名单引号sqlq转义" || bad "支名注入裸拼"
 rm -rf "$T/wtactive_wt"; git -C "$T/o" worktree prune 2>/dev/null
+
+# ═══ 返修中支剔滞留（工单#53981）：打回+后随认领<6h→剔/对照照报 ═══
+echo "== 返修剔滞留 =="
+new_case
+mk_branch "$T/o" fix/53707-transit-redesign-r2 rw.txt rw   # 票号在 T_REWORK_TIDS→返修中剔
+mk_branch "$T/o" fix/53708-other-rework rw2.txt rw2        # 票号不在名单→滞留照报
+mk_branch "$T/o" fix/stranded-noticket st3.txt st3         # 无票号前缀→永不剔保守向
+run_lq T_REVIEW_OK=1 T_REWORK_TIDS="53707"
+grep -q "landq_starved[^']*53707-transit" "$T/psql.log" && bad "返修中支误升滞留" || ok "返修中支剔滞留（打回+认领<6h）"
+grep -q "landq_starved.*fix/53708-other-rework" "$T/psql.log" && ok "无打回/认领票支滞留照报" || bad "非返修支被误剔"
+grep -q "landq_starved.*fix/stranded-noticket" "$T/psql.log" && ok "无票号支滞留照报（保守向）" || bad "无票号支被误剔"
+grep -q "返修中" "$T/psql.log" 2>/dev/null; grep -q "剔 fix/53707" /dev/null 2>/dev/null; true
 
 # ═══ canon/* 收入名单:docs-only 免复审即自落（会话自然命名零改面） ═══
 echo "== canon 支自落 =="
