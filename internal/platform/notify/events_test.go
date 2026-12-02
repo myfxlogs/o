@@ -140,3 +140,53 @@ func TestPushClosedWaitsSettle(t *testing.T) {
 		t.Fatalf("settled 落位应推净额=合计 got=%v", f.sent)
 	}
 }
+
+// TestPushClosedLateSettleWindow O-53410-R2：扫描窗以 settled_at 可
+// 报时刻为准——cap 迟结（closed_at 早 2h、settled_at 刚落）必推，
+// 账真报不丢；settled_at 陈过窗（重启防刷屏闸语义）不推；同 id
+// 进程内 sent 不重复推。
+func TestPushClosedLateSettleWindow(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(closedAgo, settledAgo string, settled bool, inst string) int64 {
+		var eid, pid int64
+		if err := pool.QueryRow(ctx, `INSERT INTO fin_execution(inst_id,notional_usd,state)
+			VALUES($1,50,'closed') RETURNING id`, inst).Scan(&eid); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if settled {
+			err = pool.QueryRow(ctx, `INSERT INTO fin_position(execution_id,inst_id,notional_usd,
+				closed_at,settled_at,settled_amount,settled_ccy)
+				VALUES($1,$2,50,now()-$3::interval,now()-$4::interval,-7.6835,'USDT')
+				RETURNING id`, eid, inst, closedAgo, settledAgo).Scan(&pid)
+		} else {
+			err = pool.QueryRow(ctx, `INSERT INTO fin_position(execution_id,inst_id,notional_usd,closed_at)
+				VALUES($1,$2,50,now()-$3::interval) RETURNING id`, eid, inst, closedAgo).Scan(&pid)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pid
+	}
+	// ①cap 迟结：closed_at=2h 前 settled_at=刚落——账真必报（主锚）。
+	mk("2 hours", "0 seconds", true, "COAI-USDT-SWAP")
+	// ②未结反例：closed_at 新 settled_at NULL——不推。
+	mk("1 minute", "", false, "X-USDT-SWAP")
+	// ③陈结反例：settled_at 陈过窗=重启防刷屏语义不扩——不推。
+	mk("3 hours", "1 hour", true, "Y-USDT-SWAP")
+	f := &fakeSender{}
+	e := NewEventPush(pool, f, func() string { return "oc_x" }, func() bool { return true })
+	e.pushClosed(ctx)
+	if len(f.sent) != 1 || !strings.Contains(f.sent[0], "COAI") ||
+		!strings.Contains(f.sent[0], "-7.6835") {
+		t.Fatalf("迟结仓应推净额 got=%v", f.sent)
+	}
+	e.pushClosed(ctx)
+	if len(f.sent) != 1 {
+		t.Fatalf("同 id 进程内不重复推 got=%v", f.sent)
+	}
+}

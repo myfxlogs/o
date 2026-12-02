@@ -122,8 +122,8 @@ func (e *EventPush) pushClosed(ctx context.Context) {
 	rows, err := e.pool.Query(ctx, `SELECT p.id,p.inst_id,p.notional_usd,
 		COALESCE(p.settled_amount,0),COALESCE(p.settled_ccy,'USD'),p.execution_id FROM fin_position p
 		LEFT JOIN fin_strategy s ON s.id=p.strategy_ref
-		WHERE p.closed_at IS NOT NULL AND p.closed_at > now()-interval '10 minutes'
-		  AND p.settled_at IS NOT NULL
+		WHERE p.closed_at IS NOT NULL
+		  AND p.settled_at IS NOT NULL AND p.settled_at > now()-interval '10 minutes'
 		  AND COALESCE(s.template_ref,'') NOT LIKE 'simdrill%' ORDER BY p.id`)
 	if err != nil {
 		return

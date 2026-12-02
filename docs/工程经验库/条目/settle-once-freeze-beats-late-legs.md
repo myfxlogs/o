@@ -51,7 +51,11 @@ evidence_refs:
   DCD 径（dcdrecon venue 确证值写 settled_*）不落 state='closed'，
   复算勿覆写 venue 确证值；
 - 报径门：`pushClosed` 加 `settled_at IS NOT NULL`——未结不推
-  （10min 窗内必等结算落位）；
+  （10min 窗内必等结算落位）；O-53410-R2 补丁：扫描窗改以
+  `settled_at>now()-10min`（可报时刻）为准非 closed_at——cap 迟结
+  （closed_at 出窗、settled_at 刚落）账真报不丢；settled_at 陈窗
+  仍拦=重启防刷屏闸语义不扩（迟腿复算 bump 的 settled_at 会重入窗，
+  进程内 sent 键去重语义不变）；
 - 禁面：不改 fin_cashflow 写径/归因结构——病灶在结算时点非簿记；
 - 测试启示：settle 夹具凡断言净额须回推 closed_at 与腿 ts 过
   grace 窗（ageSettle 模式），否则新判下断言的是「仍在延迟」。
