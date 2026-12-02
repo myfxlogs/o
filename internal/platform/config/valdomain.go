@@ -56,14 +56,18 @@ var valueDomainRules = []valRule{
 	{"ledger.recon_tol_usd", valNonNeg},
 	{"earn.residual_clear_min_usd", valNonNeg},
 	{"net.budget_kbps", valNonNeg},
-	{"risk.*_pct", valFrac},                  // 方向书外阈同分数实（risk.max_venue_pct=0.35 在册）
-	{"riskcap.*_pct", valFrac},               // 组合风险帽 shadow 帽值分数域（O-54610 B3——venue/coin 集中度帽）
-	{"riskcap.coin.lock_premium", valNonNeg}, // 锁仓风险权重溢价（0=退化净额口径，负=无义拒）
-	{"riskcap.margin.max_u", valFrac},        // 组合保证金占用率帽 U=Σused/Σeq（>1 无意义——占用超权益即爆仓态）
-	{"riskcap.*_minutes", valPos},            // riskcap 拍距/stale 分钟阈（0=拍环失控/陈阈失效）
-	{"riskcap.*_hours", valPos},              // riskcap stale 小时阈
-	{"riskcap.corr.*", valPos},               // 相关性窗长/最小样本（0=窗空/样本零=判据失真）
-	{"riskcap.lock_days", valPos},            // 锁仓天数原料（0=锁仓无溢价语义错配）
+	{"risk.*_pct", valFrac},                     // 方向书外阈同分数实（risk.max_venue_pct=0.35 在册）
+	{"riskcap.*_pct", valFrac},                  // 组合风险帽 shadow 帽值分数域（O-54610 B3——venue/coin 集中度帽）
+	{"riskcap.coin.lock_premium", valNonNeg},    // 锁仓风险权重溢价（0=退化净额口径，负=无义拒）
+	{"riskcap.margin.max_u", valFrac},           // 组合保证金占用率帽 U=Σused/Σeq（>1 无意义——占用超权益即爆仓态）
+	{"riskcap.*_minutes", valPos},               // riskcap 拍距/stale 分钟阈（0=拍环失控/陈阈失效）
+	{"riskcap.*_hours", valPos},                 // riskcap stale 小时阈
+	{"riskcap.corr.*", valPos},                  // 相关性窗长/最小样本（0=窗空/样本零=判据失真）
+	{"riskcap.lock_days", valPos},               // 锁仓天数原料（0=锁仓无溢价语义错配）
+	{"allocin.capacity.participation", valFrac}, // 容量参与率分数实（O-54616 D1——>1=容量虚高失真）
+	{"allocin.*_hours", valPos},                 // allocin 拍距/量陈阈小时（0=拍环失控/陈阈失效）
+	{"allocin.*_days", valPos},                  // allocin 量窗/σ_d 回看天数（0=窗空判据失真）
+	{"allocin.capacity.min_bars", valPos},       // vol 最小棒数（0=单棒即估容量=噪声放大）
 	{"trx.poll_seconds", valPos},
 	{"annualized.deploy_floor_usd", valPos}, // 部署本金年化判据下限（O-34963——非正=判据恒部署口径=小分母病灶复辟口）
 	{"annualized.risk_premium", valFrac},    // O-36962 机会成本风险溢价分数实（0.04 在册——候选 net_apr 须≥停泊息率+此溢价）
