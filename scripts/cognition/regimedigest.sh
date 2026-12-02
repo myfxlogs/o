@@ -71,28 +71,14 @@ RETURNING note;
 SQL
 
 # ── B 到期段：判据 SELECT 出 flag|fp，再条件 INSERT 标件（幂等=末读数后零标件）
-DUE=$(psql "$DSN" -qAt -c "
-WITH lastd AS (
-  SELECT ts,note FROM ops_event WHERE event='量表' AND ticket='regime_digest'
-  ORDER BY id DESC LIMIT 1
-), fp AS (
-  SELECT md5(concat_ws('|',
-    (SELECT string_agg(k.inst_id||'='||round(k.c::numeric,4)::text,',' ORDER BY k.inst_id)
-     FROM (SELECT DISTINCT ON (inst_id) inst_id,c FROM md_klines
-           WHERE venue='okx' AND bar='1D' AND confirm=true
-             AND inst_id IN ('BTC-USDT-SWAP','ETH-USDT-SWAP','SOL-USDT-SWAP')
-           ORDER BY inst_id, ts DESC) k),
-    (SELECT COALESCE(round(avg(funding_rate)::numeric,8)::text,'null') FROM md_funding
-     WHERE venue='okx' AND ts>now()-interval '7 days'
-       AND inst_id IN ('BTC-USDT-SWAP','ETH-USDT-SWAP'))
-  )) h
-)
-SELECT CASE WHEN lastd.ts IS NULL THEN 1
-  WHEN extract(epoch from now()-lastd.ts)>43200 THEN 1
-  WHEN fp.h IS DISTINCT FROM (regexp_match(lastd.note,'fp:([0-9a-f]{6,32})'))[1]
-       AND extract(epoch from now()-lastd.ts)>7200 THEN 1
-  ELSE 0 END||'|'||fp.h
-FROM fp LEFT JOIN lastd ON true" 2>/dev/null)
+# 到期判据 SQL 单源=同径 regimedigest_due.sql（工单#57728——桩测须跑
+# 真件非复制件防 mock 漂移;件内零 shell 插值故 cat 读入仍走 -c 形,
+# psql 桩按词面分派径不变）。修件=left(fp.h,8) 对齐提取粒度——digest
+# 契约 evid 只嵌 fp 前 8 位（regime_prompt.md/标件 format 同 left(...,8)），
+# 32 位对 8 位恒不等致「指纹异∧龄>2h」退化为纯时序 2h 假火循环（实证
+# 02:21/04:29/10:37/13:29 复火 fp 同值未变）。
+DUESQL=$(cat "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/regimedigest_due.sql") || exit 0 # tolerate: 件缺=下拍补不炸拍
+DUE=$(psql "$DSN" -qAt -c "$DUESQL" 2>/dev/null)
 FLAG=${DUE%%|*}; FP=${DUE#*|}
 [ "$FLAG" = 1 ] && [ -n "$FP" ] && [ "$FP" != "$DUE" ] || exit 0
 psql "$DSN" -qAt -v fp="$FP" <<'SQL' 2>/dev/null || true # tolerate: 标件写败=下拍补
