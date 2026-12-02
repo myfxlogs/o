@@ -80,7 +80,8 @@ func main() {
 	errc := make(chan error, 4)
 	go roster.BeatLoop(ctx, pool, "CMC 浏览器中继", 30*time.Second, errc)
 
-	svc := cmcweb.NewService(acct, bcfg, pool, email, pass)
+	maxUnits, _ := strconv.ParseFloat(get("cmc.write.max_units", "5000"), 64)
+	svc := cmcweb.NewService(acct, bcfg, pool, email, pass, maxUnits)
 	go func() {
 		if err := svc.Relay().ListenAndServe(ctx); err != nil {
 			errc <- err

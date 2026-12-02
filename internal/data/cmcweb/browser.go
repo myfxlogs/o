@@ -36,6 +36,16 @@ func (b *Browser) AppJWT() string {
 	return b.appJWT
 }
 
+// AppJWTAge JWT 抓取龄（54612 写面活性闸②——未捕获=负龄 fail-closed 判源）。
+func (b *Browser) AppJWTAge() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.appJWTAt.IsZero() {
+		return -1
+	}
+	return time.Since(b.appJWTAt)
+}
+
 // BrowserCfg 浏览器装配键。
 type BrowserCfg struct {
 	PlatformBase string // https://platform.cmcmarkets.com
@@ -54,6 +64,7 @@ type Browser struct {
 	mu        sync.Mutex
 	appWS     map[network.RequestID]bool // 匹配 WSMatch 的存活 WS 集合——app 常并行两条,一条关≠全死
 	appJWT    string                     // app 自发 auth 帧里的真 JWT——REST 代理令牌源
+	appJWTAt  time.Time                  // JWT 末次捕获时刻（54612 活性闸②龄判源——两径捕获皆喂）
 	lastFrame time.Time
 	wsURLSeen string
 
@@ -163,7 +174,24 @@ func (b *Browser) onEvent(ev any) {
 		if m := appJWTRe.FindStringSubmatch(e.Response.PayloadData); len(m) == 2 {
 			b.mu.Lock()
 			b.appJWT = m[1]
+			b.appJWTAt = time.Now()
 			b.mu.Unlock()
+		}
+	case *network.EventRequestWillBeSent:
+		// JWT 供给链第二径（54612 件④产品化）：app 自发 connectapi REST 请求
+		// Authorization 头旁录——WS auth 帧径之外补源,两径取最新喂 appJWTAt。
+		if !strings.Contains(e.Request.URL, "connectapi.cmcmarkets.com") {
+			return
+		}
+		for k, v := range e.Request.Headers {
+			if strings.EqualFold(k, "authorization") {
+				if s, ok := v.(string); ok && strings.HasPrefix(s, "Bearer eyJ") {
+					b.mu.Lock()
+					b.appJWT = strings.TrimPrefix(s, "Bearer ")
+					b.appJWTAt = time.Now()
+					b.mu.Unlock()
+				}
+			}
 		}
 	case *network.EventWebSocketClosed:
 		b.mu.Lock()
