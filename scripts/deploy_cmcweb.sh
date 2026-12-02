@@ -21,4 +21,6 @@ for i in $(seq 1 18); do
   [ "$i" = 18 ] && die "o-cmcweb 部署后 90s 未转 healthy（现态=$st）——docker logs o-cmcweb 查因"
   sleep 5
 done
+run_img=$(ssh "$SG" "docker inspect o-cmcweb --format '{{.Config.Image}}'")
+[ "$run_img" = "$TAG" ] || die "切换断言红：运行镜像=$run_img ≠ 期望=$TAG（healthy 老镜像不得放行——O-54615 误成交坑锚）"
 echo "✅ [deploy_cmcweb] 完工 image=$TAG health=$st"
