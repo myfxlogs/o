@@ -11,6 +11,11 @@ import (
 // 合约腿只有保证金+浮盈=加增量 sign×sz×ctv×(现价−入价)；现货腿持真币=加全值
 // sign×sz×现价（买入现金流已计流出，全值项补资产本金，增量已含在现价里）。
 // 现价=md_ticks 最新 last；价缺=该腿按 0 加不减（不产假偏移）。
+// 工单#54944 不变量注记：cfd 户（xmglobal/exness——GOLD#/BTCUSD# 等非
+// -SWAP 命名）在本读件下结构性零偏移=**设计有意非偶发**——cfd 对拍
+// 现金基化（venue 侧 balance 不含浮盈），mtm 若补 cfd 品种覆盖反而
+// 两侧失衡造假差；cfd 浮盈面归权益闸/NAV 径非对账径。复开 cfd mtm
+// 须同拍重审 venue_readers 现基口径——两侧同基是不变量。
 func mtmReader(pool *pgxpool.Pool,
 	ctv func(ctx context.Context, venue, inst string) (float64, bool),
 ) func(ctx context.Context) (map[[2]string]float64, error) {

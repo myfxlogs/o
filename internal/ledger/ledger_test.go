@@ -330,15 +330,23 @@ func TestReconcileMTMOffset(t *testing.T) {
 	ctx, r := setup(t)
 	var ven map[[2]string]float64
 	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) { return ven, nil, nil })
-	// O-49025：okx:trading USDT 差走搬移腿簿记不告警——mtm 锚移
-	// exness 主户（tradingOf 回退径同样吃 mtmMap，镜像域外照判）。
-	if _, err := Post(ctx, r.pool, Entry{Kind: "trade_pnl", Venue: "exness", Ccy: "USD",
-		Amount: 100, AccountID: "exness:3001157", SourceRef: 1, SourceTable: "t"}); err != nil {
+	// O-49025：okx:trading USDT 差走搬移腿簿记不告警——mtm 锚验
+	// 非 cfd 主户（tradingOf 回退径同样吃 mtmMap，镜像域外照判）。
+	// 工单#54944：mtm 锚机验迁非 cfd 户（cfd 现金基化后 exness 不再吃
+	// mtm——剔径归 TestReconcileCfdCashBasisNoMTM 专钉；xtest=名册外
+	// 通用 proto 户保 mtm 入净机制锚）。
+	if _, err := r.pool.Exec(ctx,
+		`INSERT INTO fin_account(account_id,venue,account_no,ccy,sub_type,state)
+		 VALUES('xtest:9001','xtest','9001','USD','main','active')`); err != nil {
 		t.Fatal(err)
 	}
-	ven = map[[2]string]float64{{"exness:3001157", "USD"}: 104.5}
+	if _, err := Post(ctx, r.pool, Entry{Kind: "trade_pnl", Venue: "xtest", Ccy: "USD",
+		Amount: 100, AccountID: "xtest:9001", SourceRef: 1, SourceTable: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	ven = map[[2]string]float64{{"xtest:9001", "USD"}: 104.5}
 	r.WithMTM(func(ctx context.Context) (map[[2]string]float64, error) {
-		return map[[2]string]float64{{"exness", "USD"}: 4.5}, nil
+		return map[[2]string]float64{{"xtest", "USD"}: 4.5}, nil
 	})
 	if err := r.reconcile(ctx); err != nil {
 		t.Fatal(err)

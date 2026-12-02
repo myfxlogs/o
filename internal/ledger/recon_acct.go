@@ -64,6 +64,22 @@ func (r *Runner) reconRows(ctx context.Context, accts []AccountRow,
 			mtmMap = mv
 		}
 	}
+	// 工单#54944 现基不变量另一半：cfd proto 户对拍=现金基（venue 侧
+	// balance 不含浮盈——venue_readers 同票修）→台账侧 mtm 浮盈镜像对
+	// cfd 域**剔除**（两侧同基是不变量；cfd 品种命名裂口致 mtm 长期
+	// 结构性零=浮盈单侧入 venue 造全幅假差——xm$0.57/o54600 案实证）。
+	// 名册读败=空集不剔（fail-open 保 okx 域 mtm 不聋——镜像域常态面）。
+	cfdVenue := map[string]bool{}
+	if rows2, qerr := r.pool.Query(ctx,
+		`SELECT venue FROM fin_venue_roster WHERE proto='cfd'`); qerr == nil {
+		for rows2.Next() {
+			var v string
+			if rows2.Scan(&v) == nil {
+				cfdVenue[v] = true
+			}
+		}
+		rows2.Close()
+	}
 	var rs []reconRow
 	for _, a := range accts {
 		if !present[a.ID] {
@@ -92,7 +108,10 @@ func (r *Runner) reconRows(ctx context.Context, accts []AccountRow,
 				net += dcdBase[[2]string{v, ccy}]
 			}
 			if tradingOf(v) == a.ID {
-				net += nativeBase[[2]string{v, ccy}] + mtmMap[[2]string{v, ccy}]
+				net += nativeBase[[2]string{v, ccy}]
+				if !cfdVenue[v] { // 工单#54944：cfd 现金基对拍——mtm 浮盈两侧同不入
+					net += mtmMap[[2]string{v, ccy}]
+				}
 			}
 			rs = append(rs, reconRow{acct: a.ID, venue: v, ccy: ccy, eq: ven[k], net: net})
 		}
