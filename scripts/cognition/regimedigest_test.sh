@@ -101,5 +101,61 @@ for tok in 'regime=<liq_*+risk_*>' 'conf=<low|mid|high>' 'horizon=<24h|7d>' 'evi
 done
 [ "$TPL_OK" = 1 ] && ok "⑥d 模板契约锚齐（闭集/去重窗/evid/龄界）"
 
+# ═══ 案⑦ 到期判据 SQL 语义沙箱（工单#57728 验收判据——真件 verbatim
+# 跑 regimedigest_due.sql 非复制件）:initdb 一次性沙箱 PG(uds 免端口争),
+# 夹具表 ops_event/md_klines/md_funding 极简列——fp 由夹具数据真算,
+# digest 行 fp 从真算值截取构造,两侧皆真:
+#   ⑦a fp稳定+digest龄3h(2-12h窗)→flag=0（票面验收一——修前恒不等假红）
+#   ⑦b fp漂移+龄>2h→flag=1（票面验收二）
+#   ⑦c 龄>12h→flag=1 fp匹配亦压不住（票面验收三——43200s 时序绝对界）
+#   ⑦d fp稳定+龄1h(<2h)→flag=0（时序窗内静默回归）
+#   ⑦e 零digest→flag=1（冷启动界）
+# initdb 缺/pgsql 起败=skip 如实记不红（环境缺非语义证伪）。
+echo "== 案⑦ 到期判据SQL语义沙箱 =="
+PGBIN=""
+for d in /usr/lib/postgresql/*/bin; do [ -x "$d/initdb" ] && PGBIN="$d" && break; done
+[ -z "$PGBIN" ] && command -v initdb >/dev/null 2>&1 && PGBIN=$(dirname "$(command -v initdb)")
+if [ -z "$PGBIN" ] || [ "$(id -u)" = 0 ]; then
+	echo "  skip ⑦ 沙箱PG不可用(initdb缺或root)——语义案未跑如实记"
+else
+	PGS="$T/pgsb"; mkdir -p "$PGS/sock"
+	"$PGBIN/initdb" -D "$PGS/data" -U postgres --auth=trust -E UTF8 >/dev/null 2>&1
+	PGPORT=$(( 55440 + RANDOM % 500 ))
+	"$PGBIN/pg_ctl" -D "$PGS/data" -o "-p $PGPORT -k $PGS/sock -c listen_addresses=''" 		-l "$PGS/boot.log" -w start >/dev/null 2>&1
+	SBQ() { "$PGBIN/psql" -h "$PGS/sock" -p "$PGPORT" -U postgres -d postgres -qAt -c "$1" 2>/dev/null; }
+	if ! SBQ "SELECT 1" | grep -q 1; then
+		echo "  skip ⑦ 沙箱PG起败——语义案未跑如实记"
+	else
+		SBQ "CREATE TABLE ops_event(id serial,event text,ticket text,note text,ts timestamptz DEFAULT now());
+		     CREATE TABLE md_klines(venue text,bar text,confirm bool,inst_id text,c numeric,ts timestamptz);
+		     CREATE TABLE md_funding(venue text,ts timestamptz,inst_id text,funding_rate numeric)" >/dev/null
+		for inst in BTC-USDT-SWAP ETH-USDT-SWAP SOL-USDT-SWAP; do
+			SBQ "INSERT INTO md_klines VALUES('okx','1D',true,'$inst',100.0,now())" >/dev/null
+		done
+		SBQ "INSERT INTO md_funding VALUES('okx',now(),'BTC-USDT-SWAP',0.0001),('okx',now(),'ETH-USDT-SWAP',0.0002)" >/dev/null
+		R0=$(SBQ "$(cat "$HERE/regimedigest_due.sql")")
+		FP0=${R0#*|}
+		[ "${R0%%|*}" = 1 ] && echo "$FP0" | grep -qE '^[0-9a-f]{32}$' 			&& ok "⑦e 零digest→flag=1 fp真算32hex" || bad "⑦e 零digest应flag=1实=[$R0]"
+		# digest 行 fp=真算值前8位(digest契约粒度),龄3h
+		SBQ "INSERT INTO ops_event(event,ticket,note,ts) VALUES('量表','regime_digest','regime=x evid=fp:$(printf '%s' "$FP0" | cut -c1-8)',now()-interval '3 hours')" >/dev/null
+		R1=$(SBQ "$(cat "$HERE/regimedigest_due.sql")")
+		[ "${R1%%|*}" = 0 ] && ok "⑦a fp稳定+龄3h→flag=0（假火环绝根——验收一）" || bad "⑦a fp稳定龄3h应0实=[$R1]"
+		# fp漂移:klines c 全改→fp变,龄仍3h>2h
+		SBQ "UPDATE md_klines SET c=101.5" >/dev/null
+		R2=$(SBQ "$(cat "$HERE/regimedigest_due.sql")")
+		[ "${R2%%|*}" = 1 ] && ok "⑦b fp漂移+龄>2h→flag=1（验收二）" || bad "⑦b fp漂移龄3h应1实=[$R2]"
+		# 复位 c→fp回 FP0;digest 龄改 13h(>12h绝对界)
+		SBQ "UPDATE md_klines SET c=100.0" >/dev/null
+		SBQ "UPDATE ops_event SET ts=now()-interval '13 hours' WHERE ticket='regime_digest'" >/dev/null
+		R3=$(SBQ "$(cat "$HERE/regimedigest_due.sql")")
+		[ "${R3%%|*}" = 1 ] && ok "⑦c 龄13h>12h→flag=1 fp匹配压不住（验收三）" || bad "⑦c 龄13h应1实=[$R3]"
+		# 龄改 1h(<2h窗内)+fp稳定→静默
+		SBQ "UPDATE ops_event SET ts=now()-interval '1 hours' WHERE ticket='regime_digest'" >/dev/null
+		R4=$(SBQ "$(cat "$HERE/regimedigest_due.sql")")
+		[ "${R4%%|*}" = 0 ] && ok "⑦d fp稳定+龄1h→flag=0（时序窗内静默）" || bad "⑦d 龄1h应0实=[$R4]"
+	fi
+	"$PGBIN/pg_ctl" -D "$PGS/data" -m fast stop >/dev/null 2>&1 || true # tolerate: 停败=trap 清目录收尸
+fi
+
 echo "== 结果 PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" = 0 ]
