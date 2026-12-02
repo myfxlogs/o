@@ -104,6 +104,21 @@ case "$sql" in
       && [ "${T_REVIEW_SEAT:-唤知}" != "$author" ] && echo 1;;
   *落地败*LIMIT*) [ "${T_FAILROW:-0}" = 1 ] && echo 1;;
   *SELECT*note*ops_event*landq_starved*) echo "${T_STARVED_NOTE:-}";;
+  *完工回执*)
+    # 在飞剔查询桩（工单#58214）：SQL 内嵌支名/尖sha9/工单#<tid> 字面——
+    # T_INFL_RCPT6=空格分隔回执<6h支名集（或sha9）、T_INFL_RCPTALL=回执
+    # 任意龄支名集、T_INFL_CLAIM_TIDS=认领<24h票号集。三列竖线序输出
+    # 齐真 psql -qAt 形（tr '|' ' ' 消费径同构）。
+    _r6=0; _ra=0; _cl=0
+    for _b in ${T_INFL_RCPT6:-}; do
+      case "$sql" in *"$_b"*) _r6=1;; esac
+    done
+    for _b in ${T_INFL_RCPTALL:-}; do
+      case "$sql" in *"$_b"*) _ra=1;; esac
+    done
+    _tid=$(printf '%s' "$sql" | grep -oE '工单#[0-9]+' | head -1 | grep -oE '[0-9]+')
+    for _t in ${T_INFL_CLAIM_TIDS:-}; do [ "$_t" = "$_tid" ] && _cl=1; done
+    echo "$_r6|$_ra|$_cl";;
   *打回复修*)
     # 返修剔查询桩（工单#53981）：SQL 内嵌 工单#<tid> 字面——T_REWORK_TIDS
     # 空格分隔 tid 名单=「打回后随认领<6h」票返1余返0。时序谓词（认领晚于
@@ -481,6 +496,36 @@ grep -q "landq_starved.*fix/stranded" "$T/psql.log" && ok "缺戳滞留支升件
 # 节流：20h内同scope已有升件覆盖同集→不再发（桩回最近升件note+龄）
 run_lq T_REVIEW_OK=1 T_STARVED_NOTE='landq_starved fix/stranded' T_STARVED_AGE=60
 [ "$(grep -c '未并支滞留' "$T/psql.log")" -eq 1 ] && ok "节流20h内不复发" || bad "节流失效复发"
+
+# ═══ 在飞三形剔滞留（工单#58214）：候审回执/认领在办/链上续建零火；真滞照火 ═══
+echo "== 在飞三形剔 =="
+# 形①候审新推支：完工回执<6h→剔
+new_case
+mk_branch "$T/o" fix/51001-inflight-rcpt if1.txt if1
+run_lq T_REVIEW_OK=1 T_INFL_RCPT6="fix/51001-inflight-rcpt" T_INFL_RCPTALL="fix/51001-inflight-rcpt"
+# 形②票在施工链：认领<24h∧零回执→剔
+new_case
+mk_branch "$T/o" fix/51002-inflight-claim if2.txt if2
+run_lq T_REVIEW_OK=1 T_INFL_CLAIM_TIDS="51002"
+grep -q "landq_starved.*fix/51002-inflight-claim" "$T/psql.log" && bad "形②施工链支误升" || ok "形②认领在办支零火"
+# 形②反例：认领<24h但有完工回执（任意龄）→不剔（已完工归复审道）——桩面
+# rcpt6=0（回执>6h陈）rcptall=1 claim=1：支应照升（回执陈+复审缺=真滞）
+new_case
+mk_branch "$T/o" fix/51003-stale-rcpt if3.txt if3
+run_lq T_REVIEW_OK=1 T_INFL_CLAIM_TIDS="51003" T_INFL_RCPTALL="fix/51003-stale-rcpt"
+grep -q "landq_starved.*fix/51003-stale-rcpt" "$T/psql.log" && ok "形②反例陈回执支照升" || bad "形②反例误剔"
+# 形③链上续建支：B 支尖含 A 未并支 commit→B 剔 A 照升
+new_case
+mk_branch "$T/o" fix/51004-chain-base cb.txt cb
+(cd "$T/o" && git checkout -q -b fix/51005-chain-next "origin/fix/51004-chain-base"   && echo x > cn.txt && git add -A && git commit -qm chain   && git push -qu origin fix/51005-chain-next && git checkout -q master)
+run_lq T_REVIEW_OK=1
+grep -q "landq_starved.*fix/51005-chain-next" "$T/psql.log" && bad "形③链上支误升" || ok "形③链上续建支零火"
+grep -q "landq_starved.*fix/51004-chain-base" "$T/psql.log" && ok "形③基支照升留信号" || bad "形③基支误剔"
+# 对照真滞：零认领零回执零复审>6h 照火（既有 fix/stranded 案同义——本段零桩覆写验证默认径不溃）
+new_case
+mk_branch "$T/o" fix/51006-true-stranded ts.txt ts
+run_lq T_REVIEW_OK=1
+grep -q "landq_starved.*fix/51006-true-stranded" "$T/psql.log" && ok "对照真滞支照火" || bad "真滞支静默=剔件过杀"
 
 # ═══ 补扫：扫描面外支（无前缀推远端/仅本地未推）→ 同入滞留集 ═══
 echo "== 面外支补扫 =="

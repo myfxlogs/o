@@ -483,6 +483,58 @@ if [ -n "$STRANDED" ] && [ -n "$DSN" ]; then
 	STRANDED="$RWFIL"
 fi
 
+# 在飞三形剔滞留（工单#58214——90min三连火#58061/#58102/#58197实证
+# 三形未覆每火耗一唤起拍纯噪声）：①候审新推支——完工回执<6h无复审行
+# =复审道在飞非滞（回执匹配=支名∨尖sha9前缀词面，回执证据惯例同载）；
+# ②票在施工链支——支名数字前缀票认领<24h∧无完工回执（有回执=施工已毕
+# 归形①复审道不管认领史——完工态迁移语义）；③链上续建支——他未并支尖
+# 是本支祖先=衍生滞（基支自持信号，链支独立升=同因复噪声）。支名进 SQL
+# 前 charset 白名单闸（refname 合法含引号=拒剔保守向滞留照报，复审驳#1
+# 注入面先例）。真滞（零认领零回执零复审>6h）照火不赦。
+if [ -n "$STRANDED" ]; then
+	INFL=""
+	UNMERGED_TIPS=$(git for-each-ref --no-merged origin/master 		--format='%(refname:short) %(objectname)' 		'refs/remotes/origin/fix/*' 'refs/remotes/origin/feat/*' 		'refs/remotes/origin/t/*' 'refs/remotes/origin/audit/*' 		'refs/remotes/origin/revfix/*' 'refs/remotes/origin/hotfix/*' 		'refs/remotes/origin/canon/*' 2>/dev/null | sed 's|^origin/||')
+	for sb in $STRANDED; do
+		bn="${sb%%(*}"
+		excl=0; why=""
+		btip=$(git rev-parse --verify -q "origin/$bn" 2>/dev/null 			|| git rev-parse --verify -q "$bn" 2>/dev/null)
+		tip9="${btip:0:9}"
+		charsetok=0
+		printf '%s' "$bn" | grep -qE '^[A-Za-z0-9._/-]+$' && charsetok=1
+		if [ "$charsetok" = 1 ] && [ -n "$DSN" ] && [ -n "$btip" ]; then
+			tid=$(printf '%s' "$bn" | sed -n 's|^[a-z][a-z]*/\([0-9][0-9]*\)-.*|\1|p' | head -1)
+			tidpred=""
+			printf '%s' "$tid" | grep -qE '^[0-9]+$' 				&& tidpred="(SELECT count(*) FROM ops_event WHERE event='认领' AND note ~ '工单#${tid}([^0-9]|\$)' AND ts > now()-interval '24 hours')"
+			[ -n "$tidpred" ] || tidpred="0"
+			read -r rcpt6 rcptall claim24 <<EOF_INFL
+$(q "SELECT (SELECT count(*) FROM ops_event WHERE event='处置' AND note LIKE '%完工回执%' AND (note LIKE '%${bn}%' OR note LIKE '%${tip9}%') AND ts > now()-interval '6 hours') , (SELECT count(*) FROM ops_event WHERE event='处置' AND note LIKE '%完工回执%' AND (note LIKE '%${bn}%' OR note LIKE '%${tip9}%')) , ${tidpred}" 2>/dev/null | tr '|' ' ')
+EOF_INFL
+			# 形①候审在飞：回执<6h=复审窗内
+			[ "${rcpt6:-0}" -ge 1 ] 2>/dev/null && { excl=1; why="候审回执<6h"; }
+			# 形②施工链在飞：认领<24h∧零回执（回执在=已完工归形①）
+			if [ "$excl" = 0 ] && [ "${claim24:-0}" -ge 1 ] 2>/dev/null && [ "${rcptall:-0}" = 0 ] 2>/dev/null; then
+				excl=1; why="票#${tid}认领在办<24h"
+			fi
+		fi
+		# 形③链上续建：他未并支尖=本支祖先（git 本地判无 SQL）
+		if [ "$excl" = 0 ] && [ -n "$btip" ]; then
+			while read -r ob otip; do
+				[ -n "$ob" ] && [ -n "$otip" ] || continue
+				[ "$ob" = "$bn" ] && continue
+				if git merge-base --is-ancestor "$otip" "$btip" 2>/dev/null; then
+					excl=1; why="链上续建(基=$ob)"; break
+				fi
+			done <<< "$UNMERGED_TIPS"
+		fi
+		if [ "$excl" = 1 ]; then
+			say "剔 $bn——在飞非滞（$why，票#58214）"
+		else
+			INFL="$INFL $sb"
+		fi
+	done
+	STRANDED="$INFL"
+fi
+
 # 滞留支可见化（业主令2026-11-21断链根修——audit双修复支戳/复审缺在岸
 # 静默滞留实证:#27164/#27183 修复已推origin但无戳无复审,三事实闸外
 # 只 say 落日志=无人见的滞留）：缺戳或缺复审支集名件升件,归唤知会话
