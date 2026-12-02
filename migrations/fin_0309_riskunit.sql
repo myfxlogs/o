@@ -1,4 +1,4 @@
--- fin_0308_riskunit.sql —— 工单O-54602 B1：风险单位 canonical shadow 旁路
+-- fin_0309_riskunit.sql —— 工单O-54602 B1：风险单位 canonical shadow 旁路
 --   参数种子（riskunit.* 键域——config-write-domain.tsv 册 dm 域）。
 --
 -- 键谱：

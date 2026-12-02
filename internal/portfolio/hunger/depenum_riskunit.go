@@ -3,7 +3,7 @@
 package hunger
 
 func init() {
-	// riskunit.* 键域（fin_0308 种——shadow 拍参/ref_f 网格/fam-inst R_unit 种子）
+	// riskunit.* 键域（fin_0309 种——shadow 拍参/ref_f 网格/fam-inst R_unit 种子）
 	// 读者=internal/portfolio/lifecycle/riskunit_shadow.go cfg.GetFloat/GetBool/Get
 	// 实读同域（riskunitShadowLoop 慢拍旁路消费面）；册外登记防 config:riskunit→∅ orphan 误报。
 	depConfigReaders["riskunit"] = "riskunit shadow 旁路消费面（lifecycle/riskunit_shadow.go）"

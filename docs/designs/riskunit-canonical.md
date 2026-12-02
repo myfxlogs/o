@@ -24,7 +24,7 @@ shadow 记 `no_runit` 不虚造（fail-closed）。**
 
 | 族形 | R_unit 口径 | 解析径 |
 |---|---|---|
-| dir 单腿 | unit_notional×(dir.stop_frac+friction_rt)——结构出场最坏（dirpaper `cum<=-stop×notional`）+往返滑点 | 运行时解析（LegShape 注册表判形非字面量）；种子见 fin_0308 |
+| dir 单腿 | unit_notional×(dir.stop_frac+friction_rt)——结构出场最坏（dirpaper `cum<=-stop×notional`）+往返滑点 | 运行时解析（LegShape 注册表判形非字面量）；种子见 fin_0309 |
 | gold_donchian | 回测实证最坏单笔 $489.25/oz（md_klines GOLD# 2026-02~12 203 棒 Donchian60/20，完成腿 n=1——**样本薄标 seed_n1，杆位随 evidence 续积换签**） | `riskunit.fam.gold_donchian.r_unit_usd` |
 | 网格 | 全穿浮亏/层=line_notional×带穿越幅（±20% 种子——evidence 参数 runtime 精算=C 线扩） | `riskunit.fam.grid_spot.r_unit_usd` |
 | funding/basis/xvenue | 翻转税+腿背离最坏≈名义 1~2%（种子） | `riskunit.fam.*.r_unit_usd` |
