@@ -289,20 +289,13 @@ func TestDesklifeSuspendedUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := seedDesklifeTicket(t, pool, "工单[venue=dead-venue2·x] P3", 1)
-	// act.id=源 ops_event 行 id——另落一行 处置 作宿主防 pkey 撞
-	var actHost int64
-	if err := pool.QueryRow(ctx,
-		`INSERT INTO ops_event(seat,event,ticket,note)
-		 VALUES('自我','处置','工单',$1) RETURNING id`,
-		"工单#"+itoa(id)+" 挂起条件=裁定——挂起期限=9999h").Scan(&actHost); err != nil {
-		t.Fatal(err)
-	}
-	// act.id=源 ops_event 行 id 语义位——恢复库序列错位防撞：取大偏移
-	// 唯一值（无 FK——id 仅 PK；视图 susp 支只读 rel/act/susp_*）。
-	actID := actHost + 100000000
+	// 挂起 act 行=ops_event 投影自产（ops_act_parse「挂起条件=裁定——
+	// 挂起期限=9999h」出 suspend/adjudication/9999 实测同形）——
+	// 工单#53449 直写禁闸后手工 act 行物理拒写；投影径即唯一正形。
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO ops_event_act(id,ts,seat,event,rel,act,susp_cls,susp_hours,level,tkind)
-		 VALUES($1,now(),'探测席','处置',$2,'suspend','adjudication',9999,NULL,NULL)`, actID, id); err != nil {
+		`INSERT INTO ops_event(seat,event,ticket,note)
+		 VALUES('自我','处置','工单',$1)`,
+		"工单#"+itoa(id)+" 挂起条件=裁定——挂起期限=9999h"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ProbeDeskLifecycle(ctx); err != nil {

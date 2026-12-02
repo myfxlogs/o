@@ -61,6 +61,6 @@ func TestMain(m *testing.M) {
 			"fin_venue_roster",
 			"fin_opp_map",
 		},
-		NoTrigger: []string{"ops_event"},
+		NoTrigger: []string{"ops_event", "ops_event_act"}, // act=工单#53449 直写禁闸触发器——种子还原 INSERT 须同旁路
 	})
 }
