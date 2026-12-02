@@ -143,7 +143,8 @@ func TestOpsEscPendingClusterFold(t *testing.T) {
 
 // TestEscPendingRefcloseEventGate —— 工单#54032 验收钉（fin_0305）：
 // 叙事行引 id 不消 pending（工单立案源引/在办开工提及/认领行），
-// 处置行引升件#id 才消（销判语义唯处置载）。
+// 处置行引升件#id 才消（销判语义唯处置载）——fin_0307 #54285 扩钉：
+// 探测席机器恢复行（event=恢复）是受控自闭行非叙事引用，恢复引 id 同销。
 func TestEscPendingRefcloseEventGate(t *testing.T) {
 	pool := testutil.Pool(t)
 	ctx := context.Background()
@@ -196,11 +197,15 @@ func TestEscPendingRefcloseEventGate(t *testing.T) {
 	if inPending(escIDs[0]) {
 		t.Fatalf("处置行引 id 应销升件#%d", escIDs[0])
 	}
-	// 区间引同律——处置行区间销乙丙。
-	ins("处置席", "处置", fmt.Sprintf("升件#%d-%d 销——同根修复批量", escIDs[1], escIDs[2]))
-	for _, id := range escIDs[1:] {
-		if inPending(id) {
-			t.Fatalf("处置区间引应销升件#%d", id)
-		}
+	// 恢复行引 id——工单#54285 钉（fin_0307）：探测席机器恢复行是受控
+	// 自闭行非叙事引用，复绿=销。靶乙专测恢复径。
+	ins("探测席", "恢复", fmt.Sprintf("升件#%d 复绿——断流/测试簇 恢复（死窗内自愈）", escIDs[1]))
+	if inPending(escIDs[1]) {
+		t.Fatalf("恢复行引 id 应销升件#%d（fin_0307 白名单回归钉）", escIDs[1])
+	}
+	// 恢复行区间引同律销丙。
+	ins("探测席", "恢复", fmt.Sprintf("升件#%d-%d 复绿——同簇批量恢复", escIDs[2], escIDs[2]))
+	if inPending(escIDs[2]) {
+		t.Fatalf("恢复区间引应销升件#%d", escIDs[2])
 	}
 }
