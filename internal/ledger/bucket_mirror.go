@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"log"
 	"math"
+	"time"
 )
 
 // bucketMirrorChannel md_account_events 镜像帧 channel——读值快照锚
@@ -44,6 +45,9 @@ const bucketMirrorChannel = "bucket_mirror"
 // trading}——dcd/legacy/main 与非 USDT 币量面照旧走豁免/告警旧径。
 func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 	accts []AccountRow, tol float64) {
+	// O-53707 R4：在途逐笔 intent 登记+开账载入先行（滞留升件判在
+	// 腿写/结清收口后——当拍完成腿先于到期判不误升）。
+	open := r.transitIntentBeat(ctx, accts)
 	mirror := map[string]bool{}
 	for _, a := range accts {
 		if a.Venue == "okx" &&
@@ -52,6 +56,7 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 		}
 	}
 	if len(mirror) == 0 {
+		r.transitStuckCheck(ctx, open, tol)
 		return
 	}
 	// O-53018 守恒分解闸（spec「镜像个案限搬移形差」钦定面）：搬移形=
@@ -76,7 +81,23 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 		}
 	}
 	conserved := map[int]float64{}
-	transit := map[int]bool{}
+	compLegs := map[int]int64{} // rs idx→定点结清 intent id（完成腿专用）
+	// 日志节流面（spec⑤）：守恒闸拒/抑制按 key+符号+金额带状态变更制
+	// ——同形态静默，变更/新现/消解各落一行；seen 清扫防 map 膨胀。
+	seen := map[string]bool{}
+	rejLog := func(kind, gkey, acct string, delta float64, msgf string, args ...any) {
+		mkey := kind + "|" + gkey + "|" + acct
+		seen[mkey] = true
+		sig := mirrorSigKey(kind, gkey, acct, delta, tol)
+		if r.mirrorSig == nil {
+			r.mirrorSig = map[string]string{}
+		}
+		if r.mirrorSig[mkey] == sig {
+			return
+		}
+		r.mirrorSig[mkey] = sig
+		log.Printf(msgf+"（节流键 %s 状态变更落行）", append(args, mkey)...)
+	}
 	for gkey, mem := range groups {
 		var sum float64
 		for _, c := range mem {
@@ -89,37 +110,56 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 			}
 			continue
 		}
-		// O-53707 在途覆盖重修（O-53334 设计缺陷生产事故后——88 伪腿
-		// gross$104 16分钟实证）：三钉同做——
-		// ①预算核销化：额度=窗内 transfer 留痕 Σamt − 已记在途镜腿
-		//   Σ|amount|（fin_cashflow transit=true 同侧同窗——腿即核销
-		//   凭据 append-only，每拍不重载；覆盖一次即耗绝，exactly-once）；
-		// ②方向与账户匹配：op 方向表钦定源户负差/目的户正差才可盖——
-		//   earn_redeem=earn 负+funding 正、earn_deposit=funding 负+
-		//   earn 正；trading 无任何 op 角色=MTM 噪声结构性不入（噪声
-		//   振荡正负交替方向不配+无预算双保险）；未知 op=零覆盖
-		//   fail-closed；
-		// 无盖/超额孤差仍走 ledger_diff 告警径（真钱差形不被在途名吞）。
-		budget := r.transitSideBudget(ctx, gkey)
+		// O-53707 R4 非守恒组逐笔 intent 判（正侧预算覆盖已删——验收
+		// 打回实证 bounded corruption：trading 噪声 +3 被 earn 负侧
+		// 消耗开预算误盖成账）。三分支互斥：
+		// ①负差=源侧临时抑制——open intent 源户全额可解释→rs.suppressed
+		//   不写腿不告警（差留账上待目的侧到位守恒配对；到期未结清
+		//   intent stuck 升件兜底）；
+		// ②正差=目的侧完成证据腿——open intent 目的户+源腿已在账+
+		//   额精确配对→写真完成腿（transit=false）dst_settled 归因；
+		// ③余者=守恒闸拒——留差走 ledger_diff 告警显形。
+		// 禁净额互抵/禁跨 intent 互借/缺 src/dst 字段 intent 零登记。
+		now := time.Now()
 		for _, c := range mem {
 			x := &rs[c.idx]
-			sign := 1.0
-			if c.delta < 0 {
-				sign = -1.0
+			sup, comp := transitCover(open, x.acct, x.venue, x.ccy, c.delta, tol, now)
+			if sup {
+				x.suppressed = true
+				r.rej.Inc("transit_suppressed")
+				rejLog("sup", gkey, x.acct, c.delta,
+					"[ledger] 在途抑制 %s %s delta=%.4f——open intent 源侧覆盖（不写腿不告警，待目的侧守恒配对）",
+					gkey, x.acct, c.delta)
+				continue
 			}
-			avail := budget[sideKey{x.acct, sign}]
-			if avail > 0 && math.Abs(c.delta) <= avail+tol {
+			if comp != nil {
 				conserved[c.idx] = c.delta
-				transit[c.idx] = true
-				budget[sideKey{x.acct, sign}] = avail - math.Abs(c.delta)
-				log.Printf("[ledger] 在途覆盖 %s delta=%.4f（%s侧预算 %.4f→%.4f 核销）",
-					x.acct, c.delta, map[float64]string{1: "正", -1: "负"}[sign], avail, budget[sideKey{x.acct, sign}])
-			} else {
-				log.Printf("[ledger] 桶镜像守恒闸拒 %s——%s delta=%.4f 方向不配/预算竭（avail=%.4f）=真钱差嫌疑留差走 ledger_diff",
-					gkey, x.acct, c.delta, avail)
+				compLegs[c.idx] = comp.id
+				rejLog("cpl", gkey, x.acct, c.delta,
+					"[ledger] 在途完成腿 %s %s delta=%.4f——intent#%d 目的侧到位（src已结清 %.4f/%.4f）",
+					gkey, x.acct, c.delta, comp.id, comp.srcSettled, comp.amt)
+				continue
 			}
+			r.rej.Inc("transit_uncovered")
+			rejLog("rej", gkey, x.acct, c.delta,
+				"[ledger] 桶镜像守恒闸拒 %s——%s delta=%.4f 无守恒对家/无在途intent覆盖=真钱差嫌疑留差走 ledger_diff",
+				gkey, x.acct, c.delta)
 		}
 	}
+	for k := range r.mirrorSig {
+		if !seen[k] {
+			delete(r.mirrorSig, k) // 状态消解——键清出，下次同形态重现=新事件再落行
+		}
+	}
+	// 腿落账收集——intent 结清归因两相位（负腿先行：dst 链序约束须见
+	// 同拍 src 负腿已结，防 rs 序 dst 先到误判链未走完）。
+	type wleg struct {
+		acct   string
+		amount float64
+		ref    int64
+		compID int64 // >0=完成腿定点结清 intent id
+	}
+	var wlegs []wleg
 	for i := range rs {
 		x := &rs[i]
 		delta, ok := conserved[i]
@@ -130,8 +170,7 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 		// 镜像帧行——读值快照锚（upsert 末帧=该户最新镜像读；data 载
 		// eq/net/delta 全量供对拍复核与审计回放）。
 		data, _ := json.Marshal(map[string]any{
-			"acct": x.acct, "eq": x.eq, "net": oldNet, "delta": delta,
-			"transit": transit[i]})
+			"acct": x.acct, "eq": x.eq, "net": oldNet, "delta": delta})
 		var evID int64
 		if err := r.pool.QueryRow(ctx, `INSERT INTO md_account_events(ts,venue,channel,ccy,inst_id,data)
 			VALUES(now(),'okx',$1,'USDT',$2,$3)
@@ -144,15 +183,42 @@ func (r *Runner) mirrorBucketTransfers(ctx context.Context, rs []reconRow,
 			continue
 		}
 		if _, err := Post(ctx, r.pool, Entry{Kind: "acct_transfer", Venue: x.venue,
-			Ccy: x.ccy, Amount: delta, AccountID: x.acct, Transit: transit[i],
+			Ccy: x.ccy, Amount: delta, AccountID: x.acct,
 			SourceRef: evID, SourceTable: "md_account_events"}); err != nil {
 			r.rej.Inc("write_err")
 			log.Printf("WARN [ledger] 搬移腿写败 %s delta=%.4f——本键让位下拍重试: %v", x.acct, delta, err)
 			continue
 		}
 		x.net = x.eq // 镜像后净额=实读——告警判据同拍见齐
+		wlegs = append(wlegs, wleg{x.acct, delta, evID, compLegs[i]})
 		log.Printf("[ledger] 搬移腿 %s USDT delta=%.4f（venue读 %.4f−账净 %.4f→%.4f）",
 			x.acct, delta, x.eq, oldNet, x.net)
 	}
-	r.transitStuckCheck(ctx, tol)
+	// R4：腿落账即 intent 结清证据——负腿（src 侧）先核销，正腿
+	// （dst 侧/完成腿）后核销见已更新 srcSettled；完成腿定点核销
+	// 指定 intent（transitCover 已验链序+额配对，不走分配序防并发
+	// 同向互借）。
+	for _, pass := range []int{0, 1} {
+		for _, w := range wlegs {
+			if (w.amount < 0) != (pass == 0) {
+				continue
+			}
+			if w.compID > 0 {
+				for i := range open {
+					if open[i].id == w.compID {
+						r.settleTransitLegID(ctx, &open[i], w.amount, w.ref, tol)
+						break
+					}
+				}
+				continue
+			}
+			r.settleTransitLeg(ctx, open, w.acct, w.amount, w.ref, tol)
+		}
+	}
+	// R4 闭环收口：双侧结清 intent 翻 closed（stuck 已升件者补闭不
+	// 重报——迟到证据如实销账）。
+	r.closeTransitIntents(ctx, tol)
+	// R4 滞留升件判=腿写/结清后重载 open 集——当拍结清者不误升，
+	// 真滞留（含 stuck 补闭后仍欠侧者）逐笔升件。
+	r.transitStuckCheck(ctx, r.openTransitIntents(ctx), tol)
 }

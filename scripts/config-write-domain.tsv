@@ -40,6 +40,7 @@ trx.floor_pct	dm	Tron 质押保底率（Earn 族参数）
 trx.vote_enabled	dm	Tron 投票开关（Earn 族）
 trx.vote_max_rebal_per_day	dm	Tron 再平衡频次（Earn 族）
 trx.poll_seconds	dm	Tron 轮询间隔（Earn 族）
+ledger.fee_dust_usd	dm	费尘分级阈（O-53707 R4 择回——|残差|≤阈且可归因费粒度降量表行不升件；容差面外独立键）
 # —— owner 类（业主面——DM 写径不可达，锚④硬界）——
 risk.max_notional_usd	owner	资金上限（锚④硬界——单仓名义帽归业主）
 risk.kill_switch	owner	舰队停机总闸（guard 自动翻位径不受限——非 DM 自主域）

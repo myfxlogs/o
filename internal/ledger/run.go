@@ -36,6 +36,10 @@ type Runner struct {
 	// 字面量；缺省 settleGraceDef/settleCapDef，simdrill 同拍即结置 0）。
 	settleGrace string
 	settleCap   string
+	// mirrorSig 守恒闸拒/在途抑制日志节流面（O-53707 R4 spec⑤——
+	// 键=kind|gkey|acct 值=符号|金额带签名；同形态静默，状态变更落行，
+	// 消解键拍尾清扫）。
+	mirrorSig map[string]string
 }
 
 // WithAlerter 挂告警器（nil=静默降级）。
@@ -64,7 +68,8 @@ func (r *Runner) WithMTM(fn func(ctx context.Context) (map[[2]string]float64, er
 func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
 	return &Runner{pool: pool, cfg: cfg,
 		rej: rejects.New("ledger", "diff_alert", "diff_noise_floor", "missing_param", "bal_missing", "write_err",
-			"recon_probe_failed", "postmortem_anomaly", "diag_task_err"),
+			"recon_probe_failed", "postmortem_anomaly", "diag_task_err",
+			"transit_suppressed", "transit_uncovered", "fee_dust"),
 		settleGrace: settleGraceDef, settleCap: settleCapDef}
 }
 

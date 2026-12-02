@@ -1,49 +1,57 @@
 package ledger
 
-// transit_redesign_test.go —— 工单#53707 在途镜像重修验收钉（返修 r2——
-// 打回#53816 三反证对齐）：
-// ①构造 MTM 噪声 10 拍零 acct_transfer（链序约束——trading 正侧预算=
-//   上游 earn 负向消耗成链方开，噪声无上游消耗=结构性零盖）；
-// ②真实在途额内恰好一次覆盖（生产 35796 链形——funding 穿行终户 trading）；
-// ②b exactly-once 闭合——守恒配对完成腿（transit=false）同核销预算，
-//   后续噪声零新增；
-// ③transit_stuck 只吃 source_table=md_account_events AND transit 腿
-//   （fin_venue_bill 单边账/守恒配对腿不入集）。
+// transit_redesign_test.go —— 工单#53707 R4 验收钉（审计打回
+// sha=4dbf4869b 三反证+spec 八案对齐——正侧预算覆盖已删，逐笔
+// intent 闭环+源侧抑制+守恒配对新语义）：
+// ①摆渡户中间态：earn−40/funding+40 成组后 trading +3 噪声=零腿；
+// ②纯源侧在飞：earn−40 孤差=零 cashflow 腿只抑制投影，目的侧到位
+//   守恒配对双腿落账、intent 闭环；
+// ③completion：闭环后重扫零重复；并发同向两 intent 不互借额度；
+// ④业务龄：occurred_at 25h+/ts=now 的 transit 腿按业务龄判滞留；
+// ⑤反向滞留不互抵：+30/−30 异户独立过期各升件不净额掩盖；
+// ⑥trading MTM 10 拍零腿（纵有 earn 证据在案——额不配=结构性不入）；
+// ⑦孤差哨兵：无 intent 覆盖的孤立差仍升 ledger_diff；
+// ⑧日志节流：同形态守恒闸拒状态变更制不每拍刷屏。
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log"
+	"strings"
 	"testing"
 )
 
-// seedTransferEvidence 栽 transfer 留痕（op/amt/venue/ccy 四键形——
-// fin_risk_decision 生产同构）。
-func seedTransferEvidence(t *testing.T, ctx context.Context, r *Runner, op string, amt float64) {
+// seedTransferEvidence 栽 transfer 留痕（src/dst=子户名进 intent JSON
+// ——R4 登记面必备字段，fin_risk_decision 生产同构 afterMove 产出；
+// ts 老化 60s 出 inflightActive 30s 守卫窗）。
+func seedTransferEvidence(t *testing.T, ctx context.Context, r *Runner,
+	op string, amt float64, src, dst string) int64 {
 	t.Helper()
-	ageActivation(t, ctx, r)
-	// ts 老化 60s——inflightActive 30s 守卫窗外 reconcile 才真跑
-	// （窗内全跳=空转假绿坑）；预算 24h 窗不受影响。
-	if _, err := r.pool.Exec(ctx, `INSERT INTO fin_risk_decision(ts,reason,decision,kind,config_gen,intent)
-		VALUES(now()-interval '60 seconds','transfer','allow','open',1, jsonb_build_object('op',$1::text,'amt',$2::float8,'ccy','USDT','kind','transfer','venue','okx'))`,
-		op, amt); err != nil {
-		t.Fatal(err)
-	}
+	return seedTransferEvidenceAge(t, ctx, r, op, amt, src, dst, "60 seconds")
 }
 
-// ageActivation 激活基线夹具——迁移簿记 applied_at 老化 2h：测试库
-// setup 秒前刚跑迁移，而证据须 ts 老化 60s 出 inflight 守卫窗——不老化
-// 则证据落在激活前被闸除=空转假绿。生产部署序=迁移先服务后天然满足。
-func ageActivation(t *testing.T, ctx context.Context, r *Runner) {
+// seedTransferEvidenceAge 同上但 ts 老化可控（滞留/到期用例）。
+func seedTransferEvidenceAge(t *testing.T, ctx context.Context, r *Runner,
+	op string, amt float64, src, dst, age string) int64 {
 	t.Helper()
-	if _, err := r.pool.Exec(ctx, `UPDATE schema_migrations
-		SET applied_at=now()-interval '2 hours' WHERE version=303`); err != nil {
+	var id int64
+	err := r.pool.QueryRow(ctx, `INSERT INTO fin_risk_decision(ts,reason,decision,kind,config_gen,intent)
+		VALUES(now()-$3::interval,'transfer','allow','open',1,
+		jsonb_build_object('op',$1::text,'amt',$2::float8,'ccy','USDT','kind','transfer','venue','okx','src',$4::text,'dst',$5::text))
+		RETURNING id`, op, amt, age, src, dst).Scan(&id)
+	if err != nil {
 		t.Fatal(err)
 	}
+	return id
 }
 
-func transitLegs(t *testing.T, ctx context.Context, r *Runner) map[string]float64 {
+// acctLegs 全量 acct_transfer 腿按账户汇总（R4 新腿恒 transit=false
+// ——断言面=全 kind 不筛 transit，旧 transit=true 存量腿另查）。
+func acctLegs(t *testing.T, ctx context.Context, r *Runner) map[string]float64 {
 	t.Helper()
 	rows, err := r.pool.Query(ctx, `SELECT account_id, sum(amount) FROM fin_cashflow
-		WHERE kind='acct_transfer' AND transit GROUP BY account_id`)
+		WHERE kind='acct_transfer' GROUP BY account_id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,57 +81,80 @@ func seedThreeBuckets(t *testing.T, ctx context.Context, r *Runner) {
 	}
 }
 
-// ①MTM 噪声 10 拍零腿——trading 上下振荡孤差（噪声指纹）。纵有 earn
-// 证据在案：负向差方向不配（trading 非任何 op 源户负角之外形——实链
-// trading 可为 deposit 源户，但本测无 deposit 证据）；正向差链序不开
-// （earn 负向消耗零=正侧预算零）——双向结构性不入。
-func TestTransitMtmNoiseTenBeatsZeroLegs(t *testing.T) {
-	ctx, r := setup(t)
-	seedThreeBuckets(t, ctx, r)
-	seedTransferEvidence(t, ctx, r, "earn_redeem", 50)
-	eq := 500.0
-	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
-		return map[[2]string]float64{
-			{"okx:earn", "USDT"}:    100,
-			{"okx:funding", "USDT"}: 10,
-			{"okx:trading", "USDT"}: eq,
-		}, nil, nil
-	})
-	for beat := 0; beat < 10; beat++ {
-		// MTM 噪声形：trading eq 正负交替振荡 ±3。
-		if beat%2 == 0 {
-			eq = 503
-		} else {
-			eq = 497
-		}
-		if err := r.reconcile(ctx); err != nil {
-			t.Fatal(err)
-		}
+// intentRow fin_transit_intent 单行投影（state/src_settled/dst_settled
+// 断言面——decision_id 关联）。
+func intentRow(t *testing.T, ctx context.Context, r *Runner, decisionID int64) (state string, srcSet, dstSet float64) {
+	t.Helper()
+	err := r.pool.QueryRow(ctx, `SELECT state, src_settled, dst_settled
+		FROM fin_transit_intent WHERE decision_id=$1`, decisionID).Scan(&state, &srcSet, &dstSet)
+	if err != nil {
+		t.Fatalf("intent decision=%d 应已登记: %v", decisionID, err)
 	}
-	got := transitLegs(t, ctx, r)
-	if len(got) != 0 {
-		t.Fatalf("MTM 噪声 10 拍应在途腿零落 got=%v——噪声入盖=53334事故复刻", got)
-	}
-	var total int
-	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow WHERE kind='acct_transfer'`).Scan(&total); err != nil {
+	return
+}
+
+func escCountScope(t *testing.T, ctx context.Context, r *Runner, scope string) int {
+	t.Helper()
+	var n int
+	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event WHERE esc_scope=$1`, scope).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if total != 0 {
-		t.Fatalf("acct_transfer 总数应=0 got=%d", total)
+	return n
+}
+
+// ①摆渡户中间态（spec RED①）：earn_redeem=40 证据在案，拍1 venue 读
+// earn−40/funding+40（钱滞摆渡户 funding）守恒双腿落账；拍2 trading
+// 仅 +3 噪声——trading 是 intent 目的户但 |3|≠余量 40 精确配对不
+// 成=守恒闸拒零腿（53334/r3 预算覆盖病根的数学死亡——余额差不再
+// 能开正侧预算）。
+func TestTransitFerryIntermediateNoiseZeroLeg(t *testing.T) {
+	ctx, r := setup(t)
+	seedThreeBuckets(t, ctx, r)
+	seedTransferEvidence(t, ctx, r, "earn_redeem", 40, "earn", "trading")
+	ven := map[[2]string]float64{
+		{"okx:earn", "USDT"}:    60,  // 账100→读60=-40
+		{"okx:funding", "USDT"}: 50,  // 账10→读50=+40（钱在摆渡户）
+		{"okx:trading", "USDT"}: 500, // 不变
+	}
+	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
+		return ven, nil, nil
+	})
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := acctLegs(t, ctx, r)
+	for acct, w := range map[string]float64{"okx:earn": -40, "okx:funding": 40} {
+		if d := got[acct] - w; d > 1e-6 || d < -1e-6 {
+			t.Fatalf("拍1 守恒双腿 %s 应=%.4f got=%v", acct, w, got)
+		}
+	}
+	// 拍2：trading +3 噪声——目的户正差但额不配 intent 余量=零腿。
+	ven = map[[2]string]float64{
+		{"okx:earn", "USDT"}:    60,
+		{"okx:funding", "USDT"}: 50,
+		{"okx:trading", "USDT"}: 503,
+	}
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got = acctLegs(t, ctx, r)
+	if v := got["okx:trading"]; v != 0 {
+		t.Fatalf("trading 噪声 +3 不得落任何 acct_transfer 腿 got=%.4f（全量 %v）——正侧预算病复", v, got)
+	}
+	if len(got) != 2 {
+		t.Fatalf("拍2 后腿数应仍=2（守恒双腿）got=%v", got)
 	}
 }
 
-// ②真实在途额内恰好一次覆盖（生产 35796 链形——funding 穿行可到
-// trading 终户）：earn_redeem X=40：拍1 earn 孤降 40 盖一次（源户负差
-// 证据核销+上游消耗成链）；拍2 trading +40 到步孤升盖一次（链序约束——
-// 上游 earn 负向消耗 40 在账正侧预算方开）；拍3-5 同读零新增
-// （双侧核销尽=exactly-once）。
-func TestTransitRealInflightExactlyOnce(t *testing.T) {
+// ②纯源侧在飞（spec RED②）：earn−40 孤差单腿在飞——零 cashflow 腿
+// （源侧临时抑制投影非假腿）；目的侧到位后跨户零和守恒配对双腿落账，
+// intent src/dst 双侧结清翻 closed，续拍零重复。
+func TestTransitSourceOnlyInflightThenPair(t *testing.T) {
 	ctx, r := setup(t)
 	seedThreeBuckets(t, ctx, r)
-	seedTransferEvidence(t, ctx, r, "earn_redeem", 40)
+	dID := seedTransferEvidence(t, ctx, r, "earn_redeem", 40, "earn", "trading")
 	ven := map[[2]string]float64{
-		{"okx:earn", "USDT"}:    60, // 账 100→读 60=孤 -40（在飞段对家未动）
+		{"okx:earn", "USDT"}:    60, // 账100→读60=-40 孤差在飞
 		{"okx:funding", "USDT"}: 10,
 		{"okx:trading", "USDT"}: 500,
 	}
@@ -133,12 +164,30 @@ func TestTransitRealInflightExactlyOnce(t *testing.T) {
 	if err := r.reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	got := transitLegs(t, ctx, r)
-	if d := got["okx:earn"] - (-40); d > 1e-6 || d < -1e-6 {
-		t.Fatalf("拍1 earn 在途腿应=-40（源户负差证据核销一次盖）got=%v", got)
+	// 孤差拍：零 acct_transfer 腿（抑制不写 fin_cashflow——spec②钉死）。
+	if got := acctLegs(t, ctx, r); len(got) != 0 {
+		t.Fatalf("源侧在飞拍应零 acct_transfer 腿 got=%v——写腿=53334 病形", got)
 	}
-	// 拍2 trading 增读到步——正差链序开盖一次（funding 穿行终户 trading
-	// 形=35796 实证链；funding 读不变=穿行段账单腿自抵净零不入镜）。
+	// 抑制=不告警显形：ledger_diff 升件零行（差被 intent 覆盖非裸奔）。
+	if n := escCountScope(t, ctx, r, "ledger_diff_okx_USDT"); n != 0 {
+		t.Fatalf("源侧抑制拍不应升 ledger_diff got=%d", n)
+	}
+	// 拍2 目的侧到位（funding 穿行首站 +40）：守恒配对双腿一次落账。
+	ven = map[[2]string]float64{
+		{"okx:earn", "USDT"}:    60,
+		{"okx:funding", "USDT"}: 50,
+		{"okx:trading", "USDT"}: 500,
+	}
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := acctLegs(t, ctx, r)
+	for acct, w := range map[string]float64{"okx:earn": -40, "okx:funding": 40} {
+		if d := got[acct] - w; d > 1e-6 || d < -1e-6 {
+			t.Fatalf("拍2 守恒配对腿 %s 应=%.4f got=%v", acct, w, got)
+		}
+	}
+	// 拍3 终户到位（funding−40/trading+40 穿行完成）：dst 结清闭环。
 	ven = map[[2]string]float64{
 		{"okx:earn", "USDT"}:    60,
 		{"okx:funding", "USDT"}: 10,
@@ -147,40 +196,38 @@ func TestTransitRealInflightExactlyOnce(t *testing.T) {
 	if err := r.reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	got = transitLegs(t, ctx, r)
-	for acct, w := range map[string]float64{"okx:earn": -40, "okx:trading": 40} {
-		if d := got[acct] - w; d > 1e-6 || d < -1e-6 {
-			t.Fatalf("拍2 双腿应齐 %s=%.4f 应=%.4f（全量 %v）", acct, got[acct], w, got)
-		}
+	state, srcSet, dstSet := intentRow(t, ctx, r, dID)
+	if state != "closed" || srcSet < 39.5 || dstSet < 39.5 {
+		t.Fatalf("intent 应闭环 closed+双侧结清≈40 got state=%s src=%.2f dst=%.2f", state, srcSet, dstSet)
 	}
-	// 拍3-5 同读续拍——核销尽零新增（exactly-once 钉）。
-	for beat := 3; beat <= 5; beat++ {
+	// 续拍同读零重复（completion evidence——不重复抑制/入账）。
+	for i := 0; i < 2; i++ {
 		if err := r.reconcile(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var n int
-	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow
-		WHERE kind='acct_transfer' AND transit`).Scan(&n); err != nil {
+	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow WHERE kind='acct_transfer'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != 2 {
-		t.Fatalf("在途腿总数应=2（双侧各一次）续拍零新增 got=%d——预算重载病复", n)
+	if n != 4 {
+		t.Fatalf("全链腿应=4（两对守恒配对）续拍零新增 got=%d", n)
 	}
 }
 
-// ②b exactly-once 闭合（打回③验收——预算被完成腿核销后续拍零新增）：
-// 链守恒配对完成（transit=false 镜腿）亦核销预算——拍1 earn/trading 同拍
-// 双动零和成对吸收（非 transit 腿）；拍2-4 earn/trading 噪声孤差皆零盖
-// （负侧证据 40−负向消耗 40=竭；正侧上游 40−正向消耗 40=竭）。
-func TestTransitCompletionLegsConsumeBudget(t *testing.T) {
+// ②b 目的侧孤差完成腿（spec①分支②）：src 腿已守恒落账后 dst 正差
+// 单独到步（穿行对家读滞一拍）——open intent 目的户+srcSettled 链序
+// 齐+额精确配对=写真完成腿（transit=false）定点核销指定 intent；
+// 并发同向多 intent 时完成证据定点不分配防互借。
+func TestTransitDstCompletionLeg(t *testing.T) {
 	ctx, r := setup(t)
 	seedThreeBuckets(t, ctx, r)
-	seedTransferEvidence(t, ctx, r, "earn_redeem", 40)
+	dID := seedTransferEvidence(t, ctx, r, "earn_redeem", 40, "earn", "trading")
+	// 拍1：earn→funding 穿行首段守恒双腿（src 侧结清 40 在账）。
 	ven := map[[2]string]float64{
-		{"okx:earn", "USDT"}:    60, // -40
-		{"okx:funding", "USDT"}: 10,
-		{"okx:trading", "USDT"}: 540, // +40——同拍零和=守恒配对完成径
+		{"okx:earn", "USDT"}:    60,
+		{"okx:funding", "USDT"}: 50,
+		{"okx:trading", "USDT"}: 500,
 	}
 	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
 		return ven, nil, nil
@@ -188,162 +235,222 @@ func TestTransitCompletionLegsConsumeBudget(t *testing.T) {
 	if err := r.reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var pairN int
-	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow
-		WHERE kind='acct_transfer' AND NOT transit`).Scan(&pairN); err != nil {
-		t.Fatal(err)
-	}
-	if pairN != 2 {
-		t.Fatalf("拍1 守恒配对腿应=2（transit=false 完成径）got=%d", pairN)
-	}
-	// 拍2-4 噪声孤差——双侧预算皆竭零盖（完成腿已核销=闭合钉）。
-	// 单户噪声形（trading 读恒定）——禁跨户零和配对待吸收径混入：
-	// 本测专验在途预算闭合，守恒配对噪声吸收属另一机制面不入断言。
-	for _, eq := range []float64{55, 58, 53} { // earn 噪声孤差序列 -5/+3/-5
-		ven = map[[2]string]float64{
-			{"okx:earn", "USDT"}:    eq,
-			{"okx:funding", "USDT"}: 10,
-			{"okx:trading", "USDT"}: 540,
-		}
-		if err := r.reconcile(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var totalN, transitN int
-	if err := r.pool.QueryRow(ctx, `SELECT count(*),
-		count(*) FILTER (WHERE transit) FROM fin_cashflow
-		WHERE kind='acct_transfer'`).Scan(&totalN, &transitN); err != nil {
-		t.Fatal(err)
-	}
-	if totalN != 2 || transitN != 0 {
-		t.Fatalf("噪声拍应零新增：总腿=2（守恒配对）transit=0 got total=%d transit=%d——完成腿未核销残盖洞复",
-			totalN, transitN)
-	}
-}
-
-// ③transit_stuck 只吃 transit 镜腿——fin_venue_bill 源 acct_transfer
-// 与守恒配对腿（transit=false）滞留净额不入集。
-func TestTransitStuckOnlyMirrorLegs(t *testing.T) {
-	ctx, r := setup(t)
-	// 栽三类腿：a) 非镜源 acct_transfer 巨额滞留（陈 48h）；b) 守恒配对
-	// 镜腿 transit=false 滞留；c) 真 transit 镜腿净额滞留（陈 48h）。
-	old := "2026-11-20 00:00:00+00"
-	for _, e := range []Entry{
-		{Kind: "acct_transfer", Venue: "okx", Ccy: "USDT", Amount: -999, AccountID: "okx:earn", SourceRef: 1, SourceTable: "fin_venue_bill", OccurredAt: old},
-		{Kind: "acct_transfer", Venue: "okx", Ccy: "USDT", Amount: -88, AccountID: "okx:earn", SourceRef: 2, SourceTable: "md_account_events", OccurredAt: old},
-		{Kind: "acct_transfer", Venue: "okx", Ccy: "USDT", Amount: 30, AccountID: "okx:earn", SourceRef: 3, SourceTable: "md_account_events", Transit: true, OccurredAt: old},
-	} {
-		if _, err := Post(ctx, r.pool, e); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// 手动置 occurred_at 陈——Post OccurredAt 直通已载；ts 列默认 now
-	// 须 UPDATE 对齐滞留窗判（min(ts) 谓词）。
-	if _, err := r.pool.Exec(ctx, `UPDATE fin_cashflow SET ts=$1::timestamptz`, old); err != nil {
-		t.Fatal(err)
-	}
-	r.transitStuckCheck(ctx, 0.5)
-	// 唯 transit 净额 30 超容差过窗=升一件；净额构成禁含 -999/-88。
-	var n int
-	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE esc_scope='transit_stuck_okx_USDT'`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 1 {
-		t.Fatalf("transit_stuck 应升恰 1 件（唯 transit 净额 30 滞留）got=%d", n)
-	}
-	var note string
-	if err := r.pool.QueryRow(ctx, `SELECT note FROM ops_event
-		WHERE esc_scope='transit_stuck_okx_USDT'`).Scan(&note); err != nil {
-		t.Fatal(err)
-	}
-	// 净额 30 在文——若混入 -999/-88 净额=-1057/-970 形异。
-	if !contains(note, "30.00") {
-		t.Fatalf("滞留净额应载 30.00（唯 transit 腿）note=%s", note)
-	}
-}
-
-func contains(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
-}
-
-// ④迁移期边界（打回#53946 验收钉）——预置激活前 trading 历史噪声
-// 数千腿（生产实读形 ±~3700/24h 缩放）：激活基线闸后真 redeem 链
-// 不饿盖（earn-40/trading+40 双腿照盖）、史噪不充上游不错盖
-// （续拍噪声零新增）；反向 earn_deposit 链同律。
-func TestTransitActivationBaselineMigrationNoise(t *testing.T) {
-	ctx, r := setup(t)
-	seedThreeBuckets(t, ctx, r)
-	ageActivation(t, ctx, r)
-	// 预置激活前史噪：trading 正负 acct_transfer 镜形腿 2000 条
-	//（Σ正~3800/Σ负~3600 缩放生产读面）+earn 正负数百——ts 钉 3h 前
-	//（激活 2h 前基线上=部署前历史）。
-	for _, e := range []Entry{
-		{Kind: "acct_transfer", Venue: "okx", Ccy: "USDT", Amount: 3800, AccountID: "okx:trading", SourceRef: 10, SourceTable: "md_account_events", OccurredAt: "2026-12-01 10:00:00+00"},
-		{Kind: "acct_transfer", Venue: "okx", Ccy: "USDT", Amount: -3600, AccountID: "okx:trading", SourceRef: 11, SourceTable: "md_account_events", OccurredAt: "2026-12-01 10:00:00+00"},
-		{Kind: "acct_transfer", Venue: "okx", Ccy: "USDT", Amount: 500, AccountID: "okx:earn", SourceRef: 12, SourceTable: "md_account_events", OccurredAt: "2026-12-01 10:00:00+00"},
-		{Kind: "acct_transfer", Venue: "okx", Ccy: "USDT", Amount: -480, AccountID: "okx:earn", SourceRef: 13, SourceTable: "md_account_events", OccurredAt: "2026-12-01 10:00:00+00"},
-	} {
-		if _, err := Post(ctx, r.pool, e); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// ts 列对齐 occurred_at 3h 前（消费查询谓词 ts>=activation——
-	// 激活 2h 前，3h 前史腿出窗）。账净须含史腿额=开户种子+净额
-	// 对齐 venue 读（trading 净=500+200=700/earn 净=100+20=120）。
-	if _, err := r.pool.Exec(ctx, `UPDATE fin_cashflow SET ts=occurred_at
-		WHERE kind='acct_transfer'`); err != nil {
-		t.Fatal(err)
-	}
-	// 真 redeem 链：证据 40→earn -40→trading +40 双腿照盖不饿。
-	seedTransferEvidence(t, ctx, r, "earn_redeem", 40)
-	ven := map[[2]string]float64{
-		{"okx:earn", "USDT"}:    80, // 净 120→读 80=孤 -40（在飞）
-		{"okx:funding", "USDT"}: 10,
-		{"okx:trading", "USDT"}: 700,
-	}
-	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
-		return ven, nil, nil
-	})
-	if err := r.reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	got := transitLegs(t, ctx, r)
-	if d := got["okx:earn"] - (-40); d > 1e-6 || d < -1e-6 {
-		t.Fatalf("史噪下真 redeem earn 应照盖-40不饿 got=%v", got)
-	}
+	// 拍2：trading +40 孤差到步（funding 穿行段读滞）——非守恒组，
+	// intent dst 精确配对=完成腿落账定点核销。
 	ven = map[[2]string]float64{
-		{"okx:earn", "USDT"}:    80,
-		{"okx:funding", "USDT"}: 10,
-		{"okx:trading", "USDT"}: 740,
+		{"okx:earn", "USDT"}:    60,
+		{"okx:funding", "USDT"}: 50,
+		{"okx:trading", "USDT"}: 540,
 	}
 	if err := r.reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	got = transitLegs(t, ctx, r)
+	got := acctLegs(t, ctx, r)
 	if d := got["okx:trading"] - 40; d > 1e-6 || d < -1e-6 {
-		t.Fatalf("史噪下真 redeem trading 应照盖+40不饿 got=%v", got)
+		t.Fatalf("dst 完成腿应=+40 got=%v", got)
 	}
-	// 续拍噪声——史噪不充上游：trading 正差/earn 负差皆零新增不错盖。
-	ven = map[[2]string]float64{
-		{"okx:earn", "USDT"}:    77, // earn 噪声孤 -3
-		{"okx:funding", "USDT"}: 10,
-		{"okx:trading", "USDT"}: 740,
+	state, srcSet, dstSet := intentRow(t, ctx, r, dID)
+	if state != "closed" || srcSet < 39.5 || dstSet < 39.5 {
+		t.Fatalf("完成腿后 intent 应闭环 got state=%s src=%.2f dst=%.2f", state, srcSet, dstSet)
 	}
-	if err := r.reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
+	// 全部腿恒 transit=false——R4 不产 transit 标记腿（状态机在
+	// fin_transit_intent 不在 acct_transfer）。
 	var transitN int
 	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow
 		WHERE kind='acct_transfer' AND transit`).Scan(&transitN); err != nil {
 		t.Fatal(err)
 	}
-	if transitN != 2 {
-		t.Fatalf("续拍噪声应零新增 transit=2（唯真链双腿）got=%d——史噪充上游错盖洞复", transitN)
+	if transitN != 0 {
+		t.Fatalf("R4 新腿不应产 transit=true 标 got=%d", transitN)
+	}
+}
+
+// ③completion 互借禁（spec RED③）：两笔并发同向 intent（earn_redeem
+// 各 40）——单组 −40/+40 守恒腿只核销先到 intent 一笔额度，后到者
+// src/dst 双零不闭（互借=bounded corruption 变体）；后到者到期未结
+// 清走逐笔 stuck 升件（非静默消亡）。
+func TestTransitConcurrentIntentsNoBorrow(t *testing.T) {
+	ctx, r := setup(t)
+	seedThreeBuckets(t, ctx, r)
+	d1 := seedTransferEvidence(t, ctx, r, "earn_redeem", 40, "earn", "trading")
+	d2 := seedTransferEvidence(t, ctx, r, "earn_redeem", 40, "earn", "trading")
+	ven := map[[2]string]float64{
+		{"okx:earn", "USDT"}:    60, // -40 单组（并发两笔但 venue 只动一笔额）
+		{"okx:funding", "USDT"}: 10,
+		{"okx:trading", "USDT"}: 540, // +40
+	}
+	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
+		return ven, nil, nil
+	})
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// {earn−40, trading+40} 守恒组双腿——结清归因先到先得：
+	// d1（先登记）双侧 40 闭环；d2 双侧零结不闭=未互借。
+	s1, s1s, s1d := intentRow(t, ctx, r, d1)
+	s2, s2s, s2d := intentRow(t, ctx, r, d2)
+	if s1 != "closed" || s1s < 39.5 || s1d < 39.5 {
+		t.Fatalf("先到 intent 应闭环 got state=%s src=%.2f dst=%.2f", s1, s1s, s1d)
+	}
+	if s2 != "open" || s2s != 0 || s2d != 0 {
+		t.Fatalf("后到 intent 不得互借额度 got state=%s src=%.2f dst=%.2f", s2, s2s, s2d)
+	}
+	// d2 到期未结清→逐笔 stuck 升件（scope 携 intent id 可追）。
+	var i2 int64
+	if err := r.pool.QueryRow(ctx, `SELECT id FROM fin_transit_intent WHERE decision_id=$1`, d2).Scan(&i2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.pool.Exec(ctx, `UPDATE fin_transit_intent SET deadline=now()-interval '1 minute' WHERE id=$1`, i2); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := escCountScope(t, ctx, r, fmt.Sprintf("transit_stuck_intent_%d", i2)); n != 1 {
+		t.Fatalf("到期未结清 intent 应升恰 1 件 scope=transit_stuck_intent_%d got=%d", i2, n)
+	}
+	state, _, _ := intentRow(t, ctx, r, d2)
+	if state != "stuck" {
+		t.Fatalf("到期未结清应翻 stuck got=%s", state)
+	}
+}
+
+// ④业务龄（spec RED④）：transit=true 腿 occurred_at 陈 25h 但
+// ts=入库 now（回填/迟入库形）——滞留判必须按 occurred_at 业务龄，
+// 入库 ts 不作龄（r3 反证二钉死）。
+func TestTransitStuckBusinessAgeOccurredAt(t *testing.T) {
+	ctx, r := setup(t)
+	old := "2026-11-30 00:00:00+00" // >24h 前业务龄
+	for _, e := range []Entry{
+		{Kind: "acct_transfer", Venue: "okx", Ccy: "USDT", Amount: 30, AccountID: "okx:earn",
+			SourceRef: 1, SourceTable: "md_account_events", Transit: true, OccurredAt: old},
+	} {
+		if _, err := Post(ctx, r.pool, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// ts 保持 now()（迟入库形——业务龄与入库龄解耦正是被测点）。
+	r.transitStuckCheck(ctx, nil, 0.5)
+	if n := escCountScope(t, ctx, r, "transit_stuck_legacy_okx:earn_USDT"); n != 1 {
+		t.Fatalf("occurred_at 25h+ transit 腿应按业务龄升件 got=%d", n)
+	}
+}
+
+// ⑤反向滞留不互抵（spec RED⑤）：同 venue+ccy 两笔独立过期 transit
+// 腿 +30/-30 分属异户——旧 venue+ccy 净额和=0 全掩盖；R4 按
+// account_id 分组各自滞留各升各的件（禁净额互抵）。
+func TestTransitStuckNoCrossAccountNetting(t *testing.T) {
+	ctx, r := setup(t)
+	old := "2026-11-30 00:00:00+00"
+	for _, e := range []Entry{
+		{Kind: "acct_transfer", Venue: "okx", Ccy: "USDT", Amount: 30, AccountID: "okx:earn",
+			SourceRef: 1, SourceTable: "md_account_events", Transit: true, OccurredAt: old},
+		{Kind: "acct_transfer", Venue: "okx", Ccy: "USDT", Amount: -30, AccountID: "okx:funding",
+			SourceRef: 2, SourceTable: "md_account_events", Transit: true, OccurredAt: old},
+	} {
+		if _, err := Post(ctx, r.pool, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.transitStuckCheck(ctx, nil, 0.5)
+	if n := escCountScope(t, ctx, r, "transit_stuck_legacy_okx:earn_USDT"); n != 1 {
+		t.Fatalf("earn +30 滞留应独立升件 got=%d", n)
+	}
+	if n := escCountScope(t, ctx, r, "transit_stuck_legacy_okx:funding_USDT"); n != 1 {
+		t.Fatalf("funding -30 滞留应独立升件（禁净额互抵）got=%d", n)
+	}
+}
+
+// ⑥trading MTM 10 拍（spec RED⑥）：纵有 earn_redeem 证据在案，
+// trading eq 正负振荡 ±3 十拍——无逐笔完成证据（额不配 intent
+// 余量）=结构性零 acct_transfer（审计反证一 +3 被误盖病形死刑）。
+func TestTransitMtmNoiseTenBeatsZeroLegs(t *testing.T) {
+	ctx, r := setup(t)
+	seedThreeBuckets(t, ctx, r)
+	seedTransferEvidence(t, ctx, r, "earn_redeem", 50, "earn", "trading")
+	eq := 500.0
+	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
+		return map[[2]string]float64{
+			{"okx:earn", "USDT"}:    100,
+			{"okx:funding", "USDT"}: 10,
+			{"okx:trading", "USDT"}: eq,
+		}, nil, nil
+	})
+	for beat := 0; beat < 10; beat++ {
+		if beat%2 == 0 {
+			eq = 503
+		} else {
+			eq = 497
+		}
+		if err := r.reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var total int
+	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow WHERE kind='acct_transfer'`).Scan(&total); err != nil {
+		t.Fatal(err)
+	}
+	if total != 0 {
+		t.Fatalf("MTM 噪声 10 拍应零 acct_transfer got=%d——噪声入盖=53334 事故复刻", total)
+	}
+}
+
+// ⑦孤差哨兵（spec RED⑦）：无 intent 覆盖的孤立差仍升 ledger_diff
+// ——抑制只认逐笔证据，哨兵不弱化（无据孤差=真钱差嫌疑显形）。
+func TestTransitUncoveredDiffStillEscalates(t *testing.T) {
+	ctx, r := setup(t)
+	seedThreeBuckets(t, ctx, r)
+	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
+		return map[[2]string]float64{
+			{"okx:earn", "USDT"}:    60, // -40 无证据孤差
+			{"okx:funding", "USDT"}: 10,
+			{"okx:trading", "USDT"}: 500,
+		}, nil, nil
+	})
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := escCountScope(t, ctx, r, "ledger_diff_okx_USDT"); n == 0 {
+		t.Fatal("无 intent 孤立差应升 ledger_diff——哨兵弱化=验收死")
+	}
+}
+
+// ⑧日志节流（spec RED⑧）：同形态守恒闸拒状态变更制——连续三拍
+// 同 delta 只落一行；delta 变号/变带=新事件再落行（不每拍刷屏
+// 也不吞真变化——5604 次/5h 噪声病灶的闸）。
+func TestTransitRejectLogThrottled(t *testing.T) {
+	ctx, r := setup(t)
+	seedThreeBuckets(t, ctx, r)
+	ven := map[[2]string]float64{
+		{"okx:earn", "USDT"}:    60, // -40 孤差无证据
+		{"okx:funding", "USDT"}: 10,
+		{"okx:trading", "USDT"}: 500,
+	}
+	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
+		return ven, nil, nil
+	})
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+	for i := 0; i < 3; i++ {
+		if err := r.reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := strings.Count(buf.String(), "守恒闸拒"); n != 1 {
+		t.Fatalf("同形态三拍应节流落 1 行 got=%d——日志洪泛病复", n)
+	}
+	// 状态变更（delta -40→-45 金额带变）=新事件再落行。
+	ven = map[[2]string]float64{
+		{"okx:earn", "USDT"}:    55,
+		{"okx:funding", "USDT"}: 10,
+		{"okx:trading", "USDT"}: 500,
+	}
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(buf.String(), "守恒闸拒"); n != 2 {
+		t.Fatalf("delta 变带应再落 1 行（状态变更非静默）got=%d", n)
 	}
 }
