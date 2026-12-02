@@ -240,7 +240,7 @@ psql "$DSN" -qAt <<SQL >/dev/null 2>&1 || true # tolerate: 摘要行写败=下�
 INSERT INTO ops_event(seat,event,ticket,note)
 SELECT '探测席','量表','housekeeping_daily',
  '日摘要: 工单板 开'||d.open||'/窗内'||d.active||'/窗外'||d.backlog||'/最陈'||d.oldest_h||'h/逾期'||d.overdue
- ||' | 未并支 $DG_BR_N'||CASE WHEN '$DG_BR_LIST'<>'' THEN ':$DG_BR_LIST' ELSE '' END
+ ||'/哑票'||d.nullcert||' | 未并支 $DG_BR_N'||CASE WHEN '$DG_BR_LIST'<>'' THEN ':$DG_BR_LIST' ELSE '' END
  ||' | 支面三计 pendbr='$PENDBR_N' p1stall='$P1STALL_N' verdfalse='$VERDFALSE_N
  ||' | 新面24h '||f.n||'(册外'||f.unreg||')'
  ||'——只述数不升件;异常自裁归唤知/自我席'
@@ -248,6 +248,7 @@ FROM (SELECT
     count(*) FILTER (WHERE closed IS NOT TRUE) AS open,
     count(*) FILTER (WHERE dispatchable AND tkind='工单') AS active,
     count(*) FILTER (WHERE workable AND dispatchable IS NOT TRUE AND tkind='工单') AS backlog,
+    count(*) FILTER (WHERE workable AND tkind='工单' AND note !~ '证=') AS nullcert,
     COALESCE(max(EXTRACT(epoch FROM now()-filed_ts)/3600) FILTER (WHERE closed IS NOT TRUE),0)::int AS oldest_h,
     count(*) FILTER (WHERE closed IS NOT TRUE AND deadline<now()) AS overdue
   FROM ops_ticket_desk) d,
