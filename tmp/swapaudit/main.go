@@ -195,6 +195,26 @@ func main() {
 		if tk == 0 {
 			log.Fatal("OPEN 三试皆败且零残仓")
 		}
+	case "hist": // 历史单 swap 载荷扫——跨夜仓实收读数既有的=终审免等
+		c, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+		hr, err := s.mt5.OrderHistory(c, &mt5pb.OrderHistoryRequest{
+			Id:   s.tok,
+			From: time.Now().AddDate(0, 0, -120).Format("2006-01-02T15:04:05"),
+			To:   time.Now().Format("2006-01-02T15:04:05")})
+		cancel()
+		if err != nil || hr.GetError() != nil {
+			log.Fatalf("OrderHistory 败: %v / %+v", err, hr.GetError())
+		}
+		n := 0
+		for _, o := range hr.GetResult() {
+			n++
+			fmt.Printf("HIST tk=%d %s %s lots=%.2f open=%s close=%s swap=%.5f profit=%.5f\n",
+				o.GetTicket(), o.GetSymbol(), o.GetOrderType(),
+				o.GetLots(), o.GetOpenTime().AsTime().UTC().Format("01-02T15:04Z"),
+				o.GetCloseTime().AsTime().UTC().Format("01-02T15:04Z"),
+				o.GetSwap(), o.GetProfit())
+		}
+		log.Printf("HIST 120d 单数=%d", n)
 	case "audit": // swap 字段实读（跨 rollover 后）
 		pp := s.positions(*sym)
 		if len(pp) == 0 {
