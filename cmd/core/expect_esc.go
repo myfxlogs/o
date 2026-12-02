@@ -64,6 +64,10 @@ var expectDecls = []expectDecl{
 		`SELECT count(*) FROM ops_event WHERE event='量表'
 			AND ticket='owner_model' AND ts>now()-interval '30 hours'`, 1,
 		"ownerModelBeat 断供——懂你模型帧停更"},
+	{"pulse_gate", "量表 pulse_gate(6h拍)",
+		`SELECT count(*) FROM ops_event WHERE event='量表'
+			AND ticket='pulse_gate' AND ts>now()-interval '9 hours'`, 1,
+		"pulseGateCheck 断供——评臂活性脉搏闸停更（O-54603 闸死谁知道 watchdog 兜底）"},
 }
 
 // expectProdEscCheck 期望产出面探——注册表册逐件对拍:实产<阈=升件

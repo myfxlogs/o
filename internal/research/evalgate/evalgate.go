@@ -9,14 +9,55 @@ package evalgate
 import (
 	"context"
 	"errors"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Querier pgxpool.Pool/pgx.Tx 公共最小读面（写拍批内合流事务与散写
 // 同吃——指纹判定与 INSERT 同事务面，批内自见）。
 type Querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// ── 扫描活性脉搏（工单O-54603）────────────────────────────────────
+// 指纹闸下「判词未迁不产新版」=版本史插入新鲜度合法冻结（1D 棒 roll
+// 间 ~24h）——last_eval 类面读成臂死=指标语义病（17:15 集体死亡误报
+// 实证）。本闸是全族 fin_opp_eval 写径唯一汇聚点——SameFingerprint
+// 每卡必经，天然=「臂本拍在评估」心跳点：节流 upsert md_eval_beat
+// （md 正本）→projector 桥 SG md_eval_pulse.last_scan_ts→o-core
+// pulseGateCheck 活性判据。写径=独立 BeatPool 自连——绝不进调用方
+// 事务（批内 tx 败不得连坐脉搏，脉搏败不拖累评估写）。
+var (
+	beatPool     *pgxpool.Pool
+	beatLast     sync.Map // template -> time.Time（节流窗内已报）
+	BeatInterval = 10 * time.Minute
+)
+
+// SetBeatPool 装配脉搏写池（cmd/research researchArms 一次性注入 md
+// 池；nil=脉搏面关闭——指纹闸语义不受影响，闸侧 NULL 回退 eval 阈）。
+func SetBeatPool(p *pgxpool.Pool) { beatPool = p }
+
+// noteBeat 脉搏上报（best-effort——读写败静默让位：活性面缺报由
+// pulseGateCheck 超龄闸兜底，不得反噬评估写径）。
+func noteBeat(template string) {
+	p := beatPool
+	if p == nil || template == "" {
+		return
+	}
+	now := time.Now()
+	if v, ok := beatLast.Load(template); ok && now.Sub(v.(time.Time)) < BeatInterval {
+		return
+	}
+	beatLast.Store(template, now)
+	bctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, _ = p.Exec(bctx, `INSERT INTO md_eval_beat(template,last_scan_ts,beat_n,updated_at)
+		VALUES($1,now(),1,now())
+		ON CONFLICT (template) DO UPDATE SET last_scan_ts=now(),
+			beat_n=md_eval_beat.beat_n+1, updated_at=now()`, template)
 }
 
 // SameFingerprint 查 (inst,template,direction) 最新评估行（id DESC——
@@ -27,6 +68,7 @@ type Querier interface {
 // net_apr 比对走库内 IS NOT DISTINCT FROM——numeric 精确域判（参数
 // 经 ::numeric 显式转；NULL↔NULL 同指纹——gapscan 面 NULL 族同闸）。
 func SameFingerprint(ctx context.Context, q Querier, inst, template, direction, verdict string, netAPR any) (int64, bool, error) {
+	noteBeat(template) // O-54603：每卡必经=臂本拍在评估心跳点（节流面）
 	var id int64
 	var same bool
 	err := q.QueryRow(ctx, `SELECT id,

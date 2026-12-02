@@ -1209,3 +1209,35 @@ func TestEvalBinanceExecCardBridge(t *testing.T) {
 	}
 	assertBridge("对账补漏")
 }
+
+// TestEvalPulseScanBridge O-54603：md_eval_beat（md 正本扫描活性脉搏）
+// →SG md_eval_pulse.last_scan_ts 桥写——指纹闸下 last_eval_ts 合法
+// 冻结，活性判据改读 scan 面；beat-only 模板（零 eval 史）不产
+// pulse 行（last_eval_ts NOT NULL 语义不动）。
+func TestEvalPulseScanBridge(t *testing.T) {
+	ctx := context.Background()
+	r, md, sg := runner(t)
+	beatTs := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	if _, err := md.Exec(ctx, `INSERT INTO fin_opp_eval(id,ts,inst_id,template,direction,verdict,legs,evidence)
+		VALUES (6001,now()-interval '30 hours','BTC-USDT-SWAP','beat-carry','long_perp_short_cfd','rejected','[]','{}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := md.Exec(ctx, `INSERT INTO md_eval_beat(template,last_scan_ts,beat_n,updated_at)
+		VALUES ('beat-carry',$1,7,now()), ('beat-orphan',$1,3,now())`, beatTs); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Reconcile(ctx, true); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	var scan time.Time
+	if err := sg.QueryRow(ctx, `SELECT last_scan_ts FROM md_eval_pulse WHERE template='beat-carry'`).Scan(&scan); err != nil {
+		t.Fatalf("last_scan_ts 桥写缺: %v", err)
+	}
+	if scan.UTC().Truncate(time.Second) != beatTs.UTC() {
+		t.Fatalf("last_scan_ts 应=md max(last_scan_ts): %v vs %v", scan, beatTs)
+	}
+	// beat-only 模板零 eval 史→不产 pulse 行。
+	if n := count(t, sg, "SELECT count(*) FROM md_eval_pulse WHERE template='beat-orphan'"); n != 0 {
+		t.Fatalf("beat-only 模板不应产 pulse 行: %d", n)
+	}
+}
