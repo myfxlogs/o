@@ -150,5 +150,19 @@ printf '%s' "$OUT" | grep -qw 'evalage_h=30.0' \
 	|| bad "⑦c2 OUT=[$OUT]"
 STUB_RO_BACKLOG=""
 
+echo "== 案⑧ 工单#55787 binance direct 卡剔积压谓词钉 =="
+# direct 消费卡（binance_exec_direct 名单内自动申购/template_off 授权
+# 外不消费）钦定不走 fin_proposal 队列——计积压=审批/执行队列域混。
+# 钉=积压SQL载 proposal_path 剔谓词（词面锚防回退——同 ⑦a 形）。
+STUB_BACKLOG="1|5.0" STUB_IDLE="12" STUB_P0="f" STUB_CFG="" STUB_LASTFLOOR="999999999"
+: > "$PSQL_LOG"
+run
+grep -q 'proposal_path' "$PSQL_LOG" \
+	&& grep -q 'binance_exec_direct' "$PSQL_LOG" \
+	&& grep -q 'binance_exec_template_off' "$PSQL_LOG" \
+	&& grep -q 'NOT IN' "$PSQL_LOG" \
+	&& ok "⑧ 积压SQL载 proposal_path NOT IN(binance双态) 剔谓词" \
+	|| bad "⑧ 剔谓词缺席 LOG=[$(cat "$PSQL_LOG")]"
+
 echo "== 结果 PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" = 0 ]
