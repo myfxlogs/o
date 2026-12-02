@@ -5,11 +5,15 @@ package cmcweb
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"o/internal/platform/testutil"
+	"o/internal/store/pgstore"
 )
 
 // TestTriggerSemantics 方向机读+兜底链纯函数格。
@@ -57,6 +61,9 @@ func TestValidateArm(t *testing.T) {
 func armDesk(t *testing.T) (*WriteDesk, context.Context) {
 	t.Helper()
 	pool := testutil.Pool(t)
+	if err := pgstore.Migrate(context.Background(), pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
 	d := NewWriteDesk(nil, nil, pool, 1, 5000)
 	return d, context.Background()
 }
@@ -128,5 +135,86 @@ func TestArmLifecycle(t *testing.T) {
 	_ = pool.QueryRow(ctx, `SELECT state FROM fin_cmc_write_intent WHERE intent_id='ta3'`).Scan(&st)
 	if st != "expired" {
 		t.Fatalf("过期应翻 expired: %s", st)
+	}
+}
+
+// TestServeIntentFailClosed 复审#57912②③：坏条件单参数/未知字段
+// fail-closed 拒——禁静默退化市价即成交（probe-1 误成交 canon 根修面：
+// 旧径 triggerPrice<0/裸 expiresAt/字段名漂移全落市价 execute）。
+func TestServeIntentFailClosed(t *testing.T) {
+	d, _ := armDesk(t)
+	post := func(body string) WriteResult {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/write/intent", strings.NewReader(body))
+		d.ServeHTTP(rec, req)
+		var res WriteResult
+		if err := json.NewDecoder(rec.Body).Decode(&res); err != nil {
+			t.Fatalf("回执解析: %v body=%s", err, rec.Body.String())
+		}
+		return res
+	}
+	base := `"intentId":"fc1","direction":"Sell","quantity":100,"mode":"open"`
+	// 负 triggerPrice——旧径静默落市价,现条件单域 arm 拒.
+	if res := post(`{` + base + `,"triggerPrice":-0.5}`); res.Status != "rejected" {
+		t.Fatalf("负 triggerPrice 应拒: %+v", res)
+	}
+	// 裸 expiresAt 无 triggerPrice——参数无效同拒,禁市价退化.
+	if res := post(`{` + base + `,"expiresAt":"2026-12-04T00:00:00Z"}`); res.Status != "rejected" {
+		t.Fatalf("裸 expiresAt 应拒: %+v", res)
+	}
+	// 未知字段（probe-1 形：字段名漂移静默吞）——DisallowUnknownFields 拒.
+	if res := post(`{` + base + `,"triggerPric":0.3}`); res.Status != "rejected" {
+		t.Fatalf("未知字段应拒: %+v", res)
+	}
+	// expiresAt 解析败+正 trigger——armed 域内参数机闸拒.
+	if res := post(`{` + base + `,"triggerPrice":0.4,"expiresAt":"not-a-time"}`); res.Status != "rejected" {
+		t.Fatalf("expiresAt 解析败应拒: %+v", res)
+	}
+}
+
+// TestCancelEndpoint /write/cancel 端点真径（复审#57912⑤——取消幂等
+// 须过 HTTP 端点非 SQL 直改）：armed→cancelled+幂等重报+非 armed 报
+// 现态+未知字段拒+终态落账核对。
+func TestCancelEndpoint(t *testing.T) {
+	d, ctx := armDesk(t)
+	res := d.arm(ctx, WriteIntent{IntentID: "cx1", Direction: "Sell", Quantity: 100, Mode: "open", TriggerPrice: 0.5})
+	if res.Status != "armed" {
+		t.Fatalf("arm: %+v", res)
+	}
+	// 非 armed 对照行（submitted 直插）。
+	if _, err := d.pool.Exec(ctx, `INSERT INTO fin_cmc_write_intent
+		(intent_id,direction,quantity,mode,state) VALUES('cx2','Sell',100,'open','submitted')`); err != nil {
+		t.Fatal(err)
+	}
+	cancel := func(body string) map[string]any {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/write/cancel", strings.NewReader(body))
+		d.ServeHTTP(rec, req)
+		var m map[string]any
+		if err := json.NewDecoder(rec.Body).Decode(&m); err != nil {
+			t.Fatalf("cancel 回执解析: %v body=%s", err, rec.Body.String())
+		}
+		return m
+	}
+	if m := cancel(`{"intentId":"cx1"}`); m["status"] != "cancelled" {
+		t.Fatalf("armed cancel 应 cancelled: %v", m)
+	}
+	if m := cancel(`{"intentId":"cx1"}`); m["status"] != "cancelled" {
+		t.Fatalf("幂等重报应 cancelled: %v", m)
+	}
+	if m := cancel(`{"intentId":"cx2"}`); m["status"] != "not_armed" {
+		t.Fatalf("非 armed 应 not_armed: %v", m)
+	}
+	if m := cancel(`{"intentId":"nope"}`); m["status"] != "not_found" {
+		t.Fatalf("不存在应 not_found: %v", m)
+	}
+	if m := cancel(`{"intentId":"cx1","hack":true}`); m["status"] != "rejected" {
+		t.Fatalf("未知字段应拒: %v", m)
+	}
+	// 终态核对——cx1 真落 cancelled（端点径非直改）。
+	var st string
+	if err := d.pool.QueryRow(ctx,
+		`SELECT state FROM fin_cmc_write_intent WHERE intent_id='cx1'`).Scan(&st); err != nil || st != "cancelled" {
+		t.Fatalf("cx1 终态应 cancelled: %s %v", st, err)
 	}
 }

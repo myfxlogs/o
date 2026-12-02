@@ -65,7 +65,9 @@ func (d *WriteDesk) serveCancel(w http.ResponseWriter, req *http.Request) {
 	var in struct {
 		IntentID string `json:"intentId"`
 	}
-	if err := json.NewDecoder(req.Body).Decode(&in); err != nil || in.IntentID == "" {
+	dec := json.NewDecoder(req.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil || in.IntentID == "" {
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "rejected", "detail": "intentId 缺"})
 		return
 	}
@@ -254,6 +256,13 @@ func (d *WriteDesk) fireArmed(ctx context.Context, in WriteIntent) {
 	preRaw, shortNet, err := d.posFn(ctx)
 	if err != nil {
 		d.finish(ctx, in, WriteResult{Status: "failed", Detail: "触发时 pre-snap 败 fail-closed: " + err.Error()}, "")
+		return
+	}
+	// 三面证据链对齐 execute 直单：触发时 pre-snap 必落 pre_snap 列——
+	// armed INSERT 时仓面未定不能预写,触发拍 CAS 后补写（复审#57912④）。
+	if _, err := d.pool.Exec(ctx, `UPDATE fin_cmc_write_intent SET pre_snap=$1
+		WHERE intent_id=$2`, preRaw, in.IntentID); err != nil {
+		d.finish(ctx, in, WriteResult{Status: "failed", Detail: "触发时 pre_snap 落账败 fail-closed: " + err.Error()}, "")
 		return
 	}
 	if err := validateIntent(in, shortNet, d.maxUnits); err != nil {

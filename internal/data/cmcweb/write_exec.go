@@ -62,12 +62,15 @@ func (d *WriteDesk) serveIntent(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	w.Header().Set("Content-Type", "application/json")
 	var in WriteIntent
-	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+	dec := json.NewDecoder(req.Body)
+	dec.DisallowUnknownFields() // 字段名漂移=静默吞退化执行（probe-1 误成交 canon——写面入参全字段机读拒未知键）
+	if err := dec.Decode(&in); err != nil {
 		_ = json.NewEncoder(w).Encode(WriteResult{Status: "rejected", Detail: "body 解析: " + err.Error()})
 		return
 	}
-	// O-54615：triggerPrice>0=条件单 armed 径（空=市价即执行同现状）。
-	if in.TriggerPrice > 0 {
+	// O-54615：条件单域=triggerPrice≠0∨expiresAt 非空——负 triggerPrice/裸
+	// expiresAt=坏条件单 fail-closed 走 arm 拒,禁静默退化市价即成交（复审#57912②）。
+	if in.TriggerPrice != 0 || in.ExpiresAt != "" {
 		_ = json.NewEncoder(w).Encode(d.arm(ctx, in))
 		return
 	}
