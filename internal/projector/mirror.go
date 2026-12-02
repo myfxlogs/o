@@ -64,7 +64,7 @@ const evalFreshArms = `(EXISTS (SELECT 1 FROM fin_proposal p WHERE p.eval_id=e.i
 const qEvalFresh = `SELECT e.id,e.ts,e.inst_id,e.template,e.direction,e.gross_apr,e.net_apr,e.verdict,e.legs,e.evidence
 	FROM fin_opp_eval e WHERE e.ts>$1 AND ` + evalFreshArms + ` ORDER BY e.ts`
 
-const qProposalByID = `SELECT id,eval_id,inst_id,direction,net_apr,created_at FROM fin_proposal WHERE id=ANY($1)`
+const qProposalByID = `SELECT id,eval_id,inst_id,direction,net_apr,created_at,hypothesis_ref FROM fin_proposal WHERE id=ANY($1)`
 
 const qEvalByID = `SELECT id,ts,inst_id,template,direction,gross_apr,net_apr,verdict,legs,evidence
 	FROM fin_opp_eval WHERE id=ANY($1)`
@@ -127,10 +127,11 @@ const uMacro = `INSERT INTO md_macro_event(event_date,kind,title,source)
 	VALUES($1::date,$2,$3,$4)
 	ON CONFLICT (event_date) DO UPDATE SET kind=EXCLUDED.kind,title=EXCLUDED.title,source=EXCLUDED.source`
 
-const uProposal = `INSERT INTO fin_proposal(id,eval_id,inst_id,direction,net_apr,created_at)
-	VALUES($1,$2,$3,$4,$5::numeric,$6::timestamptz)
+const uProposal = `INSERT INTO fin_proposal(id,eval_id,inst_id,direction,net_apr,created_at,hypothesis_ref)
+	VALUES($1,$2,$3,$4,$5::numeric,$6::timestamptz,$7)
 	ON CONFLICT (id) DO UPDATE SET eval_id=EXCLUDED.eval_id,inst_id=EXCLUDED.inst_id,
-		direction=EXCLUDED.direction,net_apr=EXCLUDED.net_apr,created_at=EXCLUDED.created_at`
+		direction=EXCLUDED.direction,net_apr=EXCLUDED.net_apr,created_at=EXCLUDED.created_at,
+		hypothesis_ref=EXCLUDED.hypothesis_ref`
 
 // 前向无 state 列组（D-0030 写权矩阵——lifecycle 唯一写方；不写=不触发 SG ev_proposal_sg，零回环）。
 

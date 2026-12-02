@@ -56,7 +56,7 @@ func TestXvenuePairAdmit(t *testing.T) {
 		VALUES($1,'ETH-USDT-SWAP','long_perp_short_cfd','fin_proposed',0) RETURNING id`, eid).Scan(&pid); err != nil {
 		t.Fatal("提案夹具:", err)
 	}
-	if err := r.admitXvenuePair(ctx, pid, "ETH-USDT-SWAP", "long_perp_short_cfd", 100, 24, 0, 0); err != nil {
+	if err := r.admitXvenuePair(ctx, pid, "ETH-USDT-SWAP", "long_perp_short_cfd", 100, 24, 0, 0, nil); err != nil {
 		t.Fatal("双腿开户败:", err)
 	}
 	var mainID, cfdID int64
@@ -83,7 +83,7 @@ func TestXvenuePairAdmit(t *testing.T) {
 		t.Fatal("swap 快照应锁存:", err)
 	}
 	// 幂等重入：不叠仓。
-	if err := r.admitXvenuePair(ctx, pid, "ETH-USDT-SWAP", "long_perp_short_cfd", 100, 24, 0, 0); err != nil {
+	if err := r.admitXvenuePair(ctx, pid, "ETH-USDT-SWAP", "long_perp_short_cfd", 100, 24, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	var n int

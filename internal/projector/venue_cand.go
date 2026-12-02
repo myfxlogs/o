@@ -78,6 +78,12 @@ INSERT INTO fin_venue_candidate(id,ts,venue,kind,endpoints,maker_bps,taker_bps,
 // proposed 态随行）；template=uq_opp_template_struct 自然键全量 upsert。
 // 均小表全量镜像零水印——venue_cand 同款形）。
 func (r *Runner) projectGhostTables(ctx context.Context) error {
+	// O-54617 回访降回标记消费（SG 标记→md 正本降回——先于本拍 upsert
+	// 应用:降回语义正本化后镜像自然随行,SG 面不被 uHypo 全量 upsert 踩回；
+	// ts>recalled_at 的 md 再 adopted 版不动——消费幂等,reapply=no-op）。
+	if err := r.applyHypothesisRecallMarks(ctx); err != nil {
+		return fmt.Errorf("hypothesis 回访标记消费: %w", err)
+	}
 	rows, err := r.md.Query(ctx, `SELECT id,ts,venue,surface,family,leg_primitives,requirements,state,evidence
 		FROM fin_opp_hypothesis`)
 	if err != nil {
@@ -128,6 +134,34 @@ func (r *Runner) projectGhostTables(ctx context.Context) error {
 	}
 	rows2.Close()
 	return batchExec(ctx, r.sg, uTemplate, tb)
+}
+
+// applyHypothesisRecallMarks SG 回访标记→md 正本降回（O-54617——cmd/core
+// 回访闸无 md 池,降回借本桥正本化;mark 行保留=审计痕,重复消费幂等）。
+func (r *Runner) applyHypothesisRecallMarks(ctx context.Context) error {
+	rows, err := r.sg.Query(ctx, `SELECT hypothesis_id,recalled_at FROM fin_hypothesis_recall_mark`)
+	if err != nil {
+		return fmt.Errorf("标记读: %w", err)
+	}
+	defer rows.Close()
+	var ids []int64
+	var ats []time.Time
+	for rows.Next() {
+		var id int64
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+		ats = append(ats, at)
+	}
+	if err := rows.Err(); err != nil || len(ids) == 0 {
+		return err
+	}
+	_, err = r.md.Exec(ctx, `UPDATE fin_opp_hypothesis h SET state='parked',ts=now()
+		FROM (SELECT * FROM unnest($1::bigint[],$2::timestamptz[])) m(id,at)
+		WHERE h.id=m.id AND h.state='adopted' AND h.ts<=m.at`, ids, ats)
+	return err
 }
 
 const uHypo = `INSERT INTO fin_opp_hypothesis(id,ts,venue,surface,family,leg_primitives,requirements,state,evidence)

@@ -215,8 +215,12 @@ func (r *Runner) xvenueCarryEval(ctx context.Context, okxInst, dir string, net, 
 			r.rej.Inc("hypo_write_err")
 			log.Printf("[research/hypo] xvenue_carry 提案幂等查败: %v", err)
 		} else if n == 0 {
-			if _, err := r.pool.Exec(ctx, `INSERT INTO fin_proposal(eval_id,inst_id,direction,net_apr)
-				VALUES($1,$2,$3,$4)`, evalID, okxInst, dir, net/10000); err != nil {
+			var hypID *int64 // O-54617 血缘锚——提案源自本卡时携（卡缺席=NULL 合法）
+			_ = r.pool.QueryRow(ctx, `SELECT id FROM fin_opp_hypothesis
+				WHERE venue='okx' AND surface='xvenue-carry' AND family='xvenue_carry'
+				AND evidence->>'inst'=$1`, okxInst).Scan(&hypID)
+			if _, err := r.pool.Exec(ctx, `INSERT INTO fin_proposal(eval_id,inst_id,direction,net_apr,hypothesis_ref)
+				VALUES($1,$2,$3,$4,$5)`, evalID, okxInst, dir, net/10000, hypID); err != nil {
 				r.rej.Inc("hypo_write_err")
 				return
 			}

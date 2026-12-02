@@ -235,8 +235,11 @@ func (r *Runner) stakeCarryEval(ctx context.Context, venue, ccy string, sy fundi
 	var n int
 	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM fin_proposal
 		WHERE eval_id=$1`, evalID).Scan(&n); err == nil && n == 0 {
-		if _, err := r.pool.Exec(ctx, `INSERT INTO fin_proposal(eval_id,inst_id,direction,net_apr)
-			VALUES($1,$2,'stake_carry',$3)`, evalID, inst, net/1e4); err != nil {
+		var hypID *int64 // O-54617 血缘锚——提案源自本卡时携（卡缺席=NULL 合法）
+		_ = r.pool.QueryRow(ctx, `SELECT id FROM fin_opp_hypothesis
+			WHERE venue=$1 AND surface=$2`, venue, "stake_carry-"+ccy).Scan(&hypID)
+		if _, err := r.pool.Exec(ctx, `INSERT INTO fin_proposal(eval_id,inst_id,direction,net_apr,hypothesis_ref)
+			VALUES($1,$2,'stake_carry',$3,$4)`, evalID, inst, net/1e4, hypID); err != nil {
 			r.rej.Inc("sig_write_err")
 			return
 		}
