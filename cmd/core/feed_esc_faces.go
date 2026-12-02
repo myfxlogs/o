@@ -44,6 +44,27 @@ func (c coreService) feedEscCheck(ctx context.Context, deadSince map[string]time
 			e.dead = time.Since(*ts) > b.dead
 			e.lastTxt = fmt.Sprintf("末鲜 %s（陈 %s）", ts.UTC().Format("01-02 15:04Z"), time.Since(*ts).Round(time.Second))
 		}
+		// 工单#56157 空仓语义合成：陈行死判遇空仓态（flatQuery 真）改看
+		// 活性谕面——push-on-change 流空仓期静默属设计非死。谕面死则照死
+		// （同本面 dead 阈——谕面自有更低阈升件面兜底不双报瞬态）；
+		// 仓态/谕面读败=保持原判（fail-closed 不豁免）。
+		if e.dead && ts != nil && b.flatQuery != "" {
+			var flat bool
+			if ferr := c.pool.QueryRow(ctx, b.flatQuery).Scan(&flat); ferr == nil && flat {
+				var fts *time.Time
+				if qerr := c.pool.QueryRow(ctx, b.flatDeadQuery).Scan(&fts); qerr == nil {
+					e.dead = fts == nil || time.Since(*fts) > b.dead
+					flatTxt := "谕面鲜"
+					if fts == nil {
+						flatTxt = "谕面零行"
+					} else if e.dead {
+						flatTxt = fmt.Sprintf("谕面陈 %s", time.Since(*fts).Round(time.Second))
+					}
+					e.lastTxt = fmt.Sprintf("末鲜 %s（陈 %s——空仓静默设计,活性判据=%s）",
+						ts.UTC().Format("01-02 15:04Z"), time.Since(*ts).Round(time.Second), flatTxt)
+				}
+			}
+		}
 		// O-46745 部署重建窗豁免：deployGrace>0 面死判遇窗内 DEPLOY rc=0
 		// =本拍让位不判（inflightActive debounce 同构——不降阈只跳过；
 		// 让位非复绿：窗内既死态续记不误销既有升件，窗外真断照升）。

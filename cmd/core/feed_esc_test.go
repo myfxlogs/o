@@ -810,3 +810,105 @@ func TestFeedEscCluster(t *testing.T) {
 		t.Fatalf("未达阈簇误火 n=%d", n)
 	}
 }
+
+// TestFeedEscMT5ProfitFlat 空仓语义合成（工单#56157——push-on-change 流
+// 空仓静默被误判断流根修）：
+//
+//	A 持仓帧(open=1)陈>30min→死判照升（持仓期流真死不误吞）；
+//	B 空仓帧(open=0)陈>30min∧桥行情鲜→不升（空仓静默=设计非死——验收一）；
+//	C 空仓帧陈∧桥行情零行（谕面死）→照升 fail-closed；
+//	D 转换场景（票面验收二——「持仓帧→平仓后行陈」）：open=1 帧 35min 前
+//	  +平仓 open=0 帧 31min 前（末帧=平仓帧）∧桥行情鲜→不升。
+func TestFeedEscMT5ProfitFlat(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.Pool(t)
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	clean := func() {
+		for _, q := range []string{
+			`DELETE FROM ops_event WHERE esc_scope='MT5 利润流'`,
+			`DELETE FROM md_account_events WHERE channel='order_profit'`,
+			`DELETE FROM md_ticks WHERE venue IN ('exness','xmglobal','mt5')`,
+		} {
+			if _, err := pool.Exec(ctx, q); err != nil {
+				t.Fatalf("clean: %v\n%s", err, q)
+			}
+		}
+	}
+	clean()
+	svc := coreService{pool: pool}
+	escN := func() int {
+		var n int
+		_ = pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+			WHERE event='升件' AND esc_class='断流' AND esc_scope='MT5 利润流'`).Scan(&n)
+		return n
+	}
+	// 产线形 upsert（collector 同键 ON CONFLICT 径—— venue+channel+ccy+inst_id
+	// 单行，转换语义=末帧覆写前帧非两帧并存）。
+	putFrameV := func(venue string, ageMin, open int) {
+		blob := fmt.Sprintf(`{"open":%d,"src":"on_order_profit"}`, open)
+		if _, err := pool.Exec(ctx, `INSERT INTO md_account_events(ts,venue,channel,ccy,inst_id,data)
+			VALUES(now()-($1||' minutes')::interval,$2,'order_profit','USD','', $3::jsonb)
+			ON CONFLICT (venue,channel,ccy,inst_id) DO UPDATE SET ts=EXCLUDED.ts,data=EXCLUDED.data`,
+			fmt.Sprint(ageMin), venue, blob); err != nil {
+			t.Fatalf("frame: %v", err)
+		}
+	}
+	putFrame := func(ageMin, open int) {
+		putFrameV("xmglobal", ageMin, open)
+	}
+	putTicks := func(ageMin int) {
+		if _, err := pool.Exec(ctx, `INSERT INTO md_ticks(ts,venue,inst_id,last)
+			VALUES(now()-($1||' minutes')::interval,'xmglobal','GOLD#',3600)`, fmt.Sprint(ageMin)); err != nil {
+			t.Fatalf("ticks: %v", err)
+		}
+	}
+
+	// A 持仓帧陈 40min→死判照升
+	clean()
+	putFrame(40, 1)
+	putTicks(0)
+	svc.feedEscCheck(ctx, map[string]time.Time{})
+	if n := escN(); n != 1 {
+		t.Fatalf("A 持仓期流死应升 n=%d", n)
+	}
+
+	// B 空仓帧陈 40min+桥行情鲜→不升（空仓静默设计——票面验收一）
+	clean()
+	putFrame(40, 0)
+	putTicks(0)
+	svc.feedEscCheck(ctx, map[string]time.Time{})
+	if n := escN(); n != 0 {
+		t.Fatalf("B 空仓∧行情活不应升 n=%d", n)
+	}
+
+	// C 空仓帧陈+桥行情零行（谕面死）→照升 fail-closed
+	clean()
+	putFrame(40, 0)
+	svc.feedEscCheck(ctx, map[string]time.Time{})
+	if n := escN(); n != 1 {
+		t.Fatalf("C 空仓∧谕面死应升 n=%d", n)
+	}
+
+	// D 转换场景（票面验收二）：持仓帧 35min 前→平仓 upsert 覆写 open=0
+	// 31min 前（产线单行末帧形）∧行情鲜→不升
+	clean()
+	putFrame(35, 1)
+	putFrame(31, 0)
+	putTicks(0)
+	svc.feedEscCheck(ctx, map[string]time.Time{})
+	if n := escN(); n != 0 {
+		t.Fatalf("D 持仓→平仓转换空仓静默不应升 n=%d", n)
+	}
+	// D2 多 venue 混合仓态：xmglobal 空仓+exness 持仓（任一 open>0=持仓
+	// 语义保守向）双陈→照升不误吞
+	clean()
+	putFrameV("xmglobal", 40, 0)
+	putFrameV("exness", 40, 1)
+	putTicks(0)
+	svc.feedEscCheck(ctx, map[string]time.Time{})
+	if n := escN(); n != 1 {
+		t.Fatalf("D2 混合仓态任一持仓流死应升 n=%d", n)
+	}
+}
