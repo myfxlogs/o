@@ -24,7 +24,9 @@ const retireMinePendingCap = 20
 const retireMineWindowDays = 35
 
 // retireLessonMine 退役验尸产线一拍：transition to_state='retired' 行无
-// 配套验尸案者产 pending（numbers=策略档+死法+一生账机读面全载）。
+// 配套验尸案者产 pending（numbers=策略档+死法+一生账机读面全载——
+// 工单#55927 增 paper_fill_count：positions 只数真仓恒 0 时纸面成交数
+// 是哑弹/有纸未毕业两态唯一机分键，fin_econ_lesson#1642 实例实证）。
 // 非致命——记账面同例：产败 log+拒标不拖开户/晋升主拍（下拍自愈补产）。
 func (r *Runner) retireLessonMine(ctx context.Context) {
 	tag, err := r.pool.Exec(ctx, `INSERT INTO fin_econ_lesson(kind,entity_ref,numbers)
@@ -42,6 +44,7 @@ SELECT 'retire_postmortem','strategy#'||t.strategy_id,
 			WHERE p2.strategy_ref=s.id),
 		'paper_net_usd',(SELECT COALESCE(sum(f.amount_usd),0)
 			FROM fin_paper_fill f WHERE f.strategy_id=s.id),
+		'paper_fill_count',(SELECT count(*) FROM fin_paper_fill f WHERE f.strategy_id=s.id),
 		'execs',(SELECT count(*) FROM fin_execution e WHERE e.strategy_ref=s.id))
 FROM fin_strategy_transition t JOIN fin_strategy s ON s.id=t.strategy_id
 WHERE t.to_state='retired'
