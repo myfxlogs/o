@@ -76,3 +76,36 @@ func (b *Browser) PageFetch(ctx context.Context, url, jwt string) (string, int, 
 	}
 	return out.B, out.S, nil
 }
+
+// PageFetchPost 页内 fetch POST——54612 写面执行径（§0.5.1 实弹实证:
+// 下单=REST JSON POST,与 app 自发请求同栈同指纹不可区分）。body 原样上链,
+// 调用方负全责 payload 形状（写径闸在 WriteDesk——本件是哑传输层）。
+func (b *Browser) PageFetchPost(ctx context.Context, url, jwt, body string) (string, int, error) {
+	if b.bctx == nil {
+		return "", 0, fmt.Errorf("browser 未起")
+	}
+	js := fmt.Sprintf(`fetch(%q, {method:'POST', headers: {Authorization: 'Bearer %s',
+		'Content-Type': 'application/json'}, body: %q})
+		.then(r => r.text().then(t => JSON.stringify({s: r.status, b: t})))
+		.catch(e => JSON.stringify({s: 0, b: String(e)}))`, url, jwt, body)
+	var res string
+	fctx, cancel := context.WithTimeout(b.bctx, 30*time.Second)
+	defer cancel()
+	if err := chromedp.Run(fctx, chromedp.Evaluate(js, &res,
+		func(p *runtime.EvaluateParams) *runtime.EvaluateParams {
+			return p.WithAwaitPromise(true)
+		})); err != nil {
+		return "", 0, fmt.Errorf("evaluate: %w", err)
+	}
+	var out struct {
+		S int    `json:"s"`
+		B string `json:"b"`
+	}
+	if err := json.Unmarshal([]byte(res), &out); err != nil {
+		return "", 0, fmt.Errorf("fetch 回执解析: %w", err)
+	}
+	if out.S == 0 {
+		return "", 0, fmt.Errorf("fetch 网络败: %s", out.B)
+	}
+	return out.B, out.S, nil
+}

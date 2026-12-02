@@ -27,11 +27,12 @@ const (
 type Relay struct {
 	mu        sync.Mutex
 	clients   map[*relayClient]struct{}
-	buf       [][]byte  // 环形缓冲（新连客户端回灌用）
-	upAlive   bool      // 上游 app WS 活态——死则掐全客户端
-	upDeadAt  time.Time // 上游死态起点（healthz 死窗判——转移日志面同源）
-	watchBeat time.Time // watchdog 拍心跳（假活判——拍龄超阈=看门狗楔死）
-	bootAt    time.Time // 进程起点（boot 宽限判）
+	writeDesk *WriteDesk // 54612 写面桌——nil=写径未挂（fail-closed 404）
+	buf       [][]byte   // 环形缓冲（新连客户端回灌用）
+	upAlive   bool       // 上游 app WS 活态——死则掐全客户端
+	upDeadAt  time.Time  // 上游死态起点（healthz 死窗判——转移日志面同源）
+	watchBeat time.Time  // watchdog 拍心跳（假活判——拍龄超阈=看门狗楔死）
+	bootAt    time.Time  // 进程起点（boot 宽限判）
 	addr      string
 	srv       *http.Server
 	browser   *Browser // REST 代理页内 fetch 出口（BindBrowser 接线）
@@ -118,6 +119,7 @@ func (r *Relay) ListenAndServe(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", r.serveHealthz)
 	mux.HandleFunc("/api/", r.apiProxy(r.browser)) // REST 页内 fetch 代理——单会话制 Go 零会话
+	mux.HandleFunc("/write/", r.serveWrite)
 	mux.HandleFunc("/", r.serveWS)
 	r.srv = &http.Server{Addr: r.addr, Handler: mux}
 	ln, err := net.Listen("tcp", r.addr)

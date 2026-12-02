@@ -36,19 +36,23 @@ type Service struct {
 	accountID   int64
 	email       string
 	pass        string
+	desk        *WriteDesk   // 54612 写面桌（/write/* 端点执行件——哑臂零策略）
 	wsDeadSince atomic.Int64 // app WS 死窗起点 unixnano（0=无——弃置拍与续拍并发写安全面）
 }
 
-func NewService(accountID int64, bcfg BrowserCfg, pool *pgxpool.Pool, email, pass string) *Service {
+func NewService(accountID int64, bcfg BrowserCfg, pool *pgxpool.Pool, email, pass string, maxUnits float64) *Service {
 	relay := NewRelay(bcfg.RelayAddr)
 	b := NewBrowser(bcfg, relay)
 	relay.BindBrowser(b)
+	desk := NewWriteDesk(relay, b, pool, accountID, maxUnits)
+	relay.BindWriteDesk(desk)
 	return &Service{
 		browser:   b,
 		pool:      pool,
 		accountID: accountID,
 		email:     email,
 		pass:      pass,
+		desk:      desk,
 	}
 }
 
@@ -57,6 +61,7 @@ func (s *Service) Relay() *Relay { return s.browser.relay }
 
 // Run 编排主环（阻塞）。
 func (s *Service) Run(ctx context.Context) {
+	s.desk.SweepDangling(ctx) // 54612:重启前 submitted 疑单→ambiguous+全局闭锁
 	bootOK := false
 	for i := 0; i < loginRetryMax; i++ {
 		if err := s.session(ctx); err != nil {

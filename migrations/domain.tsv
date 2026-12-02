@@ -76,6 +76,8 @@ fin_cmc_account_summary	fin
 fin_cmc_history	bridge-reverse
 fin_cmc_positions	bridge-reverse
 fin_cmc_prices	fin
+fin_cmc_write_intent	fin
+fin_cmc_write_state	fin
 position_daily_income	fin
 fin_venue_untradeable	bridge-reverse
 fin_valuation_ccy	bridge-reverse
