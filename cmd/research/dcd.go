@@ -23,6 +23,7 @@ import (
 	"o/internal/research/dcd"
 	"o/internal/research/dirmom"
 	"o/internal/research/dirtrend"
+	"o/internal/research/evalgate"
 	"o/internal/research/funding"
 	"o/internal/research/gapscan"
 	"o/internal/research/grammar"
@@ -51,6 +52,11 @@ func researchArms(ctx context.Context, errc chan<- error, pool *pgxpool.Pool,
 		log.Printf("WARN [o-research] %s", msg)
 		alerter.Alert(ctx, "band_audit_drift", msg)
 	}
+	// O-54603：evalgate 指纹闸=全族 fin_opp_eval 写径唯一汇聚点——
+	// SameFingerprint 每卡必经=臂本拍在评估心跳点；SetBeatPool 注入
+	// md 池供脉搏面（md_eval_beat→projector→md_eval_pulse.last_scan_ts
+	// →o-core pulseGateCheck 活性判据）。
+	evalgate.SetBeatPool(pool)
 	fr := funding.NewRunner(pool, cfg)
 	fr.AttachAlerter(alerter)
 	// T-0150 起草闸读件：SPOT 目录复用 market/tickers 全量面（零新端点）。

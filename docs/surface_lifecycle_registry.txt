@@ -25,3 +25,7 @@ fin_venue_symbols
 # 出集 DELETE），键域封顶=估值币数百级非追加积累；消费=projector
 # reverseValuationCcy→legset.ValuationCcyArm 订阅集/写谓词同源
 fin_valuation_ccy
+# O-54603——eval 扫描活性脉搏面（md_1117）：PK=template 行数=模板数有界，
+# last_scan_ts/beat_n upsert 刷新非追加积累；消费=projector→
+# md_eval_pulse.last_scan_ts→o-core pulseGateCheck 活性闸读面
+md_eval_beat
