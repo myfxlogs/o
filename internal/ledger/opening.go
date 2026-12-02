@@ -18,8 +18,8 @@ import (
 // 审计锚行 id（owner_out/recon_adjust 同径惯例——禁推断记账闸
 // SourceRef>0+SourceTable 非空照走）。写败=err 上抛由调用侧记日志
 // 不拖垮对账读面。
-func EnsureOpening(ctx context.Context, pool *pgxpool.Pool, accountID string, equity float64) error {
-	if accountID == "" || equity <= 0 {
+func EnsureOpening(ctx context.Context, pool *pgxpool.Pool, accountID string, balance float64) error {
+	if accountID == "" || balance <= 0 {
 		return nil
 	}
 	var n int
@@ -31,8 +31,8 @@ func EnsureOpening(ctx context.Context, pool *pgxpool.Pool, accountID string, eq
 		return nil
 	}
 	var evID int64
-	note := fmt.Sprintf("venue开张余额立账：%s 首读equity=%.4f USD——账户零簿记行，owner_in 一次性开账（O-47356）",
-		accountID, equity)
+	note := fmt.Sprintf("venue开张余额立账：%s 首读balance=%.4f USD——账户零簿记行，owner_in 一次性开账（O-47356；工单#54944 现基化——锚=现金基balance非equity防浮盈双计）",
+		accountID, balance)
 	if err := pool.QueryRow(ctx,
 		`INSERT INTO ops_event(seat,event,ticket,note,esc_scope)
 		 VALUES('o-core','簿记','O-47356',$1,$2) RETURNING id`,
@@ -40,7 +40,7 @@ func EnsureOpening(ctx context.Context, pool *pgxpool.Pool, accountID string, eq
 		return err
 	}
 	_, err := Post(ctx, pool, Entry{Kind: "owner_in", Venue: VenueOf(accountID),
-		Ccy: "USD", Amount: equity, SourceRef: evID, SourceTable: "ops_event",
+		Ccy: "USD", Amount: balance, SourceRef: evID, SourceTable: "ops_event",
 		AccountID: accountID})
 	return err
 }

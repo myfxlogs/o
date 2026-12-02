@@ -241,11 +241,21 @@ func attachVenueReaders(riskGate *risk.Gate, wd *guard.Warden, ledgerR *ledger.R
 				credGapEsc(ctx, pool, ra.accountID, fmt.Sprintf("mt5 会话读败: %v", cerr))
 				continue
 			}
-			out[[2]string{ra.accountID, "USD"}] = a.Equity
-			parts[[2]string{ra.accountID, "USD"}] = []ledger.BalPart{{Name: "account", Amount: a.Equity}}
-			// O-47356：新开户首读 equity 落 owner_in 开张立账（幂等——账户零
+			// 工单#54944 现基一致化根修：对拍 venue 侧取 Balance 非 Equity——
+			// MT5 balance 现金基（平仓才动，浮盈不现）与 cashflow 簿记同基
+			// （realized 径 OrderHistory deal 行入账）；原取 Equity 含浮盈，
+			// 镜像件 mtmReader 对 cfd 品种全盲（GOLD#/BTCUSD# 非 -SWAP 命名
+			// 裂口）→浮盈全额成假差（实证 2026-12-02：balance=1000.0000 恰平
+			// 账而 equity 含 o54600 实验仓浮盈 +8.37——$0.57 升件同构）。
+			// 现金基不变量：venue=balance ⇔ 台账=cashflow+realized——浮盈
+			// 两侧同不入，平仓 realized 经 deal 行守恒落账。
+			out[[2]string{ra.accountID, "USD"}] = a.Balance
+			parts[[2]string{ra.accountID, "USD"}] = []ledger.BalPart{{Name: "account", Amount: a.Balance}}
+			// O-47356：新开户首读落 owner_in 开张立账（幂等——账户零
 			// 簿记行才落一次；写败只记日志不拖垮对账读面）。
-			if err := ledger.EnsureOpening(ctx, pool, ra.accountID, a.Equity); err != nil {
+			// 工单#54944：锚量同现基化取 Balance——opening 若含浮盈，平仓
+			// realized 经 deal 行入账时浮盈段双计（现金基守恒断）。
+			if err := ledger.EnsureOpening(ctx, pool, ra.accountID, a.Balance); err != nil {
 				log.Printf("WARN [ledger] 开张立账 %s 败: %v", ra.accountID, err)
 			}
 		}
