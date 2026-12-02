@@ -3,7 +3,9 @@
 # 「复审过的支→master」机械化——models 定时件（deploy/o-land-queue.timer，
 # 与 deploy_watch 同拍 15min）。候选支（fix|feat|t|audit|revfix|hotfix|canon/*，
 # 尖 7d 内由 for-each-ref--no-merged 域界）三件事实齐即落：
-#   (a) 支尖 check_all 绿戳龄≤6h（git-common-dir/check-green-<tip全sha>）；
+#   (a) 支尖 check_all 绿戳：鲜戳龄≤6h，或「列车入列」入队快照在
+#       7d 候选窗内（O-54606 戳龄冻结——入队时戳必鲜、排队不计龄；
+#       快径跳验径另要末支尖鲜戳≤6h，陈戳退合并点全验不裸迁）；
 #   (b) ops_event 有「复审过 sha=<尖全sha>」行且写行席≠该支完工回执席——
 #       docs-only 差分支（diff ⊆ docs/**|skills/**|*.md，check_all
 #       docs-only 同口径）免 b；
@@ -126,13 +128,25 @@ recent_fail() { # $1=tip全sha → rc0=24h内有「落地败」行（同尖冷�
 		AND note ~ '落地败' AND note ~ '$1'
 		AND ts>now()-interval '24 hours' LIMIT 1" | grep -q .
 }
-stamp_ok() { # $1=tip全sha → rc0=鲜绿戳在（≤6h，同 pre-push 戳窗）
-	local gd stamp age
-	gd=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-	stamp="$gd/check-green-$1"
-	[ -f "$stamp" ] || return 1
-	age=$(( $(date +%s) - $(stat -c %Y "$stamp" 2>/dev/null || echo 0) )) # tolerate: stat 败=0→age 巨大判陈 fail-closed
-	[ "$age" -le 21600 ]
+stamp_age_s() { # $1=tip全sha → stdout=绿戳秒龄；戳缺席=rc1
+	local gd; gd=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+	[ -f "$gd/check-green-$1" ] || return 1
+	echo $(( $(date +%s) - $(stat -c %Y "$gd/check-green-$1" 2>/dev/null || echo 0) )) # tolerate: stat 败=0→age 巨大判陈 fail-closed
+}
+stamp_ok() { # $1=tip全sha → rc0=绿戳有效：鲜戳≤6h 或入列快照在候选窗
+	# （工单O-54606 戳龄冻结语义）：支尖戳=入队资格非保鲜承诺——sha
+	# 不变则码不变，「列车入列」事实行=三件齐入队快照，排队等待不
+	# 计龄（死亡螺旋根：24h 败冷却×6h 戳窗失配=每冷却支出冷必戳
+	# 陈重烧全谱）。合并点 check_all 是最终闸照旧全谱；复审/净合/
+	# 依赖/同尖冷却各闸每拍照查不受豁免。戳文件仍须在场——缺席=
+	# 戳被撤/清，资格不成立。入列行龄界=7d 候选窗同界。
+	local age
+	age=$(stamp_age_s "$1") || return 1
+	[ "$age" -le 21600 ] && return 0
+	[ -n "$DSN" ] || return 1
+	q "SELECT 1 FROM ops_event WHERE seat='落地件' AND event='落地'
+		AND note ~ '列车入列' AND note ~ '$1'
+		AND ts>now()-interval '7 days' LIMIT 1" | grep -q .
 }
 docs_only_diff() { # $1=tip → rc0=差分全中 docs/**|skills/**|*.md（check_all docs-only 同口径）
 	local mb p
@@ -396,6 +410,10 @@ while read -r br tip; do
 		esc "landq_conflict_${br//\//_}" "部署/landq_merge_conflict: 支=$br 尖=$tip 对origin/master不可净合——须重基或人工裁决,支入24h冷却待处置"
 		continue
 	fi
+	# 入列快照落账（工单O-54606）：三件齐即记「列车入列」——戳龄自此
+	# 冻结（排队不计龄），stamp_ok 陈戳回落本行判定。龄界=候选 7d 窗。
+	_sage=$(stamp_age_s "$tip" 2>/dev/null) || _sage="?" # tolerate: stat 败=如实记 ? 不阻断入列
+	fact "列车入列 支=$br 尖=$tip 戳龄=${_sage}s——三件齐入队快照(排队不计龄/O-54606)"
 	TRAIN="$TRAIN$br $tip
 "
 	# 入列支新增迁移 basename 并入 provides——供列内后续支依赖判
@@ -548,13 +566,20 @@ FINAL=$(git -C "$WT/wt" rev-parse HEAD 2>/dev/null) # tolerate: 败=空串落下
 
 # ── 单树一次验：快径=合并树≡末支尖树（末支已含全列内容=已戳件戳随树
 #    迁，工单#deploy-pipe-tax①同判逐支适用——树同判据不变）；否则合并
-#    点 check_all 一次（列车全列共享一次 CI——spec①省 N-1 次串行验）──
+#    点 check_all 一次（列车全列共享一次 CI——spec①省 N-1 次串行验）。
+#    O-54606 补闸：快径跳验=支尖戳是唯一实证，须鲜戳≤6h——入列快照
+#    豁免只放行「合并点谱照跑」径，陈戳支合并树≡尖树时退全验不裸迁。
 GD=$(git -C "$WT/wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) # tolerate: 败=空串落下行戳验拒
 MTREE=$(git -C "$WT/wt" rev-parse 'HEAD^{tree}' 2>/dev/null)               # tolerate: 败=空串→不走快径退全验
 LAST_TIP=$(printf '%s' "$LANDED" | tail -1 | awk '{print $2}')
 TTREE=$(git rev-parse "$LAST_TIP^{tree}" 2>/dev/null)                      # tolerate: 同上
+_FAST=0
 if [ -n "$MTREE" ] && [ -n "$TTREE" ] && [ "$MTREE" = "$TTREE" ] \
 	&& [ -n "$GD" ] && [ -f "$GD/check-green-$LAST_TIP" ]; then
+	_fage=$(stamp_age_s "$LAST_TIP" 2>/dev/null || echo 999999) # tolerate: stat 败=巨大龄判陈退全验
+	[ "$_fage" -le 21600 ] && _FAST=1
+fi
+if [ "$_FAST" = 1 ]; then
 	if cp "$GD/check-green-$LAST_TIP" "$GD/check-green-$FINAL" 2>/dev/null; then
 		fact "落成快径 列车$LN支 尖末=$LAST_TIP merge=$FINAL——合并树≡末支尖树跳合并点重验(内容=已戳件,戳随树迁)"
 	else
