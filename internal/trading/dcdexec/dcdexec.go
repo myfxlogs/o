@@ -68,14 +68,18 @@ func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
 		WHERE product_id=$1 ORDER BY ts DESC LIMIT 1`, spec.InstID).Scan(&notionalCcy); err != nil || notionalCcy == "" {
 		return 0, fmt.Errorf("dcd notionalCcy 缺 fail-closed（产品 raw 无此字段）: %v", err)
 	}
-	// O-54613 B2 风险单位帽——dry-run 反事实拍（DCD=premium 有界族：
-	// R_unit=premium、单位名义=R_unit 自身（UnitIsR），帽裁 premium 计数
-	// 保守向——premium≤notional 故帽名义即帽 premium 上限。active 段另 commit）。
-	spec.NotionalUSD = riskcap.New(d.Pool, nil, nil).Eval(ctx, riskcap.In{
+	// O-54613 B2 风险单位帽 active 段（DCD=premium 有界族：R_unit=premium、
+	// 单位名义=R_unit 自身（UnitIsR）——帽裁 premium 计数；premium≤
+	// notional 故帽名义即帽 premium 上限保守向。帽<1 份=拒开如实报）。
+	if rc := riskcap.New(d.Pool, nil, nil).Eval(ctx, riskcap.In{
 		Fam: spec.Template, Inst: spec.InstID, Venue: spec.Venue,
 		SID:  fmt.Sprintf("strategy=#%d", spec.StrategyRef),
-		Want: spec.NotionalUSD, UnitIsR: true,
-	}).Eff
+		Want: spec.NotionalUSD, UnitIsR: true, Active: true,
+	}); rc.Reject {
+		return 0, fmt.Errorf("风险单位帽拒开 n_cap<1 premium 份（量表行在案 fam=%s）", spec.Template)
+	} else {
+		spec.NotionalUSD = rc.Eff
+	}
 	// 陈旧提案闸：按 spec.InstID=productId 重取 quote——产品失效=弃权如实；
 	// quoteId 报价绑单径（每开必新 quote=陈旧提案不盲执语义自然保）。
 	quoteID, err := v.DcdQuote(ctx, spec.InstID, Sz(spec.NotionalUSD), notionalCcy)
