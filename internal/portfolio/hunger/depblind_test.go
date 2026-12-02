@@ -132,6 +132,9 @@ func TestProbeDepsBlindPairs(t *testing.T) {
 	seedSignal(t, pool, "carry_diff", "BTC-USDT-SWAP", 0)
 	seedSignal(t, pool, "orphan_k", "BTC-USDT-SWAP", 0)
 	seedDepStrategy(t, pool, "BTC-USDT", "funding-hedge", "live")
+	// 工单#54473：腿键宽限册预龄——本测锚=机制验证非宽限（宽限归
+	// TestAuditDepblindLegNewKeyGrace 专钉），首拍即判须键龄出宽限。
+	s.depLegSeen = map[string]time.Time{"BTC-USDT": time.Now().Add(-20 * time.Minute)}
 	// T-0401③：粗扫表不种=scan 哨兵对失明（第四形——粗扫产者死=筛选层全盲）。
 	if err := s.ProbeDeps(ctx); err != nil {
 		t.Fatalf("probe: %v", err)
@@ -358,6 +361,8 @@ func TestProbeDepsLegSubreqOnlyYields(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedDepStrategy(t, pool, "XORGLIVE-USDT-SWAP", "funding-hedge", "live")
+	// 工单#54473：宽限册预龄——策略腿升件机制验证须键龄出宽限（同上）。
+	s.depLegSeen = map[string]time.Time{"XORGLIVE-USDT-SWAP": time.Now().Add(-20 * time.Minute)}
 	if err := s.ProbeDeps(ctx); err != nil {
 		t.Fatalf("probe: %v", err)
 	}

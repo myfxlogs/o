@@ -35,7 +35,7 @@ func censusFixture(t *testing.T) (*Sensor, *pgxpool.Pool) {
 	s.censusFeed = func(context.Context) (*CensusFacts, error) {
 		return &CensusFacts{
 			SpotLive: map[string]bool{
-				"AAA-USDT": true, "HHH-USDT": true, "JKL-USDT": true,
+				"AAA-USDT": true, "HHH-USDT": true, "JKL-USDT": true, "ZZZ-USDT": true,
 				"DDD-USDT": true, "GGG-USDT": true, "III-USDT": true, "JJJ-USDT": true,
 			},
 			BorrowRate: map[string]float64{
@@ -287,8 +287,8 @@ func TestCensusIdempotentAndGate(t *testing.T) {
 		censusEscClass).Scan(&esc); err != nil {
 		t.Fatal(err)
 	}
-	if esc != 2 { // SWAP+现货两 scope 首拍各一；越窗重拍 dedupH=24h 内抑复=仍 2
-		t.Fatalf("升件数=%d 期 2（抑复窗内不重复）", esc)
+	if esc != 1 { // 工单#54471：SWAP+现货行 evalInst 同指——首拍单升；越窗重拍 dedupH=24h 内抑复=仍 1
+		t.Fatalf("升件数=%d 期 1（evalInst dedup+抑复窗内不重复）", esc)
 	}
 }
 

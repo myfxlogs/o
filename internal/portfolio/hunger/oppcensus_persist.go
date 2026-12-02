@@ -80,7 +80,7 @@ func (c *censusCtx) escalate(ctx context.Context, s *Sensor, cfg censusCfg) erro
 		if fired >= int(cfg.escMax) {
 			break
 		}
-		scope := cd.inst + ":" + cd.mech
+		scope := cd.evalInst + ":" + cd.mech // 工单#54471：dedup 归 evalInst——同收租腿现货/perp 行共享机会不双升
 		dup, err := s.escDup(ctx, censusEscClass, scope, cfg.dedupH)
 		if err != nil {
 			return err
