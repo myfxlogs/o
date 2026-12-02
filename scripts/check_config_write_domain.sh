@@ -92,6 +92,7 @@ internal/research/sigdist/xshadow.go:okx.symbols
 internal/research/regime/persist.go:research.regime.map
 internal/portfolio/hunger/unitdrift.go:ops.unit_registry
 internal/data/okxws/depth5.go:okx.depth5.symbols
+internal/portfolio/lifecycle/riskunit_shadow.go:riskunit.shadow.ref_f
 cmd/core/dialect_submit.go:okx.symbols'
 bare=$(grep -rnE '\.Get\("[a-z0-9_]+\.[a-z0-9_.]+"' internal cmd tools \
     --include='*.go' --exclude='*_test.go' 2>/dev/null \
