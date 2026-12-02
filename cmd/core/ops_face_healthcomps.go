@@ -91,9 +91,23 @@ func healthComps() []compBeat {
 			// profitSnap 同帧件）：全 venue 末帧 open=0=空仓期，死判改看
 			// MT5 桥行情活性谕面（行情死=桥/venue 真死由桥行情面自升，
 			// 本面同阈 30min 兜底不双报瞬态）；持仓期流真死照升不误吞。
-			flatQuery: `SELECT COALESCE(bool_and(COALESCE((data->>'open')::numeric,0)=0),false)
-				FROM (SELECT DISTINCT ON (venue) data FROM md_account_events
-					WHERE channel='order_profit' ORDER BY venue, ts DESC) q`,
+			// 工单#58205②boot 帧对账补件：平仓 push 丢失/竞态时末帧永停
+			// open=1 假态（xmglobal@11:39 open=1 vs boot@17:17 eq=avail 实平
+			// 实证）——boot 帧（重连快照 eq/avail 直给）晚于末帧且 eq=avail
+			// （保证金占用=0=无仓严格充要，微差容 0.01）=该 venue 实平，
+			// 时序锚防 boot 后新仓误吞（新仓 push 必刷新末帧超 boot ts）。
+			flatQuery: `WITH pf AS (
+				SELECT DISTINCT ON (venue) venue, ts, COALESCE((data->>'open')::numeric,0) AS open
+				FROM md_account_events WHERE channel='order_profit' ORDER BY venue, ts DESC
+			), bt AS (
+				SELECT venue, ts, COALESCE((data->>'eq')::numeric,-1) AS eq,
+					COALESCE((data->>'avail')::numeric,-2) AS avail
+				FROM md_account_events WHERE channel LIKE '%\_boot' ESCAPE '\'
+			)
+			SELECT COALESCE(bool_and(COALESCE(
+				pf.open = 0
+				OR (bt.ts > pf.ts AND bt.eq >= 0 AND abs(bt.eq - bt.avail) < 0.01)
+			,false)),false) FROM pf LEFT JOIN bt ON bt.venue = pf.venue`,
 			flatDeadQuery: mt5CfdTicksQuery,
 			zeroState:     0, zeroNote: "空仓语义——无 MT5 持仓即无利润流（活性判据=MT5 行情行+汇市巡）"},
 		{name: "OKX 私有 WS", host: "sg", exch: "OKX", cat: "trade", fact: "md_account_events account|balance_and_position", warn: 30 * time.Second, dead: 2 * time.Minute,
