@@ -24,10 +24,13 @@ func (c coreService) ainStratIn(ctx context.Context, s evlSubj, in *allocin.In,
 	if evErr != nil {
 		in.NetState = "error" // 成本维独立读面不被证据败连坐
 	} else {
-		in.NetMean, in.NetUnit, in.NetN, in.NetState = ainNetFields(s, ev)
+		in.NetMean, in.NetUnit, in.NetN, in.NetDenom, in.NetState = ainNetFields(s, ev)
 	}
 	r, u, src, st := c.ainRisk(ctx, s)
 	in.RUnitUSD, in.UnitNotionalUSD, in.ResolveSrc, in.RiskState = r, u, src, st
+	if in.NetUnit == "R" && r > 0 {
+		in.NetDenom = r // R 口径分母=1R USD（riskunit 同源解析不重复造）
+	}
 	usd, vol, m, cst, paper := c.ainCap(ctx, s, s.act, cfg)
 	in.CapUSD, in.CapVol24h, in.CapMethod, in.CapState, in.CapPaperOnly = usd, vol, m, cst, paper
 	cl, self, cs := c.ainCorr(s, rcpCfg, bots)
@@ -48,7 +51,7 @@ func (c coreService) ainBotIn(ctx context.Context, s evlSubj, in *allocin.In,
 	if evErr != nil {
 		in.NetState, in.CostState = "error", "error"
 	} else {
-		in.NetMean, in.NetUnit, in.NetN, in.NetState = ainNetFields(s, ev)
+		in.NetMean, in.NetUnit, in.NetN, in.NetDenom, in.NetState = ainNetFields(s, ev)
 		if ev.Stat.ClosedN == 0 {
 			in.CostState = "missing" // 窗内零样本不虚构零净额
 		} else {
@@ -74,7 +77,7 @@ func (c coreService) ainEarnIn(ctx context.Context, s evlSubj, in *allocin.In,
 	if evErr != nil {
 		in.NetState = "error" // 成本维独立读面不被证据败连坐
 	} else {
-		in.NetMean, in.NetUnit, in.NetN, in.NetState = ainNetFields(s, ev)
+		in.NetMean, in.NetUnit, in.NetN, in.NetDenom, in.NetState = ainNetFields(s, ev)
 	}
 	cn, cg, cunit, cwin, cst := c.ainEarnCost(ctx, s, evlCfg)
 	in.CostNet, in.CostGross, in.CostUnit, in.CostWindow, in.CostState =

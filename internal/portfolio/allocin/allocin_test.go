@@ -151,6 +151,50 @@ func TestStaleState(t *testing.T) {
 	}
 }
 
+// TestNetDenomGate O-60470 分母闸矩阵——unit 非空（有样本）→
+// denom_usd>0 方可 q=ok；0/NaN/负→NaN+insufficient 禁 0 冒充。
+func TestNetDenomGate(t *testing.T) {
+	// 三 unit 各有真分母→ok（ret_day=在册资本/R=1R/usd_day=恒等1）
+	for _, tc := range []struct {
+		unit  string
+		denom float64
+	}{
+		{"ret_day", 100}, {"R", 150}, {"usd_day", 1},
+	} {
+		in := fullIn()
+		in.NetUnit, in.NetDenom = tc.unit, tc.denom
+		c := Assemble(in)
+		if c.Net.Quality != QOK || c.Net.DenomUSD != tc.denom {
+			t.Fatalf("unit=%s denom=%v → q=%s d=%v want ok/%v",
+				tc.unit, tc.denom, c.Net.Quality, c.Net.DenomUSD, tc.denom)
+		}
+	}
+	// 缺分母三面（0 冒充病灶/NaN/负）→NaN+insufficient
+	for _, d := range []float64{0, math.NaN(), -50} {
+		in := fullIn()
+		in.NetUnit, in.NetDenom = "ret_day", d
+		c := Assemble(in)
+		if c.Net.Quality != QInsufficient {
+			t.Fatalf("denom=%v → q=%s want insufficient", d, c.Net.Quality)
+		}
+		if !math.IsNaN(c.Net.DenomUSD) {
+			t.Fatalf("denom=%v 须归一 NaN 不得出件 %v", d, c.Net.DenomUSD)
+		}
+	}
+	// R 未解（no_runit→NaN）→insufficient 不虚构
+	in := fullIn()
+	in.NetUnit, in.NetDenom = "R", math.NaN()
+	if c := Assemble(in); c.Net.Quality != QInsufficient {
+		t.Fatalf("R no_runit q=%s want insufficient", c.Net.Quality)
+	}
+	// 无样本 missing 行 denom=0 不升级 ok（N=0 闸先咬）
+	in = fullIn()
+	in.NetN, in.NetDenom, in.NetState = 0, 0, "missing"
+	if c := Assemble(in); c.Net.Quality != QInsufficient || !math.IsNaN(c.Net.DenomUSD) {
+		t.Fatalf("missing 行 q=%s d=%v want insufficient/NaN", c.Net.Quality, c.Net.DenomUSD)
+	}
+}
+
 func TestCostGrossNaN(t *testing.T) {
 	in := fullIn()
 	in.CostGross = math.NaN()

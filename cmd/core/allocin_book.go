@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -42,29 +43,32 @@ func (c coreService) ainEvidence(ctx context.Context, s evlSubj,
 	return c.evlEvidence(ctx, s, evlCfg, map[string]int{}, now)
 }
 
-// ainNetFields evladder.Input→净收益四元组（mean/unit/n/state）——
-// 口径钉 canonical ①：strat ClosedN>0→R，纸面回退 ret_day；
-// bot→ret_day；earn→usd_day；窗内零样本→missing。
-func ainNetFields(s evlSubj, ev evladder.Input) (float64, string, int, string) {
+// ainNetFields evladder.Input→净收益五元组（mean/unit/n/denom/state）——
+// 口径钉 canonical ①+分母口径表：strat ClosedN>0→R（分母=1R USD 由
+// 装配器从 ainRisk 同源取，本函数出 NaN），纸面回退 ret_day（分母=
+// RetDenomUSD 在册名义聚类均值）；bot→ret_day（分母=RetDenomUSD
+// 在册投资聚类均值）；earn→usd_day（绝对 USD→恒等分母 1）；
+// 窗内零样本→missing。
+func ainNetFields(s evlSubj, ev evladder.Input) (float64, string, int, float64, string) {
 	st := ev.Stat
 	switch {
 	case strings.HasPrefix(s.key, "strat:"):
 		if st.ClosedN > 0 {
-			return st.MeanR, "R", st.ClosedN, ""
+			return st.MeanR, "R", st.ClosedN, math.NaN(), ""
 		}
 		if st.PaperDays > 0 {
-			return ev.Cost.NetExpect, "ret_day", st.PaperDays, ""
+			return ev.Cost.NetExpect, "ret_day", st.PaperDays, st.RetDenomUSD, ""
 		}
 	case strings.HasPrefix(s.key, "bot:"):
 		if st.ClosedN > 0 {
-			return st.MeanR, "ret_day", st.ClosedN, ""
+			return st.MeanR, "ret_day", st.ClosedN, st.RetDenomUSD, ""
 		}
 	case strings.HasPrefix(s.key, "earn:"):
 		if st.ClosedN > 0 {
-			return st.MeanR, "usd_day", st.ClosedN, ""
+			return st.MeanR, "usd_day", st.ClosedN, 1, ""
 		}
 	}
-	return 0, "", 0, "missing"
+	return 0, "", 0, math.NaN(), "missing"
 }
 
 // ainGetF riskunit 配置读面适配（riskcap.GetF 签名——cfg 缺席=全键

@@ -21,6 +21,7 @@ func (c coreService) evlEarnEvidence(ctx context.Context, key string,
 	cfg evladderCfg, regimes map[string]int, now time.Time) (evladder.Input, error) {
 	var in evladder.Input
 	in.Time.WindowDays = cfg.windowDay
+	in.Stat.RetDenomUSD = math.NaN() // usd_day 无资本分母口径（allocin 层恒等 1）
 	venue, product, ok := strings.Cut(strings.TrimPrefix(key, "earn:"), ":")
 	if !ok || venue == "" || product == "" {
 		return in, fmt.Errorf("earn key 形不符 %q", key)

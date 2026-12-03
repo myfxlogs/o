@@ -37,15 +37,15 @@ type DimMeta struct {
 	Quality string
 }
 
-// NetDim 净收益维——ladder 原生均值直引（strat=R/笔、bot=pct/日、
-// earn=USD/日），DenomUSD=归一分母（可导时；NaN=不可导——R 口径
-// 无分母直引）。
+// NetDim 净收益维——ladder 原生均值直引（strat=R/笔、bot=ret_day、
+// earn=USD/日），DenomUSD=族资本分母（逐 unit 口径见 canonical
+// 分母口径表；mean×denom=USD 可比边际收益。NaN=无真实分母）。
 type NetDim struct {
 	DimMeta
 	Mean     float64 // ladder 原生均值
-	Unit     string  // "R"|"pct_day"|"usd_day" 机读口径
+	Unit     string  // "R"|"ret_day"|"usd_day" 机读口径
 	N        int     // 样本数（窗内有效日/笔）
-	DenomUSD float64 // 归一分母 USD（NaN=不可导）
+	DenomUSD float64 // 族资本分母 USD（NaN=不可比——禁 0 冒充）
 }
 
 // RiskDim 单位风险维——riskcap.ResolveRUnit 直引（r_unit=单位最大
@@ -121,8 +121,8 @@ type In struct {
 	NetMean  float64
 	NetUnit  string
 	NetN     int
-	NetDenom float64
-	NetState string // ""=ok | "missing"=无样本 | "error"=读败
+	NetDenom float64 // 族资本分母 USD——<=0/NaN=无真实分母（禁 0 冒充）
+	NetState string  // ""=ok | "missing"=无样本 | "error"=读败
 
 	RUnitUSD        float64
 	UnitNotionalUSD float64
@@ -155,15 +155,21 @@ type In struct {
 
 // Assemble 六维装配——quality 判定矩阵（canonical 逐条钦定）：
 //
-//	net N>0→ok，missing/error→insufficient；risk rUnit>0→ok，
-//	state=na 族类→unknown，余→insufficient；cap paper→unknown，
-//	未评估→insufficient；corr na→unknown，无足对→insufficient；
+//	net N>0∧denom>0→ok（分母缺/非正→insufficient，禁 0 冒充）；
+//	risk rUnit>0→ok，state=na→unknown；cap paper→unknown，未评
+//	估→insufficient；corr na→unknown，无足对→insufficient；
 //	liq/cost method/窗空→insufficient，余→ok。
 func Assemble(in In) Card {
 	c := Card{Key: in.Key, Act: in.Act}
 
 	c.Net = NetDim{Mean: in.NetMean, Unit: in.NetUnit, N: in.NetN,
 		DenomUSD: in.NetDenom, DimMeta: dimMeta("evladder", in.NetState, in.NetN > 0)}
+	if !(in.NetDenom > 0) {
+		c.Net.DenomUSD = math.NaN() // 缺/0/负→NaN（0=伪真值冒充永禁）
+	}
+	if c.Net.Quality == QOK && math.IsNaN(c.Net.DenomUSD) {
+		c.Net.Quality = QInsufficient // 有样本无真实分母=不可比（D2 刚需）
+	}
 
 	c.Risk = RiskDim{RUnitUSD: in.RUnitUSD, UnitNotionalUSD: in.UnitNotionalUSD,
 		ResolveSrc: in.ResolveSrc, DimMeta: dimMeta("riskunit", in.RiskState, in.RUnitUSD > 0)}

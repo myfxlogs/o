@@ -65,7 +65,8 @@ func (c coreService) famEdgePaper(ctx context.Context, fam string, pStart, pEnd 
 	}
 
 	days := famEdgeDays(pStart, pEnd)
-	sec := &famEdgePaperSec{rdMap: map[string]float64{}}
+	sec := &famEdgePaperSec{rdMap: map[string]float64{}, denomUSD: math.NaN()}
+	var denSum float64
 	for _, d := range days {
 		var n float64
 		for _, iv := range ivs {
@@ -78,7 +79,11 @@ func (c coreService) famEdgePaper(ctx context.Context, fam string, pStart, pEnd 
 			r := pnl[d] / n
 			sec.rd = append(sec.rd, r)
 			sec.rdMap[d] = r
+			denSum += n
 		}
+	}
+	if len(sec.rd) > 0 {
+		sec.denomUSD = denSum / float64(len(sec.rd))
 	}
 	// 头2日占比=最大两个正 pnl_d 之和/Σpnl_d（Σ≤0 记 n/a=NaN）
 	pos := make([]float64, 0, len(days))

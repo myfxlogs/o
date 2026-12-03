@@ -61,6 +61,7 @@ func (c coreService) evlStratEvidence(ctx context.Context, fam string,
 	cfg evladderCfg, regimes map[string]int, now time.Time) (evladder.Input, error) {
 	var in evladder.Input
 	in.Time.WindowDays = cfg.windowDay
+	in.Stat.RetDenomUSD = math.NaN()
 	day0 := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	pStart := day0.AddDate(0, 0, -(famEdgePaperDays - 1))
 	pEnd := day0.AddDate(0, 0, 1)
@@ -77,6 +78,7 @@ func (c coreService) evlStratEvidence(ctx context.Context, fam string,
 	if paper != nil {
 		in.Stat.PaperDays = paper.nDays
 		in.Stat.PaperNetUSD = paper.sumUSD
+		in.Stat.RetDenomUSD = paper.denomUSD
 	}
 	in.Stat.MeanR, in.Stat.TStat, in.Stat.WilsonLB = math.NaN(), math.NaN(), math.NaN()
 	if real != nil && real.closed > 0 {
@@ -174,6 +176,7 @@ func (c coreService) evlBotEvidence(ctx context.Context, key string,
 	cfg evladderCfg, regimes map[string]int, now time.Time) (evladder.Input, error) {
 	var in evladder.Input
 	in.Time.WindowDays = cfg.windowDay
+	in.Stat.RetDenomUSD = math.NaN()
 	venue, inst, ok := strings.Cut(strings.TrimPrefix(key, "bot:"), ":")
 	if !ok || venue == "" || inst == "" {
 		return in, fmt.Errorf("bot key 形不符 %q", key)
@@ -240,16 +243,20 @@ func (c coreService) evlBotEvidence(ctx context.Context, key string,
 
 	xs := make([]float64, 0, len(pnlUSD))
 	wins := 0
-	var sumUSD float64
+	var sumUSD, denSum float64
 	for _, d := range active {
 		if inv, ok := invest[d]; ok && inv > 0 {
 			r := pnlUSD[d] / inv
 			xs = append(xs, r)
 			sumUSD += pnlUSD[d]
+			denSum += inv // ret_day 分母=样本日Σ在册投资（与 xs 同批日）
 			if r > 0 {
 				wins++
 			}
 		}
+	}
+	if len(xs) > 0 {
+		in.Stat.RetDenomUSD = denSum / float64(len(xs))
 	}
 	n, mean, sd, t, _, _ := evstat.ClusterStat(xs)
 	in.Stat.ClosedN, in.Stat.EntryDays, in.Stat.Wins = n, n, wins
