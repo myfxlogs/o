@@ -205,8 +205,8 @@ func attachVenueReaders(riskGate *risk.Gate, wd *guard.Warden, ledgerR *ledger.R
 	ledgerR.WithBalances(func(ctx context.Context) (map[[2]string]float64, ledger.VenueParts, error) {
 		out := map[[2]string]float64{}
 		parts := ledger.VenueParts{}
-		// O-34287 验收②：交易户逐币原生量径——details[].eq 原币字段逐 ccy
-		// 并入（eqUsd=USD 估值字段禁入簿记对拍径；BTC/ETH 持仓不再折 USDT）。
+		// O-34287 验收②：交易户逐币原生量径——details[].cashBal+stgyEq
+		// 逐 ccy 并入（eqUsd=USD 估值字段禁入簿记对拍径；BTC/ETH 持仓不再折 USDT）。
 		nat, err := tradingFundMap(ctx, pool, okcli)
 		if err != nil {
 			vg.fail(ctx, "okx", err) // T-0352：对账面读败入闸（生产病灶拍——5s 连败刷日志零升件）
