@@ -192,3 +192,5 @@ lvl/sug 字段；缺口清单即「距下档还差几件证据」的机读差距
   .tsv 在册）——改判据=改配置非改码，留 ops_event 参数调整行。
 - 与 riskunit_shadow（B1）并行不互替：本阶梯答「证据够不够格升档」，
   B1 答「够格时多少单位」——D 线汇合点=档位序数×R_unit→n_units。
+- 验收审计面=`docs/designs/evidence-ladder-acceptance.md`（O-60490——
+  已发帧判据复算对拍量表 evl_accept；本文件判据消费归其回环验证）。
