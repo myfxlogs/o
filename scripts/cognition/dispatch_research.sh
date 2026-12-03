@@ -41,6 +41,12 @@ if [ -n "$PIN_ALLOW" ]; then
 	esac
 fi
 
+# E1 shadow 审计拍（工单O-60480——只审计不唤起：四触发×ops_event/产物
+# 对拍落量表行，判据正本 docs/designs/research-intake-audit.md；细胞件
+# 同拍距同宿主不立 resident_units；每拍必经含零触发/退避拍——漏检面
+# 不缺席）。审计败不阻唤起主径。
+"$SCRIPT_DIR/research_audit.sh" || true # tolerate: 审计拍=尽力件——读/写败下拍补，唤起主径不受阻
+
 # 触发扫（源键去重——唤起行载 esc#/tk#/venue= 键,同键已唤不重唤;
 # NOT EXISTS 只认 '唤起' 行=唤起败不吞键可重唤;源键集拼 trigger note）。
 # 去重锚 'trigger=' 位——唤起 note 同时载留拍键（『三键取首,tk#X/tk#Y留拍』
