@@ -829,6 +829,7 @@ func TestFeedEscMT5ProfitFlat(t *testing.T) {
 		for _, q := range []string{
 			`DELETE FROM ops_event WHERE esc_scope='MT5 利润流'`,
 			`DELETE FROM md_account_events WHERE channel='order_profit'`,
+			`DELETE FROM md_account_events WHERE channel LIKE '%!_boot' ESCAPE '!'`,
 			`DELETE FROM md_ticks WHERE venue IN ('exness','xmglobal','mt5')`,
 		} {
 			if _, err := pool.Exec(ctx, q); err != nil {
@@ -862,6 +863,15 @@ func TestFeedEscMT5ProfitFlat(t *testing.T) {
 		if _, err := pool.Exec(ctx, `INSERT INTO md_ticks(ts,venue,inst_id,last)
 			VALUES(now()-($1||' minutes')::interval,'xmglobal','GOLD#',3600)`, fmt.Sprint(ageMin)); err != nil {
 			t.Fatalf("ticks: %v", err)
+		}
+	}
+	putBoot := func(ageMin int, eq, avail float64) {
+		blob := fmt.Sprintf(`{"eq":%v,"avail":%v,"src":"xmglobal_boot"}`, eq, avail)
+		if _, err := pool.Exec(ctx, `INSERT INTO md_account_events(ts,venue,channel,ccy,inst_id,data)
+			VALUES(now()-($1||' minutes')::interval,'xmglobal','xmglobal_boot','USD','', $2::jsonb)
+			ON CONFLICT (venue,channel,ccy,inst_id) DO UPDATE SET ts=EXCLUDED.ts,data=EXCLUDED.data`,
+			fmt.Sprint(ageMin), blob); err != nil {
+			t.Fatalf("boot: %v", err)
 		}
 	}
 
@@ -910,5 +920,45 @@ func TestFeedEscMT5ProfitFlat(t *testing.T) {
 	svc.feedEscCheck(ctx, map[string]time.Time{})
 	if n := escN(); n != 1 {
 		t.Fatalf("D2 混合仓态任一持仓流死应升 n=%d", n)
+	}
+
+	// E 工单#58205 验收一：平仓 push 丢失末帧永停 open=1 假态（40min 陈）
+	// +boot 帧晚于末帧且 eq=avail（实平充要）→不升（对账覆写语义）
+	clean()
+	putFrame(40, 1)
+	putBoot(10, 1039.44, 1039.44) // boot 10min 前晚于 40min 陈帧——时序锚成立
+	putTicks(0)
+	svc.feedEscCheck(ctx, map[string]time.Time{})
+	if n := escN(); n != 0 {
+		t.Fatalf("E boot对账实平不应升 n=%d", n)
+	}
+
+	// F 时序锚反例：boot 帧早于末帧（boot 后开仓语义不可证）→照升
+	clean()
+	putFrame(40, 1)
+	putBoot(50, 1039.44, 1039.44) // boot 50min 前早于 40min 帧——锚不成立
+	putTicks(0)
+	svc.feedEscCheck(ctx, map[string]time.Time{})
+	if n := escN(); n != 1 {
+		t.Fatalf("F boot早于末帧时序锚破应升 n=%d", n)
+	}
+
+	// G eq≠avail（保证金占用=有仓）boot 虽晚→照升不误吞
+	clean()
+	putFrame(40, 1)
+	putBoot(10, 1039.44, 900.00)
+	putTicks(0)
+	svc.feedEscCheck(ctx, map[string]time.Time{})
+	if n := escN(); n != 1 {
+		t.Fatalf("G boot占用中应升 n=%d", n)
+	}
+
+	// H 验收二对照：open=1 无 boot 矛盾帧→照升（A 案同义本证零 boot 行径）
+	clean()
+	putFrame(40, 1)
+	putTicks(0)
+	svc.feedEscCheck(ctx, map[string]time.Time{})
+	if n := escN(); n != 1 {
+		t.Fatalf("H 无boot矛盾帧应升 n=%d", n)
 	}
 }
