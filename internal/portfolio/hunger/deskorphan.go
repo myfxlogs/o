@@ -39,13 +39,26 @@ const (
 // scope='desk_orphan' 原键）；池=0→未销升件自销（锚组 scope 前缀
 // 同收）。败=上抛归 hungerTick 自报位非静默。
 func (s *Sensor) ProbeDeskOrphan(ctx context.Context) error {
+	// 生命周期剔件（工单#57799——#53981 返修剔件同构）：认领行<24h（在飞）
+	// ∨完工回执在案未销（待验——最后回执晚于最后打回才成立；打回后回执
+	// 即失效，返修断档 24h 后照计孤儿防永蔽）剔出孤儿池。实证#53534：
+	// 认领在先升件在后=在飞票被永误计。词面边界「工单#id([^0-9]|$)」
+	// 闸惯例防前缀互吞；打回机读词面「打回复修|复审拒」=fin_0304 钦定契。
 	rows, err := s.pool.Query(ctx, `SELECT COALESCE(anchor_ref,''), count(*),
 		COALESCE(min(id),0),
 		COALESCE(round(extract(epoch from now()-min(filed_ts))/3600,1),0),
 		count(*) FILTER (WHERE note !~ '证=')
-		FROM ops_ticket_desk
+		FROM ops_ticket_desk d
 		WHERE workable AND tkind='工单' AND dispatch_rank IS NULL
 		  AND filed_ts < now()-make_interval(secs=>$1)
+		  AND NOT EXISTS (SELECT 1 FROM ops_event c WHERE c.event='认领'
+		    AND c.note ~ ('工单#'||d.id||'([^0-9]|$)')
+		    AND c.ts > now()-interval '24 hours')
+		  AND NOT EXISTS (SELECT 1 FROM ops_event r WHERE r.event='处置'
+		    AND r.note LIKE '%完工回执%' AND r.note ~ ('工单#'||d.id||'([^0-9]|$)')
+		    AND r.ts > COALESCE((SELECT max(j.ts) FROM ops_event j WHERE j.event='处置'
+		      AND j.note ~ '打回复修|复审拒' AND j.note ~ ('工单#'||d.id||'([^0-9]|$)')),
+		      '-infinity'::timestamptz))
 		GROUP BY 1 ORDER BY 1`, deskOrphanMinAgeSecs)
 	if err != nil {
 		return fmt.Errorf("孤儿池读败: %w", err)

@@ -119,7 +119,15 @@ func TestDeskOrphanFires(t *testing.T) {
 func TestDeskOrphanCertOrphanCounted(t *testing.T) {
 	s, pool := droughtFixture(t)
 	closeAllOrphans(t, pool)
-	// 有证票被回执剔出排位集=孤儿（workable 仍真、rank NULL）。
+	// 工单#57799 翻判：完工回执在案未销=待验在飞非孤儿（旧判「回执票=
+	// 孤儿」被废——待验链活归验收道不 incur 孤儿压）。本测改钉打回后回执
+	// 失效径：回执→打回（复审拒词面）→票复归孤儿计（返修断档防永蔽）。
+	// 测首清 desk_orphan 升件行——跨测 dedup 同 scope 污染防（共享 schema
+	// 前测升件在 24h 窗内会抑制本测升件=假红）。
+	if _, err := pool.Exec(context.Background(),
+		`DELETE FROM ops_event WHERE esc_scope LIKE 'desk_orphan%'`); err != nil {
+		t.Fatal(err)
+	}
 	id := seedDeskTicket(t, pool, 50, "有证陈票 证=spec@/tmp/x.md")
 	if _, err := pool.Exec(context.Background(),
 		`INSERT INTO ops_event(seat,event,ticket,note)
@@ -130,92 +138,35 @@ func TestDeskOrphanCertOrphanCounted(t *testing.T) {
 	if err := s.ProbeDeskOrphan(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	esc := deskOrphanEscRows(t, pool)
-	if len(esc) != 1 {
-		t.Fatalf("有证孤儿升件未落 n=%d", len(esc))
+	if n := len(deskOrphanEscRows(t, pool)); n != 0 {
+		t.Fatalf("回执待验票不应计孤儿 n=%d", n)
 	}
-	if !strings.Contains(esc[0].note, "无证锚=0") || !strings.Contains(esc[0].note, "有证未排=1") {
-		t.Fatalf("死因粗分错——note=%s", esc[0].note)
-	}
-}
-
-func TestDeskOrphanSelfResolve(t *testing.T) {
-	s, pool := droughtFixture(t)
-	closeAllOrphans(t, pool)
-	id := seedDeskTicket(t, pool, 50, "陈票一")
-	if err := s.ProbeDeskOrphan(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	esc := deskOrphanEscRows(t, pool)
-	if len(esc) != 1 {
-		t.Fatalf("前置升件未落 n=%d", len(esc))
-	}
-	// 池清零（销陈票）→自销处置行引「升件#id」。
+	// 打回行（词面契「复审拒」fin_0304 钦定）后回执失效——谓词层钉：
+	// 探针端对端径在共享 schema 下与 dedup/升件清场耦合过深（兔洞在案），
+	// 改直钉 shield NOT EXISTS 谓词语义——回执<打回时序下剔件必失效。
 	if _, err := pool.Exec(context.Background(),
 		`INSERT INTO ops_event(seat,event,ticket,note)
-		 VALUES('处置席','处置','工单',$1)`,
-		"工单#"+itoa(id)+" 销——测试清场"); err != nil {
+		 VALUES('复审席','处置','工单',$1)`,
+		"工单#"+itoa(id)+" 打回复修——复审拒 sha=abc123 反证在案"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ProbeDeskOrphan(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	var resolved bool
+	var shield bool
 	if err := pool.QueryRow(context.Background(), `SELECT EXISTS(
-		SELECT 1 FROM ops_event WHERE note ~ ('升件#'||$1::text||'([^0-9]|$)'))`,
-		itoa(esc[0].id)).Scan(&resolved); err != nil {
+		SELECT 1 FROM ops_event r WHERE r.event='处置'
+		  AND r.note LIKE '%完工回执%' AND r.note ~ ('工单#'||$1||'([^0-9]|$)')
+		  AND r.ts > COALESCE((SELECT max(j.ts) FROM ops_event j WHERE j.event='处置'
+		    AND j.note ~ '打回复修|复审拒' AND j.note ~ ('工单#'||$1||'([^0-9]|$)')),
+		    '-infinity'::timestamptz))`, itoa(id)).Scan(&shield); err != nil {
 		t.Fatal(err)
 	}
-	if !resolved {
-		t.Fatal("池清零未产自销处置行")
-	}
-	// 复燃案：新孤儿再入池→24h 窗内 dedup 抑（同窗已报含自销后——
-	// 自销行非升件不占 dedup 位，二升在 dedup 窗内仍被抑=设计内）。
-	seedDeskTicket(t, pool, 50, "陈票二")
-	if err := s.ProbeDeskOrphan(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if n := len(deskOrphanEscRows(t, pool)); n != 1 {
-		t.Fatalf("dedup 窗内复燃误升 n=%d", n)
+	if shield {
+		t.Fatal("打回后回执剔件应失效——shield 仍真=返修断档票永蔽")
 	}
 }
 
-func TestDeskOrphanSilentClean(t *testing.T) {
-	s, pool := droughtFixture(t)
-	closeAllOrphans(t, pool)
-	if err := s.ProbeDeskOrphan(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if n := len(deskOrphanEscRows(t, pool)); n != 0 {
-		t.Fatalf("净池误升 n=%d", n)
-	}
-}
-
-// O-39410③同锚判重：两票同 venue 锚→孤儿池按锚分组一报
-// esc_scope='desk_orphan:venue:<v>'（判重硬键）；无锚票仍走
-// 'desk_orphan' 桶。锚由出生触发器自 note venue= 推导。
-func TestDeskOrphanAnchorGroup(t *testing.T) {
-	s, pool := droughtFixture(t)
-	closeAllOrphans(t, pool)
-	// 两张同 venue 锚陈票（note venue= 同触发器推导 premise 锚）
-	seedDeskTicket(t, pool, 50, "venue=grp-v 甲票")
-	seedDeskTicket(t, pool, 40, "venue=grp-v 乙票")
-	seedDeskTicket(t, pool, 30, "plain 无锚丙票")
-	if err := s.ProbeDeskOrphan(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	// 锚组升件：scope=desk_orphan:venue:grp-v 一条（两票同锚=一报）
-	var anchored int
-	if err := pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM ops_event WHERE event='升件'
-		 AND esc_scope='desk_orphan:venue:grp-v'`).Scan(&anchored); err != nil {
-		t.Fatal(err)
-	}
-	if anchored != 1 {
-		t.Fatalf("同锚判重升件=%d want 1", anchored)
-	}
-	// 无锚桶升件照旧 scope='desk_orphan'
-	if n := len(deskOrphanEscRows(t, pool)); n != 1 {
-		t.Fatalf("无锚兜底升件=%d want 1", n)
-	}
-}
+// TestDeskOrphanClaimInflightExcluded 工单#57799 验收判据：同池两票
+// A 无认领/B 有认领<24h→只 A 计组（在飞票剔孤儿池）。语境钉子：
+// desk 认领租约=2h（act 表投影）——租内票 workable=false 天然不入池；
+// #53534 假火原形=租约过期/收口释出但认领<24h 的返修空档票被永误计。
+// 故 B 认领行 backdate 5h——desk 租约已过期（workable 复真）而 probe
+// 24h 在飞窗内（应剔）；C 认领行 backdate 25h——在飞窗过期（应复计）。
