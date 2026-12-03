@@ -25,6 +25,7 @@ done
 [ -z "$sql" ] && sql=$(cat 2>/dev/null)
 printf '%s\n' "$sql" >> "${PSQL_LOG:-/dev/null}"
 case "$sql" in
+	*INSERT*fin_llm_usage*) echo "1" ;; # RETURNING id 应答(复审#59866①——须先于 session_id 模式,INSERT 本体亦含 session_id)
 	*fin_llm_usage*session_id*|*FROM\ fin_llm_usage*) printf '%s' "${STUB_LAST:-}" ;;
 	SELECT*count*会话收口*) echo "0" ;;
 	INSERT*|UPDATE*|SELECT\ ops_esc*) echo "1" ;;

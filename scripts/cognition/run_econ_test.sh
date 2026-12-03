@@ -17,19 +17,27 @@ bad() { FAILN=$((FAILN+1)); echo "  FAIL $1"; }
 mkdir -p "$T/bin" "$T/rt"
 cat > "$T/bin/psql" <<'STUB'
 #!/usr/bin/env bash
-sql=""; prev=""
+# 复审#59866③:建模真实 stdin psql rc 语义——无 -v ON_ERROR_STOP=1
+# 时 SQL 错 rc=0 假成功(生产实证病灶复刻);有则 rc=3。
+sql=""; prev=""; oes=0
 for a in "$@"; do
 	[ "$prev" = "-c" ] && sql="$a"
-	[ "$prev" = "-v" ] && printf 'varg:%s\n' "$a" >> "${PSQL_LOG:-/dev/null}"
+	[ "$prev" = "-v" ] && { printf 'varg:%s\n' "$a" >> "${PSQL_LOG:-/dev/null}"; [ "$a" = "ON_ERROR_STOP=1" ] && oes=1; }
 	prev="$a"
 done
 [ -z "$sql" ] && sql=$(cat 2>/dev/null)
 printf '%s\n' "$sql" >> "${PSQL_LOG:-/dev/null}"
+sqlerr() { echo "$1" >&2; [ "$oes" = 1 ] && exit 3 || exit 0; }
 case "$sql" in
 	*session_max*) printf '%s\n' "${STUB_LIM:-}" ;;
+	*INSERT*fin_llm_usage*)
+		[ "${STUB_WFAIL:-0}" = 1 ] && sqlerr 'ERROR: relation "fin_llm_usage" does not exist'
+		[ "${STUB_NOID:-0}" = 1 ] || echo "1" ;;
 	*fin_llm_usage*role*) printf '%s' "${STUB_RU:-}" ;;
 	*outcome=*action*noop*) printf '%s\n' "${STUB_OC:-}" ;;
-	*fin_llm_usage*session_id*|*FROM\ fin_llm_usage*) printf '%s' "${STUB_LAST:-}" ;;
+	*fin_llm_usage*session_id*|*FROM\ fin_llm_usage*)
+		[ "${STUB_WMFAIL:-0}" = 1 ] && sqlerr "ERROR: permission denied for table fin_llm_usage"
+		printf '%s' "${STUB_LAST:-}" ;;
 	*self_state*) printf '%s\n' "SS:部署x/未决2/工单3/NAV12000/闸净" ;;
 	*'部署'*) printf '%s\n' "DEP:deploy abc123 rc=0" ;;
 	*ops_esc_pending*) printf '%s\n' "#9 断流/x(v85)" ;;
@@ -69,7 +77,8 @@ run_case() { # $1=tag
 		PSQL_LOG="$T/psql.log" DEVIN_ARGS_LOG="$T/devin-args.log" \
 		STUB_LIST="${STUB_LIST:-[]}" STUB_EXPORT="${STUB_EXPORT:-good}" \
 		STUB_LAST="${STUB_LAST:-}" STUB_LIM="${STUB_LIM:-$LIM_OK}" \
-		STUB_RU="${STUB_RU:-}" STUB_OC="${STUB_OC-}" \
+		STUB_RU="${STUB_RU:-}" STUB_OC="${STUB_OC-}" STUB_WFAIL="${STUB_WFAIL:-0}" \
+		STUB_WMFAIL="${STUB_WMFAIL:-0}" STUB_NOID="${STUB_NOID:-0}" \
 		STUB_RC="${STUB_RC:-0}" \
 		bash "$RUN" >/dev/null 2>&1
 }
@@ -112,6 +121,59 @@ outcome_note | grep -q "outcome=unknown" && ok "亡场→outcome=unknown" \
 # 结构回归:全局跨席计数径已除(seat NOT IN 面不再存在于 run.sh)
 ! grep -q "seat NOT IN" "$RUN" && ok "全局跨席计数径已除(run.sh 无 seat NOT IN)" \
 	|| bad "run.sh 仍含全局计数径"
+
+# ⑥b用量账写败闭环（O-59664①/复审#59655-A）:INSERT 败≠解析成——
+# 禁续标落+usage_write_failed 升件+USAGE_PARSED 不置;不双升
+# usage_unreadable;下拍禁续;写成功场标清 delta 不回归
+STUB_LIST='[]' STUB_OC=noop STUB_WFAIL=1 run_case wfail
+[ -f "$T/rt/sessions/cognition/.usage-unreadable" ] \
+	&& ok "INSERT写败→禁续标落(USAGE_PARSED不置)" || bad "写败场禁续标缺"
+grep -q "usage_write_failed" "$T/psql.log" \
+	&& ok "INSERT写败→usage_write_failed 升件径调用" \
+	|| bad "写败升件径未调: $(tail -3 "$T/psql.log")"
+! grep -q "usage_unreadable_cognition" "$T/psql.log" \
+	&& ok "写败场不双升 usage_unreadable" || bad "写败场双升件"
+STUB_LIST='[{"session_id":"sess-a"}]' STUB_RU='50|9000' STUB_WFAIL=1 run_case wfail_resume
+! has_continue && ok "写败标在→下拍禁续(fail-closed)" || bad "写败后竟 --continue"
+STUB_WFAIL=0 STUB_OC=noop run_case wok
+[ ! -f "$T/rt/sessions/cognition/.usage-unreadable" ] \
+	&& ok "写成功场禁续标清" || bad "写成功场标未清"
+grep -q "INSERT INTO fin_llm_usage" "$T/psql.log" \
+	&& ok "写成功场 INSERT 在案 delta 不回归" || bad "INSERT 缺"
+
+# ⑥c复审#59866②水印读败 fail-closed——禁续标落+升件+禁 INSERT
+# (不虚构首拍零水印);真零行=合法首拍仍 INSERT
+STUB_LIST='[]' STUB_OC=noop STUB_WFAIL=0 STUB_WMFAIL=1 run_case wmfail
+[ -f "$T/rt/sessions/cognition/.usage-unreadable" ] \
+	&& ok "水印读败→禁续标落(fail-closed)" || bad "水印读败场标缺"
+grep -q "usage_watermark_failed" "$T/psql.log" \
+	&& ok "水印读败→usage_watermark_failed 升件径调用" \
+	|| bad "水印读败升件径未调: $(tail -3 "$T/psql.log")"
+! grep -q "INSERT INTO fin_llm_usage" "$T/psql.log" \
+	&& ok "水印读败→禁 INSERT(不虚构首拍零水印)" || bad "水印读败竟 INSERT"
+# 水印读败场下拍禁续(标在——须先于 wmzero 成功场清标前断言)
+STUB_LIST='[{"session_id":"sess-a"}]' STUB_RU='50|9000' run_case wmfail_resume
+! has_continue && ok "水印读败标在→下拍禁续" || bad "水印读败后竟 --continue"
+STUB_LIST='[]' STUB_WMFAIL=0 STUB_LAST='' run_case wmzero
+grep -q "INSERT INTO fin_llm_usage" "$T/psql.log" \
+	&& ok "水印真零行=合法首拍→INSERT 在案" || bad "水印零行竟不 INSERT"
+[ ! -f "$T/rt/sessions/cognition/.usage-unreadable" ] \
+	&& ok "水印合法场成功→禁续标清" || bad "水印合法场标未清"
+
+# ⑥d复审#59866① RETURNING id 单行可读双验——rc0 但无 id 行=写败面
+STUB_LIST='[]' STUB_OC=noop STUB_NOID=1 run_case noid
+[ -f "$T/rt/sessions/cognition/.usage-unreadable" ] \
+	&& ok "INSERT rc0无id行→写败面禁续标落" || bad "无id行竟当成功"
+grep -q "usage_write_failed" "$T/psql.log" \
+	&& ok "无id行→usage_write_failed 升件" || bad "无id行升件缺"
+
+# 结构断言:读径+写径双 -v ON_ERROR_STOP=1 + RETURNING id
+# (复审#59866①钉死——桩已复刻真 stdin 语义,面被摘除即测红)
+[ "$(grep -c 'ON_ERROR_STOP=1' "$RUN")" -ge 2 ] \
+	&& ok "ON_ERROR_STOP=1 双面钉死(水印读径+INSERT写径)" \
+	|| bad "ON_ERROR_STOP=1 缺面: $(grep -c 'ON_ERROR_STOP=1' "$RUN")"
+grep -q 'RETURNING id' "$RUN" \
+	&& ok "INSERT RETURNING id 单行可读验在案" || bad "RETURNING id 缺"
 
 # ⑦机械状态卡注入 prompt（devin args 日志见卡文本——零 LLM 生成）
 STUB_EXPORT=good STUB_RC=0 STUB_LIST='[]' STUB_OC=noop run_case card

@@ -286,26 +286,56 @@ PY
 ) || UOUT="" # 解析败=空（set -e 不杀——坏 export 走禁续+升件径非静默死）
 	if [ -n "$UOUT" ]; then
 		USID=$(sed -n '1p' <<< "$UOUT"); read -r U_STEPS U_PROMPT U_CACHED U_COMP <<< "$(sed -n '2p' <<< "$UOUT")"
-		WATERMARK=$(psql "$FIN_DSN" -qAt -v sid="$USID" <<'SQL' 2>/dev/null | tr '|' ' '
+		# 复审#59866②水印读败硬界:stdin psql 无 ON_ERROR_STOP 时 SQL
+		# 错 rc=0 假成功(生产实证)——读径 -v ON_ERROR_STOP=1 后 rc=3
+		# 可判;读败≠合法零行——fail-closed 禁续+升件+禁 INSERT(零
+		# 水印回落=虚构首拍/双计同病灶);仅查询成功零行=首拍零水印。
+		WM_RC=0
+		WM_OUT=$(psql "$FIN_DSN" -qAt -v ON_ERROR_STOP=1 -v sid="$USID" <<'SQL' 2>/dev/null
 SELECT COALESCE(steps_total,0),COALESCE(prompt_total,0),
        COALESCE(cached_total,0),COALESCE(completion_total,0)
 FROM fin_llm_usage WHERE session_id=:'sid' ORDER BY ts DESC LIMIT 1;
 SQL
-) || WATERMARK="" # 水印读败=空集回落 0（set -e 不杀——新会话视面）
+) || WM_RC=$? # 水印读败=rc非零捕——不得空回落 0 虚构首拍
+		if [ "$WM_RC" -ne 0 ]; then
+			USAGE_WFAIL=1; touch "$USAGE_MARKER"
+			"$SCRIPT_DIR/escalate.sh" "$SEAT_MACHINE" '' '读败' "usage_watermark_failed_$COG_ROLE" \
+				"usage_watermark_failed_$COG_ROLE" \
+				"fin_llm_usage 水印 SELECT 读败——unit=$COG_UNIT role=$COG_ROLE sid=${USID:-?};fail-closed:禁续标落+本场禁INSERT(不虚构首拍零水印双计);下拍重唤自销" \
+				|| true # tolerate: 升件径败=标文件兜底（禁续语义不依赖升件落账）
+		else
+		WATERMARK=$(printf '%s' "$WM_OUT" | tr '|' ' ')
 		read -r L_STEPS L_PROMPT L_CACHED L_COMP <<< "$WATERMARK" || true # tolerate: 空行 read 退1 属合法读面（首拍零水印）——set -e 下须吞码不吞语义
 		L_STEPS=${L_STEPS:-0}; L_PROMPT=${L_PROMPT:-0}; L_CACHED=${L_CACHED:-0}; L_COMP=${L_COMP:-0}
 		d() { [ "$1" -ge "$2" ] && echo $(( $1 - $2 )) || echo "$1"; }
-		printf '%s\n' "INSERT INTO fin_llm_usage(role,session_id,unit,exported_at,
+		# O-59664①写径闭环（复审#59655备修A）+复审#59866①真修：
+		# stdin psql 无 ON_ERROR_STOP=1 时 SQL 错 rc=0 假成功——写径
+		# -v ON_ERROR_STOP=1(SQL错 rc=3 可判)+RETURNING id 单行可读
+		# 双验;写败/结果不可读≠解析成——不得 USAGE_PARSED=1 不得清标;
+		# 禁续标落+usage_write_failed_<role> 升件;不同场盲目重试
+		# （重插=双计险,下拍重唤 watermark delta 自销——幂等）。
+		INS_RC=0
+		INS_OUT=$(printf '%s\n' "INSERT INTO fin_llm_usage(role,session_id,unit,exported_at,
 			steps_total,prompt_total,cached_total,completion_total,
 			steps_delta,prompt_delta,cached_delta,completion_delta,outcome)
 			VALUES(:'role',:'sid',:'unit',now(),$U_STEPS,$U_PROMPT,$U_CACHED,$U_COMP,
-			$(d $U_STEPS $L_STEPS),$(d $U_PROMPT $L_PROMPT),$(d $U_CACHED $L_CACHED),$(d $U_COMP $L_COMP),:'outcome')" \
-			| psql "$FIN_DSN" -qAt -v role="$COG_ROLE" -v sid="$USID" -v unit="$COG_UNIT" -v outcome="$OUTCOME" \
-			>/dev/null 2>&1 || true # tolerate: 用量账写败=预算读面缺角非闸面——会话主径不阻,升件面由闸侧 count_unreadable 兜
-		USAGE_PARSED=1; rm -f "$USAGE_MARKER"
+			$(d $U_STEPS $L_STEPS),$(d $U_PROMPT $L_PROMPT),$(d $U_CACHED $L_CACHED),$(d $U_COMP $L_COMP),:'outcome')
+			RETURNING id" \
+			| psql "$FIN_DSN" -qAt -v ON_ERROR_STOP=1 -v role="$COG_ROLE" -v sid="$USID" -v unit="$COG_UNIT" -v outcome="$OUTCOME" \
+			2>/dev/null) || INS_RC=$? # 写败=rc非零捕——不得假成功置标
+		if [ "$INS_RC" -eq 0 ] && [ "$(printf '%s\n' "$INS_OUT" | grep -cE '^[0-9]+$')" = 1 ]; then
+			USAGE_PARSED=1; rm -f "$USAGE_MARKER"
+		else
+			USAGE_WFAIL=1; touch "$USAGE_MARKER"
+			"$SCRIPT_DIR/escalate.sh" "$SEAT_MACHINE" '' '写败' "usage_write_failed_$COG_ROLE" \
+				"usage_write_failed_$COG_ROLE" \
+				"fin_llm_usage INSERT 写败/结果不可读——unit=$COG_UNIT role=$COG_ROLE sid=${USID:-?} rc=$INS_RC;预算账静默失明根修:禁续标落+下拍禁 resume;本场不盲重试（双计险）" \
+				|| true # tolerate: 升件径败=标文件兜底（禁续语义不依赖升件落账）
+		fi
+		fi
 	fi
 fi
-if [ "$USAGE_PARSED" = 0 ] && [ -n "$FIN_DSN" ] && [ $RC -eq 0 ]; then
+if [ "$USAGE_PARSED" = 0 ] && [ -z "${USAGE_WFAIL:-}" ] && [ -n "$FIN_DSN" ] && [ $RC -eq 0 ]; then
 	touch "$USAGE_MARKER"
 	"$SCRIPT_DIR/escalate.sh" "$SEAT_MACHINE" '' '读败' "usage_unreadable_$COG_ROLE" \
 		"usage_unreadable_$COG_ROLE" \
