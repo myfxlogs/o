@@ -7,7 +7,12 @@
 //	写面=POST /v3/accounts/{id}/orders REST JSON——orderQuantity 字符串;
 //	202+Filled+filledVWAP 同步确认;netting=true 平仓=反向单+必携
 //	requestedOrderIdsToClose;transactionId 服务端不幂等（同键再发=再成交,
-//	$1.25 学费铭文——幂等三件套是性命攸关非理论）;warmup:true=官方零成本探针。
+//	$1.25 学费铭文——幂等三件套是性命攸关非理论）。
+//
+// 历史翻案（O-59182）:早期实据曾记「warmup:true=官方零成本探针」——证伪:
+// 2026-12-02 12:04 同源 warmup:true 请求 O2-G7-C93CF8 真成交 Sell 2500
+// X-AFQUL 并留仓（ops_event#56117/#58987）。warmup 无零仓位保证,禁作探针;
+// /write/probe 现为纯只读（positions GET 活性证据）,零 orders POST。
 //
 // 幂等三件套：①全局 in-flight 锁（PG intent_id 唯一约束+submitted 残留即
 //
@@ -76,6 +81,10 @@ type WriteDesk struct {
 	sleep func(time.Duration)
 	// posFn 仓面快照源——生产=d.positions(REST 页内 fetch);测试注入桩。
 	posFn func(context.Context) (string, float64, error)
+	// fetchFn/postFn 页内传输缝（O-59182）:只读径只准走 fetchFn;postFn=
+	// orders 写径唯一出口——单测双层计数锚（探针零 POST 回归）。
+	fetchFn func(context.Context, string, string) (string, int, error)
+	postFn  func(context.Context, string, string, string) (string, int, error)
 }
 
 func NewWriteDesk(relay *Relay, browser *Browser, pool *pgxpool.Pool, accountID int64, maxUnits float64) *WriteDesk {
@@ -85,6 +94,8 @@ func NewWriteDesk(relay *Relay, browser *Browser, pool *pgxpool.Pool, accountID 
 	d := &WriteDesk{relay: relay, browser: browser, pool: pool,
 		accountID: accountID, maxUnits: maxUnits, now: time.Now, sleep: time.Sleep}
 	d.posFn = d.positions
+	d.fetchFn = browser.PageFetch
+	d.postFn = browser.PageFetchPost
 	return d
 }
 
@@ -167,7 +178,7 @@ func (d *WriteDesk) positions(ctx context.Context) (raw string, shortNet float64
 	if jwt == "" {
 		return "", 0, fmt.Errorf("JWT 未捕获")
 	}
-	body, status, err := d.browser.PageFetch(ctx,
+	body, status, err := d.fetchFn(ctx,
 		fmt.Sprintf("https://connectapi.cmcmarkets.com/v2/accounts/%d/positions", d.accountID), jwt)
 	if err != nil {
 		return "", 0, err
