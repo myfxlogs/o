@@ -123,9 +123,13 @@ hb alive
 
 LOG_FILE=$(mktemp "$(o_worker_runtime_dir)/cognition.XXXXXX")
 chmod 600 "$LOG_FILE"
+# O-59240 usage_unreadable 禁续标（design §2.2：export 坏/缺=下次不得继承
+# 该 session——坏账会话上下文续烧=预算面失明;标在 SESSION_DIR 随角色隔离,
+# 本拍成功解析后清标）。标在→resume 降级 new,零续传。
+USAGE_MARKER="$SESSION_DIR/.usage-unreadable"
 DEVIN_ARGS=()
 case "$SESSION_STATE" in
-	resume) DEVIN_ARGS+=(--continue) ;;
+	resume) [ -f "$USAGE_MARKER" ] || DEVIN_ARGS+=(--continue) ;;
 	new) ;;
 	*) echo "[cognition] session discovery failed; refusing" >&2; REASON=session_state_invalid; hb stalled; exit 1 ;;
 esac
@@ -186,6 +190,55 @@ if [ $RC -eq 0 ]; then
 	done
 fi
 [ $RC -eq 0 ] && [ -s "$TRANSCRIPT_FILE" ] && OK=1 || REASON=${REASON/session_incomplete/devin_rc_$RC}
+
+# O-59240 用量账落账（cognition-economics §2.2 钦定）：export final_metrics
+# →同 session_id 水印差分落 fin_llm_usage——delta=cur−last;cur<last=压缩
+# 重置 delta=cur（禁负数）;重复 total=delta 0 不双计。export 坏/缺/字段
+# 型坏=usage_unreadable 升件+禁续标（下拍不 resume,不虚构零成本——
+# 用量不可知是事实账，LLM 摘要不许生成）。
+USAGE_PARSED=0
+if [ -s "$TRANSCRIPT_FILE" ] && [ -n "$FIN_DSN" ]; then
+	UOUT=$(python3 - "$TRANSCRIPT_FILE" 2>/dev/null <<'PY'
+import json,sys
+try:
+	d=json.load(open(sys.argv[1])); fm=d.get('final_metrics') or {}
+	v=[fm[k] for k in ('total_steps','total_prompt_tokens','total_cached_tokens','total_completion_tokens')]
+	if not all(isinstance(x,int) and x>=0 for x in v): sys.exit(2)
+	sid=d.get('session_id') or ''
+	if not sid or not all(c.isalnum() or c in '-_' for c in sid): sys.exit(2)
+	print(sid); print(*v)
+except SystemExit: raise
+except Exception: sys.exit(2)
+PY
+) || UOUT="" # 解析败=空（set -e 不杀——坏 export 走禁续+升件径非静默死）
+	if [ -n "$UOUT" ]; then
+		USID=$(sed -n '1p' <<< "$UOUT"); read -r U_STEPS U_PROMPT U_CACHED U_COMP <<< "$(sed -n '2p' <<< "$UOUT")"
+		WATERMARK=$(psql "$FIN_DSN" -qAt -v sid="$USID" <<'SQL' 2>/dev/null | tr '|' ' '
+SELECT COALESCE(steps_total,0),COALESCE(prompt_total,0),
+       COALESCE(cached_total,0),COALESCE(completion_total,0)
+FROM fin_llm_usage WHERE session_id=:'sid' ORDER BY ts DESC LIMIT 1;
+SQL
+) || WATERMARK="" # 水印读败=空集回落 0（set -e 不杀——新会话视面）
+		read -r L_STEPS L_PROMPT L_CACHED L_COMP <<< "$WATERMARK" || true # tolerate: 空行 read 退1 属合法读面（首拍零水印）——set -e 下须吞码不吞语义
+		L_STEPS=${L_STEPS:-0}; L_PROMPT=${L_PROMPT:-0}; L_CACHED=${L_CACHED:-0}; L_COMP=${L_COMP:-0}
+		d() { [ "$1" -ge "$2" ] && echo $(( $1 - $2 )) || echo "$1"; }
+		printf '%s\n' "INSERT INTO fin_llm_usage(role,session_id,exported_at,
+			steps_total,prompt_total,cached_total,completion_total,
+			steps_delta,prompt_delta,cached_delta,completion_delta)
+			VALUES(:'role',:'sid',now(),$U_STEPS,$U_PROMPT,$U_CACHED,$U_COMP,
+			$(d $U_STEPS $L_STEPS),$(d $U_PROMPT $L_PROMPT),$(d $U_CACHED $L_CACHED),$(d $U_COMP $L_COMP))" \
+			| psql "$FIN_DSN" -qAt -v role="$COG_ROLE" -v sid="$USID" \
+			>/dev/null 2>&1 || true # tolerate: 用量账写败=预算读面缺角非闸面——会话主径不阻,升件面由闸侧 count_unreadable 兜
+		USAGE_PARSED=1; rm -f "$USAGE_MARKER"
+	fi
+fi
+if [ "$USAGE_PARSED" = 0 ] && [ -n "$FIN_DSN" ] && [ $RC -eq 0 ]; then
+	touch "$USAGE_MARKER"
+	"$SCRIPT_DIR/escalate.sh" "$SEAT_MACHINE" '' '读败' "usage_unreadable_$COG_ROLE" \
+		"usage_unreadable_$COG_ROLE" \
+		"export 解析败/缺——unit=$COG_UNIT role=$COG_ROLE 本场用量账缺行（不虚构零成本）;下拍禁 resume——恢复需 export 可读" \
+		|| true # tolerate: 升件径败=标文件兜底（禁续语义不依赖升件落账）
+fi
 [ -s "$TRANSCRIPT_FILE" ] || rm -f "$TRANSCRIPT_FILE"
 [ "$OK" = 1 ] && hb done || hb dead
 exit 0

@@ -96,6 +96,9 @@ fi
 
 UNIT="o-worker-$(date +%s)"
 
+# O-59240 统一预算闸（五类同一入口——判径单点 scripts/cognition/budget_gate.sh）。
+"$SCRIPT_DIR/budget_gate.sh" worker "ticket_n$TICKET_N backlog=$BACKLOG_N" || exit 0
+
 # batchable=（工单O-34419观测段）：拾桌 top10 中 REVIEW 道可批数——
 # 判据单点在 batchdesk.sh（会话拾桌同件复用，本件只计数不选票，
 # 派发零选票权不动）；读败回落 0 不阻唤起。

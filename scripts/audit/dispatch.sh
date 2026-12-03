@@ -66,6 +66,9 @@ fi
 
 UNIT="o-audit-$(date +%s)"
 
+# O-59240 统一预算闸（五类同一入口——判径单点 scripts/cognition/budget_gate.sh）。
+"$REPO/scripts/cognition/budget_gate.sh" audit "scope=$SCOPE" || exit 0
+
 # 跨机单飞闸（cognition 7969 同构——审计臂锁键 7970）：PG advisory lock
 # 序列化临界区,「30min 唤起在案且无同 unit 唤起败」为跨机在飞判据。
 # note 尾随一空格——域择 LIKE 'unit=% scope=<name> %' 靠尾空格钉名边界。

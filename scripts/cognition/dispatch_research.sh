@@ -68,7 +68,7 @@ SQL
 )
 TRIGGERS=$(printf '%s\n' "$TRIGGERS" | grep -v '^$' | paste -sd' ' -)
 [ -n "$TRIGGERS" ] || { [ "${RES_DRY:-}" = 1 ] && echo "[dispatch-research] dry: trigger=none"; exit 0; }
-[ "${RES_DRY:-}" = 1 ] && { echo "[dispatch-research] dry: trigger=$TRIGGERS"; exit 0; }
+[ "${RES_DRY:-}" = 1 ] && { echo "[dispatch-research] dry: trigger=$TRIGGERS"; "$SCRIPT_DIR/budget_gate.sh" research "$TRIGGERS" || echo "[dispatch-research] dry: budget=BLOCK"; exit 0; }
 
 # 空扫簇退避（同施工道工单#23931②同构——2h唤起≥3拍而研究席产出
 # 零行=连唤皆空扫,本拍退避不烧钱;产出面=seat 研究席/研究员 行
@@ -90,6 +90,9 @@ if systemctl --user list-units 'o-research-*.service' --state=active,activating 
 fi
 
 UNIT="o-research-$(date +%s)"
+
+# O-59240 统一预算闸（五类同一入口——判径单点 scripts/cognition/budget_gate.sh）。
+"$SCRIPT_DIR/budget_gate.sh" research "$TRIGGERS" || exit 0
 
 # 跨机单飞闸: advisory lock(7973) 序列化临界区,「30min 唤起在案且无同
 # unit 唤起败/果∧无后随收口」=跨机在飞判据——seat='研究机' 分账面
