@@ -98,6 +98,37 @@ func validateIntent(in WriteIntent, shortNet, maxUnits float64) error {
 	return nil
 }
 
+// validateArm armed 落账基础机闸（O-54615——空仓净量项延迟至触发拍,
+// armed 期仓面可变现在判无义;direction+mode 同向唯一由 partial unique
+// index 物理闸兜底非本件职责）。
+func validateArm(in WriteIntent, maxUnits float64) error {
+	if in.IntentID == "" {
+		return fmt.Errorf("intentId 缺")
+	}
+	if in.Quantity <= 0 {
+		return fmt.Errorf("quantity 须>0")
+	}
+	if in.Quantity > maxUnits {
+		return fmt.Errorf("quantity %.0f>单笔上限 %.0f（cmc.write.max_units）", in.Quantity, maxUnits)
+	}
+	switch in.Mode {
+	case "open":
+		if in.Direction != "Sell" {
+			return fmt.Errorf("open 仅 Sell（裸开多永禁——业主令）")
+		}
+	case "close":
+		if in.Direction != "Buy" {
+			return fmt.Errorf("close 仅 Buy（netting 平仓=反向单实据#6）")
+		}
+		if in.CloseOrderID == "" {
+			return fmt.Errorf("close 必携 closeOrderId（requestedOrderIdsToClose 归因字段实据#6）")
+		}
+	default:
+		return fmt.Errorf("mode 白名单 open|close")
+	}
+	return nil
+}
+
 // orderResp POST orders 响应形（实据#1 202 同步体）。
 type orderResp struct {
 	Order struct {

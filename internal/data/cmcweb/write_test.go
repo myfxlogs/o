@@ -20,16 +20,16 @@ func TestValidateIntentMatrix(t *testing.T) {
 		short float64
 		want  string // 空=放行;非空=拒因子串
 	}{
-		{"open Sell 放行", WriteIntent{"i1", "Sell", 2500, "open", ""}, 0, ""},
-		{"open Buy 裸多禁", WriteIntent{"i2", "Buy", 100, "open", ""}, 0, "裸开多永禁"},
-		{"close Buy 放行", WriteIntent{"i3", "Buy", 2500, "close", "O2-1"}, 2500, ""},
-		{"close Sell 拒", WriteIntent{"i4", "Sell", 100, "close", "O2-1"}, 2500, "仅 Buy"},
-		{"close 缺归因字段拒", WriteIntent{"i5", "Buy", 100, "close", ""}, 2500, "closeOrderId"},
-		{"close 超空仓拒", WriteIntent{"i6", "Buy", 2600, "close", "O2-1"}, 2500, "空仓净量"},
-		{"超单笔帽拒", WriteIntent{"i7", "Sell", 6000, "open", ""}, 0, "单笔上限"},
-		{"quantity 零拒", WriteIntent{"i8", "Sell", 0, "open", ""}, 0, ">0"},
-		{"mode 越白名单拒", WriteIntent{"i9", "Sell", 100, "amend", ""}, 0, "白名单"},
-		{"intentId 缺拒", WriteIntent{"", "Sell", 100, "open", ""}, 0, "intentId"},
+		{"open Sell 放行", WriteIntent{"i1", "Sell", 2500, "open", "", 0, ""}, 0, ""},
+		{"open Buy 裸多禁", WriteIntent{"i2", "Buy", 100, "open", "", 0, ""}, 0, "裸开多永禁"},
+		{"close Buy 放行", WriteIntent{"i3", "Buy", 2500, "close", "O2-1", 0, ""}, 2500, ""},
+		{"close Sell 拒", WriteIntent{"i4", "Sell", 100, "close", "O2-1", 0, ""}, 2500, "仅 Buy"},
+		{"close 缺归因字段拒", WriteIntent{"i5", "Buy", 100, "close", "", 0, ""}, 2500, "closeOrderId"},
+		{"close 超空仓拒", WriteIntent{"i6", "Buy", 2600, "close", "O2-1", 0, ""}, 2500, "空仓净量"},
+		{"超单笔帽拒", WriteIntent{"i7", "Sell", 6000, "open", "", 0, ""}, 0, "单笔上限"},
+		{"quantity 零拒", WriteIntent{"i8", "Sell", 0, "open", "", 0, ""}, 0, ">0"},
+		{"mode 越白名单拒", WriteIntent{"i9", "Sell", 100, "amend", "", 0, ""}, 0, "白名单"},
+		{"intentId 缺拒", WriteIntent{"", "Sell", 100, "open", "", 0, ""}, 0, "intentId"},
 	}
 	for _, c := range cases {
 		err := validateIntent(c.in, c.short, 5000)
@@ -69,7 +69,7 @@ func TestVerdictTruthTable(t *testing.T) {
 		d.posFn = func(context.Context) (string, float64, error) { return postRaw, postNet, postErr }
 		return d
 	}
-	openIn := WriteIntent{"i1", "Sell", 2500, "open", ""}
+	openIn := WriteIntent{"i1", "Sell", 2500, "open", "", 0, ""}
 	filled := `{"order":{"orderId":"O2-1","orderStatus":"Filled","filledVWAP":"0.2934","filledQuantity":"2500"}}`
 	pre := `{"positions":[]}`
 	postFilled := `{"positions":[{"instrumentId":"X-AFQUL","direction":"Sell","quantity":"2500"}]}`

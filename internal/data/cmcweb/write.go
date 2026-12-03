@@ -49,6 +49,10 @@ type WriteIntent struct {
 	Quantity     float64 `json:"quantity"`
 	Mode         string  `json:"mode"` // open|close
 	CloseOrderID string  `json:"closeOrderId,omitempty"`
+	// O-54615 条件单面：triggerPrice>0→armed 态落账监控拍触发（空=市价
+	// 即执行同现状）;expiresAt RFC3339 可选缺省+24h（改价禁=cancel+重 armed）。
+	TriggerPrice float64 `json:"triggerPrice,omitempty"`
+	ExpiresAt    string  `json:"expiresAt,omitempty"`
 }
 
 // WriteResult 端点回执。
