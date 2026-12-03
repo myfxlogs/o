@@ -120,6 +120,22 @@ grep -q "x.event='会话收口' AND x.seat='唤知'" "$T/psql.log" \
 	&& ok "完结判据=同unit唤起果∨唤知同unit收口(无关收口不结)" \
 	|| bad "完结判据未限同unit: $(grep "会话收口" "$T/psql.log" | tail -1)"
 
+# ③c跨机锁释锁同unit化（O-59664③/件④回归）：释锁形=
+# OR (x.event='会话收口' AND note~同unit契——裸 OR x.event='会话收口'
+# (无关收口即释锁=重唤险)源面零存;audit 无收口释锁径天然合规。
+BARE=$(grep -l "OR x.event='会话收口'" "$HERE"/dispatch.sh "$HERE"/dispatch_worker.sh \
+	"$HERE"/dispatch_self.sh "$HERE"/dispatch_research.sh "$HERE"/../audit/dispatch.sh 2>/dev/null || true) # tolerate: grep 空集=断言过的合法面(零裸释锁)
+[ -z "$BARE" ] && ok "五 dispatcher 无裸 OR x.event='会话收口' 释锁" \
+	|| bad "裸释锁残存: $BARE"
+UN_N=$(grep -l "OR (x.event='会话收口'" "$HERE"/dispatch.sh "$HERE"/dispatch_worker.sh \
+	"$HERE"/dispatch_self.sh "$HERE"/dispatch_research.sh 2>/dev/null | wc -l)
+UN_SUB=$(grep -l "OR (x.event='会话收口'" "$HERE"/dispatch.sh "$HERE"/dispatch_worker.sh \
+	"$HERE"/dispatch_self.sh "$HERE"/dispatch_research.sh 2>/dev/null \
+	| xargs grep -l "substring(e.note from 'unit=" 2>/dev/null | wc -l)
+[ "$UN_N" -ge 4 ] && [ "$UN_SUB" -ge 4 ] \
+	&& ok "同unit收口释锁形四 dispatcher 全在($UN_SUB/4,无关收口不释锁∧同unit可释)" \
+	|| bad "同unit释锁形缺($UN_N括弧/$UN_SUB unit契)"
+
 # ④上唤败(LAST_DONE=f)→同面不抑（面未真消费）
 STUB_LASTSIG=$SIG_EXP STUB_LASTDONE=f STUB_MAXV=85 STUB_ESC_IDS='9:断流/x,11:对账/y' run_disp dedupe_fail
 grep -q "COG_UNIT" "$T/spawn.log" \
