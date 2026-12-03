@@ -541,6 +541,28 @@ grep -q "landq_starved.*localonly(面外)" "$T/psql.log" && ok "仅本地支入�
 grep -q "landq_starved.*fix/stranded2" "$T/psql.log" && ok "名单内缺戳仍入集" || bad "名单内滞留丢"
 grep -q "fix/stranded2(面外)" "$T/psql.log" && bad "候选跳支重列面外" || ok "候选跳支不重列面外"
 
+# ═══ 同名远端已并/本地陈壳（工单#59416）：origin 判定优先，陈壳零 faceout ═══
+echo "== 同名远端已并本地陈壳 =="
+new_case
+# 本地先产一版废弃尖（不推）；随后同名支重做出最终尖推 origin 并合入
+# master，最后把本地支拨回废弃尖——仿真生产陈壳：local≠origin 且 local
+# 未并，而 origin tip 已上岸。扫描语义须认 origin 为落地真态，陈壳不复活。
+(cd "$T/o" && git checkout -q -b fix/stalelocal master \
+  && echo abandoned > stalelocal-abandoned.txt && git add -A && git commit -qm "abandoned local tip")
+STALE_SHELL=$(git -C "$T/o" rev-parse fix/stalelocal)
+(cd "$T/o" && git reset --hard -q master \
+  && echo final > stalelocal-final.txt && git add -A && git commit -qm "final remote tip" \
+  && git push -qu origin fix/stalelocal && git checkout -q master)
+FINAL_TIP=$(tip_of "$T/o" origin/fix/stalelocal)
+git -C "$T/o" branch -f fix/stalelocal "$STALE_SHELL" >/dev/null
+(cd "$T/o" && git merge -q --no-ff origin/fix/stalelocal -m "land stalelocal fixture" \
+  && git push -qu origin master)
+git -C "$T/o" merge-base --is-ancestor "$FINAL_TIP" origin/master \
+  || bad "夹具origin尖未并入master"
+run_lq T_REVIEW_OK=1
+grep -q "landq_starved.*fix/stalelocal" "$T/psql.log" \
+  && bad "origin已并同名本地陈壳复活faceout" || ok "origin已并同名本地陈壳零faceout"
+
 # ═══ 补扫边界：在办支剔集/超窗前缀支/支名注入转义 ═══
 echo "== 补扫边界 =="
 new_case
