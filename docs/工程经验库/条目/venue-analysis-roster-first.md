@@ -26,10 +26,10 @@ evidence_refs:
   遗留 vs 'exness' 具名，语义不一致），记忆假设在多 venue 时代
   必然错配。
 - **律**：
-  ①**venue 域一切取证第一查=fin_venue_roster 活性面**（kind/state/
-  caps/账号键），活性集没建立前禁对任何具体 venue 下判词；
-  ②**跨 venue 分析按 kind 切（cfd/cex/dex）不按 venue 枚举**——
-  roster.kind 已是一等抽象，CFD 面新增账户时自动在集内，
+  ①**venue 域一切取证第一查=fin_venue_roster 活性面**（proto/state/roles/login
+  /cred_ns），活性集没建立前禁对任何具体 venue 下判词；
+  ②**跨 venue 分析按 proto 切（cfd/cex/dex）不按 venue 枚举**——
+  roster.proto 已是一等抽象，CFD 面新增账户时自动在集内，
   枚举式查询=每接一户就盲一户；
   ③同类对象一致性（code-audit 三维度同律）：分析覆盖面必须
   对齐 roster 活性集，「看到 1 个账号 1 个小角度」=取证残缺的
