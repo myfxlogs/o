@@ -444,9 +444,18 @@ while IFS= read -r ob; do
 	case " $SEEN $WTACTIVE " in *" $ob "*) continue;; esac
 	if audit_exempt "$ob"; then audit_park "$ob"; continue; fi
 	STRANDED="$STRANDED $ob(面外)"
-done < <(git for-each-ref --no-merged origin/master --format='%(refname:short)' \
-	'refs/heads/' 'refs/remotes/origin/' 2>/dev/null \
-	| sed 's|^origin/||' | grep -vxe master -vxe HEAD | sort -u)
+done < <({
+	# 远端先列——落地真态以 origin 为准；同名本地壳只在无远端同名支时
+	# 才补列（工单#59416：远端已并 master 后，本地陈旧尖不得把支复活成面外）。
+	git for-each-ref --no-merged origin/master --format='%(refname:short)' \
+		'refs/remotes/origin/' 2>/dev/null | sed 's|^origin/||'
+	git for-each-ref --no-merged origin/master --format='%(refname:short)' \
+		'refs/heads/' 2>/dev/null | while IFS= read -r lb; do
+		[ -n "$lb" ] || continue
+		git rev-parse --verify -q "refs/remotes/origin/$lb" >/dev/null 2>&1 && continue
+		printf '%s\n' "$lb"
+	done
+} | grep -vxe master -vxe HEAD | sort -u)
 
 # 返修中支剔滞留（工单#53981——landq_starved探针识别返修免假火,
 # 实证#53963: r2打回15:55+认领r3返修15:58时间链支被误升）:支名数字
