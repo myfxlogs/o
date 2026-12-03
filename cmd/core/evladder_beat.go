@@ -46,11 +46,12 @@ type evlRow struct {
 // evladderCfg 阈值面——全 config 键（evidence.ladder.*），缺省=canonical
 // 初值（app_config 可热调免重启；键未设=用册定初值非临时猜值）。
 type evladderCfg struct {
-	th        evladder.Thresh
-	windowDay int
-	beatEvery time.Duration
-	upMom     float64
-	dnMom     float64
+	th          evladder.Thresh
+	windowDay   int
+	beatEvery   time.Duration
+	upMom       float64
+	dnMom       float64
+	auditFrames int // O-60490 验收审计复算帧数（evl_accept 拍独享键）
 }
 
 func (c coreService) evlCfg() evladderCfg {
@@ -83,10 +84,11 @@ func (c coreService) evlCfg() evladderCfg {
 			UpHoldBeats:   i("up_hold_beats", 3),
 			CostCapLevel:  i("cost_cap_tier", int64(evladder.TierPaper)),
 		},
-		windowDay: i("window_days", 90),
-		beatEvery: time.Duration(i("beat_hours", 20)) * time.Hour,
-		upMom:     f("regime_up_mom", 0.03),
-		dnMom:     f("regime_dn_mom", -0.03),
+		windowDay:   i("window_days", 90),
+		beatEvery:   time.Duration(i("beat_hours", 20)) * time.Hour,
+		upMom:       f("regime_up_mom", 0.03),
+		dnMom:       f("regime_dn_mom", -0.03),
+		auditFrames: i("audit_frames", 5),
 	}
 }
 

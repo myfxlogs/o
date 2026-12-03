@@ -19,6 +19,7 @@ func (c coreService) metricBeats(ctx context.Context, deadSince map[string]time.
 	c.pnlAttrBeat(ctx, deadSince)    // 策略盈亏归因（11-12①——分列+账房咬合,账房器官零改动）
 	c.famEdgeBeat(ctx, deadSince)    // 族证据账（O-52776——按日聚类量表,证据非判据）
 	c.evladderBeat(ctx)              // 证据→规模阶梯 shadow（O-54608 C1——四维判级+档建议量表,零闸接）
+	c.evlAcceptBeat(ctx)             // 阶梯验收审计（O-60490——已发帧判据复算对拍量表,只读零闸接）
 	c.riskcapBeat(ctx)               // 组合风险帽 shadow（O-54610 B3——四维集中度读数量表,超帽只记账零动作）
 	c.allocinBeat(ctx)               // 引擎输入卡 shadow（O-54616 D1——六维卡量表,零闸接零决策）
 	c.selfAwareBeat(ctx)             // 自我意识器官帧（工单#13540 业主令件——本体觉三问量表）
