@@ -312,7 +312,9 @@ fi
 [ "$REGIME_DUE" -gt 0 ] && [ -n "$TRIGGER" ] && ! printf '%s' "$TRIGGER" | grep -q 'regime:due' \
 	&& TRIGGER="$TRIGGER regime:due"
 # 干跑口：探针/摘要照跑，唤起前退出并打印触发判定（验证用——不落唤起行不 spawn）。
-[ "${COG_DRY:-}" = 1 ] && { echo "[dispatch] dry: trigger=${TRIGGER:-none} N=$N MAXV=$MAXV crit=$CRIT_N rule=$RULE_N regime=$REGIME_DUE await=$AWAIT_N ticket=$TICKET_N pendbr=$PEND_BR lastwoke=$((NOW-LAST_WOKE))s"; exit 0; }
+# O-59240：干跑同样过统一预算闸报 admit/block（观测面——不 spawn 但闸判可见,
+# 冻结期「dry-run 全 block」验收径）。
+[ "${COG_DRY:-}" = 1 ] && { echo "[dispatch] dry: trigger=${TRIGGER:-none} N=$N MAXV=$MAXV crit=$CRIT_N rule=$RULE_N regime=$REGIME_DUE await=$AWAIT_N ticket=$TICKET_N pendbr=$PEND_BR lastwoke=$((NOW-LAST_WOKE))s"; "$SCRIPT_DIR/budget_gate.sh" cognition "${TRIGGER:-none}" || echo "[dispatch] dry: budget=BLOCK"; exit 0; }
 [ -n "$TRIGGER" ] || exit 0
 
 # 单飞闸: o-cognition-<epoch> 会话件 active 即退(串行认知)。
@@ -326,6 +328,10 @@ if systemctl --user list-units 'o-cognition-*.service' --state=active,activating
 fi
 
 UNIT="o-cognition-$(date +%s)"
+
+# O-59240 统一预算闸（cognition-economics §2.3——五类 dispatcher 同一入口,
+# systemd-run 前必过;闸判径单点在此函数,零第二套判径）。
+"$SCRIPT_DIR/budget_gate.sh" cognition "$TRIGGER" || exit 0
 
 # 跨机单飞闸（T-0521 认知双活根修）：本机 systemd 闸只管本机面——第二台
 # dispatch 机同拍=双会话双处置双账。PG advisory lock(7969) 序列化临界区,

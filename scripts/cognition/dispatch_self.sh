@@ -88,6 +88,9 @@ SQL
 [ "$TRIGGER" = "quiet" ] && exit 0
 [ -z "$TRIGGER" ] && exit 0 # 查询败=不唤,fail-closed
 
+# O-59240 统一预算闸（五类同一入口——判径单点 scripts/cognition/budget_gate.sh）。
+"$SCRIPT_DIR/budget_gate.sh" self "$TRIGGER" || exit 0
+
 # 唤起单写径: 7969 唤知/7970 审计/7971 自我/7972 施工——四锁四账。
 # 条件插入免 DELETE(append-only 铁律):「30min 唤起在案且无唤起败/果/
 # 收口收尾∨SELF- 心跳鲜活」=跨机在飞判据——seat='自我机' 分账。
