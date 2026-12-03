@@ -64,6 +64,11 @@ type Stat struct {
 	NeedN       int     // evstat.NeedN 反解样本需求（−1=不可算）
 	PaperDays   int     // 窗内纸面有效日数
 	PaperNetUSD float64 // 窗内纸面净 pnl（成本后，含 fee/funding/swap）
+	// RetDenomUSD ret_day 序列资本分母=样本日Σ在册资本聚类均值
+	// （与 r_d 同批样本日——bot=equity_snap.investment 族日Σ均值；
+	// strat 纸面=notional_usd 在册区间日Σ均值）。NaN=无样本/非
+	// ret_day 口径（R/usd_day 不经此径——canonical 分母口径表）。
+	RetDenomUSD float64
 }
 
 // Window 窗覆盖维输入——上行/下行/震荡三 regime 覆盖。

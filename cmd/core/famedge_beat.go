@@ -44,17 +44,18 @@ type famEdgeInterval struct {
 
 // famEdgePaperSec 纸簿段（30 UTC 日窗——r_d 归一序列+附属读数）。
 type famEdgePaperSec struct {
-	rd      []float64          // r_d 日序（窗内 n_d>0 日）
-	rdMap   map[string]float64 // 日→r_d（族间相关对齐面）
-	nDays   int
-	mean    float64
-	sd      float64
-	t       float64
-	lb      float64
-	sumUSD  float64
-	top2    float64 // 头2日占比（Σ≤0→NaN）
-	shortPC float64 // 空头占比 0..1
-	nStrat  int
+	rd       []float64          // r_d 日序（窗内 n_d>0 日）
+	rdMap    map[string]float64 // 日→r_d（族间相关对齐面）
+	nDays    int
+	mean     float64
+	sd       float64
+	t        float64
+	lb       float64
+	sumUSD   float64
+	top2     float64 // 头2日占比（Σ≤0→NaN）
+	shortPC  float64 // 空头占比 0..1
+	nStrat   int
+	denomUSD float64 // ret_day 资本分母=样本日Σ在册名义均值（n_d>0 日）
 }
 
 // famEdgeRealSec 真簿段（90 日窗已平仓——R 倍数按入场日聚类）。

@@ -2,13 +2,56 @@ package main
 
 import (
 	"context"
+	"math"
 	"strings"
 	"testing"
 	"time"
 
 	"o/internal/platform/testutil"
+	"o/internal/portfolio/evladder"
 	"o/internal/store/pgstore"
 )
+
+// TestAinNetFieldsDenom O-60470 净收益五元组逐 unit 对拍
+// （canonical 分母口径表）：strat ClosedN>0→R 分母 NaN（装配器
+// 从 ainRisk 取 1R）；纸面回退/bot→ret_day 分母=RetDenomUSD
+// 样本日在册资本聚类均值；earn→usd_day 恒等分母 1；
+// 零样本→missing+NaN。
+func TestAinNetFieldsDenom(t *testing.T) {
+	ev := evladder.Input{}
+	ev.Stat.ClosedN, ev.Stat.MeanR = 5, 1.2
+	m, u, n, d, st := ainNetFields(evlSubj{key: "strat:x"}, ev)
+	if u != "R" || n != 5 || !math.IsNaN(d) || st != "" || m != 1.2 {
+		t.Fatalf("strat R → %v:%s:%d:%v:%s want 1.2:R:5:nan:", m, u, n, d, st)
+	}
+	// strat 纸面回退 ret_day——分母=在册名义聚类均值
+	ev = evladder.Input{}
+	ev.Stat.PaperDays, ev.Stat.RetDenomUSD = 20, 500
+	ev.Cost.NetExpect = 0.01
+	m, u, n, d, st = ainNetFields(evlSubj{key: "strat:x"}, ev)
+	if u != "ret_day" || n != 20 || d != 500 || st != "" || m != 0.01 {
+		t.Fatalf("strat ret_day → %v:%s:%d:%v:%s want .01:ret_day:20:500:", m, u, n, d, st)
+	}
+	// bot ret_day——分母=在册投资聚类均值同源直引
+	ev = evladder.Input{}
+	ev.Stat.ClosedN, ev.Stat.MeanR, ev.Stat.RetDenomUSD = 13, 0.0012, 88
+	m, u, n, d, st = ainNetFields(evlSubj{key: "bot:okx:X"}, ev)
+	if u != "ret_day" || n != 13 || d != 88 || st != "" || m != 0.0012 {
+		t.Fatalf("bot ret_day → %v:%s:%d:%v:%s want .0012:ret_day:13:88:", m, u, n, d, st)
+	}
+	// earn usd_day——恒等分母 1
+	ev = evladder.Input{}
+	ev.Stat.ClosedN, ev.Stat.MeanR = 9, 0.4
+	m, u, n, d, st = ainNetFields(evlSubj{key: "earn:okx:savings"}, ev)
+	if u != "usd_day" || n != 9 || d != 1 || st != "" || m != 0.4 {
+		t.Fatalf("earn usd_day → %v:%s:%d:%v:%s want .4:usd_day:9:1:", m, u, n, d, st)
+	}
+	// 零样本→missing+NaN
+	m, u, n, d, st = ainNetFields(evlSubj{key: "bot:okx:Y"}, evladder.Input{})
+	if u != "" || n != 0 || !math.IsNaN(d) || st != "missing" {
+		t.Fatalf("missing → %v:%s:%d:%v:%s want ::0:nan:missing", m, u, n, d, st)
+	}
+}
 
 // O-54616 引擎输入卡 shadow 全链冒烟：evlSubjects 同口径枚举
 // （strat/bot/earn）→六维装配→allocin.Assemble→量表落账；
@@ -112,6 +155,22 @@ func TestAllocinBeatSmoke(t *testing.T) {
 		if !strings.Contains(note, seg) {
 			t.Fatalf("note 缺段 %q:\n%s", seg, note)
 		}
+	}
+	// O-60470 分母实值锚（canonical 分母口径表逐 unit 对拍）——
+	// strat 纸面 ret_day denom=在册名义 100（30 样本日Σ均值）；
+	// bot ret_day denom=在册投资 100（14 样本日Σ均值）；
+	// earn usd_day denom=1 恒等。禁 denom=0 伪真值出件。
+	for _, seg := range []string{
+		"net=0.01667:ret_day:30:100:q=ok",
+		"net=0.0005:ret_day:14:100:q=ok",
+		"net=0.2:usd_day:15:1:q=ok",
+	} {
+		if !strings.Contains(note, seg) {
+			t.Fatalf("net 段缺实值分母 %q:\n%s", seg, note)
+		}
+	}
+	if strings.Contains(note, ":0:q=ok") {
+		t.Fatalf("denom=0 伪真值出件（O-60470 禁线）:\n%s", note)
 	}
 	// 钉死口径断言：earn 三维 unknown（risk/cap/corr 族类无估算器）+
 	// earn liq=const_exit 0/0；paper strat cap=paper_exempt。

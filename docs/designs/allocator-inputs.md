@@ -14,12 +14,31 @@ canonical。「引擎输入卡」=每族一拍一卡：六维读数×每维 src+
 
 | # | 维 | 口径 | 源 | quality 标法 |
 |---|---|---|---|---|
-| ① | 净收益 net | ladder 原生均值直引：strat=MeanR（R/笔，实盘优先 ClosedN>0；无实盘回退纸面日均 ret_day）；bot=日收益均值 ret_day（Σ日pnl÷Σ在册投资聚类均值）；earn=日利息 USD usd_day | evladder.Input.Stat | N>0→ok；无样本→insufficient；读败→insufficient |
+| ① | 净收益 net | ladder 原生均值直引：strat=MeanR（R/笔，实盘优先 ClosedN>0；无实盘回退纸面日均 ret_day）；bot=日收益均值 ret_day（Σ日pnl÷Σ在册投资聚类均值）；earn=日利息 USD usd_day。**denom_usd=族资本分母逐 unit 钦定见下「净收益分母口径表」** | evladder.Input.Stat | N>0∧denom_usd>0→ok；无样本→insufficient；读败→insufficient；分母缺/非正→insufficient |
 | ② | 单位风险 risk | `riskcap.ResolveRUnit` 直引（fam_key→dir_stop+fric→inst_key 解析序，stop/fric=0 只走键源）；RUnitUSD=单位最大可信亏损 USD，ResolveSrc 记解析径 | riskunit 配置键 | strat：rUnit>0→ok，未解→insufficient（估算器在而键缺=数据缺）；bot/earn→unknown（族类无 R_unit 估算器钦定） |
 | ③ | 容量 cap | 族可装本金上限 USD=成员标的容量上限（单标的口径——多标的分配归 D2）：cap_usd=max_i(participation×vol24h_i)；paper 期（act=1 全纸）=unknown paper_exempt；earn=unknown（产品帽无采集面钦定）；probe/live strat/bot=vol_participation 估算 | md_klines 1D 已收线棒 | 见下「容量估算式」 |
 | ④ | 相关性 corr | 族成员组件 vs 全组件两两 Pearson：成员=launched bot 中同 venue+inst 者（组件键 bot:<id>）；对=member×(all−self) 交集日≥MinCorrObs（`riskcap.corr.min_obs` 同源阈值）计足样本对；MaxAbsRho=max\|ρ\|（保守向高相关）；Cluster=簇标签 | portcap HPR 日序列 | bot：有足对→ok，全对不足→insufficient；strat/earn→unknown（无独立组件钦定） |
 | ⑤ | 流动性 liq | 退出时间+成本双读数——逐类钦定见下「流动性类表」 | allocin.liq.* 常量+md_klines/md_tick_scan/fin_bot_order.params | method 空→insufficient；原料缺→insufficient；余→ok |
 | ⑥ | 成本 cost | 毛/净双值 USD：strat=纸面窗 30d（gross=Σkind='pnl'，net=Σ(pnl+fee+funding+swap)——famedge 同四类口径）；bot=窗净额（evladder PaperNetUSD=Σ日pnl，venue total_pnl 已含成本→gross 不可拆 NaN）；earn=窗利息合计（无成本层 gross=net，CostUSD=0） | fin_paper_fill/fin_cashflow/evladder | 窗内零样本→insufficient；窗=30d(strat)/90d(bot·earn=evladder window_days) |
+
+## 净收益分母口径表（O-60470 钦定补写）
+
+`denom_usd` 语义=**族资本分母**：`mean × denom` 得 USD 可比边际收益
+（ret_day/usd_day→USD/日；R→USD/笔）。D2 边际比较刚需——无真实分母的
+ret_day 不可比，0 会被误读为真实零分母（生产首拍病灶在案）。
+
+| unit | denom_usd 钦定口径 |
+|---|---|
+| ret_day | **样本日 Σ在册资本聚类均值**——与 r_d 序列同批样本日逐日资本和的均值。bot=`fin_bot_equity_snap.investment` 样本日 Σ（逐 bot 当日末快照族内加总，evlBotEvidence 内产）；strat 纸面=`fin_strategy.notional_usd` 在册区间日 Σ（famEdgePaper 内产）。样本日零在册资本→NaN 不可比 |
+| R | **1R USD**=`riskcap.ResolveRUnit` 同源解析值（与 ② 单位风险维同一解析调用不重复造）。未解（no_runit）→denom NaN+insufficient，不虚构 |
+| usd_day | **1（恒等分母）**——earn 日利息本来就是绝对 USD/日，mean×1=USD/日 直比不改口径 |
+
+- 闸（Assemble 层钦定）：unit 非空（窗内有样本）→`denom_usd>0` 方可
+  q=ok；denom NaN/≤0→数值归一 NaN（禁 0 冒充）+quality insufficient。
+- 逐日资本和取自**与 r_d 同批样本日**（禁全窗均值充数——首日在册、
+  次日基线日不在 r_d 样本内不入分母）。
+- NAV/保证金禁冒充族资本分母（O-60470 禁线）——分母只能出自与 mean
+  同源的族自身资本证据面。
 
 ## 容量估算式（钦定——未进本节前禁出现在卡里）
 
