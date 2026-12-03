@@ -101,45 +101,48 @@ var dmWritableGlobs = []string{
 
 // ownerKeyGlobs —— 业主面键（分册 owner 行同集镜像；与 dm 集不交——交叠=闸红）。
 var ownerKeyGlobs = []string{
-	"risk.max_notional_usd",                      // 资金上限（锚④硬界）
-	"risk.kill_switch",                           // 舰队停机总闸（guard 自动翻位径不受限）
-	"risk.dir.*",                                 // 方向书子预算（棒3——毕业供数归业主）
-	"ledger.recon_tol_usd",                       // 对账容差（红线三）
-	"feishu.chat_id",                             // 业主通知通道
-	"feishu.sys_chat_id",                         // 系统通知通道（业主令 2026-11-15 双频——运行/在办富卡）
-	"notify.*",                                   // 通知投递面
-	"feed.*",                                     // 呈现层开关面（O·动叙事模式——业主消费面非钱径）
-	"trx.stake_address",                          // 资金去向地址
-	"trx.rental_payers",                          // 资金对手方注册表
-	"bridge.*",                                   // 采集基建面（fail-closed）
-	"calendar.*",                                 // 宏观日历面（fail-closed）
-	"cmc.ws_disabled",                            // 采集基建面（fail-closed）
-	"cmc.ws_base",                                // WS 端点拓扑（cmcweb 中继径覆写——基建面）
-	"cmc.rest_base",                              // REST 端点拓扑（cmcweb 页内 fetch 代理径——基建面）
-	"cmc.write.max_units",                        // 写面单笔上限 units（O-54612——爆炸半径帽归业主）
-	"net.budget_kbps",                            // 带宽预算（基建面）
-	"mt5.gateway_addr",                           // 网关拓扑（基建面）
-	"mt5.gateway_fallbacks",                      // 网关备用址链（基建面——JSON 字符串列）
-	"trx.grpc_endpoint",                          // Tron RPC 拓扑（基建面）
-	"okx.symbols",                                // 采集宇宙清单（GetStringList 数组键——基建面）
-	"okx.depth5.symbols",                         // books5 深度标的集（O-41376 自 bridge.* 迁出——枚举污染根修）
-	"mt5.symbols",                                // 采集宇宙清单（GetStringList 数组键——基建面）
-	"mt5.tick_dead_sec",                          // OnQuote 死流活性阈秒（O-34264——基建自愈面）
-	"readcred.entitlement",                       // 读凭据权限白名单（访问控制面——fail-closed）
-	"repair.feeds",                               // 采集臂修复注册表（基建自愈面——白名单在码面）
-	"repair.guard",                               // 修复环闸参数（配额闸防风暴）
-	"ops.unit_registry",                          // 建制单元注册表（工单#26444——基建审计轨面）
-	"ops.cron_manifest",                          // 器官产出账名单（O-38640——宿主 cron/systemd 巡检面）
-	"ops.organ_max_age_h",                        // 器官陈龄阈小时（O-38640——同族阈键）
-	"okxgrid.live_switch",                        // venue原生bot真钱拉起首闸（工单#25840——手动期业主令显式放，fail-closed）
-	"research.binance_dci.exec_templates",        // 币安DCI自动申购授权名单（O-52778——真钱自动花哪类钱=业主裁#51029，非「如何去赚」参数）
-	"cognition.autonomy.enabled",                 // 自主LLM唤起总开关（O-59240——业主复位面;缺省false冻结位）
-	"cognition.budget.daily_prompt_tokens",       // 日prompt_delta上限（O-59240——export口径候选8M）
-	"cognition.budget.daily_sessions",            // 日自主会话合计上限（O-59240——五类合计候选12）
-	"cognition.budget.session_max_steps",         // 续会话步阈（O-59240——达阈禁--continue）
-	"cognition.budget.session_max_prompt_tokens", // 续会话prompt阈（O-59241——达阈禁--continue,候选8M）
-	"cognition.model.triage",                     // 常规扫描/await批量模型档（O-59241——候选swe-2-1-high）
-	"cognition.model.deep",                       // 钱径复杂诊断深审模型档（O-59241——候选swe-2-1-max）
+	"risk.max_notional_usd",                       // 资金上限（锚④硬界）
+	"risk.kill_switch",                            // 舰队停机总闸（guard 自动翻位径不受限）
+	"risk.dir.*",                                  // 方向书子预算（棒3——毕业供数归业主）
+	"ledger.recon_tol_usd",                        // 对账容差（红线三）
+	"feishu.chat_id",                              // 业主通知通道
+	"feishu.sys_chat_id",                          // 系统通知通道（业主令 2026-11-15 双频——运行/在办富卡）
+	"notify.*",                                    // 通知投递面
+	"feed.*",                                      // 呈现层开关面（O·动叙事模式——业主消费面非钱径）
+	"trx.stake_address",                           // 资金去向地址
+	"trx.rental_payers",                           // 资金对手方注册表
+	"bridge.*",                                    // 采集基建面（fail-closed）
+	"calendar.*",                                  // 宏观日历面（fail-closed）
+	"cmc.ws_disabled",                             // 采集基建面（fail-closed）
+	"cmc.ws_base",                                 // WS 端点拓扑（cmcweb 中继径覆写——基建面）
+	"cmc.rest_base",                               // REST 端点拓扑（cmcweb 页内 fetch 代理径——基建面）
+	"cmc.write.max_units",                         // 写面单笔上限 units（O-54612——爆炸半径帽归业主）
+	"net.budget_kbps",                             // 带宽预算（基建面）
+	"mt5.gateway_addr",                            // 网关拓扑（基建面）
+	"mt5.gateway_fallbacks",                       // 网关备用址链（基建面——JSON 字符串列）
+	"trx.grpc_endpoint",                           // Tron RPC 拓扑（基建面）
+	"okx.symbols",                                 // 采集宇宙清单（GetStringList 数组键——基建面）
+	"okx.depth5.symbols",                          // books5 深度标的集（O-41376 自 bridge.* 迁出——枚举污染根修）
+	"mt5.symbols",                                 // 采集宇宙清单（GetStringList 数组键——基建面）
+	"mt5.tick_dead_sec",                           // OnQuote 死流活性阈秒（O-34264——基建自愈面）
+	"readcred.entitlement",                        // 读凭据权限白名单（访问控制面——fail-closed）
+	"repair.feeds",                                // 采集臂修复注册表（基建自愈面——白名单在码面）
+	"repair.guard",                                // 修复环闸参数（配额闸防风暴）
+	"ops.unit_registry",                           // 建制单元注册表（工单#26444——基建审计轨面）
+	"ops.cron_manifest",                           // 器官产出账名单（O-38640——宿主 cron/systemd 巡检面）
+	"ops.organ_max_age_h",                         // 器官陈龄阈小时（O-38640——同族阈键）
+	"okxgrid.live_switch",                         // venue原生bot真钱拉起首闸（工单#25840——手动期业主令显式放，fail-closed）
+	"research.binance_dci.exec_templates",         // 币安DCI自动申购授权名单（O-52778——真钱自动花哪类钱=业主裁#51029，非「如何去赚」参数）
+	"cognition.autonomy.enabled",                  // 自主LLM唤起总开关（O-59240——业主复位面;缺省false冻结位）
+	"cognition.budget.daily_prompt_tokens",        // 日prompt_delta上限（O-59240——export口径候选8M）
+	"cognition.budget.daily_sessions",             // 日自主会话合计上限（O-59240——五类合计候选12）
+	"cognition.budget.session_max_steps",          // 续会话步阈（O-59240——达阈禁--continue）
+	"cognition.budget.session_max_prompt_tokens",  // 续会话prompt阈（O-59241——达阈禁--continue,候选8M）
+	"cognition.budget.inflight_max_prompt_tokens", // 在飞硬帽prompt阈（O-60720——初值2M=日额25%）
+	"cognition.budget.inflight_max_steps",         // 在飞硬帽steps阈（O-60720——初值60）
+	"cognition.budget.inflight_max_wallclock_s",   // 在飞硬帽墙钟阈（O-60720——初值1800s,export不可读时恒守）
+	"cognition.model.triage",                      // 常规扫描/await批量模型档（O-59241——候选swe-2-1-high）
+	"cognition.model.deep",                        // 钱径复杂诊断深审模型档（O-59241——候选swe-2-1-max）
 }
 
 // credentialRE 凭证形键硬拒（先于一切通配——任何键形含凭证词即 owner；

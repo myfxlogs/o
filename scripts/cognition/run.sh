@@ -127,6 +127,9 @@ chmod 600 "$LOG_FILE"
 # 该 session——坏账会话上下文续烧=预算面失明;标在 SESSION_DIR 随角色隔离,
 # 本拍成功解析后清标）。标在→resume 降级 new,零续传。
 USAGE_MARKER="$SESSION_DIR/.usage-unreadable"
+# O-60720 在飞硬帽禁续标（§2.4.3④）：上场帽停=烧穿场上下文不继承
+# （继承=接着烧）。标在 SESSION_DIR 随角色隔离,下次 OK=1 完整场自清。
+CAP_MARKER="$SESSION_DIR/.inflight-capped"
 DEVIN_ARGS=()
 RESUME_DENY=""
 case "$SESSION_STATE" in
@@ -137,6 +140,8 @@ case "$SESSION_STATE" in
 		# 阈键读败/usage 读败/零行同禁——fail-closed。
 		if [ -f "$USAGE_MARKER" ]; then
 			RESUME_DENY="usage_unreadable 标在案（上拍 export 解析败）"
+		elif [ -f "$CAP_MARKER" ]; then
+			RESUME_DENY="inflight_cap 标在案（上场帽停——禁盲续烧穿场）"
 		elif [ -z "$FIN_DSN" ]; then
 			RESUME_DENY="FIN_DSN 读败——阈面不可知"
 		else
@@ -210,21 +215,118 @@ fi
 
 TRANSCRIPT_FILE=$(mktemp "$SESSION_DIR/.devin-usage.XXXXXX.json")
 chmod 600 "$TRANSCRIPT_FILE"
+
+# O-60720 在飞硬帽（cognition-economics §2.4——三层帽第三层）：单场
+# 运行中 prompt/steps/wallclock 三维实时帽,达阈即停——spawn 前日预算
+# 闸+续会话准入帽管不到在飞新会话（ops_event#60774 单场 10.59M 烧穿
+# 日额 8M 实证）。键缺/读败/类型坏=册定 fallback 仍武装——帽=止损件,
+# 读败不禁帽（vs §2.1 续帽 fail-closed 禁续不同向）。
+CAP_PROMPT_MAX=2000000; CAP_STEPS_MAX=60; CAP_WALL_S=1800
+CAP_TICK_S=${COG_TICK_S:-60}; CAP_GRACE_S=${COG_CAP_GRACE_S:-15}
+if [ -n "$FIN_DSN" ]; then
+	CAPCFG=$(psql "$FIN_DSN" -qAt -F'|' -c "SELECT key,value#>>'{}' FROM app_config
+		WHERE key IN ('cognition.budget.inflight_max_prompt_tokens',
+		              'cognition.budget.inflight_max_steps',
+		              'cognition.budget.inflight_max_wallclock_s')" 2>/dev/null || true) # tolerate: 读败=fallback 值武装（安全帽读败不禁帽——册定语义）
+	while IFS='|' read -r k v; do
+		case "$k" in
+			cognition.budget.inflight_max_prompt_tokens) [[ "$v" =~ ^[0-9]+$ ]] && CAP_PROMPT_MAX=$v ;;
+			cognition.budget.inflight_max_steps)        [[ "$v" =~ ^[0-9]+$ ]] && CAP_STEPS_MAX=$v ;;
+			cognition.budget.inflight_max_wallclock_s)  [[ "$v" =~ ^[0-9]+$ ]] && CAP_WALL_S=$v ;;
+		esac
+	done <<< "$CAPCFG"
+fi
+CAP_FLAG=$(mktemp "$SESSION_DIR/.inflight-flag.XXXXXX"); rm -f "$CAP_FLAG"
+DEVIN_PID_FILE="$SESSION_DIR/.inflight-pid"; rm -f "$DEVIN_PID_FILE" # 定名自清——$$ 形亡场留尸
+cap_metrics() { # $1=export路径→"steps prompt"——steps 退 len(steps[]);prompt 两径:
+	python3 - "$1" <<'PY' # final_metrics=完场才写（976实档3夭亡件在飞全程缺席实证——复审#60979)
+import json,sys # 在飞径=Σ steps[].metrics.prompt_tokens 逐turn增量（81/81完场档Σ≡total_prompt_tokens r=1.000)
+try: d=json.load(open(sys.argv[1])) # 仍不可量化=-1→token 帽本拍让位,wallclock 恒守（canon §2.4.2 精度限）
+except Exception: sys.exit(1) # 全缺/撕裂→本拍跳过量化闸
+fm=d.get('final_metrics') or {}
+st=fm.get('total_steps'); pt=fm.get('total_prompt_tokens')
+steps=d.get('steps') or []
+if not isinstance(st,int) or st<0:
+	st=len(steps)
+if not isinstance(pt,int) or pt<0:
+	vals=[(x.get('metrics') or {}).get('prompt_tokens') for x in steps if isinstance(x,dict)]
+	vals=[v for v in vals if isinstance(v,int) and v>=0]
+	pt=sum(vals) if vals else -1
+print(st,pt)
+PY
+}
+inflight_cap_stop() { # $1=cap名 $2=已耗时——单发:CAP_FLAG 锁+escalate 留账+SIGINT→宽限→SIGKILL
+	[ -f "$CAP_FLAG" ] && return 0
+	echo "$1" > "$CAP_FLAG"; touch "$CAP_MARKER"
+	local st=-1 pt=-1 m
+	m=$(cap_metrics "$TRANSCRIPT_FILE" 2>/dev/null) && read -r st pt <<< "$m"
+	echo "[cognition] inflight_cap_$1: dur=${2}s steps=$st prompt=$pt——SIGINT→${CAP_GRACE_S}s→SIGKILL" >&2
+	"$SCRIPT_DIR/escalate.sh" "$SEAT_MACHINE" '' '量表' "inflight_cap_$1" \
+		"inflight_cap_$1" \
+		"unit=$COG_UNIT outcome=blocked reason=inflight_cap_$1 dur=${2}s steps=$st prompt=$pt caps=tokens:$CAP_PROMPT_MAX/steps:$CAP_STEPS_MAX/wall:${CAP_WALL_S}s role=$COG_ROLE" \
+		|| true # tolerate: 升件径败=CAP_FLAG 仍载停因（壳兜底行 reason= 同源读）
+	local pid=""; [ -s "$DEVIN_PID_FILE" ] && read -r pid < "$DEVIN_PID_FILE"
+	[ -n "$pid" ] || return 0
+	kill -INT "$pid" 2>/dev/null || true # tolerate: pid 亡/僵尸=宽限环直通 KILL 段
+	local w=0
+	while [ "$w" -lt "$CAP_GRACE_S" ] && kill -0 "$pid" 2>/dev/null \
+		&& [ "$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null)" != "Z" ]; do
+		sleep 1; w=$((w+1))
+	done
+	kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true # tolerate: 已死于宽限内=KILL 空发无害（Z 态空发同义）
+	return 0
+}
+inflight_cap_check() {
+	local pid=""; [ -s "$DEVIN_PID_FILE" ] && read -r pid < "$DEVIN_PID_FILE"
+	[ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 0
+	# 僵尸态排除——devin 退出→父壳回收间 kill -0 仍真，末拍恰跨阈会
+	# 录假帽停（会话自终被误记止损）;procfs Z 态判=零成本剔除。
+	[ "$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null)" = "Z" ] && return 0
+	local dur=$(( $(date +%s) - DEVIN_T0 )) cap=""
+	[ "$dur" -ge "$CAP_WALL_S" ] && cap=wallclock
+	if [ -z "$cap" ]; then
+		local m
+		m=$(cap_metrics "$TRANSCRIPT_FILE" 2>/dev/null) && {
+			local mst mp; read -r mst mp <<< "$m"
+			[ "$mp" -ge "$CAP_PROMPT_MAX" ] && cap=prompt
+			[ -z "$cap" ] && [ "$mst" -ge "$CAP_STEPS_MAX" ] && cap=steps
+		}
+	fi
+	[ -n "$cap" ] && inflight_cap_stop "$cap" "$dur"; return 0
+}
 # 活性心跳续命（坑处置: 跨机锁30min TTL<RuntimeMaxSec 2h——长会话唤起行
 # 过期即失在飞保护,双机双会话实证 2026-11-12。60s 续期保
 # last_activity 鲜活=dispatch 跨机在飞判据;devin 主径阻塞期后台跑,
 # kill 于主径返回后——会话死透心跳即停,陈旧心跳≈死证自清）。
 # 起跑锚先落（同步——秒级亡会话也留首行在办事实行，工单O-32268①；
 # 异步环首拍与 kill 赛跑=锚行可能丢，实证桩测案④）；其后每
-# PULSE_TICKS 拍落在办脉冲（i=10/20/…→t=600s/1200s…）。
+# PTICKS 拍（=600s 折合 tick 数）落在办脉冲；同拍挂 O-60720 在飞硬帽
+# 检查（cap 检出最坏时延=一拍）。
 pulse
-( i=1; while :; do sleep 60; hb alive; [ $((i % PULSE_TICKS)) -eq 0 ] && pulse; i=$((i+1)); done ) & HB_LOOP_PID=$!
+DEVIN_T0=$(date +%s)
+( i=1; PTICKS=$(( 600 / CAP_TICK_S )); [ "$PTICKS" -lt 1 ] && PTICKS=1
+  while :; do sleep "$CAP_TICK_S"; hb alive; inflight_cap_check
+    [ $((i % PTICKS)) -eq 0 ] && pulse; i=$((i+1)); done ) & HB_LOOP_PID=$!
 set +e
-"$DEVIN_BIN" "${DEVIN_ARGS[@]}" --export "$TRANSCRIPT_FILE" -p --model "$MODEL" \
-	--respect-workspace-trust false --permission-mode dangerous -- "$PROMPT" 2>&1 | tee "$LOG_FILE"
+# PID 包装 spawn——后台 watchdog 须 SIGINT 在飞 devin:BASHPID 先落盘再
+# exec(同 pid 换映像)——父壳拍间经 PID_FILE 读真身;tee 管径不动。
+( echo $BASHPID > "$DEVIN_PID_FILE"
+  exec "$DEVIN_BIN" "${DEVIN_ARGS[@]}" --export "$TRANSCRIPT_FILE" -p --model "$MODEL" \
+	--respect-workspace-trust false --permission-mode dangerous -- "$PROMPT"
+) 2>&1 | tee "$LOG_FILE"
 RC=${PIPESTATUS[0]}
 kill "$HB_LOOP_PID" 2>/dev/null || true # tolerate: 心跳环随主径收——环死/已死不阻收口
+rm -f "$DEVIN_PID_FILE"
 set -e
+
+# 帽停补等——SIGINT 宽限内 devin 或补写终态 export（协议无证不依赖其
+# 写;有则短窗吃账,无=usage_unreadable 径照常接管）。
+if [ -f "$CAP_FLAG" ] && [ ! -s "$TRANSCRIPT_FILE" ]; then
+	_w=0
+	while [ ! -s "$TRANSCRIPT_FILE" ] && [ "$_w" -lt "${COG_CAP_EXPORT_WAIT_S:-10}" ]; do
+		sleep 1; _w=$((_w+1))
+	done
+fi
 
 if o_worker_is_rate_limited "$LOG_FILE"; then
 	quota_reset=$(o_worker_record_quota_reset "$LOG_FILE")
@@ -242,6 +344,10 @@ if [ $RC -eq 0 ]; then
 	done
 fi
 [ $RC -eq 0 ] && [ -s "$TRANSCRIPT_FILE" ] && OK=1 || REASON=${REASON/session_incomplete/devin_rc_$RC}
+# 帽停覆写判词——RC/transcript 形态不再定义败因（SIGKILL 后 export
+# 残档可能凑巧非空）:CAP_FLAG 在场=帽停为唯一真因,reason 机读词
+# 入唤起败行。export 可用性不归此判——usage 水印面照常走解析径。
+[ -f "$CAP_FLAG" ] && { OK=0; REASON="inflight_cap_$(cat "$CAP_FLAG" 2>/dev/null || echo '?')"; } || true # tolerate: 判词覆写失败态不影响主径——REASON 保 devin_rc 原词仍如实
 
 # O-59241 outcome 账（§3.1/§6；复审#59572①返修）：只认同 unit 显式
 # 机读证据——同 unit 唤知收口行(runbook 契约必填 outcome=<词>)或同
@@ -263,6 +369,9 @@ SQL
 ) || OC="" # tolerate: outcome读败=空回落 unknown（set -e 不杀——不可归因如实记不虚构）
 	case "${OC:-}" in action|noop|blocked|unknown) OUTCOME=$OC;; esac
 fi
+# 帽停场 outcome 钦定 blocked——停因升件行 outcome=blocked 同源词面,
+# usage 行/session_outcome 量表同词不两口径（帽停=系统止损非会话未产）。
+[ -f "$CAP_FLAG" ] && OUTCOME=blocked || true # tolerate: set -e 下 && 短路 rc≠0 会误杀——覆写件须带兜底
 
 # O-59240 用量账落账（cognition-economics §2.2 钦定）：export final_metrics
 # →同 session_id 水印差分落 fin_llm_usage——delta=cur−last;cur<last=压缩
@@ -335,7 +444,7 @@ SQL
 		fi
 	fi
 fi
-if [ "$USAGE_PARSED" = 0 ] && [ -z "${USAGE_WFAIL:-}" ] && [ -n "$FIN_DSN" ] && [ $RC -eq 0 ]; then
+if [ "$USAGE_PARSED" = 0 ] && [ -z "${USAGE_WFAIL:-}" ] && [ -n "$FIN_DSN" ] && { [ $RC -eq 0 ] || [ -f "$CAP_FLAG" ]; }; then
 	touch "$USAGE_MARKER"
 	"$SCRIPT_DIR/escalate.sh" "$SEAT_MACHINE" '' '读败' "usage_unreadable_$COG_ROLE" \
 		"usage_unreadable_$COG_ROLE" \
@@ -352,5 +461,6 @@ if [ -n "$FIN_DSN" ]; then
 		>/dev/null 2>&1 || true # tolerate: outcome 账写败=日报读面缺角——不阻收口,usage 行仍携 outcome 字段
 fi
 [ -s "$TRANSCRIPT_FILE" ] || rm -f "$TRANSCRIPT_FILE"
+[ "$OK" = 1 ] && rm -f "$CAP_MARKER" || true # tolerate: 完整场=禁续标自清（帽停标只在亡场续存）;rm 幂等败=标残留仅致下场保守禁续非失明
 [ "$OK" = 1 ] && hb done || hb dead
 exit 0
