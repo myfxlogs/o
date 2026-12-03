@@ -122,3 +122,4 @@ grid.inventory.*	dm	网格库存 skew 代理 observe 参数（O-54607——targe
 evidence.ladder.*	dm	证据→规模阶梯 shadow 判据键域（O-54608 C1——四维阈值/regime带/滞回拍数/档封顶；shadow 旁路零闸接）
 riskcap.*	dm	组合风险帽 shadow 度量键域（O-54610 B3——四维帽值 venue/coin/margin/corr+锁仓溢价+簇名单 tax.*+拍距/stale阈；shadow 旁路零闸接）
 allocin.*	dm	引擎输入卡 shadow 度量键域（O-54616 D1——六维估算参数：capacity.participation/vol_days/min_bars/vol_stale_hours+liq.*_bps 类常量+liq.grid_sigma_days+beat_hours；shadow 旁路零闸接）
+riskaudit.*	dm	仓位风险审计读面键域（O-54618 B4——beat_minutes 量表帧拍距+near_cap_util 近帽阈；纯读面参数零闸接）

@@ -86,6 +86,11 @@ service CoreService {
   rpc GetFunnel(GetFunnelRequest) returns (GetFunnelResponse) {}
   rpc GetFaceGrid(GetFaceGridRequest) returns (GetFaceGridResponse) {}
   rpc GetDecisionTrail(GetDecisionTrailRequest) returns (GetDecisionTrailResponse) {}
+
+  // —— O-54618 B4 仓位风险审计面板（docs/designs/position-risk-audit.md
+  //   钦定：审计/可见性层——零交易行为变更零闸接;请求时现算当前读面;
+  //   不可测字段=optional 缺席非 0,missing/proxy/stale 显式质量标）——
+  rpc GetRiskAudit(GetRiskAuditRequest) returns (GetRiskAuditResponse) {}
 }
 
 message PingRequest {}
@@ -991,4 +996,65 @@ message GetDecisionTrailResponse {
   repeated CondReqRow condreqs = 3;
   MineRow mine = 4;
   repeated FactRow facts = 5;         // ops_event 全事件类近窗——器官工位态推导面
+}
+
+// ── O-54618 B4 仓位风险审计原子面（docs/designs/position-risk-audit.md
+//   契约——不可测=optional 字段缺席非 0;quality_flags 机读词表同 canonical §四）──
+message GetRiskAuditRequest {}
+message RiskAuditSummary {
+  google.protobuf.Timestamp as_of = 1;
+  optional double nav_usd = 2;         // NAV 缺=缺席（nav_missing_or_stale 不虚构 0）
+  bool nav_ok = 3;
+  repeated string nav_warnings = 4;    // NAV 分母覆盖缺口等质量警告（如 tron 链上本金）
+  int64 atoms = 5;
+  int64 missing_inputs = 6;            // 缺输入级质量标原子计数
+  optional double margin_u = 7;        // 组合保证金占用率 Σused/Σequity（无有效账户=缺席）
+  int64 over_cap = 8;
+  int64 near_cap = 9;
+}
+message RiskAuditAtom {
+  string atom_key = 1;
+  string kind = 2;                     // position/bot/cmc_pos/trx_*/holding_*
+  string ref_id = 3;
+  string fam = 4;                      // template_ref（无族=''——帽上下文不适用）
+  string venue = 5;
+  string inst = 6;
+  string coin = 7;
+  string direction = 8;
+  string state = 9;
+  optional double gross_usd = 10;
+  optional double net_usd = 11;        // 方向不可测=缺席（direction_unmeasured 不虚构）
+  optional double locked_usd = 12;
+  string cluster = 13;
+  bool stale = 14;
+  google.protobuf.Timestamp asof = 15;
+  optional double margin_usd = 16;
+  string margin_quality = 17;          // margin_exact/margin_proxy/margin_missing/margin_not_applicable
+  optional double unit_notional_usd = 18;
+  optional double unit_n = 19;
+  optional double r_unit_usd = 20;
+  optional double max_loss_usd = 21;
+  optional double implied_f = 22;
+  optional double f_active = 23;       // 族帽键值（no_f_active=缺席）
+  optional double n_cap = 24;          // 族帽值（帽=族级约束——单原子行显族上下文）
+  string cap_state = 25;
+  optional double cap_utilization = 26;
+  repeated string quality_flags = 27;  // 机读 csv——canonical §四词表
+}
+message RiskAuditFamily {
+  string fam = 1;
+  int64 atoms = 2;
+  optional double unit_n_total = 3;
+  optional double max_loss_total = 4;
+  optional double implied_f_total = 5;
+  optional double f_active = 6;
+  optional double n_cap = 7;
+  optional double cap_utilization = 8;
+  string cap_state = 9;                // no_cap/under_cap/near_cap/over_cap
+  int64 missing_count = 10;
+}
+message GetRiskAuditResponse {
+  RiskAuditSummary summary = 1;
+  repeated RiskAuditAtom rows = 2;
+  repeated RiskAuditFamily families = 3;
 }

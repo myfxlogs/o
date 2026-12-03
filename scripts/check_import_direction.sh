@@ -358,6 +358,10 @@ internal/portfolio/lifecycle -> internal/portfolio/riskunit
 # （R_unit 解析单源化）；三决策点挂线：lifecycle/okxgrid/dcdexec。
 internal/portfolio/riskcap -> internal/platform/excell
 internal/portfolio/riskcap -> internal/portfolio/riskunit
+# O-54618：riskaudit=仓位风险审计纯函数层——ResolveRUnit/riskunit.Units
+# 单源消费（禁平行口径钦定），零 IO 零状态同 riskcap 先例。
+internal/portfolio/riskaudit -> internal/portfolio/riskcap
+internal/portfolio/riskaudit -> internal/portfolio/riskunit
 internal/portfolio/lifecycle -> internal/portfolio/riskcap
 internal/trading/okxgrid -> internal/portfolio/riskcap
 internal/trading/dcdexec -> internal/portfolio/riskcap
