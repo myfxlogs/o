@@ -23,8 +23,8 @@ func TestShortUnit(t *testing.T) {
 
 func TestHumanizeKV(t *testing.T) {
 	for _, tc := range []struct{ name, in, want string }{
-		{"唤起果全字段", "unit=o-cognition-1794678602 host=ant rc=0 reason=session_incomplete dur=32s",
-			"唤知·尾8602 · @ant · 会话未完整 · 32 秒"},
+		{"唤起果全字段", "unit=o-cognition-1794678602 host=sg rc=0 reason=session_incomplete dur=32s",
+			"唤知·尾8602 · @sg · 会话未完整 · 32 秒"},
 		{"收口带正文", "unit=o-cognition-1794677643 第159轮:面净(deploy=master e50b5929ce09,升件0) 用帧=无",
 			"唤知·尾7643｜第159轮:面净(部署 e50b5929ce09,升件0) 未用帧"},
 		{"独白席无kv", "独白#16934 产=同一性边界洞成族",
@@ -34,7 +34,7 @@ func TestHumanizeKV(t *testing.T) {
 			t.Errorf("%s: humanizeKV=%q 要 %q", tc.name, got, tc.want)
 		}
 	}
-	if got := humanizeKV("unit=o-cognition-1 host=ant rc=1 reason=error dur=5s"); got != "唤知·1 · @ant · 退出码1 · 出错 · 5 秒" {
+	if got := humanizeKV("unit=o-cognition-1 host=sg rc=1 reason=error dur=5s"); got != "唤知·1 · @sg · 退出码1 · 出错 · 5 秒" {
 		t.Errorf("rc非零显: %q", got)
 	}
 }
