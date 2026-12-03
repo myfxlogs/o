@@ -28,4 +28,5 @@ func (c coreService) metricBeats(ctx context.Context, deadSince map[string]time.
 	c.inferLoopBeat(ctx, deadSince)  // 举一反三消费环+慧量表（工单#27050——fin_eng_lesson pending 终态分流+智慧占比第四翼）
 	c.hypothesisRecallBeat(ctx)      // adopted 卡回访闸（O-54617——未消费降回 parked+血缘覆盖率账）
 	c.riskAuditBeat(ctx)             // 仓位风险审计量表帧（O-54618 B5——五源原子+族帽+质量标量表；零闸接）
+	c.allocShadowBeat(ctx)           // shadow 组合分配建议帧（O-60750 D2——应配vs实配差分量表,零执行零闸接）
 }
