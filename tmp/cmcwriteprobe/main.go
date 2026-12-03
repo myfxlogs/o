@@ -2,9 +2,14 @@
 // （DevToolsActivePort→remote allocator→既有 page target——单会话制不启
 // 第二实例），与 WriteDesk 同协议形 POST /v3/orders+positions diff 三面
 // 证据落 ops_event。临时实证件——生产写面=deployed /write/* 端点。
+//
+// O-59182 翻案：l1 的 warmup:true 曾被当零成本探针，实证会真成交并留仓
+// （2026-12-02 O2-G7-C93CF8 Sell 2500；ops_event#56117/#58987）——本工具
+// 已废 l1 写径；只读活性请用 positions。l0/open/close 是实弹写径，非探针。
+//
 // 用法（o-cmcweb 容器内）:
 //
-//	cmcwriteprobe -action jwtwait|positions|l0|l1|open|close -qty 2500 -closeoid O2-..
+//	cmcwriteprobe -action jwtwait|positions|l0|open|close -qty 2500 -closeoid O2-..
 //	PG_DSN=postgres://o:o@o-postgres:5432/o → ops_event 落账（ticket=o54612_l*）
 package main
 
@@ -27,7 +32,7 @@ import (
 )
 
 var (
-	action   = flag.String("action", "positions", "jwtwait|positions|l0|l1|open|close")
+	action   = flag.String("action", "positions", "jwtwait|positions|l0|open|close（l1 已废——warmup 会真成交）")
 	portFile = flag.String("portfile", "/var/lib/cmcweb/profile/DevToolsActivePort", "CDP 端口文件")
 	acct     = flag.Int64("acct", 38941616, "accountId")
 	qty      = flag.Float64("qty", 2500, "units")
@@ -131,9 +136,9 @@ func main() {
 		body, st, err := post(pctx, "orders", bad)
 		note = fmt.Sprintf("L0 schema 拒单 http=%d err=%v body=%.300s", st, err, body)
 	case "l1":
-		warm := fmt.Sprintf(`{"transactionId":"%s","productType":"CFD","instrumentId":"X-AFQUL","orderType":"Market","orderDirection":"Sell","orderQuantity":"2500","quantityBase":"Units","warmup":true}`, uuid())
-		body, st, err := post(pctx, "orders", warm)
-		note = fmt.Sprintf("L1 warmup 探针 http=%d err=%v body=%.300s", st, err, body)
+		// O-59182：warmup:true 已证会真成交留仓（O2-G7-C93CF8 Sell 2500）,
+		// 拒单阈值非安全边界——本 action 物理拒发,只读活性改用 positions。
+		log.Fatal("l1 已废：warmup:true 会真成交并留仓（O-59182）；只读活性请用 -action positions")
 	case "open":
 		note = roundTrip(pctx, "Sell", *qty, "")
 	case "close":

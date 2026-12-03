@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/chromedp/cdproto/network"
@@ -67,6 +68,10 @@ type Browser struct {
 	appJWTAt  time.Time                  // JWT 末次捕获时刻（54612 活性闸②龄判源——两径捕获皆喂）
 	lastFrame time.Time
 	wsURLSeen string
+
+	// postAttempts PageFetchPost 调用计数（O-59182 探针零写回归锚：
+	// /write/probe 无论成败此计数恒不增——写径只能经 WriteDesk.attempt）。
+	postAttempts atomic.Int64
 
 	allocCancel context.CancelFunc
 	bctx        context.Context

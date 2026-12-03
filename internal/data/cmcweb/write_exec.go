@@ -1,5 +1,5 @@
 // write_exec.go —— 写面执行流+HTTP 端点（O-54612 拆件——行棘轮同业归位）：
-// serveIntent/serveProbe 路由 + execute 闸序链 + attempt/verdict 三段式
+// serveIntent/只读 serveProbe 路由 + execute 闸序链 + attempt/verdict 三段式
 // 仲裁 + finish 终态落账——哑执行臂,零策略判断。
 package cmcweb
 
@@ -30,30 +30,47 @@ func (d *WriteDesk) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// serveProbe POST /write/probe——warmup:true 官方零成本探针全链自检
-// （活性三闸全走+真实 POST 到 orders 端点,零账户变动——件④钦定）。
+// serveProbe POST /write/probe——纯只读活性探针（O-59182 钱径根修）。
+//
+// 历史翻案:本端点曾发 warmup:true 到 orders 并宣称「官方零成本探针」——
+// 证伪:2026-12-02 12:04 同源 warmup 请求 O2-G7-C93CF8 真成交 Sell 2500
+// 并留仓（ops_event#56117/#58987）;qty=1 未成交只是 LessThanMinimum 拒单
+// 的偶然,拒单阈值不是安全边界。
+//
+// 现行契约:活性三闸+节奏闸照旧 fail-closed;唯一外呼=positions GET 只读
+// 活性证据（不据此做任何交易动作）;任何路径零 orders POST——health 败
+// 即拒,禁为「探活」降级到写径。
 func (d *WriteDesk) serveProbe(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
 	w.Header().Set("Content-Type", "application/json")
+	res := map[string]any{
+		"status":   "probe",
+		"readOnly": true,
+		"wsAlive":  d.browser.WSAlive(),
+		"jwtAgeS":  d.browser.AppJWTAge().Seconds(),
+	}
 	if err := d.livenessGates(); err != nil {
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": "rejected", "detail": err.Error()})
+		res["status"], res["healthz"], res["detail"] = "rejected", "sick", err.Error()
+		_ = json.NewEncoder(w).Encode(res)
 		return
 	}
-	if err := d.throttleCheck(req.Context()); err != nil {
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": "rejected", "detail": err.Error()})
+	res["healthz"] = "ok"
+	if err := d.throttleCheck(ctx); err != nil {
+		res["status"], res["detail"] = "rejected", err.Error()
+		_ = json.NewEncoder(w).Encode(res)
 		return
 	}
-	body := fmt.Sprintf(`{"transactionId":"%s","productType":"CFD","instrumentId":"%s",`+
-		`"orderType":"Market","orderDirection":"Sell","orderQuantity":"1","quantityBase":"Units","warmup":true}`,
-		newUUID(), writeInstrument)
-	respBody, status, err := d.browser.PageFetchPost(req.Context(),
-		fmt.Sprintf("https://connectapi.cmcmarkets.com/v3/accounts/%d/orders", d.accountID),
-		d.browser.AppJWT(), body)
-	res := map[string]any{"status": "probe", "http": status, "body": respBody}
+	raw, net, err := d.posFn(ctx)
 	if err != nil {
-		res["status"], res["detail"] = "probe_err", err.Error()
+		res["status"] = "probe_err"
+		res["detail"] = "positions 只读活性读败 fail-closed: " + err.Error()
+		_ = json.NewEncoder(w).Encode(res)
+		return
 	}
+	res["positions"] = map[string]any{"net": net, "raw": raw}
 	_ = json.NewEncoder(w).Encode(res)
-	d.noteWrite(req.Context(), fmt.Sprintf("probe http=%d err=%v", status, err))
+	d.noteWrite(ctx, fmt.Sprintf("probe(只读) wsAlive=%v jwtAge=%.1fs positionsNet=%.0f",
+		res["wsAlive"], res["jwtAgeS"], net))
 }
 
 // serveIntent POST /write/intent——写面主端点:闸序 fail-closed 全过→
@@ -123,7 +140,7 @@ func (d *WriteDesk) attempt(ctx context.Context, in WriteIntent, preRaw string) 
 		body += fmt.Sprintf(`,"requestedOrderIdsToClose":["%s"]`, in.CloseOrderID)
 	}
 	body += "}"
-	respBody, status, fetchErr := d.browser.PageFetchPost(ctx,
+	respBody, status, fetchErr := d.postFn(ctx,
 		fmt.Sprintf("https://connectapi.cmcmarkets.com/v3/accounts/%d/orders", d.accountID),
 		d.browser.AppJWT(), body)
 	return d.verdict(ctx, in, preRaw, status, respBody, fetchErr)

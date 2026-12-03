@@ -81,6 +81,7 @@ func (b *Browser) PageFetch(ctx context.Context, url, jwt string) (string, int, 
 // 下单=REST JSON POST,与 app 自发请求同栈同指纹不可区分）。body 原样上链,
 // 调用方负全责 payload 形状（写径闸在 WriteDesk——本件是哑传输层）。
 func (b *Browser) PageFetchPost(ctx context.Context, url, jwt, body string) (string, int, error) {
+	b.postAttempts.Add(1) // O-59182 探针零写回归锚——/write/probe 恒不增
 	if b.bctx == nil {
 		return "", 0, fmt.Errorf("browser 未起")
 	}
