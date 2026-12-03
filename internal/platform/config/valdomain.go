@@ -68,6 +68,8 @@ var valueDomainRules = []valRule{
 	{"allocin.*_hours", valPos},                 // allocin 拍距/量陈阈小时（0=拍环失控/陈阈失效）
 	{"allocin.*_days", valPos},                  // allocin 量窗/σ_d 回看天数（0=窗空判据失真）
 	{"allocin.capacity.min_bars", valPos},       // vol 最小棒数（0=单棒即估容量=噪声放大）
+	{"riskaudit.beat_minutes", valPos},          // 风险审计量表帧拍距（O-54618——0=拍环失控）
+	{"riskaudit.near_cap_util", valFrac},        // 近帽阈 util≥值=near_cap（>1=near 态永不达判据失真）
 	{"trx.poll_seconds", valPos},
 	{"annualized.deploy_floor_usd", valPos}, // 部署本金年化判据下限（O-34963——非正=判据恒部署口径=小分母病灶复辟口）
 	{"annualized.risk_premium", valFrac},    // O-36962 机会成本风险溢价分数实（0.04 在册——候选 net_apr 须≥停泊息率+此溢价）

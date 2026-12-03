@@ -6,6 +6,7 @@ import { useLive } from "../hooks";
 import { EmptyState, ErrorState, Skeleton, StateDot, UtcClock } from "../components/ui";
 import { EarnToggle } from "../components/EarnToggle";
 import { OpenPositionsCard } from "../components/openpositions";
+import { RiskAuditCard } from "../components/riskaudit";
 import { fmtUsd, pbDate } from "../components/fmt";
 import { AGE } from "../components/panel";
 import { PagerBar, usePager } from "../components/pager";
@@ -95,6 +96,11 @@ export function HomePage() {
       {/* 在持——exec 持仓结构表+腿明细+venue 直读+待命部署 */}
       {ov.err ? <ErrorState msg={ov.err} onRetry={ov.reload} /> : null}
       <OpenPositionsCard doing={doing} />
+
+      {/* 仓位风险审计——五源原子+族帽+质量标（O-54618 B6 读面） */}
+      <ErrorBoundary label="仓位风险审计">
+        <RiskAuditCard />
+      </ErrorBoundary>
 
       {/* 策略盈亏榜——族级实现盈亏 */}
       <ErrorBoundary label="策略盈亏榜">

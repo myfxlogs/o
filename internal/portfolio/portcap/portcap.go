@@ -196,3 +196,7 @@ func Assess(cells []Cell, navUSD float64, navOK bool,
 	}
 	return r
 }
+
+// MarginU 组合保证金占用率 Σused/Σequity 读数——风险审计面
+// （O-54618）消费 marginRow 单源；Over 位不适用（审计无帽阈值）。
+func MarginU(accts []MarginAcct) float64 { return marginRow(accts, Caps{}).U }
