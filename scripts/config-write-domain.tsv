@@ -93,6 +93,9 @@ cognition.autonomy.enabled	owner	自主LLM唤起总开关（O-59240——业主�
 cognition.budget.daily_prompt_tokens	owner	日prompt_delta上限（O-59240——export口径非ACU账单,候选8M业主可裁）
 cognition.budget.daily_sessions	owner	日自主会话合计上限（O-59240——五类合计候选12）
 cognition.budget.session_max_steps	owner	续会话步阈（O-59240——达阈禁--continue走状态卡新会话）
+cognition.budget.session_max_prompt_tokens	owner	续会话prompt阈（O-59241——prompt_total达阈禁--continue,候选8M业主可裁）
+cognition.model.triage	owner	常规扫描/await批量模型档（O-59241——候选swe-2-1-high,业主可裁）
+cognition.model.deep	owner	钱径复杂诊断/业主显式域深审模型档（O-59241——候选swe-2-1-max,唯一升max径）
 research.binance_dci.exec_templates	owner	币安DCI自动申购授权模板名单（O-52778——真钱自动申购范围=业主钦定裁#51029只裁BTC-C=dcd_call;名单外模板零venue调用零提案零分流,键缺/读败/空数组=CALL-only fail-closed）
 okxgrid.verdict_enabled	dm	bot判官环开关（业主令2026-11-21全域自判授权——判据O自定,缺省true）
 okxgrid.stop_loss_frac	dm	判平亏穿线frac×投额（判官判据,缺省0.15）

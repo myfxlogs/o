@@ -128,8 +128,43 @@ chmod 600 "$LOG_FILE"
 # 本拍成功解析后清标）。标在→resume 降级 new,零续传。
 USAGE_MARKER="$SESSION_DIR/.usage-unreadable"
 DEVIN_ARGS=()
+RESUME_DENY=""
 case "$SESSION_STATE" in
-	resume) [ -f "$USAGE_MARKER" ] || DEVIN_ARGS+=(--continue) ;;
+	resume)
+		# O-59241 续会话有界（cognition-economics §4.1）：最近 usage
+		# steps≥session_max_steps ∨ prompt_total≥session_max_prompt_tokens
+		# → 禁 --continue 强制新会话（继承历史反复计费病灶根修）;
+		# 阈键读败/usage 读败/零行同禁——fail-closed。
+		if [ -f "$USAGE_MARKER" ]; then
+			RESUME_DENY="usage_unreadable 标在案（上拍 export 解析败）"
+		elif [ -z "$FIN_DSN" ]; then
+			RESUME_DENY="FIN_DSN 读败——阈面不可知"
+		else
+			LIM=$(psql "$FIN_DSN" -qAt -F'|' -c "SELECT key,value#>>'{}' FROM app_config
+				WHERE key IN ('cognition.budget.session_max_steps','cognition.budget.session_max_prompt_tokens')" 2>/dev/null)
+			MAX_STEPS=""; MAX_PROMPT=""
+			while IFS='|' read -r k v; do
+				case "$k" in
+					cognition.budget.session_max_steps) MAX_STEPS=$v ;;
+					cognition.budget.session_max_prompt_tokens) MAX_PROMPT=$v ;;
+				esac
+			done <<< "$LIM"
+			read -r R_STEPS R_PROMPT < <(psql "$FIN_DSN" -qAt -v role="$COG_ROLE" <<'SQL' 2>/dev/null | tr '|' ' '
+SELECT COALESCE(steps_total,-1),COALESCE(prompt_total,-1)
+FROM fin_llm_usage WHERE role=:'role' ORDER BY ts DESC LIMIT 1;
+SQL
+)
+			if ! [[ "$MAX_STEPS" =~ ^[0-9]+$ && "$MAX_PROMPT" =~ ^[0-9]+$ ]]; then
+				RESUME_DENY="阈键读败(max_steps=$MAX_STEPS max_prompt=$MAX_PROMPT)"
+			elif ! [[ "${R_STEPS:-}" =~ ^-?[0-9]+$ && "${R_PROMPT:-}" =~ ^-?[0-9]+$ ]]; then
+				RESUME_DENY="最近 usage 读败/零行"
+			elif [ "$R_STEPS" -ge "$MAX_STEPS" ] || [ "$R_PROMPT" -ge "$MAX_PROMPT" ]; then
+				RESUME_DENY="steps=$R_STEPS/$MAX_STEPS prompt=$R_PROMPT/$MAX_PROMPT 达阈"
+			fi
+		fi
+		[ -z "$RESUME_DENY" ] && DEVIN_ARGS+=(--continue) \
+			|| echo "[cognition] resume deny: $RESUME_DENY——新会话走状态卡" >&2
+		;;
 	new) ;;
 	*) echo "[cognition] session discovery failed; refusing" >&2; REASON=session_state_invalid; hb stalled; exit 1 ;;
 esac
@@ -155,6 +190,23 @@ PROMPT="$PROMPT$(cat "$RUNBOOK")"
 先读命中条目再判案——案卷已按 scope/class/域词命中排在先；
 条目是判例 canon,命中即照口径,不符再查库。件径=部署树正本。
 $RECALL"
+
+# O-59241 机械状态卡（§4.2）——新会话只注入状态卡不继承全量历史;
+# SQL/脚本确定性生成零 LLM 摘要。败=空卡注入不阻主径。
+CARD=$("$SCRIPT_DIR/statecard.sh" 2>/dev/null || true) # tolerate: 卡生成败=空卡注入——runbook/召回面仍完整,不阻会话主径
+[ -n "$CARD" ] && PROMPT="$PROMPT
+
+## 机械状态卡（唤起拍确定性生成——零 LLM 摘要）
+$CARD"
+
+# O-59241 干跑口（生产验收径）：打印 resume 判词+阈读数+卡全文,零 devin
+# spawn——「上下文超限不续用∧状态卡完整」冻结期可验。FIN_DSN 先清防
+# EXIT trap 果败/兜底行污染账（干跑非唤起,不留唤起侧痕）。
+if [ "${COG_DRY:-}" = 1 ]; then
+	echo "[run] dry: role=$COG_ROLE state=$SESSION_STATE resume_deny=${RESUME_DENY:-none} model=$MODEL card_bytes=${#CARD}"
+	printf '%s\n' "$CARD"
+	FIN_DSN=""; OK=1; exit 0
+fi
 
 TRANSCRIPT_FILE=$(mktemp "$SESSION_DIR/.devin-usage.XXXXXX.json")
 chmod 600 "$TRANSCRIPT_FILE"
@@ -191,6 +243,27 @@ if [ $RC -eq 0 ]; then
 fi
 [ $RC -eq 0 ] && [ -s "$TRANSCRIPT_FILE" ] && OK=1 || REASON=${REASON/session_incomplete/devin_rc_$RC}
 
+# O-59241 outcome 账（§3.1/§6；复审#59572①返修）：只认同 unit 显式
+# 机读证据——同 unit 唤知收口行(runbook 契约必填 outcome=<词>)或同
+# unit 其他行 outcome= 词面;无法归因=unknown 不虚构。
+# 禁窗内全系统跨席计数——唤起窗 act 行生产实测 14-21/h,任何~10min
+# 会话几乎必假 action=假账批准恢复烧钱;noop率/Phase2 noop<20% 恢复
+# 判据真源不可全局借用。usage 行携 unit/outcome 列+session_outcome
+# 量表行双落——noop率日报读源。
+OUTCOME=unknown
+if [ "$OK" = 1 ] && [ -n "$FIN_DSN" ]; then
+	OC=$(psql "$FIN_DSN" -qAt -v t0="$T0" -v unit="$COG_UNIT" <<'SQL' 2>/dev/null
+SELECT substring(e.note from 'outcome=(action|noop|blocked|unknown)')
+FROM ops_event e
+WHERE e.ts>=to_timestamp(:'t0'::float8)
+  AND e.note ~ ('unit=' || :'unit' || '([^0-9A-Za-z_-]|$)') /* # tolerate: SQL || 拼接符非吞败兜底——lint 锚位(块注壳因行在 heredoc) */
+  AND e.note ~ 'outcome=(action|noop|blocked|unknown)'
+ORDER BY (e.event='会话收口') DESC, e.id DESC LIMIT 1
+SQL
+) || OC="" # tolerate: outcome读败=空回落 unknown（set -e 不杀——不可归因如实记不虚构）
+	case "${OC:-}" in action|noop|blocked|unknown) OUTCOME=$OC;; esac
+fi
+
 # O-59240 用量账落账（cognition-economics §2.2 钦定）：export final_metrics
 # →同 session_id 水印差分落 fin_llm_usage——delta=cur−last;cur<last=压缩
 # 重置 delta=cur（禁负数）;重复 total=delta 0 不双计。export 坏/缺/字段
@@ -222,12 +295,12 @@ SQL
 		read -r L_STEPS L_PROMPT L_CACHED L_COMP <<< "$WATERMARK" || true # tolerate: 空行 read 退1 属合法读面（首拍零水印）——set -e 下须吞码不吞语义
 		L_STEPS=${L_STEPS:-0}; L_PROMPT=${L_PROMPT:-0}; L_CACHED=${L_CACHED:-0}; L_COMP=${L_COMP:-0}
 		d() { [ "$1" -ge "$2" ] && echo $(( $1 - $2 )) || echo "$1"; }
-		printf '%s\n' "INSERT INTO fin_llm_usage(role,session_id,exported_at,
+		printf '%s\n' "INSERT INTO fin_llm_usage(role,session_id,unit,exported_at,
 			steps_total,prompt_total,cached_total,completion_total,
-			steps_delta,prompt_delta,cached_delta,completion_delta)
-			VALUES(:'role',:'sid',now(),$U_STEPS,$U_PROMPT,$U_CACHED,$U_COMP,
-			$(d $U_STEPS $L_STEPS),$(d $U_PROMPT $L_PROMPT),$(d $U_CACHED $L_CACHED),$(d $U_COMP $L_COMP))" \
-			| psql "$FIN_DSN" -qAt -v role="$COG_ROLE" -v sid="$USID" \
+			steps_delta,prompt_delta,cached_delta,completion_delta,outcome)
+			VALUES(:'role',:'sid',:'unit',now(),$U_STEPS,$U_PROMPT,$U_CACHED,$U_COMP,
+			$(d $U_STEPS $L_STEPS),$(d $U_PROMPT $L_PROMPT),$(d $U_CACHED $L_CACHED),$(d $U_COMP $L_COMP),:'outcome')" \
+			| psql "$FIN_DSN" -qAt -v role="$COG_ROLE" -v sid="$USID" -v unit="$COG_UNIT" -v outcome="$OUTCOME" \
 			>/dev/null 2>&1 || true # tolerate: 用量账写败=预算读面缺角非闸面——会话主径不阻,升件面由闸侧 count_unreadable 兜
 		USAGE_PARSED=1; rm -f "$USAGE_MARKER"
 	fi
@@ -238,6 +311,15 @@ if [ "$USAGE_PARSED" = 0 ] && [ -n "$FIN_DSN" ] && [ $RC -eq 0 ]; then
 		"usage_unreadable_$COG_ROLE" \
 		"export 解析败/缺——unit=$COG_UNIT role=$COG_ROLE 本场用量账缺行（不虚构零成本）;下拍禁 resume——恢复需 export 可读" \
 		|| true # tolerate: 升件径败=标文件兜底（禁续语义不依赖升件落账）
+fi
+# O-59241 outcome 量表行（noop率日报读源——usage 解析败场亦有账,
+# sid 不可知如实 '?' 不虚构）。
+if [ -n "$FIN_DSN" ]; then
+	printf '%s\n' "INSERT INTO ops_event(seat,event,ticket,note)
+		VALUES(:'seat','量表','session_outcome',:'note')" \
+		| psql "$FIN_DSN" -qAt -v seat="$SEAT_MACHINE" \
+		-v note="unit=$COG_UNIT role=$COG_ROLE sid=${USID:-?} outcome=$OUTCOME dur=$(( $(date +%s) - T0 ))s" \
+		>/dev/null 2>&1 || true # tolerate: outcome 账写败=日报读面缺角——不阻收口,usage 行仍携 outcome 字段
 fi
 [ -s "$TRANSCRIPT_FILE" ] || rm -f "$TRANSCRIPT_FILE"
 [ "$OK" = 1 ] && hb done || hb dead

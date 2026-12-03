@@ -594,8 +594,13 @@ admit_block——防点是「不许再进」者落此;防点在别环（仓位/�
   （什么活里发现的——无源=瞎想）。
 - **收口行必落账**——退前必 INSERT（面净也写,「面净:<读数>」=判词非无货）:
   `INSERT INTO ops_event(seat,event,ticket,note)
-   VALUES('唤知','会话收口','','unit=<UNIT> <轮次>:<判词> 用帧=<键集|无> 自问=<id∨无>')`
+   VALUES('唤知','会话收口','','unit=<UNIT> <轮次>:<判词> outcome=<action|noop|blocked> 用帧=<键集|无> 自问=<id∨无>')`
   （<UNIT> 同②在办契——$COG_UNIT 实值非展开式,缺省 'manual'）。
+  **outcome 字段必填**（O-59241 outcome 账真源——壳侧只认同 unit
+  词面落 fin_llm_usage.outcome,不载=unknown 如实记不虚构）:
+  `action`=本拍有实质处置（落账改动/部署/处置行）;`noop`=面净零
+  处置（读完无活可干合法）;`blocked`=被闸/凭据/链路挡死干不成;
+  谎载=假账（跨席全局事件计数禁借用——别人干的活不算本拍 outcome）。
   **自问字段必填**（零激励缝根修——「必留题」不可核查的软义务改
   硬性字段）:本轮干活注意到无覆盖疑问→自问行 id;真没有→`无`
   （如实空≠没问）。不载字段=收口行残缺。

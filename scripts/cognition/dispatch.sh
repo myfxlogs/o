@@ -82,16 +82,19 @@ VAL_HI=${COG_VAL_HI:-80}
 RULE_N=$(psql "$DSN" -qAt -c "
 SELECT count(*) FROM ops_ticket_desk WHERE rulable" 2>/dev/null)
 RULE_N=${RULE_N:-0}
-# AWAIT 双计（工单O-32300②：fresh 窗内完工待验收票=直唤因子——
-# AWAIT_N 总量供量表/干跑面，AWAIT_FRESH=近 COG_AWAIT_FRESH_H(默认2h)
-# 内 receipt 末态票数供触发判据；陈账不独唤归 sweep/他唤同见）。
+# AWAIT 双计+指纹面（工单O-32300②/O-59241：AWAIT_N 总量+AWAIT_FRESH 近
+# COG_AWAIT_FRESH_H(默认2h)内 receipt 末态票数供量表/干跑面;
+# AWAIT_IDS=待验收票 rel@回执act行id 指纹集——复审#59572④：回执 sha 的
+# 可证等价锚=act 行 id(append-only 单调,新回执落=新行 id→签名变即放行;
+# 同票新 sha 收口在支 tip/码面不变形下不再误抑)。
 AWAIT_FRESH_H=${COG_AWAIT_FRESH_H:-2}
-read -r AWAIT_N AWAIT_FRESH < <(psql "$DSN" -qAt -c "
-WITH last AS (SELECT DISTINCT ON (rel) rel, act, ts FROM ops_event_act
-  WHERE act IS NOT NULL ORDER BY rel, ts DESC)
-SELECT count(*), count(*) FILTER (WHERE ts>now()-interval '$AWAIT_FRESH_H hours')
-FROM last WHERE act='receipt'" 2>/dev/null | tr '|' ' ')
-AWAIT_N=${AWAIT_N:-0}; AWAIT_FRESH=${AWAIT_FRESH:-0}
+read -r AWAIT_N AWAIT_FRESH AWAIT_IDS < <(psql "$DSN" -qAt -c "
+WITH last AS (SELECT DISTINCT ON (rel) rel, act, ts, id FROM ops_event_act
+  WHERE act IS NOT NULL ORDER BY rel, ts DESC, id DESC)
+SELECT count(*), count(*) FILTER (WHERE ts>now()-interval '$AWAIT_FRESH_H hours'),
+       COALESCE(string_agg(rel||'@'||id,',' ORDER BY rel),'')
+FROM last WHERE act='receipt'" 2>/dev/null | awk -F'|' '{print $1, $2, $3}')
+AWAIT_N=${AWAIT_N:-0}; AWAIT_FRESH=${AWAIT_FRESH:-0}; AWAIT_IDS=${AWAIT_IDS:-}
 # 体制读数到期标件未消费数（regime_due 落后无 regime_digest=待产；
 # 细胞件判据同源——此处只数标件不重复判龄/指纹，判据单点在 regimedigest.sh）
 REGIME_DUE=$(psql "$DSN" -qAt -c "
@@ -283,10 +286,17 @@ VAL_MID=${COG_VAL_MID:-60}
 [ -z "$TRIGGER" ] && [ "$MAXV" -ge "$VAL_MID" ] && [ "$MAXV" -lt "$VAL_HI" ] \
 	&& [ $(( NOW - OLDEST )) -gt "$MIN_AGE" ] && TRIGGER="valmid:$MAXV"
 [ "$RULE_N" -gt 0 ] && TRIGGER="${TRIGGER:+$TRIGGER }rule:$RULE_N"
-# 工单O-32300②：完工待验收票 fresh 窗内直唤（#22578② 原降级为兜底/搭车
-# ——O-32300 普查证出必填项：wakebus 踹+timer 双径都需判据面认账，
-# 否则踹=trigger=none 空转；fresh 界防滞留票每拍空唤回潮）。
-[ "$AWAIT_FRESH" -gt 0 ] && TRIGGER="${TRIGGER:+$TRIGGER }await:$AWAIT_FRESH"
+# O-59241 await 批量窗（cognition-economics §3.1 钦定：完工待验收改
+# 120min 批量消费——不再每张回执各醒一次;窗内有待验收∧距上次 await
+# 消费≥窗才触一次;业主显式转发复审=人工唤起径不经本闸不受影响;
+# COG_AWAIT_WIN_S 缺省 7200s）。
+LAST_AWAIT=$(psql "$DSN" -qAt -c "SELECT COALESCE(extract(epoch from
+  max(ts))::bigint,0) FROM ops_event WHERE seat='唤知机' AND event='唤起'
+  AND note ~ 'await:'" 2>/dev/null)
+LAST_AWAIT=${LAST_AWAIT:-0}
+AWAIT_WIN_S=${COG_AWAIT_WIN_S:-7200}
+[ "$AWAIT_N" -gt 0 ] && [ $(( NOW - LAST_AWAIT )) -ge "$AWAIT_WIN_S" ] \
+	&& TRIGGER="${TRIGGER:+$TRIGGER }await:$AWAIT_N"
 # 体制读数因子（O-32603）：他触发在=regime:due 随行零成本；本拍净+
 # 距上唤>6h=独立唤（读数 12h 刷新窗内至多 ~2 场/日，不挤占救命带宽）。
 [ "$REGIME_DUE" -gt 0 ] && [ -n "$TRIGGER" ] && TRIGGER="$TRIGGER regime:due"
@@ -311,11 +321,57 @@ fi
 # regime:due 兜底随行——evalfloor sole 净拍等晚到因子也带上读数到期账
 [ "$REGIME_DUE" -gt 0 ] && [ -n "$TRIGGER" ] && ! printf '%s' "$TRIGGER" | grep -q 'regime:due' \
 	&& TRIGGER="$TRIGGER regime:due"
+# ── O-59241 重复抑制（§3.1）——信号面签名机读键：待决升件 id:scope 集|
+# 待验收票 rel@回执行id 指纹集|rulable票id集|未并支 name@tip 集|regime_due
+# 计数|fetch态。签名与最近「已完结」唤起行相同=同面已消费——同 esc_scope/
+# branch tip/回执 已有处置或拒件不得重唤;上唤起败/在飞=面未真消费不抑;
+# 新信号改面即新签名自然放行;在飞机械队列(land_queue 未并支)入签名面
+# ——不靠 LLM 反复确认同支链。
+# 完结判据限同 unit（复审#59572②返修）：只认 x.event='唤起果'∨
+# x.event='会话收口'∧x.seat='唤知' 且 note 载同 unit——任意 worker/self/
+# research/人工收口不结唤知唤起的账（无关收口误抑=安全风险非省钱）。
+ESC_IDS=$(psql "$DSN" -qAt -c "SELECT COALESCE(string_agg(id||':'||COALESCE(esc_scope,'?'),',' ORDER BY id),'')
+	FROM ops_esc_pending" 2>/dev/null || echo '?')
+RULE_IDS=$(psql "$DSN" -qAt -c "SELECT COALESCE(string_agg(id::text,',' ORDER BY id),'')
+	FROM ops_ticket_desk WHERE rulable" 2>/dev/null || echo '?')
+BR_TIPS=""
+if [ -n "$OREPO" ] && [ "${PBR_FETCH:-0}" = 1 ]; then
+	BR_TIPS=$(git -C "$OREPO" for-each-ref --no-merged origin/master \
+		--format='%(refname:short)@%(objectname:short)' \
+		'refs/remotes/origin/fix/*' 'refs/remotes/origin/feat/*' \
+		'refs/remotes/origin/audit/*' 'refs/remotes/origin/t/*' 2>/dev/null \
+		| sort | paste -sd, -)
+fi
+SIG=$(printf '%s' "e=$ESC_IDS|a=$AWAIT_IDS|r=$RULE_IDS|b=$BR_TIPS|g=$REGIME_DUE|f=${PBR_FETCH:-0}" | md5sum | cut -c1-32)
+SUPPRESS=0
+if [ -n "$TRIGGER" ]; then
+	read -r LAST_SIG LAST_DONE < <(psql "$DSN" -qAt <<'SQL' 2>/dev/null | tr '|' ' '
+SELECT substring(e.note from 'sig=([0-9a-f]{32})'),
+       EXISTS(SELECT 1 FROM ops_event x WHERE x.ts>e.ts
+         AND x.note ~ (substring(e.note from 'unit=[^ ]+') || '([^0-9A-Za-z_-]|$)') /* # tolerate: SQL || 拼接非吞败符——lint锚位(块注壳因行在heredoc) */
+         AND (x.event='唤起果'
+           OR (x.event='会话收口' AND x.seat='唤知')))
+FROM ops_event e
+WHERE e.seat='唤知机' AND e.event='唤起' AND e.note ~ 'sig=[0-9a-f]{32}'
+ORDER BY e.id DESC LIMIT 1
+SQL
+)
+	[ -n "$LAST_SIG" ] && [ "$LAST_SIG" = "$SIG" ] && [ "$LAST_DONE" = "t" ] && SUPPRESS=1
+fi
 # 干跑口：探针/摘要照跑，唤起前退出并打印触发判定（验证用——不落唤起行不 spawn）。
 # O-59240：干跑同样过统一预算闸报 admit/block（观测面——不 spawn 但闸判可见,
-# 冻结期「dry-run 全 block」验收径）。
-[ "${COG_DRY:-}" = 1 ] && { echo "[dispatch] dry: trigger=${TRIGGER:-none} N=$N MAXV=$MAXV crit=$CRIT_N rule=$RULE_N regime=$REGIME_DUE await=$AWAIT_N ticket=$TICKET_N pendbr=$PEND_BR lastwoke=$((NOW-LAST_WOKE))s"; "$SCRIPT_DIR/budget_gate.sh" cognition "${TRIGGER:-none}" || echo "[dispatch] dry: budget=BLOCK"; exit 0; }
+# 冻结期「dry-run 全 block」验收径）。O-59241：sig/suppress/await窗龄入干跑面。
+[ "${COG_DRY:-}" = 1 ] && { echo "[dispatch] dry: trigger=${TRIGGER:-none} N=$N MAXV=$MAXV crit=$CRIT_N rule=$RULE_N regime=$REGIME_DUE await=$AWAIT_N awaitage=$((NOW-LAST_AWAIT))s sig=$SIG suppress=$SUPPRESS ticket=$TICKET_N pendbr=$PEND_BR lastwoke=$((NOW-LAST_WOKE))s"; "$SCRIPT_DIR/budget_gate.sh" cognition "${TRIGGER:-none}" || echo "[dispatch] dry: budget=BLOCK"; exit 0; }
 [ -n "$TRIGGER" ] || exit 0
+# 同面重复唤抑制（量表行节流 10min 自证=抑制证据机读面;量表非升件不自喂唤）。
+if [ "$SUPPRESS" = 1 ]; then
+	psql "$DSN" -qAt <<SQL >/dev/null 2>&1 || true # tolerate: 抑制账写败=本拍静默退,抑制语义不受阻
+INSERT INTO ops_event(seat,event,ticket,note)
+SELECT '唤知机','量表','wake_suppress','sig=$SIG trigger=$TRIGGER——同面已消费(esc/支tip/回执sha未变),重唤抑制'
+WHERE NOT EXISTS (SELECT 1 FROM ops_event WHERE ticket='wake_suppress' AND ts>now()-interval '10 minutes')
+SQL
+	exit 0
+fi
 
 # 单飞闸: o-cognition-<epoch> 会话件 active 即退(串行认知)。
 # 闸面剔自身——dispatch unit 名也在 o-cognition-* glob 下,不剔=自锁死
@@ -332,6 +388,31 @@ UNIT="o-cognition-$(date +%s)"
 # O-59240 统一预算闸（cognition-economics §2.3——五类 dispatcher 同一入口,
 # systemd-run 前必过;闸判径单点在此函数,零第二套判径）。
 "$SCRIPT_DIR/budget_gate.sh" cognition "$TRIGGER" || exit 0
+
+# O-59241 模型路由（§3.2）：钱径类 crit（谱={钱径,对账,账链断,资金闸,
+# 死刑}——literal'钱径'=设计钦定深审面,生产14d升件类谱 68 行实证
+# [复审#59572③返修];对账/账链断/资金闸/死刑=钱径复杂诊断子面）在案
+# →deep 键（候选 swe-2-1-max）；余常规扫描/await/sweep→triage 键
+# （候选 swe-2-1-high）。键缺/型坏/词表外=fail-closed block
+# 不猜默认档；业主显式域=人工唤起携 COG_RUN_MODEL 不经本径;
+# worker high 档不变(派工闸本径自过预算,不绕闸)。
+MONEY_N=$(psql "$DSN" -qAt -c "SELECT count(*) FROM ops_esc_pending
+	WHERE esc_class IN ('钱径','对账','账链断','资金闸','死刑')" 2>/dev/null)
+if ! [[ "$MONEY_N" =~ ^[0-9]+$ ]]; then
+	echo "[dispatch] model_route: 钱径类计数读败——fail-closed block" >&2; exit 0
+fi
+MODEL_KEY=cognition.model.triage; [ "$MONEY_N" -gt 0 ] && MODEL_KEY=cognition.model.deep
+MODEL=$(psql "$DSN" -qAt -c "SELECT value#>>'{}' FROM app_config WHERE key='$MODEL_KEY'" 2>/dev/null)
+case "$MODEL" in
+	swe-2-1-max|swe-2-1-xhigh|swe-2-1-high|swe-2-max|swe-2-high|swe-2-medium|swe-2-flash-high) ;;
+	*) psql "$DSN" -qAt <<SQL >/dev/null 2>&1 || true # tolerate: block账写败=stderr留迹,阻止语义不受阻
+INSERT INTO ops_event(seat,event,ticket,note)
+SELECT '唤知机','量表','wake_block','reason=model_cfg_unreadable key=$MODEL_KEY val=${MODEL:-NULL} trigger=$TRIGGER'
+WHERE NOT EXISTS (SELECT 1 FROM ops_event WHERE ticket='wake_block' AND ts>now()-interval '10 minutes')
+SQL
+		echo "[dispatch] model_route block: $MODEL_KEY=${MODEL:-NULL} 键缺/型坏/词表外 fail-closed" >&2
+		exit 0 ;;
+esac
 
 # 跨机单飞闸（T-0521 认知双活根修）：本机 systemd 闸只管本机面——第二台
 # dispatch 机同拍=双会话双处置双账。PG advisory lock(7969) 序列化临界区,
@@ -351,7 +432,7 @@ UNIT="o-cognition-$(date +%s)"
 WON=$(psql "$DSN" -qAt <<SQL
 SELECT pg_advisory_lock(7969);
 INSERT INTO ops_event(seat,event,ticket,note)
-SELECT '唤知机','唤起','','unit=$UNIT host=$(hostname) trigger=$TRIGGER pend=$N'
+SELECT '唤知机','唤起','','unit=$UNIT host=$(hostname) trigger=$TRIGGER pend=$N sig=$SIG model=$MODEL'
 WHERE NOT EXISTS (
 	SELECT 1 FROM ops_event e
 	WHERE e.seat='唤知机' AND e.event='唤起' AND e.ts>now()-interval '30 minutes'
@@ -430,7 +511,7 @@ systemd-run --user --unit="$UNIT" --collect \
 	--property=Description="唤知会话(trigger=$TRIGGER)" \
 	--property=RuntimeMaxSec=7200 \
 	--setenv=COG_UNIT="$UNIT" \
-	--setenv=COG_RUN_MODEL=swe-2-1-max \
+	--setenv=COG_RUN_MODEL="$MODEL" \
 	"$SCRIPT_DIR/run.sh" || {
 		psql "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
 			VALUES('唤知机','唤起败','','unit=$UNIT host=$(hostname) trigger=$TRIGGER spawn落败')" >/dev/null 2>&1
