@@ -68,25 +68,26 @@ run_case() { # $1=tag
 
 insert_line() { grep -A4 "INSERT INTO fin_llm_usage" "$T/psql.log" | tr -d '[:space:]'; }
 
-# ①新会话无水印→delta=total
+# ①新会话无水印→delta=total（O-59241：INSERT 尾携 unit/outcome 列——
+# 断言面照新列形）
 rm -rf "$T/rt"; mkdir -p "$T/rt"
 run_case new
-insert_line | grep -qF "10,100,90,5,10,100,90,5)" \
-	&& ok "无水印 delta=total(10,100,90,5)" || bad "新会话 delta 错: $(insert_line | tail -1)"
+insert_line | grep -qF "10,100,90,5,10,100,90,5,:'outcome')" \
+	&& ok "无水印 delta=total(10,100,90,5)+outcome列" || bad "新会话 delta 错: $(insert_line | tail -1)"
 
 # ②续会话 watermark(5,60,50,3)→delta=cur−last
 STUB_LAST='5|60|50|3|' STUB_LIST='[{"session_id":"sess-a"}]' run_case resume
-insert_line | grep -qF "10,100,90,5,5,40,40,2)" \
+insert_line | grep -qF "10,100,90,5,5,40,40,2,:'outcome')" \
 	&& ok "续会话 delta=cur−last(5,40,40,2)" || bad "水印差分错: $(insert_line | tail -1)"
 
 # ③重复 total→delta 全 0 不双计
 STUB_LAST='10|100|90|5|' STUB_LIST='[{"session_id":"sess-a"}]' run_case repeat
-insert_line | grep -qF "10,100,90,5,0,0,0,0)" \
+insert_line | grep -qF "10,100,90,5,0,0,0,0,:'outcome')" \
 	&& ok "重复 total delta=0 不双计" || bad "重复双计: $(insert_line | tail -1)"
 
 # ④压缩重置 cur<last→delta=cur 禁负
 STUB_LAST='50|9000|8000|40|' STUB_LIST='[{"session_id":"sess-a"}]' run_case reset
-insert_line | grep -qF "10,100,90,5,10,100,90,5)" \
+insert_line | grep -qF "10,100,90,5,10,100,90,5,:'outcome')" \
 	&& ok "压缩重置 delta=cur 禁负" || bad "重置 delta 错: $(insert_line | tail -1)"
 
 # ⑤export 坏→usage_unreadable 升件+禁续标+零虚构行
