@@ -268,7 +268,7 @@ SQL
 ```
 
 判读（全绿=只记不动）:
-- models/ant 唤起 24h 双零=认知双死邻。
+- models/sg 唤起 24h 双零=认知双死邻。
 - expect_* 在册=对应器官断供走升件径;自问未答堆积=muse 喂料账。
 - 方向书 fill 面在 fin_paper_fill(roster_rw 无读权,fill 级核账走业主
   根径或量表帧推断);funding 窗=OKX 8h 一拍,窗间零新增是常态非断供。
