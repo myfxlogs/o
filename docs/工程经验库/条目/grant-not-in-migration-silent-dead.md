@@ -4,11 +4,11 @@ id: grant-not-in-migration-silent-dead
 kind: pitfall
 risk: high
 status: verified
-keywords: [GRANT, permission denied, 迁移, roster_rw, projector_rw, 静默哑死, "|| echo 0", fin_econ_lesson, md_regime, fin_partner_payable, md_account_events, review_rw]
+keywords: [GRANT, permission denied, 迁移, roster_rw, projector_rw, 静默哑死, "|| echo 0", fin_econ_lesson, md_regime, fin_partner_payable, md_account_events, review_rw, fin_llm_usage]
 scope: [migrations, internal/projector, scripts/meta, SG/OCI 消费凭据面]
-summary: 新表迁移只 CREATE 不 GRANT——消费角色（projector_rw/roster_rw）零权，读径 error 被兜底吞成「零行/skip」静默哑死，fin_0100/fin_0102 三犯实证；fin_0284×review_rw 2026-12-01 再犯
+summary: 新表迁移只 CREATE 不 GRANT——消费角色（projector_rw/roster_rw）零权，读径 error 被兜底吞成「零行/skip」静默哑死，fin_0100/fin_0102 三犯实证；fin_0284×review_rw 2026-12-01 再犯；fin_0316×roster_rw 2026-12-03 五犯（只授审计角漏实际读写角色）
 first_seen: 2026-11-03
-last_verified: 2026-12-01
+last_verified: 2026-12-03
 skills: [生产取证, 协议面取证]
 evidence_refs:
   - type: doc
@@ -17,6 +17,8 @@ evidence_refs:
     ref: fin_0102 fin_econ_lesson 漏 roster_rw SELECT/UPDATE——verdict_tick 闸询「|| echo 0」吞成 pending=0 永 skip；手工 GRANT 解锁（2026-11-03）
   - type: server_fact
     ref: fin_0284 fin_partner_payable 漏 review_rw SELECT——OCI o-research 实连 permission denied，Binance DCI 545 件全列 coins_absent；md_account_events 流缓存读面同漏权（2026-12-01）
+  - type: server_fact
+    ref: fin_0316 fin_llm_usage 只授 o_fin_ro 漏 roster_rw SELECT/INSERT+fin_llm_usage_id_seq USAGE——FIN_PG_DSN 实际读写角色零权，run.sh 水印读败/budget_gate 日计数读败/INSERT permission denied rc=3，认知恢复被阻断（2026-12-03，fin_0320 补授）
 ---
 
 ## 情境
@@ -35,7 +37,12 @@ evidence_refs:
 - 更早 fin_0098/0099 同款前科在案（票据记）；
 - fin_0284 fin_partner_payable（2026-12-01）：review_rw 零 SELECT
   →`binanceCoins` 返 err→545 件 bnd-dci 全列 `coins_absent`；同案
-  md_account_events 流缓存读面也漏权——消费凭据真连直查即显形。
+  md_account_events 流缓存读面也漏权——消费凭据真连直查即显形；
+- fin_0316 fin_llm_usage（2026-12-03）：只授 o_fin_ro 审计角、漏
+  roster_rw 实际读写角色 SELECT/INSERT+序列 USAGE——新变体：
+  授权给了「看得见的角色」漏了「干活的角色」，fail-closed 链
+  （usage_unreadable/usage_write_failed/budget_gate 读败）把漏权
+  放大成认知恢复全阻断；fin_0320 补最小三件。
 
 ## 根因
 
