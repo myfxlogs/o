@@ -514,7 +514,7 @@ PY
 	# live+终写双写须去重）。此处取 session 全窗累计总量而非本场增量——
 	# fin_llm_usage 水印语义=session cumulative total，续会话差分不双计。
 	if [ -z "$UOUT" ]; then
-		[ -n "${CAP_SID:-}" ] || CAP_SID=$(cap_resolve_sid 2>/dev/null || true)
+		[ -n "${CAP_SID:-}" ] || CAP_SID=$(cap_resolve_sid 2>/dev/null || true) # tolerate: sid解析败=量测全盲——UOUT空后走 usage_unreadable 如实径，不虚构零成本
 		if [ -n "${CAP_SID:-}" ]; then
 			UOUT=$(python3 - "$DEVIN_DATA/sessions.db" "$CAP_SID" 2>/dev/null <<'PY'
 import sqlite3,sys
