@@ -393,6 +393,8 @@ internal/research/ossfam -> internal/platform/writefail
 internal/research/regime -> internal/platform/writefail
 internal/research/scout -> internal/platform/writefail
 internal/research/sigdist -> internal/platform/writefail
+# O-60810：venue 新品普查探针升件同 escpost 唯一 Go 写径（mktstruct 同例）。
+internal/research/instcensus -> internal/platform/escpost
 # O-60730：市场结构探针升件走 escpost 唯一 Go 写径（工单#47357
 # 钦定单源——research/* 裸 INSERT 先例皆前规旧件，新件照新径）。
 internal/research/mktstruct -> internal/platform/escpost

@@ -20,6 +20,7 @@ import (
 // 内嵌 fin_venue_untradeable 黑名单滤——T-0142 语义随件）。
 func universeWire(getCli func() *okxexec.Client, pool *pgxpool.Pool) (*okxws.UniverseCatalog, func(ctx context.Context) ([]string, error)) {
 	uni := okxws.NewUniverseCatalog(universeGet(getCli), okxws.UniverseTTL)
+	coreUni = uni // O-60810——同拍探胞访问口登记（单源禁第二套——注册非复制）
 	return uni, func(ctx context.Context) ([]string, error) {
 		syms, err := uni.Symbols(ctx)
 		if err != nil {
@@ -28,6 +29,11 @@ func universeWire(getCli func() *okxexec.Client, pool *pgxpool.Pool) (*okxws.Uni
 		return dropUntradeable(ctx, pool, syms), nil
 	}
 }
+
+// coreUni 包级供给件登记口（O-60810——universeWire 装配时注册,escLoop
+// 同拍探胞经此同读同一目录件；注册先于 escLoop goroutine 起=happens-before
+// 成立,单写多读零竞态；nil=装配未达=消费胞让位）。
+var coreUni *okxws.UniverseCatalog
 
 // universeGet 懒客 REST 公开读件（okcli 凭据件后至——每拍自取；nil=无凭据
 // 公开面直读降级）。

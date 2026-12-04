@@ -9,7 +9,11 @@
 #     调研/业主手注研究席事件(venue新品等机检缺席面的人工注入口,
 #     SKILL「决策席/CEO可手动代发同类事件」钦定)(tk#<id>记源);
 #   ③ fin_venue_candidate state='recommended'——T-0300 达阈=注册
-#     清单起草(venue=<名>记源,30d重发闸后新请求=新唤)。
+#     清单起草(venue=<名>记源,30d重发闸后新请求=新唤);
+#   ④ ops_esc_pending esc_class='venue_inst_newclass' 未决——O-60810
+#     venue 新品普查·新资产类直送档（代币化股票级=研究席直送钦定；
+#     vcenclass=<class>:<YYYY-MM-DD> 日闸键聚合唤起——同日多帧一唤,
+#     研究席按类处置不逐 inst 烧会话）。
 #   去重=唤起行载源键(esc#/tk#/venue=)——同键已唤不重唤,败重唤
 #     (NOT EXISTS 只认 '唤起' 行,唤起败不吞源键);
 #   空扫簇退避=2h唤起≥3拍而研究席产出零行(同工人道同构——连唤
@@ -70,6 +74,13 @@ WHERE c.state='recommended'
 AND NOT EXISTS (SELECT 1 FROM ops_event x
 	WHERE x.seat='研究机' AND x.event='唤起'
 	AND x.ts > c.last_request_at AND x.note ~ ('trigger=venue='||c.venue||'([^a-zA-Z0-9._-]|$)'))
+UNION ALL
+SELECT DISTINCT 'vcenclass=venue_inst_newclass:'||to_char(now(),'YYYY-MM-DD')
+FROM ops_esc_pending e
+WHERE e.esc_class='venue_inst_newclass'
+AND NOT EXISTS (SELECT 1 FROM ops_event x
+	WHERE x.seat='研究机' AND x.event='唤起'
+	AND x.note ~ ('trigger=vcenclass=venue_inst_newclass:'||to_char(now(),'YYYY-MM-DD')||'([^0-9A-Za-z_]|$)'))
 SQL
 )
 TRIGGERS=$(printf '%s\n' "$TRIGGERS" | grep -v '^$' | paste -sd' ' -)
