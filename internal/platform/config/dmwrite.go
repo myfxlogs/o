@@ -145,6 +145,8 @@ var ownerKeyGlobs = []string{
 	"cognition.budget.inflight_burn_p90_tok_s",    // 在飞帽量测缺席期墙钟当量换算率（O-60780——equiv=prompt帽÷burn_p90,初值4800）
 	"cognition.model.triage",                      // 常规扫描/await批量模型档（O-59241——候选swe-2-1-high）
 	"cognition.model.deep",                        // 钱径复杂诊断深审模型档（O-59241——候选swe-2-1-max）
+	"cognition.budget.dream_daily_tokens",         // 做梦日prompt帽（O-60770——400K=醒着日预算5%,DM写径不可达）
+	"cognition.prompt.mode",                       // 冷启注入模式（O-60770——full影子期/card迁移态,翻切归业主显式写径）
 }
 
 // credentialRE 凭证形键硬拒（先于一切通配——任何键形含凭证词即 owner；

@@ -60,7 +60,22 @@ o_worker_ensure_runtime_dir || { REASON=runtime_dir_fail; RC=1; exit 1; }
 # dispatcher 临时 unit 不继承 drop-in env,硬路径缺席→discovery 败→瞬死
 # 占跨机锁饿死好机×4。env 覆写在,PATH/$HOME 兜底在,猜径=fail-closed。
 DEVIN_BIN=${O_WORKER_DEVIN_BIN:-$(command -v devin 2>/dev/null || echo "$HOME/.local/bin/devin")}
-RUNBOOK=${COG_RUNBOOK:-$SCRIPT_DIR/runbook.md}
+# O-60770 冷启注入模式（dream-organ canonical §3 迁移径）：full=runbook
+# 全文影子期默认；card=runbook_card 压缩卡态（目标冷启 ≤15KB）。owner 键
+# cognition.prompt.mode——翻切归业主显式写径非机械自翻;键缺/读败=full
+# 向后兼容（影子期零动是钦定默认）。dream 角色不走此径——runbook 由
+# dream.sh 显式 COG_RUNBOOK 钉死（巩固器不吃唤知卡态）。
+PMODE=full
+if [ -n "${FIN_DSN:-}" ]; then
+	_pv=$(psql "$FIN_DSN" -qAt -c "SELECT value#>>'{}' FROM app_config
+		WHERE key='cognition.prompt.mode'" 2>/dev/null || true) # tolerate: 读败=full 默认（键缺=影子期未部署=full 同义）
+	[ "$_pv" = "card" ] && PMODE=card
+fi
+if [ -z "${COG_RUNBOOK:-}" ]; then
+	RUNBOOK="$SCRIPT_DIR/runbook.md"; [ "$PMODE" = card ] && RUNBOOK="$SCRIPT_DIR/runbook_card.md"
+else
+	RUNBOOK=$COG_RUNBOOK
+fi
 [ -s "$RUNBOOK" ] || { echo "[cognition] runbook 缺: $RUNBOOK" >&2; REASON=runbook_missing; RC=2; exit 2; }
 
 # COG_ROLE 角色化（cognition 默认|audit 审计臂——同壳两席：会话目录
@@ -73,7 +88,8 @@ case "$COG_ROLE" in
 	worker)    SEAT=施工席; SEAT_MACHINE=施工机; HB_PREFIX=WRK- ;;
 	self)      SEAT=自我; SEAT_MACHINE=自我机; HB_PREFIX=SELF- ;;
 	research)  SEAT=研究席; SEAT_MACHINE=研究机; HB_PREFIX=RES- ;;
-	*) echo "[cognition] COG_ROLE 非法: $COG_ROLE（cognition|audit|worker|self|research）" >&2; REASON=cog_role_invalid; RC=2; exit 2 ;;
+	dream)     SEAT=做梦席; SEAT_MACHINE=做梦机; HB_PREFIX=DRM- ;;
+	*) echo "[cognition] COG_ROLE 非法: $COG_ROLE（cognition|audit|worker|self|research|dream）" >&2; REASON=cog_role_invalid; RC=2; exit 2 ;;
 esac
 
 export O_SEAT=$SEAT
@@ -117,8 +133,14 @@ else
 	[ "$quota_rc" -ne 1 ] && { echo "[cognition] quota state unreadable; refusing" >&2; REASON=quota_unreadable; hb stalled; exit 1; }
 fi
 
-SESSION_STATE=$(o_worker_session_state "$DEVIN_BIN")
-[ $? -ne 0 ] && { echo "[cognition] session discovery failed; refusing cold restart" >&2; REASON=session_discovery; hb stalled; exit 1; }
+if [ "$COG_ROLE" = dream ]; then
+	# 巩固会话=逐场独立新会话（canonical §1——巩固原料=增量快照非会话
+	# 历史,--continue 续烧=失明重灌违经济面;发现径整段跳过）。
+	SESSION_STATE=new
+else
+	SESSION_STATE=$(o_worker_session_state "$DEVIN_BIN")
+	[ $? -ne 0 ] && { echo "[cognition] session discovery failed; refusing cold restart" >&2; REASON=session_discovery; hb stalled; exit 1; }
+fi
 hb alive
 
 LOG_FILE=$(mktemp "$(o_worker_runtime_dir)/cognition.XXXXXX")
@@ -177,32 +199,53 @@ esac
 # KB 召回（T-0521：经验库只写不读根修）——recall.sh 按未决升件词面命中
 # 条目挂 prompt 尾：每场会话起手头已带命中案卷。败=空串静默（fail-open
 # 不阻主径）——会话见块照口径读件,无块=本拍零命中非库坏。
-if [ "$COG_ROLE" = audit ] && [ -n "${COG_RECALL_WORDS:-}" ]; then
-	RECALL=$("$SCRIPT_DIR/recall.sh" -w "$COG_RECALL_WORDS" 2>/dev/null || true) # tolerate: 同上
+if [ "$COG_ROLE" = dream ]; then
+	# 巩固器注入面=dream_runbook+原料档（canonical §1——不吃 KB 召回/
+	# 唤知状态卡：巩固对象=ops_event 增量非未决信号面）。
+	RECALL=""; CARD=""
+	PROMPT="$(cat "$RUNBOOK")"
+	if [ -n "${COG_DREAM_INPUT:-}" ] && [ -f "$COG_DREAM_INPUT" ]; then
+		PROMPT="$PROMPT
+
+## 巩固原料（dream.sh 机械组装——ops_event 非量表增量+现卡快照）
+$(cat "$COG_DREAM_INPUT")"
+	fi
 else
-	RECALL=$("$SCRIPT_DIR/recall.sh" 2>/dev/null || true) # tolerate: 召回败=知识面缺非闸面——空串静默不阻会话主径（runbook ①½ 生成面兜底）
-fi
-PROMPT=""
-# COG_SCOPE 审计域注入（dispatch 塞的域牌——非空即冠 prompt 首）。
-[ -n "${COG_SCOPE:-}" ] && PROMPT="## 本场审计域（dispatch 注入）
+	if [ "$COG_ROLE" = audit ] && [ -n "${COG_RECALL_WORDS:-}" ]; then
+		RECALL=$("$SCRIPT_DIR/recall.sh" -w "$COG_RECALL_WORDS" 2>/dev/null || true) # tolerate: 同上
+	else
+		RECALL=$("$SCRIPT_DIR/recall.sh" 2>/dev/null || true) # tolerate: 召回败=知识面缺非闸面——空串静默不阻会话主径（runbook ①½ 生成面兜底）
+	fi
+	PROMPT=""
+	# COG_SCOPE 审计域注入（dispatch 塞的域牌——非空即冠 prompt 首）。
+	[ -n "${COG_SCOPE:-}" ] && PROMPT="## 本场审计域（dispatch 注入）
 scope=$COG_SCOPE
 
 "
-PROMPT="$PROMPT$(cat "$RUNBOOK")"
-[ -n "$RECALL" ] && PROMPT="$PROMPT
+	PROMPT="$PROMPT$(cat "$RUNBOOK")"
+	[ -n "$RECALL" ] && PROMPT="$PROMPT
 
 ## KB 召回案卷（自动注入——按本拍未决升件词面命中 TOP8）
 先读命中条目再判案——案卷已按 scope/class/域词命中排在先；
 条目是判例 canon,命中即照口径,不符再查库。件径=部署树正本。
 $RECALL"
 
-# O-59241 机械状态卡（§4.2）——新会话只注入状态卡不继承全量历史;
-# SQL/脚本确定性生成零 LLM 摘要。败=空卡注入不阻主径。
-CARD=$("$SCRIPT_DIR/statecard.sh" 2>/dev/null || true) # tolerate: 卡生成败=空卡注入——runbook/召回面仍完整,不阻会话主径
-[ -n "$CARD" ] && PROMPT="$PROMPT
+	# O-59241 机械状态卡（§4.2）——新会话只注入状态卡不继承全量历史;
+	# SQL/脚本确定性生成零 LLM 摘要。败=空卡注入不阻主径。
+	CARD=$("$SCRIPT_DIR/statecard.sh" 2>/dev/null || true) # tolerate: 卡生成败=空卡注入——runbook/召回面仍完整,不阻会话主径
+	[ -n "$CARD" ] && PROMPT="$PROMPT
 
 ## 机械状态卡（唤起拍确定性生成——零 LLM 摘要）
 $CARD"
+fi
+
+# O-60770 注入量账（dream-organ §3 质量账源——冷启注入字节随场落
+# 量表行,dreamq.sh 日账聚合引用率/注入降幅；写败不阻会话主径）。
+[ -n "$FIN_DSN" ] && psql "$FIN_DSN" -qAt <<SQL >/dev/null 2>&1 || true # tolerate: 账行写败=审计面缺口非闸面
+INSERT INTO ops_event(seat,event,ticket,note)
+VALUES('$SEAT_MACHINE','量表','session_inject',
+ 'unit=$COG_UNIT role=$COG_ROLE mode=$PMODE inj_bytes=${#PROMPT} rb_bytes=$(wc -c < "$RUNBOOK") recall_bytes=${#RECALL} card_bytes=${#CARD}')
+SQL
 
 # O-59241 干跑口（生产验收径）：打印 resume 判词+阈读数+卡全文,零 devin
 # spawn——「上下文超限不续用∧状态卡完整」冻结期可验。FIN_DSN 先清防
@@ -606,6 +649,15 @@ if [ -n "$FIN_DSN" ]; then
 		>/dev/null 2>&1 || true # tolerate: outcome 账写败=日报读面缺角——不阻收口,usage 行仍携 outcome 字段
 fi
 [ -s "$TRANSCRIPT_FILE" ] || rm -f "$TRANSCRIPT_FILE"
+# O-60770 dream 尾段——巩固器产物 dream_cards.txt（SESSION_DIR 内）
+# 经 dream_cards.sh 校验落账（指针强制+fp 幂等+dream_run 水印账行；
+# 零产出/全废=零卡场账行照落防水印滞留）。校验败=本场账缺不虚构。
+if [ "$COG_ROLE" = dream ]; then
+	DREAM_WM="${COG_DREAM_WM:-0}" DREAM_UNIT="$COG_UNIT" \
+		"$SCRIPT_DIR/dream_cards.sh" "$SESSION_DIR/dream_cards.txt" \
+		|| true # tolerate: 校验器自管账行——败=零卡场水印不进,下轮同料重馈
+	rm -f "$SESSION_DIR/dream_cards.txt" # 已处理档清场（幂等——防下轮误吃陈档）
+fi
 [ "$OK" = 1 ] && rm -f "$CAP_MARKER" || true # tolerate: 完整场=禁续标自清（帽停标只在亡场续存）;rm 幂等败=标残留仅致下场保守禁续非失明
 [ "$OK" = 1 ] && hb done || hb dead
 exit 0

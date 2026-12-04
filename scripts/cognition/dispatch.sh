@@ -64,6 +64,16 @@ fi
 # 不碰对账/部署/钱径独立件；在 dispatcher 读未决面前执行，防「扫雪 treadmill」。
 python3 "$SCRIPT_DIR/esccompact.py" --write >/dev/null 2>&1 || true # tolerate: 压实败=本拍按原面触发，不因清扫件盲钱径
 
+# 做梦器官三细胞（工单O-60770——canonical docs/designs/dream-organ.md）：
+# ①机械巩固层零 LLM SQL rollup——非量表增量按 scope 聚落 dream_card
+#   雏形（src=mech）,先跑保卡面不依赖解冻；
+# ②质量账日更 cell——引用率/注入字节/产速/腐烂存量四数落 dream_quality；
+# ③LLM 巩固器触发拍——达阈（≥500增量∨≥8收口∨12h）过 budget_gate
+#   role=dream 唤 o-dream-* 巩固单元（冻结期闸内自阻=静默常态）。
+"$SCRIPT_DIR/dream_rollup.sh" || true # tolerate: 机械巩固败=本拍零卡,主触发面不受阻
+"$SCRIPT_DIR/dreamq.sh" || true # tolerate: 质量账败=下拍补（当日幂等）
+"$SCRIPT_DIR/dream.sh" || true # tolerate: 触发判/闸/装配败=本拍静默,主触发面不受阻
+
 MIN_N=${COG_MIN_N:-1}; MIN_AGE=${COG_MIN_AGE:-600}; BURST_N=${COG_BURST_N:-5}
 
 # 未决升件: 后随 ops_event 无 note 引「升件#<id>」处置行=未处置。

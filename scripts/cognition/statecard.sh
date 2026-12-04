@@ -40,6 +40,19 @@ ARMED=$(q "SELECT CASE WHEN to_regclass('fin_cmc_write_intent') IS NULL THEN '(�
 	ELSE COALESCE((SELECT string_agg(intent_id||' '||direction||'/'||mode||'@'||COALESCE(trigger_price::text,'市价'),'; ')
 		FROM fin_cmc_write_intent WHERE state='armed'),'无') END")
 LAST_CO=$(q "SELECT left(replace(note,E'\n',' '),180)||' @'||to_char(ts,'MM-DD HH24:MI') FROM ops_event WHERE event='会话收口' ORDER BY id DESC LIMIT 1")
+# O-60770 Tier-0 恒注小窗（dream-organ canonical §3 钦定——「巩固成什么」
+# ≤8 scope/≤4KB）：各 scope 最新 dream_card，stale=asof+hz<now 降权标非删。
+DREAM=$(q "SELECT 'card:'||substring(note from 'scope=([^ ]+)')||' rev'
+	||COALESCE(substring(note from 'rev=([0-9]+)'),'?')
+	||' '||left(substring(note from 'st=([^ ]+)'),60)
+	||CASE WHEN substring(note from 'hz=([0-9]+)h') IS NOT NULL
+		AND to_timestamp(substring(note from 'asof=([0-9-]+ [0-9:]+)'),'YYYY-MM-DD HH24:MI')
+		  + (substring(note from 'hz=([0-9]+)h')||'h')::interval < now()
+		THEN '(stale)' ELSE '' END
+	FROM (SELECT DISTINCT ON (substring(note from 'scope=([^ ]+)')) id, note
+		FROM ops_event WHERE ticket='dream_card'
+		ORDER BY substring(note from 'scope=([^ ]+)'), id DESC) c
+	ORDER BY id DESC LIMIT 8")
 
 # 在飞支=未并 master 远端支@tip（落地队列机械在飞面——会话见名即知
 # 「机械队已认，不靠 LLM 反复确认」;fetch 败=不可知如实显）。
@@ -65,4 +78,5 @@ open_tickets=$(sec "$OPEN_T" '无')
 armed_intents=$(sec "$ARMED" '无')
 inflight_branches=$BRS
 last_closeout=$(sec "$LAST_CO" '?')
+dream_cards=$(sec "$DREAM" '无')
 EOF

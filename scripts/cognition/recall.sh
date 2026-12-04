@@ -57,3 +57,50 @@ done | sort | uniq -c | sort -rn | head -8 | while read -r n f; do
 	lib=$(basename "$(dirname "$(dirname "$f")")")
 	printf -- "- %s:%s — %s（%s，命中 %d 词）\n" "$lib" "$id" "$disp" "$f" "$n"
 done
+
+# O-60770 双料面第二库（dream-organ canonical §3 Tier-1 钦定）——KB=长记性
+# 判例（只增不朽）；dream_card=中期情景记忆（工作状态/未决谱/域动态,
+# 可腐烂）。同一 token 面同打分器,TOP4 封顶；stale=asof+hz<now 降权标注
+# 不删（回忆老化非焚毁——canonical §2 钦定词）。
+ENVF="${REPORT_ENV_FILE:-/opt/o-research/env}"
+DDSN=$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"')
+[ -n "$DDSN" ] || exit 0
+# 各 scope 最新卡集（60d 窗 60 卡封顶——latest-per-scope wins 读面钦定）
+CARDS=$(psql "$DDSN" -qAt -F'|' <<'SQL' 2>/dev/null
+SELECT id, note FROM (
+	SELECT DISTINCT ON (substring(note from 'scope=([^ ]+)')) id, ts, note
+	FROM ops_event
+	WHERE ticket='dream_card' AND ts>now()-interval '60 days'
+	ORDER BY substring(note from 'scope=([^ ]+)'), id DESC
+) c ORDER BY ts DESC LIMIT 60
+SQL
+)
+[ -n "$CARDS" ] || exit 0
+NOW_E=$(date +%s)
+printf '%s\n' "$CARDS" | while IFS='|' read -r cid note; do
+	hits=0
+	while IFS= read -r tok; do
+		printf '%s' "$note" | grep -qF "$tok" && hits=$((hits+1))
+	done <<<"$TOKENS"
+	[ "$hits" -gt 0 ] && printf '%s\t%s\t%s\n' "$hits" "$cid" "$note"
+done | sort -rn | head -4 | while IFS=$'\t' read -r hits cid note; do
+	scope=$(printf '%s' "$note" | grep -oE 'scope=[^ ]*' | head -1 | cut -d= -f2)
+	rev=$(printf '%s' "$note" | grep -oE 'rev=[0-9]+' | head -1 | cut -d= -f2)
+	hz=$(printf '%s' "$note" | grep -oE 'hz=[^ ]*' | head -1 | cut -d= -f2)
+	asof=$(printf '%s' "$note" | grep -oE 'asof=[^ ]* [0-9:]+' | head -1 | sed 's/asof=//')
+	st=$(printf '%s' "$note" | grep -oE 'st=[^ ]*' | head -1 | cut -d= -f2- | cut -c1-70 | tr '_' ' ')
+	conf=$(printf '%s' "$note" | grep -oE 'conf=[a-z]+' | head -1 | cut -d= -f2)
+	evn=$(printf '%s' "$note" | grep -oE 'ev=[^ ]*' | head -1 | tr ',' '\n' | grep -c '#')
+	# stale 判=asof+hz<now（hz=inf 永不陈；读面降权非删除）
+	stale=fresh
+	case "$hz" in
+		inf) ;;
+		*h) _a=$(date -d "$asof" +%s 2>/dev/null || echo 0)
+		    [ "$((_a + ${hz%h} * 3600))" -lt "$NOW_E" ] && stale=stale ;;
+		*d) _a=$(date -d "$asof" +%s 2>/dev/null || echo 0)
+		    [ "$((_a + ${hz%d} * 86400))" -lt "$NOW_E" ] && stale=stale ;;
+	esac
+	mark=""; [ "$stale" = stale ] && mark="【stale 降权——判词前对拍原行】"
+	printf -- "- dream_card#%s %s rev%s %s（%s · conf=%s · ev=%s证 · 命中%d词）%s\n" \
+		"$cid" "$scope" "$rev" "$st" "$stale" "$conf" "$evn" "$hits" "$mark"
+done
