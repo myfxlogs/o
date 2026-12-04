@@ -72,13 +72,25 @@ func (c coreService) ownerModelBeat(ctx context.Context, deadSince map[string]ti
 		}
 		rows.Close()
 	}
+	// 口径账覆盖帧件（O-60860——十键+补充口径行数/末键入指纹：
+	// 新口径落账=谱变新帧，覆盖率漂移自态账可见）
+	var keys int
+	var keyTail string
+	if err := c.pool.QueryRow(ctx, `SELECT count(DISTINCT
+		substring(note from '意图/([a-z0-9-]+)')),
+		COALESCE((SELECT substring(note from '意图/([a-z0-9-]+)')
+			FROM ops_event WHERE event='口径' AND ticket='owner_intent'
+			ORDER BY id DESC LIMIT 1),'-')
+		FROM ops_event WHERE event='口径' AND ticket='owner_intent'`).Scan(&keys, &keyTail); err != nil {
+		keys, keyTail = -1, "读败"
+	}
 	askS, pokeS := strings.Join(ask, "|"), strings.Join(poke, "|")
-	fp := fpHash([]string{askS, pokeS})
+	fp := fpHash([]string{askS, pokeS, fmt.Sprint(keys)})
 	if !gaugeDue(ctx, c, "owner_model", fp, 20*time.Hour) {
 		return
 	}
-	note := fmt.Sprintf("v=%s 懂你: 请托[%s] 点破域30d[%s]",
-		fp, orNone(askS), orNone(pokeS))
+	note := fmt.Sprintf("v=%s 懂你: 请托[%s] 点破域30d[%s] 口径键=%d(末=%s)",
+		fp, orNone(askS), orNone(pokeS), keys, keyTail)
 	if _, err := c.pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note)
 		VALUES('探测席','量表','owner_model',$1)`, note); err != nil {
 		return
