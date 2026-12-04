@@ -66,6 +66,19 @@
   - 设计态缺席（单边陈=该对缺席如实/语义空态面）→销+定性。
   注意：复绿时升件环已落「升件#id 复绿」自闭行者不在未决面——
   摸到即已销，勿重复处置。
+- **单元死**（seat=探测席 esc_class=单元死 scope=unit_<席名>——
+  O-60910 数据集鲜度普查双因分立第二类：产单元 roster 心跳陈>5min
+  且其支撑数据集断流在案）→
+  - 已复绿→销+note 引「心跳回/断流消」证据——fin_employee_registry
+    last_beat 现查+对应 ds_* 断流票状态二证其一；
+  - 仍死→`systemctl --user status <对应unit>`（repair 白名单三件
+    o-collecto/o-projector/o-research 可重启臂）+`md_repair_log`
+    在案否——能修先修再销，修不了销+note 定性归要码修径；
+  - 席位改名/退役=roster 面失配非单元死——查 fin_employee_registry
+    同名变体，销+note 载实。
+  注意：本类只在「数据集断流在案」时点火——孤立心跳陈不报；
+  因判词细分（下游堵/心跳不可考/心跳面缺）载在同 scope 断流票
+  note，勿与本类混读。
 - **资金闸**（seat=探测席 esc_class=资金闸 scope=cap_hit|idle_capital 的升件
   ——o-core 部署缺口探产物，cap_hit=需额≥90% 敞口闸、idle_capital=需额
   <25% 净值而 live 在册；业主令「资金分配决策权整体下放 RSI/system」
