@@ -207,9 +207,14 @@ grep -q "steps=2 prompt=240000" "$T/psql.log" \
 	|| bad "去重/阈值证据缺: $(grep -o 'steps=[0-9]* prompt=[0-9-]*' "$T/psql.log" | head -1)"
 grep -q "ops_esc.*inflight_cap_prompt\|prefix=inflight_cap_prompt" "$T/psql.log" \
 	&& ok "token 帽→升件径调用（非静默杀）" || bad "token 帽无升件账"
-grep -q "usage_unreadable" "$T/psql.log" \
-	&& ok "SIGINT 停+export 缺席（真实在飞形）→usage_unreadable 如实径" \
-	|| bad "帽停场 usage_unreadable 缺行"
+grep -q "INSERT INTO fin_llm_usage" "$T/psql.log" \
+	&& ok "SIGINT 停+export 缺席→sessions.db 流径 usage 兜底落账" \
+	|| bad "帽停场流径 usage 缺行"
+grep -q "VALUES.*2,240000,0,2" "$T/psql.log" \
+	&& ok "帽停场 usage 数值=steps/prompt/cached/completion 流径累计实证" \
+	|| bad "帽停场 usage 数值不符"
+! grep -q "usage_unreadable" "$T/psql.log" \
+	&& ok "流径可量测→不误升 usage_unreadable" || bad "流径可量测仍误升 usage_unreadable"
 [ -f "$CAPDIR/.inflight-capped" ] \
 	&& ok "帽停→CAP_MARKER 落" || bad "帽停场 CAP_MARKER 缺"
 
@@ -259,19 +264,19 @@ grep -q "measure=degraded" "$T/psql.log" \
 grep -q "wall:5s" "$T/psql.log" \
 	&& ok "degraded→wall_eff=5s=equiv 换算实证(5000/1000)" || bad "wall_eff 换算错"
 
-# ⑤SIGINT 不应答→SIGKILL 兜底——流径量测下帽停,KILL 残档无 fm→
-# usage_unreadable 如实径接管（用量不可知是事实账；禁虚构零成本）
+# ⑤SIGINT 不应答→SIGKILL 兜底——流径量测下帽停,KILL 残档无 fm 仍
+# 由 sessions.db 流径补 usage（用量可知即必入账；db/export 双缺才升 unreadable）
 rm -f "$CAPDIR/.inflight-capped" "$CAPDIR/.usage-unreadable"
 STUB_GRACE=1 \
 	STUB_CAPCFG=$'cognition.budget.inflight_max_prompt_tokens|100\ncognition.budget.inflight_max_steps|999999\ncognition.budget.inflight_max_wallclock_s|999\ncognition.budget.inflight_burn_p90_tok_s|4800' \
 	STUB_TURNS=99 STUB_TOK_INC=80000 STUB_IGNORE_INT=1 run_case cap_kill
 [ "$(cap_reason)" = "reason=inflight_cap_prompt" ] \
 	&& ok "SIGINT 不应答→KILL 径帽停仍落账" || bad "KILL 径帽停账缺: $(cap_reason)"
-grep -q "usage_unreadable" "$T/psql.log" \
-	&& ok "SIGKILL 残档无 fm→usage_unreadable 如实径（不虚构）" \
-	|| bad "SIGKILL 场 usage_unreadable 缺行"
-[ -f "$CAPDIR/.usage-unreadable" ] \
-	&& ok "SIGKILL 残档→USAGE_MARKER 落" || bad "SIGKILL 场 USAGE_MARKER 缺"
+grep -q "INSERT INTO fin_llm_usage" "$T/psql.log" \
+	&& ok "SIGKILL 残档无 fm→sessions.db 流径 usage 仍闭环" \
+	|| bad "SIGKILL 场流径 usage 缺行"
+[ ! -f "$CAPDIR/.usage-unreadable" ] \
+	&& ok "SIGKILL 但 db 可量测→USAGE_MARKER 不落" || bad "SIGKILL 可量测场 USAGE_MARKER 误落"
 
 # ⑤b INT 应答补写终态 export→usage 水印闭环（outcome=blocked）
 rm -f "$CAPDIR/.inflight-capped" "$CAPDIR/.usage-unreadable"
