@@ -693,6 +693,23 @@ else
 		TMEM=$(printf '%s' "$LANDED" | awk '{printf "%s@%s ",$1,substr($2,1,9)}')
 		TSCOPE="landq_merge_red_train_$(printf '%s' "$LANDED" | md5sum | cut -c1-8)" # tolerate: md5sum 败=空→scope 退化 landq_merge_red_train_（仍分桶）
 		DIGEST=$(lq_fail_digest "$COUT")
+		# O-60820 合并点异常亡判据：digest 首败=<无关键行>=check_all 未走
+		# fail()径（fail 恒印 ❌ 关键行——无关键行=进程被杀/环境死非支
+		# 病灶；实证 12-02#58905 尾=fd6等锁行、12-04#62213 mktstruct 列
+		# 车持 fd6 互斥锁窗内 dream-build 假红烧 24h 同尖冷却）。首击=
+		# 落地暂缓不落败行（recent_fail 冷却不咬）下拍重试；同尖 24h 内
+		# 二连异常亡=疑支自带闸件病→落地败升件照旧人工定性（fail-closed）。
+		if printf '%s' "$DIGEST" | grep -qF '首败=[<无关键行>]'; then
+			_TIPRE=$(printf '%s' "$LANDED" | awk '{printf "%s|", $2}' | sed 's/|$//')
+			_ABN=$(q "SELECT count(*) FROM ops_event WHERE seat='落地件'
+				AND event='落地' AND note LIKE '%check_all异常亡%'
+				AND ts>now()-interval '24 hours' AND note ~ '$_TIPRE'" 2>/dev/null)
+			case "${_ABN:-0}" in ''|*[!0-9]*) _ABN=0;; esac
+			if [ "$_ABN" -lt 1 ]; then
+				fact "落地暂缓 列车$LN支 tips=$TTIPS 因=合并点check_all异常亡(无闸判红行=进程亡/环境死非支病灶) digest=$DIGEST——下拍重试"
+				exit 0
+			fi
+		fi
 		fact "落地败 列车$LN支 tips=$TTIPS 成员=$TMEM 因=合并点check_all红 digest=$DIGEST"
 		esc "$TSCOPE" "部署/landq_merge_red: 列车$LN支($TMEM)合并点check_all红 digest=$DIGEST——列组合红须人工定性(拆列/修支/撤票)"
 		exit 0

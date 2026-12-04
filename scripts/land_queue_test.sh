@@ -129,6 +129,7 @@ case "$sql" in
     for _t in ${T_REWORK_TIDS:-}; do [ "$_t" = "$_tid" ] && _rw=1; done
     echo "$_rw";;
   *EXTRACT*landq_starved*) echo "${T_STARVED_AGE:-99999}";;
+  *check_all异常亡*) echo "${T_ABN_COUNT:-0}";; # O-60820 异常亡二连计数桩——0=首击暂缓径
   *count*esc_scope*|*esc_scope*count*) echo "${T_ESC_ROWS:-0}";; # esc()去重计数桩——0=无在案升件→INSERT放行（列车冲突/合红升件断言面）
   *列车入列*)
     # 入列快照桩（O-54606）：T_ADMIT_SHAS=空格分隔已入列 tip 全sha——
@@ -816,6 +817,36 @@ _n2=$(grep -cE '落地败 (列车|支)' "$T/psql.log")
 [ "$_n2" -eq "$_n1" ] && ok "同尖24h败冷却跳支(败行数不变 $_n1)" \
   || bad "冷却失效新增落地败行 $_n1→$_n2"
 [ ! -s "$T/check.count" ] && ok "冷却跳支零重验" || bad "冷却跳支仍跑check_all"
+
+# ═══ O-60820：合并点异常亡——无闸判红行首击暂缓不烧冷却/二连升件 ═══
+echo "== 合并点check_all异常亡判据 =="
+new_case
+mk_branch "$T/o" fix/abndeath feat_ab.txt ab-content
+TIP=$(tip_of "$T/o" fix/abndeath); stamp "$T/o" "$TIP"
+echo master-moved2 > "$T/o/m3.txt"
+git -C "$T/o" add m3.txt && git -C "$T/o" commit -qm "master 进位2" \
+  && git -C "$T/o" push -qu origin master
+# 异常亡桩：rc1 但零闸判红行（模拟进程被杀——尾行=正常OK件非❌/FAIL）
+cat > "$T/stub_check_abn.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "── go build"
+echo "OK[some-gate] 四列全绿"
+exit 1
+EOF
+chmod +x "$T/stub_check_abn.sh"
+rm -f "$T/psql.log" "$T/check.count"
+run_lq T_REVIEW_OK=1 CHECK_COUNT_FILE="$T/check.count" O_LAND_CHECK_ALL="bash $T/stub_check_abn.sh"
+if landed "$T/o" "$TIP"; then bad "异常亡支竟落"; else ok "异常亡不落"; fi
+grep -q '落地暂缓.*check_all异常亡' "$T/psql.log" \
+  && ok "异常亡首击落地暂缓行" || bad "异常亡无暂缓行: $(grep '落地' "$T/psql.log" | tail -3)"
+grep -q '落地败 列车' "$T/psql.log" && bad "异常亡首击竟烧落地败(冷却误咬)" \
+  || ok "异常亡首击不烧落地败冷却"
+grep -q 'landq_merge_red' "$T/psql.log" && bad "异常亡首击竟升件" \
+  || ok "异常亡首击不升件"
+# 二连异常亡（同尖24h内）→落地败+升件照旧（疑支闸件病 fail-closed）
+run_lq T_REVIEW_OK=1 T_ABN_COUNT=1 CHECK_COUNT_FILE="$T/check.count" O_LAND_CHECK_ALL="bash $T/stub_check_abn.sh"
+grep -q '落地败 列车' "$T/psql.log" && ok "二连异常亡落地败行" || bad "二连异常亡无落地败"
+grep -q 'landq_merge_red' "$T/psql.log" && ok "二连异常亡升件在案" || bad "二连异常亡无升件"
 
 # ═══ O-54606：戳龄冻结——入列快照豁免陈戳（排队不计龄）+快径须鲜戳 ═══
 echo "== 入列快照 戳龄冻结 =="
