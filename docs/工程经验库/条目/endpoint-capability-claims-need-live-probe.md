@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: [API方言, 立票前提, 真户探针, from/to, withdrawal-history, 择源]
 scope: [integration, okx, design]
+mech: [mech#单源失明]
 summary: 立票钦定面里「某端点带某域」的能力断言（如 /asset/bills 带 from/to、withdrawal-history 漏内部转出）未真户实测即写死——施工择源时被探针逐条推翻（前提全反）；端点能力断言=可实测命题，落票前必真户探针钉死
 first_seen: 2026-11-01
 last_seen: 2026-11-01

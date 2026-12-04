@@ -6,6 +6,7 @@ risk: high
 status: fixed
 keywords: [增量归属, 维度错配, venue级汇总, 逐行扣减, 扇出, 申购流, earn_yield, 聚合粒度, 幂等复制, 相同金额跨键重复]
 scope: [增量/差分归属公式, 对账解释项扣减, 任何 row=f(row_prev, 聚合量) 形态的账本/统计写径, 多币种多维度池记账]
+mech: [mech#聚合当真]
 summary: 归属公式逐行执行却引用了比行更粗粒度的聚合量——`delta=equity−prev−flow` 按币种行跑，`flow` 却是 venue 级申购汇总，导致 USDT 的 $351.64 申购被从 binance:earn 全部 85 个币种行各扣一遍（每符号恰好一笔 −351.64，累计 −$30,367 假收益）。聚合量维度必须与逐行公式维度严格对齐，否则聚合量被应用 N 次（每行一次）。
 first_seen: 2026-10-17
 last_verified: 2026-10-17

@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: [o-projector, 八桥镜像, SG 冻结, PG-md 真源, md_signal, mt5_swap, carry_diff, 断供误诊, SG_PG_DSN, 127.0.0.1:5435, 双库对拍]
 scope: [OCI o-collecto, OCI o-projector, SG md_* 可见面, 数据断供诊断序, FIX-02]
+mech: [mech#同名不同券]
 summary: SG 面 md_* 行冻结≠采集死——o-collecto 真写目标=OCI 本机 PG-md（SG_PG_DSN 实值 127.0.0.1:5435，env 名骗人），SG 全部 md_* 行经 o-projector 镜像；镜像僵死（重启后零日志）时 SG 断供而采集臂健康。断供诊断第一步=真源 vs 镜像对拍+projector 日志，勿先入采集侧病灶
 first_seen: 2026-10-30
 last_verified: 2026-10-31

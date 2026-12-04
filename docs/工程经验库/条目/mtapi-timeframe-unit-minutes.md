@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: [PriceHistoryExMany, timeFrame, MQL5 ENUM_TIMEFRAMES, 周期错配, 周K伪日K, md_klines venue=mt5, confirm 前沿, 16408, 1440]
 scope: [internal/mt5 klines 面, md_klines venue='mt5' 数据面, mtapi 网关参数方言]
+mech: [mech#同名不同券]
 summary: mtapi PriceHistory* 族 timeFrame 域单位=分钟数非 MQL5 ENUM_TIMEFRAMES——生产 klines.go 误搬 PERIOD_D1=16408（分钟语义≈11.4d）被网关吸附 W1，全簿 67011 行周日戳周K伪装 1D 自 2021 存续；末棒新鲜+recv_ts 秒鲜使陈窗探测盲区，confirm 前沿周级翻旗=下游日棒消费方饿停表象。
 first_seen: 2026-11-24
 last_verified: 2026-11-24

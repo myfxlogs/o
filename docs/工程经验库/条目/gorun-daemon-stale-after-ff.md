@@ -4,6 +4,7 @@ title: go run 常驻件 ff 后续跑旧码——编译时点≠部署时点，�
 kind: pit
 date: 2026-11-24
 source: 工单O-35463（o-wakebus 11-22 编译旧码实证=lag窗漏读踹发丢死）
+mech: [mech#双源脱链]
 ---
 
 # go run 常驻件哑尸（ff 落地≠进程重载）

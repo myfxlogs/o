@@ -6,6 +6,7 @@ risk: medium
 status: verified
 keywords: [decomp, 分解件, 租金正支, template_ref, 命题族, 白名单, 域外邻火, funding-hedge, dir_perp_mom, O-49296]
 scope: [internal/portfolio/hunger, fin_paper_fill, fin_strategy.template_ref, decomp_pos_fragment]
+mech: [mech#同名不同券]
 summary: 分解判据「租金件正∧价差件负」只对「命题=收租」族成立语义——
   域外族（方向/DCD）fill 内 funding 类噪声被同形判据误吞成分解升件；
   修法=第一支限域 template_ref 租命题白名单，第二支保全局。

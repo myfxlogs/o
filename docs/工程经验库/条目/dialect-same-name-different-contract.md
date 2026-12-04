@@ -4,6 +4,7 @@ title: 同名不同券——canonical 锚定选型与「每族一行」确认粒
 kind: pit
 date: 2026-11-27
 source: O-41378（XAU-USDT-SWAP=0.001oz 微型张 vs XM GOLD#=100oz 标准手 实拉对拍）
+mech: [mech#同名不同券]
 ---
 
 # 同名不同券（O-41378 四件套根因层）

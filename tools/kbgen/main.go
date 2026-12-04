@@ -49,14 +49,15 @@ type Entry struct {
 	Skills        []string                 `yaml:"skills"`
 	EvidenceRefs  []map[string]interface{} `yaml:"evidence_refs"`
 	EALink        string                   `yaml:"ea_link"`
+	Mech          []string                 `yaml:"mech"`
 }
 
 const header = `# O 工程经验索引
 
 > 任务开始时读取一次；命中后读 docs/工程经验库/条目/<id>.md 全文（或 kbgen read <id>）。
 
-| id | kind | keywords | summary | status | risk |
-|----|------|----------|---------|--------|------|
+| id | kind | keywords | summary | status | risk | mech |
+|----|------|----------|---------|--------|------|------|
 `
 
 // parse 解析单个条目文件的 frontmatter（--- YAML ---）。
@@ -101,10 +102,15 @@ func keywordsCell(kw []string) string {
 	return sanitize(strings.Join(kw, " "))
 }
 
+func mechCell(mech []string) string {
+	return sanitize(strings.Join(mech, " "))
+}
+
 func renderRow(e *Entry) string {
-	return fmt.Sprintf("| %s | %s | %s | %s | %s | %s |",
+	return fmt.Sprintf("| %s | %s | %s | %s | %s | %s | %s |",
 		sanitize(e.ID), sanitize(e.Kind), keywordsCell(e.Keywords),
-		sanitize(e.Summary), sanitize(e.Status), sanitize(e.Risk))
+		sanitize(e.Summary), sanitize(e.Status), sanitize(e.Risk),
+		mechCell(e.Mech))
 }
 
 func render(entries []*Entry) []byte {

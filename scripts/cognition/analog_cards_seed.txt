@@ -1,0 +1,10 @@
+# O-60800 六族种子卡——canonical §0.2/§0.4 实案集即种子（ev=跨域各≥1指针，
+# dom=域轴标签；行契=空格分 k=v，st 下划线连写）。跑法：
+#   ANALOG_UNIT=O-60800 bash scripts/cognition/analog_cards.sh scripts/cognition/analog_cards_seed.txt
+# fp 幂等——重跑同纹卡跳（seed 文件可留作册面正本复核）。
+scope=mech#同名不同券 st=同名token跨界契约不同——键过边界即换约，对拍锚缺=错配自动化；适用域=venue接口/RPCwire/参数字典/符号映射 ev=dci-venue:kb:binance-dci-surface-dialect,connect-wire:kb:connect-wire-protojson-camelcase-vs-go-tag-snake conf=hi hz=inf src=canon-seed
+scope=mech#单源失明 st=唯一读源被当真值——源缺席/漂移=下游全链失明不自知；适用域=权益口径/写径票抑闸/腿账本判据 ev=equity-caliber:kb:equity-caliber-multi-consumer-drift,ledger-leg:kb:datedfut-leg-phantom-cashflow conf=hi hz=inf src=canon-seed
+scope=mech#聚合当真 st=聚合量被当行级真值分发——维度不齐=放大N倍；适用域=账簿聚合/预算帽/对账扣减 ev=ledger-agg:kb:aggregate-fingerprint-pooled-as-truth,recon-agg:kb:aggregate-fanout-into-rows conf=hi hz=inf src=canon-seed
+scope=mech#口径随消费 st=同一领域量多消费面平行接线各定口径=口径漂移；适用域=权益现读/探针判据/价读语义 ev=probe-predicate:kb:probe-predicate-null-anchor-seat-scope,markpx-readsite:kb:markpx-readsite-semantics-drift conf=hi hz=inf src=canon-seed
+scope=mech#双源脱链 st=两份同源状态脱链漂移——投影/守护/损益三面同根；适用域=eval桥接/守护进程/清仓账/静态豁免 ev=eval-bridge:kb:eval-card-as-proposal-bridge-gap,daemon-stale:kb:gorun-daemon-stale-after-ff conf=hi hz=inf src=canon-seed
+scope=mech#名册盲 st=感知半径=已知名册，名册外全盲——采集存在∧语义缺失=盲非暗；修法=名册对拍→盲区升件→评估；适用域=venue新品/探针universe/族谱水位 ev=mktstruct-probe:kb:probe-window-keyed-by-eligible-src-blind,venue-listing:kb:venue-newlisting-roster-blind-spot,venue-listing:#62268 conf=hi hz=inf src=canon-seed

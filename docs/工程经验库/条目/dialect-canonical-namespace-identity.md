@@ -4,6 +4,7 @@ title: dialect.canonical 命名空间——借净名落行=策略 inst_id 永不
 kind: pit
 date: 2026-11-27
 source: O-41379（O-41378 mint 臂 canonical=reg.Canonical 净名落行实证断层）
+mech: [mech#同名不同券]
 ---
 
 # canonical 借名落行断层（O-41379 根因层）

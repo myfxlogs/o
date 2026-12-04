@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: ["dd 硬线", "权益口径漂移", "AttachEquity", "WithEquity", "假回撤", "peak<=0", "dd_no_base", "户间划转", "T-0050", "T-0264"]
 scope: [cmd/core, internal/guard, internal/risk, venue 权益现读, okx]
+mech: [mech#单源失明, mech#口径随消费]
 summary: 同一领域量（venue 权益）两个消费面平行接线各定口径——T-0050 把 riskGate 权益扩成交易户+funding+Earn 三分量，dd 硬线 AttachEquity 仍只读交易户：停泊态 trading≈0→peak<=0 硬线空转、户间划转呈假回撤/假增长（误触全平+落闸）。同一领域量多消费面=单源闭包接线，禁平行口径
 first_seen: 2026-10-30
 last_verified: 2026-10-30

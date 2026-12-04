@@ -8,6 +8,7 @@ keywords: [datedFUT, -YYMMDD, legCash, legPx, phantom spot_sell, sz_unit,
   qty_base, contractInst, 合约域判据, fin_cashflow, fin_order_leg, basis]
 scope: [internal/trading/execution 腿账本落库面, internal/guard 平仓消歧面,
   OKX FUTURES 到期期货腿, basis 策略 datedFUT 腿]
+mech: [mech#单源失明]
 summary: instID 后缀域判据只排 -SWAP 未排 -YYMMDD datedFUT——到期期货腿误落
   base 域：legCash 产 phantom spot_* 现金行（持仓期账本虚增）+legPx
   sz_unit=base 误标（qty_base 张数随 base 域成币量假读）；合约域判据

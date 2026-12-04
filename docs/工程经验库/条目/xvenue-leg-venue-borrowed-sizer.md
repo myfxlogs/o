@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: [xvenue, guard, sizer, venue路由, mt5, 平仓量, 跨所]
 scope: [guard, execution, xvenue, close]
+mech: [mech#同名不同券]
 summary: 跨 venue 双腿平仓量决不许借 venue 现读件——mt5 腿抄 okx sizer=异 venue 误读开仓险
 first_seen: 2026-11-08
 last_seen: 2026-11-08

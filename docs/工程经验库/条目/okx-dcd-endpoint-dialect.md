@@ -6,6 +6,7 @@ risk: medium
 status: verified
 keywords: [OKX, sfp/dcd, 双币赢, 信封 code 数字型, order-history, 50110 IP 白名单, IPv6 egress, bill subType]
 scope: [internal/trading/okxexec, tools 探针族, venue 集成面]
+mech: [mech#同名不同券]
 summary: OKX sfp/dcd 端点族三坑——响应 code 为数字型（okxexec 信封 string 解析拒）、端点名猜错回 500 非 404（真名 order-history/order-status）、IP 白名单按出口栈族判（IPv6 egress 漂移即 50110）；dcd 资金流水真腿=/asset/bills type 160-163（/account/bills 同号段=type6 保证金子型非 dcd——O-33362 取证根修）
 first_seen: 2026-10-25
 last_verified: 2026-11-22

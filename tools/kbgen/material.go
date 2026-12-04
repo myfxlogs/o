@@ -3,9 +3,9 @@
 // 的唯一输入面，与索引同律入库再生物（gen 产、--check 在则验鲜、缺席合法
 // ——gitignored，召回自愈径兜底重生，禁手编）。列：
 //
-//	lib id kind status risk display text keywords scope skills
+//	lib id kind status risk display text keywords scope skills mech
 //
-// 多值字段（keywords/scope/skills）以 \x1f 连接；display=展示+低权匹配面，
+// 多值字段（keywords/scope/skills/mech）以 \x1f 连接；display=展示+低权匹配面，
 // text=补充可匹配文本（工程库空、经济库散文正文）。
 package main
 
@@ -19,7 +19,7 @@ import (
 
 const materialSep = "\x1f"
 
-const materialHeader = `# 检索物料（kbgen gen 自动生成禁手编）——TSV 列：lib id kind status risk display text keywords scope skills；keywords/scope/skills 为 ` + "\\x1f" + ` 连接多值
+const materialHeader = `# 检索物料（kbgen gen 自动生成禁手编）——TSV 列：lib id kind status risk display text keywords scope skills mech；keywords/scope/skills/mech 为 ` + "\\x1f" + ` 连接多值
 `
 
 // sanitizeTSV 机读面净化：剥离列分隔符/换行/多值分隔符（防字段错位）。
@@ -51,6 +51,7 @@ func renderMaterial(entries []*Entry) []byte {
 			"eng", sanitizeTSV(e.ID), sanitizeTSV(e.Kind), sanitizeTSV(e.Status),
 			sanitizeTSV(e.Risk), sanitizeTSV(e.Summary), "",
 			joinItems(e.Keywords), joinItems(e.Scope), joinItems(e.Skills),
+			joinItems(e.Mech),
 		}, "\t"))
 		buf.WriteByte('\n')
 	}
@@ -71,7 +72,7 @@ func renderEconMaterial(entries []econMat) []byte {
 		w.WriteString(strings.Join([]string{
 			"econ", sanitizeTSV(m.id), sanitizeTSV(m.kind), sanitizeTSV(m.status),
 			sanitizeTSV(m.risk), sanitizeTSV(m.display), sanitizeTSV(m.text),
-			joinItems(m.keywords), joinItems(m.scope), "",
+			joinItems(m.keywords), joinItems(m.scope), "", "",
 		}, "\t"))
 		w.WriteByte('\n')
 	}

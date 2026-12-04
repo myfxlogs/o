@@ -4,6 +4,7 @@ title: 跨 venue 配置值沿用单 venue 方言先例——m尾/#尾错配被 m
 kind: pit
 date: 2026-11-29
 source: 工单O-47396（xmglobal map闸方言错值——fin_0024 Exness m尾沿用至 XM）
+mech: [mech#同名不同券]
 ---
 
 # venue 符号方言尾缀沿用坑（xmglobal map 闸案）

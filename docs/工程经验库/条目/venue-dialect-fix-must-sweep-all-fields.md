@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: [binance, 方言, string|number, flexNum, hisrec, json unmarshal, 静默死, DepositRow, DCI]
 scope: [binanceexec, venue 客户端, 解析面]
+mech: [mech#同名不同券]
 summary: venue 数值字段 string|number 双态方言——修一个字段的解析错后必须全响应字段普查同型；单点修=下一字段连环炸。生产实证：hisrec id 钉 int64 而 venue 发 string→deposit 簿记 60s 连败 20h 零账无告警（读败只 log 下拍重试形=静默）。
 first_seen: 2026-11-30
 last_verified: 2026-11-30

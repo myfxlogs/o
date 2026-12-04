@@ -6,6 +6,7 @@ risk: high
 status: observed
 keywords: [fin_opp_eval, 投影谓词, fin_proposal, proposal_path, binance_exec_direct, OCI, SG, 镜像, 两池架构, 单池桩测, O-52778, O-50205]
 scope: [internal/projector, internal/research, cmd/core, md正本/SG镜像双池, 评估卡直消费链]
+mech: [mech#双源脱链]
 summary: 「评估卡即提案载体」类不走 fin_proposal 的直消费设计，必须同步核投影谓词——md 正本/SG 镜像两池下投影臂只认提案引用/在册策略键，直消费卡结构性永不到消费池，单池桩测全绿链却从未通过
 first_seen: 2026-12-01
 last_verified: 2026-12-01

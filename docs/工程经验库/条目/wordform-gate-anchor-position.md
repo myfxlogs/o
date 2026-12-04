@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: [词面闸, ops_event note, 正则谓词, LIKE, 锚定位, 方言, 全角冒号, 前缀互吞, aseat, dedup, unit=, 完工回执, 复审过, colon, ghost ticket, 产消守恒]
 scope: [scripts/cognition, scripts/land_queue.sh, cmd/core, ops_event 消费面, 唤起/收口/回执契约]
+mech: [mech#同名不同券]
 summary: 词面闸一律锚定位判——散文 note 非机器接口；写端产契约形（键=值/邻接/行首），读端按位取+尾界防前缀互吞；同族五发实证（colon/aseat双修/dedup幽灵/unit界缺/selfgap锚缺）
 first_seen: 2026-11-22
 last_verified: 2026-11-22
