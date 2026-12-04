@@ -36,6 +36,17 @@ const escEvery = 60 * time.Second
 // escDedupHours 同窗去重——同键 24h 至多一报（重启后 DB 同窗兜底内存丢忆）。
 const escDedupHours = 24
 
+// escRefractory 升件冷却册（O-60820）——键形=class/scope 闭集显式册：
+// 册内 scope 末次升件未逾冷期不重火（销票/处置引证后的抑撤复验也
+// 让位），冷期外照常。动机=断流/MT5 桥行情 vendor 已知不稳面持续死
+// 期内「销票→抑撤复验→复火」票周期致日内十余连火吸带宽（11-20~29
+// 桥真断 9d 实证 95 火≈10.5/日）；selfEscDemote 禁行（断流永不降
+// 级域）故取升件冷期=一日一帧粒度保信号不缩面。新键升级须明册防
+// 钱径信号静默误吞（同 selfEscDemote 闭集律）。
+var escRefractory = map[string]time.Duration{
+	"断流/MT5 桥行情": 24 * time.Hour,
+}
+
 // escLoop 常驻拍（状态机内存,24h dedup 在库;ctx 终=进程退;al=人端兜底告警器）。
 func (c coreService) escLoop(ctx context.Context, al *notify.Alerter) {
 	t := time.NewTicker(escEvery) // sched-exempt-ok：信号判定期界非业务轮询
@@ -213,6 +224,16 @@ func (c coreService) escalateUnresolved(ctx context.Context, class, scope, fp, n
 			}
 		}
 		note = "v=" + fp + " " + note
+	}
+	// 冷却册闸（O-60820）：册内 scope 末次升件未逾冷期=压一帧——读败
+	// 不抑（fail-open 升件优先，同指纹闸/未销闸读败径）。
+	if d, ok := escRefractory[class+"/"+scope]; ok && d > 0 {
+		var lastTS time.Time
+		if err := c.pool.QueryRow(ctx, `SELECT max(ts) FROM ops_event
+			WHERE event='升件' AND esc_class=$1 AND esc_scope=$2`,
+			class, scope).Scan(&lastTS); err == nil && !lastTS.IsZero() && time.Since(lastTS) < d {
+			return
+		}
 	}
 	var open int
 	// x 先 LIKE 剪非引用行再 regex（SG CPU 烧实证——无剪=逐 x 行

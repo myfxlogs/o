@@ -48,6 +48,57 @@ func TestFeedEscLifecycle(t *testing.T) {
 	}
 }
 
+// O-60820 escRefractory 冷却册：册内 scope 引证后冷期内不重火/
+// 冷期过复火/册外不受影响——断流/MT5 桥行情日内十余连火根修实证。
+func TestEscRefractory(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.Pool(t)
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM ops_event
+		WHERE esc_scope IN ('t_refr','t_refr_ctl','t_refr_exp')`); err != nil {
+		t.Fatalf("clean: %v", err)
+	}
+	escRefractory["断流/t_refr"] = time.Hour
+	escRefractory["断流/t_refr_exp"] = time.Nanosecond
+	defer delete(escRefractory, "断流/t_refr")
+	defer delete(escRefractory, "断流/t_refr_exp")
+	svc := coreService{pool: pool}
+	escN := func(scope string) int {
+		var n int
+		_ = pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+			WHERE event='升件' AND esc_class='断流' AND esc_scope=$1`, scope).Scan(&n)
+		return n
+	}
+	cite := func(scope string) { // 恢复行携升件#id 引证=销案语义（抑撤复验触发面）
+		svc.recoverNote(ctx, "断流", scope, time.Now().Add(-time.Minute))
+	}
+	svc.escalateUnresolved(ctx, "断流", "t_refr", "", "r1")
+	if n := escN("t_refr"); n != 1 {
+		t.Fatalf("首火 n=%d", n)
+	}
+	cite("t_refr")
+	svc.escalateUnresolved(ctx, "断流", "t_refr", "", "r2") // 冷期内压一帧
+	if n := escN("t_refr"); n != 1 {
+		t.Fatalf("冷期内重火 n=%d", n)
+	}
+	// 册外对照：引证后复火不受影响
+	svc.escalateUnresolved(ctx, "断流", "t_refr_ctl", "", "c1")
+	cite("t_refr_ctl")
+	svc.escalateUnresolved(ctx, "断流", "t_refr_ctl", "", "c2")
+	if n := escN("t_refr_ctl"); n != 2 {
+		t.Fatalf("册外复火 n=%d", n)
+	}
+	// 冷期过：纳秒登记=即过→引证后照火
+	svc.escalateUnresolved(ctx, "断流", "t_refr_exp", "", "e1")
+	cite("t_refr_exp")
+	svc.escalateUnresolved(ctx, "断流", "t_refr_exp", "", "e2")
+	if n := escN("t_refr_exp"); n != 2 {
+		t.Fatalf("冷期过复火 n=%d", n)
+	}
+}
+
 // O-46745 锚：MT5 桥行情面死判遇窗内 DEPLOY rc=0=本拍让位不升件；
 // 窗外（部署陈>10min）真断照升——部署重建瞬态噪声根修实证。
 func TestFeedEscDeployGrace(t *testing.T) {
