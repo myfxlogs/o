@@ -71,3 +71,16 @@ pnl 真 alpha 观测粒度饿死而序列仍"有数"，闸如实拦但拦的不�
   fin_opp_eval 按 (inst,template,direction) 最新 ts 与策略 entered_at
   差——「在册角色谓词覆盖」立项自查清单：凡消费面按 state 过滤，
   上游谓词须含同 state 集。
+
+## 同族实例（O-60920·md_dcd_product）
+
+第四例同型：qDcd 谓词 `product_id=ANY(dcdSet)`（dcdSet=fin_strategy
+`state<>'retired' AND template_ref LIKE 'dcd%'`）按「活策略角色」收窄，
+而消费面 btcdisp 挖矿BTC比价读 **md_dcd_product 全集 BTC-USD C 向在架
+产品**（市场面非策略域）——326 个 dcd 策略全退役→dcdSet=∅→SG 镜像
+11-10 起结构性冻结（OCI 扫描 44k 行鲜在 PG-md 正本侧，断的只是桥）。
+修法同律：谓词补消费臂 `(venue='okx' AND direction='C' AND uly LIKE
+'BTC-USD%')`——过期产品 ts 不再推进自然退出增量流，SG 存量行
+expiry>now() 由消费面自筛。判读先例：鲜度普查（O-60910 dsfresh）把
+「SG 冻结」误读成采集死——正本侧活、桥谓词窄=同型盲的新变体
+（断点在谓词不在采集单元）。
