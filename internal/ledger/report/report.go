@@ -16,8 +16,16 @@ import (
 // Bounds 期界。
 type Bounds struct{ Start, End time.Time }
 
+// Annualizer 年化判据注入面（O-60870——metrics.annualized 口径钉死=
+// cmd/core annualJudgment 判据输入单源：分子=fin_pnl_net 策略桶窗和、
+// 分母=部署本金窗时加权均值（<floor 回退 NAV，令#34702③+O-34963）。
+// 返回 ann=小数比率（前端 ×100 同旧 metrics 惯例）、base=实际分母、
+// tag=口径签（注入 note 用）、ok=可判。nil=年化键缺席如实不出
+// （不虚计 0%——读面"—"同 annualJudgment ok=false 律）。
+type Annualizer func(ctx context.Context, period string, b Bounds) (ann, base float64, tag string, ok bool)
+
 // Gen 一期报表聚合（幂等 UPSERT）。
-func Gen(ctx context.Context, pool *pgxpool.Pool, period string, b Bounds) error {
+func Gen(ctx context.Context, pool *pgxpool.Pool, period string, b Bounds, annual Annualizer) error {
 	m := map[string]any{}
 	q := func(sql string, dst *float64, args ...any) {
 		var v float64
@@ -58,18 +66,26 @@ func Gen(ctx context.Context, pool *pgxpool.Pool, period string, b Bounds) error
 	}
 	// T-0252：weekly 年化折算补齐——基数口径同 monthly 单源（lifetime fin_cashflow
 	// kind=deposit 累计），同式换系数（×12→×52）；daily 不补（日年化无经济义——裁定注记）。
-	var base, ann float64
+	// O-60870 根修：旧径=期净/终身充值×系数——分母 $47.5 万终身流水与部署
+	// 本金无关，年化 -0.1% 任何合理分母拼不出（业主实证锚）。口径改钉=
+	// annualJudgment 判据输入单源注入（部署窗时加权均值/floor 回退 NAV，
+	// 分子 fin_pnl_net 策略桶）——第二处算式=口径漂移温床禁私造；
+	// 注入缺席/不可判=键缺席如实（读面"—"非假 0%）。
+	var annTag string
 	if period == "weekly" || period == "monthly" {
-		q(`SELECT COALESCE(sum(amount),0) FROM fin_cashflow WHERE kind='deposit' AND ccy IN ('USDT','USD') `, &base)
-		mult := 12.0
-		if period == "weekly" {
-			mult = 52
+		if annual != nil {
+			if a, base, tag, ok := annual(ctx, period, b); ok {
+				m["annualized"] = a
+				m["capital_base"] = base
+				annTag = tag
+			}
 		}
-		if base > 0 {
-			ann = net / base * mult
+		if period == "weekly" && annTag != "" {
+			if note != "" {
+				note += "；"
+			}
+			note += "年化口径" + annTag // O-60870 可追溯面——分母口径签随周报
 		}
-		m["annualized"] = ann
-		m["capital_base"] = base
 		// 法证劈①成分钉（2026-11-21 浑水式法证——「策略在赚钱」假叙述：
 		// 全史实现盈亏万级但策略域净额分位级,全在业主现货腿。周/月报
 		// 拆 strategy_net(策略损益族 kinds)vs spot_leg_net(现货腿毛额)
@@ -90,7 +106,12 @@ func Gen(ctx context.Context, pool *pgxpool.Pool, period string, b Bounds) error
 		var retired int
 		q1(`SELECT count(*) FROM fin_strategy_transition WHERE to_state='retired' AND ts>=$1 AND ts<$2`, &retired, b.Start, b.End)
 		m["retired"] = retired
-		note = fmt.Sprintf("月净=%.4f 年化=%.4f（基数 %.0f）——赚亏/因/步三行交卷", net, ann, base)
+		if av, hasAnn := m["annualized"].(float64); hasAnn {
+			note = fmt.Sprintf("月净=%.4f 年化=%.4f%s——赚亏/因/步三行交卷",
+				net, av, annTag)
+		} else {
+			note = fmt.Sprintf("月净=%.4f 年化—（判据分母不可得如实缺）——赚亏/因/步三行交卷", net)
+		}
 	}
 	// T-0305：net_vs_earn=周净利−Earn 基线（周报口径钉式逐字搬——
 	// avg(net_usd,okx,USDT,近 N snap)×最新 earn rate×N/365；snap 缺=

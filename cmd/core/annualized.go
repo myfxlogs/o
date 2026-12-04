@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"time"
 
+	"o/internal/ledger/report"
 	"o/internal/platform/config"
 )
 
@@ -98,11 +99,20 @@ func annualDeployFloor(cfg *config.Client) float64 {
 // tag 随实际消费口径同源，读面显什么判据就吃什么。
 func (c coreService) annualJudgment(ctx context.Context, start, end time.Time,
 	net, days float64) (pct float64, ok bool, tag string) {
+	p, ok, tag, _ := c.annualJudgmentDenom(ctx, start, end, net, days)
+	return p, ok, tag
+}
+
+// annualJudgmentDenom 同 annualJudgment 另返实际分母（部署均值或
+// NAV 回退值；不可判=0）——O-60870 fin_report metrics.capital_base
+// 可追溯面同吃本出口，禁面侧另算分母。
+func (c coreService) annualJudgmentDenom(ctx context.Context, start, end time.Time,
+	net, days float64) (pct float64, ok bool, tag string, denom float64) {
 	dep, depOK, snap := c.deployedBasis(ctx, start, end)
 	floor := annualDeployFloor(c.cfg)
 	if depOK && dep >= floor {
 		p, ok := annualizedPct(net, days, dep)
-		return p, ok, annualDepTag(dep, depOK, snap)
+		return p, ok, annualDepTag(dep, depOK, snap), dep
 	}
 	depTxt := "?"
 	if depOK {
@@ -116,8 +126,27 @@ func (c coreService) annualJudgment(ctx context.Context, start, end time.Time,
 	if err := c.pool.QueryRow(ctx, `SELECT equity FROM md_equity_curve
 		WHERE ccy='NAV' AND ts>now()-interval '48 hours'
 		ORDER BY ts DESC LIMIT 1`).Scan(&nav); err != nil || nav == nil || *nav <= 0 {
-		return 0, false, tag
+		return 0, false, tag, 0
 	}
 	p, ok := annualizedPct(net, days, *nav)
-	return p, ok, tag
+	return p, ok, tag, *nav
+}
+
+// reportAnnualizer fin_report 年化注入面（O-60870——report.Gen 在
+// internal/ledger 不可 import cmd/core，判据输入单源 annualJudgment
+// 经本闭包回注 Runner.WithAnnualizer；分子=fin_pnl_net 策略桶窗和
+// 同 owner_beat/death_grad 消费面口径，窗=报表期界 [start,end)）。
+// ann 返回小数比率（pct/100——metrics.annualized 前端×100 同旧惯例）。
+func (c coreService) reportAnnualizer() report.Annualizer {
+	return func(ctx context.Context, _ string, b report.Bounds) (float64, float64, string, bool) {
+		var net float64
+		if err := c.pool.QueryRow(ctx,
+			`SELECT COALESCE(sum(amount),0) FROM fin_pnl_net
+			 WHERE occurred_at>=$1 AND occurred_at<$2`, b.Start, b.End).Scan(&net); err != nil {
+			return 0, 0, "", false
+		}
+		days := b.End.Sub(b.Start).Hours() / 24
+		pct, ok, tag, denom := c.annualJudgmentDenom(ctx, b.Start, b.End, net, days)
+		return pct / 100, denom, tag, ok
+	}
 }

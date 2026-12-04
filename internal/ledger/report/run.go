@@ -69,6 +69,7 @@ type Runner struct {
 	pusher *Pusher
 	cfg    *config.Client
 	nav    func(ctx context.Context) (map[string]float64, error) // T-0170 NAV 日拍源——按币原生量（业主令 2026-11-09：各币计各币不折换；nil=不拍）
+	annual Annualizer                                            // O-60870 年化判据注入面（nil=年化键缺席如实）
 }
 
 func NewRunner(pool *pgxpool.Pool, pusher *Pusher) *Runner {
@@ -84,6 +85,10 @@ func (r *Runner) WithNav(nav func(ctx context.Context) (map[string]float64, erro
 	r.nav = nav
 	return r
 }
+
+// WithAnnualizer 年化判据注入接线（O-60870——cmd/core annualJudgment
+// 单源经闭包回注；nil=不接=年化键缺席如实）。
+func (r *Runner) WithAnnualizer(a Annualizer) *Runner { r.annual = a; return r }
 
 // Run 注册+Beat+期界循环：boot 补推（重启查账漏界）→睡到下界→出行推送。
 func (r *Runner) Run(ctx context.Context, errc chan<- error) {
@@ -146,7 +151,7 @@ func (r *Runner) pushClosed(ctx context.Context, period string, b Bounds) {
 	if pushed {
 		return // 已推期不重推（连拍/重启幂等）
 	}
-	if err := Gen(ctx, r.pool, period, b); err != nil {
+	if err := Gen(ctx, r.pool, period, b, r.annual); err != nil {
 		log.Printf("[report] %s 终行生成败: %v", key, err)
 		return
 	}

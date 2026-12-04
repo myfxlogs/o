@@ -18,12 +18,12 @@ func TestReportGen(t *testing.T) {
 	}
 	now := time.Now()
 	for _, p := range []string{"daily", "weekly", "monthly"} {
-		if err := Gen(ctx, pool, p, BoundsOf(p, now)); err != nil {
+		if err := Gen(ctx, pool, p, BoundsOf(p, now), nil); err != nil {
 			t.Fatalf("%s gen: %v", p, err)
 		}
 	}
 	// 幂等锚：daily 重跑行数仍=1
-	if err := Gen(ctx, pool, "daily", BoundsOf("daily", now)); err != nil {
+	if err := Gen(ctx, pool, "daily", BoundsOf("daily", now), nil); err != nil {
 		t.Fatal(err)
 	}
 	var n int
@@ -37,10 +37,11 @@ func TestReportGen(t *testing.T) {
 		"SELECT note FROM fin_report WHERE period='daily'").Scan(&note); err != nil || note == "" {
 		t.Fatalf("零数据注记缺席=%q", note)
 	}
-	// 月度三行交代锚
+	// 月度三行交代锚（O-60870：年化键=注入面产出——nil 注入如实缺席）
+	var hasAnn bool
 	if err := pool.QueryRow(ctx,
-		"SELECT metrics->>'annualized' FROM fin_report WHERE period='monthly'").Scan(&note); err != nil {
-		t.Fatalf("monthly annualized 缺席: %v", err)
+		"SELECT metrics ? 'annualized' FROM fin_report WHERE period='monthly'").Scan(&hasAnn); err != nil || hasAnn {
+		t.Fatalf("nil 注入不应有 annualized 键: %v", hasAnn)
 	}
 }
 
@@ -123,7 +124,7 @@ func TestReportCounts(t *testing.T) {
 		SELECT 1,'closed',now()`); err != nil {
 		t.Skipf("fin_position 形不符跳过计数锚: %v", err)
 	}
-	if err := Gen(ctx, pool, "daily", BoundsOf("daily", time.Now())); err != nil {
+	if err := Gen(ctx, pool, "daily", BoundsOf("daily", time.Now()), nil); err != nil {
 		t.Fatal(err)
 	}
 	var p, r float64
@@ -148,7 +149,7 @@ func TestReportEarnStaleCaliber(t *testing.T) {
 		VALUES('okx','earn_flexible','USDT',100,false,'a'),('okx','earn_flexible','USDT',40,true,'b')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Gen(ctx, pool, "daily", BoundsOf("daily", time.Now())); err != nil {
+	if err := Gen(ctx, pool, "daily", BoundsOf("daily", time.Now()), nil); err != nil {
 		t.Fatal(err)
 	}
 	var bal, stale float64
@@ -161,8 +162,10 @@ func TestReportEarnStaleCaliber(t *testing.T) {
 	}
 }
 
-// T-0252 weekly 年化折算锚：周净/资本基数×52——fixture 行验式非摆拍
-// （基数口径同 monthly=lifetime deposit 累计单源）；daily 无年化键（裁定注记）。
+// O-60870 年化口径锚：metrics.annualized=Annualizer 注入面透传
+// （cmd/core annualJudgment 单源——部署均值/floor 回退 NAV；本包只验
+// 注入接线不另造算式）。旧径=期净/终身充值×系数已裁（分母 $47.5 万
+// 终身流水与部署本金无关——业主实证 -0.1% 拼不出）。
 func TestWeeklyAnnualized(t *testing.T) {
 	pool := testutil.Pool(t)
 	ctx := context.Background()
@@ -194,7 +197,12 @@ func TestWeeklyAnnualized(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := Gen(ctx, pool, "weekly", BoundsOf("weekly", now)); err != nil {
+	// 注入桩：ann=小数比率/base=分母/tag=口径签——验透传不验算式
+	// （算式本体=cmd/core annualJudgment 单源，annualized_test.go 在案）。
+	stub := func(context.Context, string, Bounds) (float64, float64, string, bool) {
+		return 0.1234, 777.0, "（部署$777）", true
+	}
+	if err := Gen(ctx, pool, "weekly", BoundsOf("weekly", now), stub); err != nil {
 		t.Fatal(err)
 	}
 	var ann, base float64
@@ -202,24 +210,24 @@ func TestWeeklyAnnualized(t *testing.T) {
 		FROM fin_report WHERE period='weekly'`).Scan(&ann, &base); err != nil {
 		t.Fatalf("weekly annualized/capital_base 键缺席: %v", err)
 	}
-	if base != 1500 || ann != 15.0/1500*52 {
-		t.Fatalf("weekly 算式漂移: base=%v ann=%v（期望 1500 / %v）", base, ann, 15.0/1500*52)
+	if ann != 0.1234 || base != 777.0 {
+		t.Fatalf("annualizer 透传漂移: ann=%v base=%v（期望 0.1234/777）", ann, base)
 	}
-	if err := Gen(ctx, pool, "monthly", BoundsOf("monthly", now)); err != nil {
-		t.Fatal(err)
+	// ok=false 注入=键缺席如实（不虚计 0%——读面"—"律同 annualJudgment）
+	deny := func(context.Context, string, Bounds) (float64, float64, string, bool) {
+		return 0, 0, "", false
 	}
-	var mann float64
-	if err := pool.QueryRow(ctx, `SELECT (metrics->>'annualized')::float8 FROM fin_report WHERE period='monthly'`).Scan(&mann); err != nil {
-		t.Fatal(err)
-	}
-	if mann != 15.0/1500*12 {
-		t.Fatalf("monthly ×12 漂移: %v", mann)
-	}
-	// daily 不补裁定锚：无 annualized 键
-	if err := Gen(ctx, pool, "daily", BoundsOf("daily", now)); err != nil {
+	if err := Gen(ctx, pool, "monthly", BoundsOf("monthly", now), deny); err != nil {
 		t.Fatal(err)
 	}
 	var has bool
+	if err := pool.QueryRow(ctx, `SELECT metrics ? 'annualized' FROM fin_report WHERE period='monthly'`).Scan(&has); err != nil || has {
+		t.Fatalf("ok=false 不应有 annualized 键: %v", has)
+	}
+	// daily 不补裁定锚：无 annualized 键（注入有值也不出——daily 无年化义）
+	if err := Gen(ctx, pool, "daily", BoundsOf("daily", now), stub); err != nil {
+		t.Fatal(err)
+	}
 	if err := pool.QueryRow(ctx, `SELECT metrics ? 'annualized' FROM fin_report WHERE period='daily'`).Scan(&has); err != nil || has {
 		t.Fatalf("daily 不应有 annualized 键: %v", has)
 	}
@@ -251,7 +259,7 @@ func TestReportMacroEventsCount(t *testing.T) {
 		`INSERT INTO md_macro_event(event_date,kind,title) VALUES ($1,'nfp','out-of-week')`, b.Start.AddDate(0, 0, -14)); err != nil {
 		t.Fatal(err)
 	}
-	if err := Gen(ctx, pool, "weekly", b); err != nil {
+	if err := Gen(ctx, pool, "weekly", b, nil); err != nil {
 		t.Fatal(err)
 	}
 	var n int
@@ -263,7 +271,7 @@ func TestReportMacroEventsCount(t *testing.T) {
 		t.Fatalf("weekly macro_events=%d（期望 2——期外事件不计）", n)
 	}
 	// daily 无键
-	if err := Gen(ctx, pool, "daily", BoundsOf("daily", now)); err != nil {
+	if err := Gen(ctx, pool, "daily", BoundsOf("daily", now), nil); err != nil {
 		t.Fatal(err)
 	}
 	var has bool
