@@ -223,23 +223,100 @@ chmod 600 "$TRANSCRIPT_FILE"
 # 读败不禁帽（vs §2.1 续帽 fail-closed 禁续不同向）。
 CAP_PROMPT_MAX=2000000; CAP_STEPS_MAX=60; CAP_WALL_S=1800
 CAP_TICK_S=${COG_TICK_S:-60}; CAP_GRACE_S=${COG_CAP_GRACE_S:-15}
+# O-60780：burn_p90=量测缺席期（degraded）墙钟当量换算率 tok/s——
+# export --export 异步写盘实证在飞全程空档（工单#22868 exit 后 mtime
+# 滞后~5min+首场受帽会话在飞 4min export 仍 0 字节），sessions.db
+# 流径未解出时墙钟帽独守，须使单场 token 期望≤prompt 帽：
+# equiv=CAP_PROMPT_MAX÷burn_p90（首场实测 6,999,813/1460s≈4.8K tok/s
+# →equiv≈416s；1800s×4.8K≈8.6M 现状不可接受）。owner 键可覆写。
+CAP_BURN_P90=4800; CAP_RESOLVE_GRACE_S=${COG_CAP_RESOLVE_GRACE_S:-120}
 if [ -n "$FIN_DSN" ]; then
 	CAPCFG=$(psql "$FIN_DSN" -qAt -F'|' -c "SELECT key,value#>>'{}' FROM app_config
 		WHERE key IN ('cognition.budget.inflight_max_prompt_tokens',
 		              'cognition.budget.inflight_max_steps',
-		              'cognition.budget.inflight_max_wallclock_s')" 2>/dev/null || true) # tolerate: 读败=fallback 值武装（安全帽读败不禁帽——册定语义）
+		              'cognition.budget.inflight_max_wallclock_s',
+		              'cognition.budget.inflight_burn_p90_tok_s')" 2>/dev/null || true) # tolerate: 读败=fallback 值武装（安全帽读败不禁帽——册定语义）
 	while IFS='|' read -r k v; do
 		case "$k" in
 			cognition.budget.inflight_max_prompt_tokens) [[ "$v" =~ ^[0-9]+$ ]] && CAP_PROMPT_MAX=$v ;;
 			cognition.budget.inflight_max_steps)        [[ "$v" =~ ^[0-9]+$ ]] && CAP_STEPS_MAX=$v ;;
 			cognition.budget.inflight_max_wallclock_s)  [[ "$v" =~ ^[0-9]+$ ]] && CAP_WALL_S=$v ;;
+			cognition.budget.inflight_burn_p90_tok_s)   [[ "$v" =~ ^[0-9]+$ ]] && CAP_BURN_P90=$v ;;
 		esac
 	done <<< "$CAPCFG"
 fi
 CAP_FLAG=$(mktemp "$SESSION_DIR/.inflight-flag.XXXXXX"); rm -f "$CAP_FLAG"
 DEVIN_PID_FILE="$SESSION_DIR/.inflight-pid"; rm -f "$DEVIN_PID_FILE" # 定名自清——$$ 形亡场留尸
-cap_metrics() { # $1=export路径→"steps prompt"——steps 退 len(steps[]);prompt 两径:
-	python3 - "$1" <<'PY' # final_metrics=完场才写（976实档3夭亡件在飞全程缺席实证——复审#60979)
+# O-60780 量测信道=sessions.db message_nodes 流径（export 在飞全程
+# 空档实证不可用——O-60720 求和逻辑对但「逐turn重写」前提生产不成立，
+# 三维帽实存 wallclock 一维，首场受帽会话 6,999,813/73 步零拦截实证）。
+# assistant 行 metadata.metrics.context_input_tokens 与 export
+# steps[].metrics.prompt_tokens 逐字段实证等价（excellent-amphibian
+# 3/3、almond-double 尾步全等），在飞期逐 inference 实时落行；
+# request_id 同 rid 双写（live+终写）须去重；created_at≥spawn 界=
+# 本场口径（续会话旧行不入）。steps 口径=agent 推理调用数（export
+# total_steps 含 system/user 步——流径无对应粒度，偏宽登记 §2.4.2）。
+DEVIN_DATA=${O_DEVIN_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/devin/cli}
+CAP_SID=""; CAP_MODE="" # stream|degraded|""=未决（宽限内）
+cap_resolve_sid() { # stdout=sid——锁径优先（锁载 acp 子 pid=devin -p
+	# 直接子，父链含本场 DEVIN_PID 即本场，并发零歧义）；db 兜底=
+	# sessions 表按 working_directory 最新且须有本场新行（防陈旧
+	# 会话冒名——陈会话行全旧 created_at 过滤后 count=0 不收）。
+	local lf lp p pp dp n=0
+	dp=$(cat "$DEVIN_PID_FILE" 2>/dev/null)
+	for lf in "$DEVIN_DATA"/session_locks/*.lock; do
+		[ -f "$lf" ] || continue
+		[ -n "$dp" ] || break
+		[ "$lf" -nt "$DEVIN_PID_FILE" ] 2>/dev/null || continue # 只看 spawn 后新立锁
+		lp=$(tr -dc '0-9' < "$lf" 2>/dev/null)
+		[[ "$lp" =~ ^[0-9]+$ ]] || continue
+		p=$lp
+		for n in 1 2 3; do
+			[ "$p" = "$dp" ] && { basename "$lf" .lock; return 0; }
+			pp=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+			[ -n "$pp" ] && [ "$pp" != "0" ] && [ "$pp" != "1" ] || break
+			p=$pp
+		done
+	done
+	python3 - "$DEVIN_DATA/sessions.db" "$SESSION_DIR" "$DEVIN_T0" <<'PY'
+import sqlite3,sys,os
+db,d,t0=sys.argv[1],sys.argv[2],int(sys.argv[3])
+try:
+	if not os.path.exists(db): sys.exit(0)
+	con=sqlite3.connect(f"file:{db}?mode=ro",uri=True)
+	r=con.execute("SELECT id FROM sessions WHERE working_directory=? ORDER BY last_activity_at DESC LIMIT 1",(d,)).fetchone()
+	if not r: sys.exit(0)
+	n=con.execute("SELECT count(*) FROM message_nodes WHERE session_id=? AND created_at>=?",(r[0],t0-5)).fetchone()[0]
+	if n>0: print(r[0])
+except Exception: pass
+PY
+}
+cap_metrics() { # $1=export路径→"steps prompt"——双信道：①sessions.db
+	# 流径主径（CAP_SID 解出时——在飞实时逐 inference，export 空档不影响）;
+	# ②export 档解析兜底（完场优先径+devin 若回逐turn写——fm 在场直读,
+	# 在飞径=Σ steps[].metrics.prompt_tokens,81/81 完场档 Σ≡total
+	# 实证等价）。sid 未解∧export 双缺/撕裂=-1→本拍跳过量化闸,
+	# wallclock 恒守（canon §2.4.2 精度限——读败不宣称 token 硬帽成立）。
+	if [ -n "${CAP_SID:-}" ]; then
+		local dm
+		dm=$(python3 - "$CAP_SID" "$DEVIN_T0" "$DEVIN_DATA/sessions.db" <<'PY'
+import sqlite3,sys
+sid,t0,db=sys.argv[1],int(sys.argv[2]),sys.argv[3]
+try:
+	con=sqlite3.connect(f"file:{db}?mode=ro",uri=True)
+	rows=con.execute("""SELECT json_extract(chat_message,'$.metadata.request_id') rid,
+		MAX(COALESCE(json_extract(chat_message,'$.metadata.metrics.context_input_tokens'),-1)) pt
+		FROM message_nodes
+		WHERE session_id=? AND json_extract(chat_message,'$.role')='assistant' AND created_at>=?
+		GROUP BY rid""",(sid,t0-1)).fetchall()
+	rids=[r for r in rows if r[0]]
+	pt=sum(int(p) for _,p in rows if isinstance(p,(int,float)) and p>0)
+	print(len(rids),pt)
+except Exception: sys.exit(1)
+PY
+		) && { read -r ds dp <<< "$dm"; echo "$ds $dp"; return 0; } # db 径成=权威返回(含 0 0=已量零烧)
+	fi
+	python3 - "$1" <<'PY' # export 兜底径（完场优先 fm→在飞 Σ steps[] 增量）
 import json,sys # 在飞径=Σ steps[].metrics.prompt_tokens 逐turn增量（81/81完场档Σ≡total_prompt_tokens r=1.000)
 try: d=json.load(open(sys.argv[1])) # 仍不可量化=-1→token 帽本拍让位,wallclock 恒守（canon §2.4.2 精度限）
 except Exception: sys.exit(1) # 全缺/撕裂→本拍跳过量化闸
@@ -255,25 +332,41 @@ if not isinstance(pt,int) or pt<0:
 print(st,pt)
 PY
 }
-inflight_cap_stop() { # $1=cap名 $2=已耗时——单发:CAP_FLAG 锁+escalate 留账+SIGINT→宽限→SIGKILL
+inflight_cap_stop() { # $1=cap名 $2=已耗时 $3=实效墙钟——单发:CAP_FLAG 锁+escalate 留账+SIGINT→宽限→SIGKILL
 	[ -f "$CAP_FLAG" ] && return 0
 	echo "$1" > "$CAP_FLAG"; touch "$CAP_MARKER"
 	local st=-1 pt=-1 m
 	m=$(cap_metrics "$TRANSCRIPT_FILE" 2>/dev/null) && read -r st pt <<< "$m"
-	echo "[cognition] inflight_cap_$1: dur=${2}s steps=$st prompt=$pt——SIGINT→${CAP_GRACE_S}s→SIGKILL" >&2
+	echo "[cognition] inflight_cap_$1: dur=${2}s steps=$st prompt=$pt wall_eff=${3:-$CAP_WALL_S}s mode=${CAP_MODE:-pending}——SIGINT→${CAP_GRACE_S}s→SIGKILL" >&2
 	"$SCRIPT_DIR/escalate.sh" "$SEAT_MACHINE" '' '量表' "inflight_cap_$1" \
 		"inflight_cap_$1" \
-		"unit=$COG_UNIT outcome=blocked reason=inflight_cap_$1 dur=${2}s steps=$st prompt=$pt caps=tokens:$CAP_PROMPT_MAX/steps:$CAP_STEPS_MAX/wall:${CAP_WALL_S}s role=$COG_ROLE" \
+		"unit=$COG_UNIT outcome=blocked reason=inflight_cap_$1 dur=${2}s steps=$st prompt=$pt caps=tokens:$CAP_PROMPT_MAX/steps:$CAP_STEPS_MAX/wall:${3:-$CAP_WALL_S}s measure=${CAP_MODE:-pending} role=$COG_ROLE" \
 		|| true # tolerate: 升件径败=CAP_FLAG 仍载停因（壳兜底行 reason= 同源读）
-	local pid=""; [ -s "$DEVIN_PID_FILE" ] && read -r pid < "$DEVIN_PID_FILE"
+	local pid="" pg=""
+	[ -s "$DEVIN_PID_FILE" ] && read -r pid < "$DEVIN_PID_FILE"
 	[ -n "$pid" ] || return 0
-	kill -INT "$pid" 2>/dev/null || true # tolerate: pid 亡/僵尸=宽限环直通 KILL 段
+	# O-60780 组杀——devin -p spawn acp 子替身同组；leader KILL 后孤儿
+	# 持 tee 管道写端=主径永挂实证（桩测⑤复现：sleep 替身 600s 持管
+	# 道 run.sh 卡死）。setsid spawn 使 pgid==pid 成组界；组杀须
+	# pgid==pid 双证（非 setsid 形退化单 pid——防误杀本壳进程组）。
+	pg=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')
+	if [ "$pg" = "$pid" ]; then
+		kill -INT -- -"$pid" 2>/dev/null || kill -INT "$pid" 2>/dev/null || true # tolerate: 组空/单亡=宽限环直通 KILL 段
+	else
+		kill -INT "$pid" 2>/dev/null || true # tolerate: pid 亡/僵尸=宽限环直通 KILL 段
+	fi
 	local w=0
 	while [ "$w" -lt "$CAP_GRACE_S" ] && kill -0 "$pid" 2>/dev/null \
 		&& [ "$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null)" != "Z" ]; do
 		sleep 1; w=$((w+1))
 	done
-	kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true # tolerate: 已死于宽限内=KILL 空发无害（Z 态空发同义）
+	# 宽限尽或 leader 亡均须收组——孤儿 acp 持管不收=tee 永挂；
+	# 组已散 ESRCH=空发无害。
+	if [ "$pg" = "$pid" ]; then
+		kill -KILL -- -"$pid" 2>/dev/null || true # tolerate: 组散/全亡空发无害
+	else
+		kill -KILL "$pid" 2>/dev/null || true # tolerate: 已死于宽限内=KILL 空发无害（Z 态空发同义）
+	fi
 	return 0
 }
 inflight_cap_check() {
@@ -283,7 +376,25 @@ inflight_cap_check() {
 	# 录假帽停（会话自终被误记止损）;procfs Z 态判=零成本剔除。
 	[ "$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null)" = "Z" ] && return 0
 	local dur=$(( $(date +%s) - DEVIN_T0 )) cap=""
-	[ "$dur" -ge "$CAP_WALL_S" ] && cap=wallclock
+	# O-60780 量测模式裁决：未决=宽限内按册墙钟守（量测或将至）；
+	# 宽限尽 sid 仍未解=degraded 锁死——量测缺席期墙钟当量帽独守
+	# （equiv=prompt帽÷burn_p90，使墙钟单独守单场 token 期望≤帽；
+	# 1800s×4.8K≈8.6M 现状不可接受）。解出=stream——token/steps 帽
+	# 走 sessions.db 流径实时累计，墙钟回册值。
+	if [ -z "$CAP_MODE" ]; then
+		CAP_SID=$(cap_resolve_sid)
+		[ -n "$CAP_SID" ] && CAP_MODE=stream
+		if [ -z "$CAP_MODE" ] && [ "$dur" -ge "$CAP_RESOLVE_GRACE_S" ]; then
+			CAP_MODE=degraded
+			echo "[cognition] inflight measure degraded: sid unresolved>${CAP_RESOLVE_GRACE_S}s——wallclock equiv=$((CAP_PROMPT_MAX / CAP_BURN_P90))s 独守" >&2
+		fi
+	fi
+	local wall=$CAP_WALL_S
+	if [ "$CAP_MODE" = degraded ]; then
+		local eq=$(( CAP_PROMPT_MAX / CAP_BURN_P90 )); [ "$eq" -lt 1 ] && eq=1
+		[ "$eq" -lt "$wall" ] && wall=$eq
+	fi
+	[ "$dur" -ge "$wall" ] && cap=wallclock
 	if [ -z "$cap" ]; then
 		local m
 		m=$(cap_metrics "$TRANSCRIPT_FILE" 2>/dev/null) && {
@@ -292,7 +403,7 @@ inflight_cap_check() {
 			[ -z "$cap" ] && [ "$mst" -ge "$CAP_STEPS_MAX" ] && cap=steps
 		}
 	fi
-	[ -n "$cap" ] && inflight_cap_stop "$cap" "$dur"; return 0
+	[ -n "$cap" ] && inflight_cap_stop "$cap" "$dur" "$wall"; return 0
 }
 # 活性心跳续命（坑处置: 跨机锁30min TTL<RuntimeMaxSec 2h——长会话唤起行
 # 过期即失在飞保护,双机双会话实证 2026-11-12。60s 续期保
@@ -308,10 +419,12 @@ DEVIN_T0=$(date +%s)
   while :; do sleep "$CAP_TICK_S"; hb alive; inflight_cap_check
     [ $((i % PTICKS)) -eq 0 ] && pulse; i=$((i+1)); done ) & HB_LOOP_PID=$!
 set +e
-# PID 包装 spawn——后台 watchdog 须 SIGINT 在飞 devin:BASHPID 先落盘再
+# PID 包装 spawn——后台 watchdog 须信号在飞 devin:BASHPID 先落盘再
 # exec(同 pid 换映像)——父壳拍间经 PID_FILE 读真身;tee 管径不动。
+# setsid 独立会话——devin -p 的 acp 子替身入本组,帽停组杀收孤儿
+# （孤儿持 tee 管道写端=主径永挂,O-60780 桩测⑤实证）。
 ( echo $BASHPID > "$DEVIN_PID_FILE"
-  exec "$DEVIN_BIN" "${DEVIN_ARGS[@]}" --export "$TRANSCRIPT_FILE" -p --model "$MODEL" \
+  exec setsid "$DEVIN_BIN" "${DEVIN_ARGS[@]}" --export "$TRANSCRIPT_FILE" -p --model "$MODEL" \
 	--respect-workspace-trust false --permission-mode dangerous -- "$PROMPT"
 ) 2>&1 | tee "$LOG_FILE"
 RC=${PIPESTATUS[0]}

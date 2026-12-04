@@ -142,6 +142,7 @@ var ownerKeyGlobs = []string{
 	"cognition.budget.inflight_max_prompt_tokens", // 在飞硬帽prompt阈（O-60720——初值2M=日额25%）
 	"cognition.budget.inflight_max_steps",         // 在飞硬帽steps阈（O-60720——初值60）
 	"cognition.budget.inflight_max_wallclock_s",   // 在飞硬帽墙钟阈（O-60720——初值1800s,export不可读时恒守）
+	"cognition.budget.inflight_burn_p90_tok_s",    // 在飞帽量测缺席期墙钟当量换算率（O-60780——equiv=prompt帽÷burn_p90,初值4800）
 	"cognition.model.triage",                      // 常规扫描/await批量模型档（O-59241——候选swe-2-1-high）
 	"cognition.model.deep",                        // 钱径复杂诊断深审模型档（O-59241——候选swe-2-1-max）
 }
