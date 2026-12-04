@@ -73,3 +73,16 @@ func Insert(ctx context.Context, pool *pgxpool.Pool, class, scope, note string, 
 		note, class, scope)
 	return err == nil, err
 }
+
+// Observe 观测档落账径（O-60830 探针火力纪律——信息档不入待决）：
+// event='观测' seat='探测席'——矩阵外事件直通（sem_gate 只闸矩阵内
+// event），ops_esc_pending 只收 event='升件' 故观测行永不占待决队列；
+// esc_class/esc_scope 照填保 fp 对账/分族查询面。票抑/去重闸不走——
+// 观测非升件请求，幂等归调用方 fp 纹。返回 inserted=是否真落行。
+func Observe(ctx context.Context, pool *pgxpool.Pool, class, scope, note string) (bool, error) {
+	_, err := pool.Exec(ctx,
+		`INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)
+		VALUES('探测席','观测','',$1,$2,$3)`,
+		note, class, scope)
+	return err == nil, err
+}

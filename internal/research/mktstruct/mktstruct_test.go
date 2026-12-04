@@ -252,3 +252,55 @@ func TestStaleBarNoEvent(t *testing.T) {
 		t.Fatalf("陈棒产假事件 n=%d", n)
 	}
 }
+
+// TestFireDiscipline O-60830 火力纪律——信息档 event='观测' 不入待决、
+// 崩盘级 rapid_move（非持仓 sev≥2）仍升件、同 inst 同 kind 4h 冷却窗
+// 内续帧降观测档。
+func TestFireDiscipline(t *testing.T) {
+	ctx, d := setup(t)
+	inst := "SOL-USDT-SWAP" // 非持仓全宇宙档
+	now := time.Now()
+	count := func(event string) int {
+		t.Helper()
+		var n int
+		if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+			WHERE esc_scope=$1 AND event=$2`, inst, event).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// ①sev=1 信息档——1h -5%（阈 4%，sev=int(5/4)=1）→观测不升件
+	d.wins[inst] = &instWin{ring: []tickSample{
+		{ts: now.Add(-60 * time.Minute), px: 100},
+		{ts: now, px: 95},
+	}}
+	d.rapidLeg(ctx, inst, d.wins[inst])
+	if n := count("观测"); n != 1 {
+		t.Fatalf("sev=1 应落观测档 n=%d", n)
+	}
+	if n := count("升件"); n != 0 {
+		t.Fatalf("sev=1 信息档误入待决 n=%d", n)
+	}
+	// ②sev=2 崩盘级——4h -15%（阈 7%，sev=int(15/7)=2）→升件
+	d.wins[inst] = &instWin{ring: []tickSample{
+		{ts: now.Add(-240 * time.Minute), px: 100},
+		{ts: now, px: 85},
+	}}
+	d.rapidLeg(ctx, inst, d.wins[inst])
+	if n := count("升件"); n != 1 {
+		t.Fatalf("崩盘级应升件 n=%d", n)
+	}
+	// ③冷却——lastEsc 预置同 inst|kind，sev=3 续帧（fp 异）窗内降观测
+	d.lastEsc[inst+"|rapid_move"] = now
+	d.wins[inst] = &instWin{ring: []tickSample{
+		{ts: now.Add(-240 * time.Minute), px: 100},
+		{ts: now, px: 78}, // -22% → sev=3，fp 与 s2 异帧
+	}}
+	d.rapidLeg(ctx, inst, d.wins[inst])
+	if n := count("升件"); n != 1 {
+		t.Fatalf("冷却窗内续帧不应新升 n=%d", n)
+	}
+	if n := count("观测"); n != 2 {
+		t.Fatalf("冷却窗内续帧应降观测档 n=%d", n)
+	}
+}
