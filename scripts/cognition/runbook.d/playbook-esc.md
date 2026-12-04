@@ -713,3 +713,22 @@
   →要码修径;③md_eval_beat桥接面断（projector未桥/迁移未
   随迁）=last_scan_ts NULL回退误报形→查projector桥接日志。
   销件判据=复绿自闭行在案∨活性证据（心跳龄<1min）引载。
+- **新闻黑天鹅**（seat=探测席 esc_class=新闻黑天鹅 scope=新闻黑天鹅/<族>
+  ——newsguard防御新闻探针产物（O-60840）:RSS三源钉死+黑名单词表
+  机械过滤,族键=depeg/exploit/halt/delist/regulatory/collapse/other,
+  24h窗聚合一族一帧,升件note载族/feed/标题/链接全要素）→
+  **黑天鹅级=钱径风险信号,处置序**:①核事件实相——标题指向的
+  venue/协议/token是否在册（fin_position/fin_bot_order/名册对拍）,
+  在册=评估敞口冲击（脱锚→质押/借贷腿、halt→持仓流动性、
+  delist→强平/下架窗、SEC/ban→监管慢燃非即死）;②未在册=载据销
+  （信号价值=解释面非敞口）;③同族24h窗内复升=风暴持续如实记,
+  族内新标题不另立案;④词表误报（标题党/讽刺稿）=证伪销附标题
+  实据。**禁裸销**——黑天鹅帧载的是「可能正在发生的防御事件」,
+  销=认定无虞须有在册面对拍证据。
+- **事件历/新闻**（probe_info 表 src=事件历|新闻 skey=事件历/<kind>/<slug>/<相位>
+  ∨新闻/<feed>/<hash>——O-60840两探针信息档产物:专用表非ops_event,
+  **不入 ops_esc_pending 待决队列**亦不占事实账——事件历=FF周历/FOMC/休市/财报
+  pre-post相位帧;新闻=RSS未命中黑名单的信息档;60d保留窗自然老化）→
+  信息档非待裁件:唤知会话需语境时直查 probe_info（SELECT skey,note
+  WHERE src=… AND ts>…——事件窗临近→仓位/网格面将来消费,本票只产
+  事实帧）;无处置义务。升件面只有「新闻黑天鹅」一档。

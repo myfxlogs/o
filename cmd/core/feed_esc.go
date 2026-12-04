@@ -25,7 +25,9 @@ import (
 
 	"o/internal/platform/escpost"
 	"o/internal/platform/notify"
+	"o/internal/research/eventcal"
 	"o/internal/research/mktstruct"
+	"o/internal/research/newsguard"
 )
 
 // escEvery 升件拍节（dead 阈最小 2min——60s 拍保证死不超拍级误报又不过频）。
@@ -53,6 +55,8 @@ func (c coreService) escLoop(ctx context.Context, al *notify.Alerter) {
 	defer t.Stop()
 	deadSince := map[string]time.Time{} // scope → 本次死起始（恢复行注死窗）
 	msDet := mktstruct.New(c.pool)      // O-60730 市场结构探针——tick 滑窗/棒水印在内存（重启 fp 对账兜底）
+	calDet := eventcal.New(c.pool)      // O-60840① 事件历细胞——宏观/股票代币历信息档（内部自节流）
+	newsDet := newsguard.New(c.pool)    // O-60840② 防御新闻探针——RSS 黑名单升件/信息档（内部自节流）
 	for {
 		select {
 		case <-ctx.Done():
@@ -67,6 +71,8 @@ func (c coreService) escLoop(ctx context.Context, al *notify.Alerter) {
 		c.cognitionSpawnFailEscCheck(ctx, deadSince)
 		c.auditStallEscCheck(ctx, deadSince)
 		c.commercialEscCheck(ctx, deadSince)
+		c.eventCalCheck(ctx, calDet)   // 事件历细胞（O-60840①——事件窗前后信息档信号行;纯感知零交易径）
+		c.newsGuardCheck(ctx, newsDet) // 防御新闻探针（O-60840②——黑天鹅升件/其余信息档;纯感知零交易径）
 		c.capabilityEscCheck(ctx, deadSince)
 		c.dataGapEscCheck(ctx, deadSince)
 		c.learnGapEscCheck(ctx, deadSince) // 求知滞探（原挂 stuck_esc 同拍——该探 C 批撤编后直挂）
@@ -87,37 +93,6 @@ func (c coreService) escLoop(ctx context.Context, al *notify.Alerter) {
 
 // feedEscCheck 鲜度面逐件判见 feed_esc_faces.go（O-46378 修三同根面簇并
 // 随迁件——escLoop 调用点不动）。
-
-// deployEscCheck 部署面缺口探（业主令「资金分配归 RSI 决」进水口）：
-// ①cap_hit——live+probe 族需额 ≥90% 敞口闸（闸到顶=事实非判词）
-// ②idle_capital——需额 <25% 净值 ∧ live 族在册（资本闲置=事实非判词）
-// 判词归唤知会话（runbook 资金闸档）——探针只述实数不带结论。
-func (c coreService) deployEscCheck(ctx context.Context, deadSince map[string]time.Time) {
-	var eq *float64
-	if err := c.pool.QueryRow(ctx, `SELECT equity FROM md_equity_curve
-		WHERE ccy='NAV' AND ts>now()-interval '48 hours'
-		ORDER BY ts DESC LIMIT 1`).Scan(&eq); err != nil || eq == nil || *eq <= 0 {
-		return // 净值读件缺/陈值=不判（禁假证据升件——NAV 日拍件陈>48h 与零行同语义，升件#9575）
-	}
-	var demand float64
-	if err := c.pool.QueryRow(ctx, `SELECT coalesce(sum(notional_usd),0)
-		FROM fin_strategy WHERE state IN ('live','probe')`).Scan(&demand); err != nil {
-		return
-	}
-	var liveN int
-	_ = c.pool.QueryRow(ctx, `SELECT count(*) FROM fin_strategy WHERE state='live'`).Scan(&liveN)
-	exp := c.cfgF("risk.max_exposure_usd")
-	notional := c.cfgF("risk.max_notional_usd")
-	util := fmt.Sprintf("%.0f", 100*demand/maxf(exp, 1))
-	facts := fmt.Sprintf("净值=%.0f 需额=%.0f(live×%d+probe) 敞口闸=%.0f 单笔闸=%.0f 利用率=%s%%",
-		*eq, demand, liveN, exp, notional, util)
-	c.escEdgeUV(ctx, deadSince, "资金闸", "cap_hit", util,
-		exp > 0 && demand >= 0.9*exp, func() string {
-			return fmt.Sprintf("敞口闸到顶：%s——live/probe 族需额已贴闸（部署面事实，阈值判词归唤知会话）", facts)
-		})
-	// idle_capital 已随减法 B 批平移入 ops_state 视件（fin_0202——
-	// 「不升件不唤醒」钦定;本探只余 cap_hit 闸到顶升件）。
-}
 
 // cfgF 闸值浮点读（缺席/坏件=0——0 值天然不满足触发式,fail-safe）。
 func (c coreService) cfgF(key string) float64 {
