@@ -94,26 +94,23 @@ func (c *Client) MaxLoan(ctx context.Context, ccy, instID, mgnMode, mgnCcy strin
 	return out, nil
 }
 
-// MaxLoanCcy ccy-only 形（O-40707 采集面——instId 与 ccy 互斥 venue 50024，
-// 全量四参形 MaxLoan 对采集宇宙不可用；ccy-only 回单行 maxLoan=该币可借量）。
+// MaxLoanCcy 借币额度 ccy 形（O-40707 采集面→O-60920 方言变根修）：
+// venue 收紧——ccy-only 形恒 50014「instId can not be empty」（旧
+// 50024「instId∩ccy 互斥」律已废，ccy+instId 共存实测通过）；现行
+// 必参形=ccy+instId+mgnMode+mgnCcy，instId 取该币 USDT 现货对
+// （无对=venue 51000 调用面按无借贷市跳过）。返回行按 (ccy,side)
+// 分行——取 ccy=借币币∧side=sell=该币借出额度（币本位）。
 func (c *Client) MaxLoanCcy(ctx context.Context, ccy, mgnMode, mgnCcy string) (float64, error) {
-	raw, err := c.Get(ctx, fmt.Sprintf("/api/v5/account/max-loan?ccy=%s&mgnMode=%s&mgnCcy=%s",
-		ccy, mgnMode, mgnCcy))
+	rows, err := c.MaxLoan(ctx, ccy, ccy+"-USDT", mgnMode, mgnCcy)
 	if err != nil {
 		return 0, err
 	}
-	var rows []struct {
-		MaxLoan string `json:"maxLoan"`
+	for _, r := range rows {
+		if r.Ccy == ccy && r.Side == "sell" {
+			return r.MaxLoan, nil
+		}
 	}
-	if err := json.Unmarshal(raw, &rows); err != nil {
-		return 0, fmt.Errorf("max-loan(ccy) parse: %w", err)
-	}
-	if len(rows) == 0 {
-		return 0, nil
-	}
-	var ml float64
-	fmt.Sscanf(rows[0].MaxLoan, "%g", &ml)
-	return ml, nil
+	return 0, nil // 币种在 instId 域无 sell 行=该对无此币借贷市
 }
 
 // BorrowRepay quick margin 借/还（POST /account/borrow-repay——{ccy,amt,side,
