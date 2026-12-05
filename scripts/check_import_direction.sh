@@ -396,6 +396,12 @@ internal/research/sigdist -> internal/platform/writefail
 # O-60730：市场结构探针升件走 escpost 唯一 Go 写径（工单#47357
 # 钦定单源——research/* 裸 INSERT 先例皆前规旧件，新件照新径）。
 internal/research/mktstruct -> internal/platform/escpost
+# O-60840：防御新闻探针黑天鹅升件走 escpost 唯一 Go 写径（同上钦定单源）。
+internal/research/newsguard -> internal/platform/escpost
+# O-60840 容量裁定：两探针信息档走 probe_info 专用表写径件（信息档不入
+# ops_event 事实账——同键幂等 upsert+60d 保留窗，平台层单源）。
+internal/research/eventcal -> internal/platform/probeinfo
+internal/research/newsguard -> internal/platform/probeinfo
 EOF
 )
 
