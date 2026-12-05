@@ -9,8 +9,8 @@
 # 已合放/无声明放 四态；
 # 列车级落地败行（工单O-51979）：tips=40位全sha载全列尖（recent_fail
 # 同尖冷却咬合）+check_all红 digest=首关键行+末2行（≤720字符）；
-# 戳龄冻结（工单O-54606）：陈戳无入列仍拒/入列快照放行退全验不走快径/
-# 鲜戳快径零验不回归三案。
+# 戳龄冻结（工单O-54606+O-60820吞吐修）：>48h陈戳无入列仍拒/7h戳
+# 候选放行/入列快照放行退全验不走快径/鲜戳快径零验不回归。
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 LQ="$HERE/land_queue.sh"
@@ -261,13 +261,20 @@ run_lq T_REVIEW_OK=1
 if landed "$T/o" "$TIP"; then bad "冲突支竟落"; else ok "冲突不落"; fi
 grep -q '落地败.*冲突' "$T/psql.log" && ok "冲突落地败行在账" || bad "冲突无落地败行"
 
-# ═══ 反例5：戳陈(>6h) → 不落 ═══
-echo "== 反例 戳陈=="
+# ═══ 反例5：戳陈(>48h)且无入列快照 → 不落；7h 戳不再误拒 ═══
+echo "== 反例 戳陈>48h无入列 =="
 new_case
 mk_branch "$T/o" fix/stale feat_st.txt st
-TIP=$(tip_of "$T/o" fix/stale); stamp "$T/o" "$TIP" "7 hours ago"
+TIP=$(tip_of "$T/o" fix/stale); stamp "$T/o" "$TIP" "3 days ago"
 run_lq T_REVIEW_OK=1
 if landed "$T/o" "$TIP"; then bad "陈戳竟落"; else ok "陈戳不落"; fi
+
+echo "== 正例 7h戳候选放行 =="
+new_case
+mk_branch "$T/o" fix/stale7h feat_st7.txt st7
+TIP=$(tip_of "$T/o" fix/stale7h); stamp "$T/o" "$TIP" "7 hours ago"
+run_lq T_REVIEW_OK=1
+if landed "$T/o" "$TIP"; then ok "7h戳候选放行落成"; else bad "7h戳仍被误拒"; fi
 
 # ═══ 正例2：docs-only 差分免复审行(b) ═══
 echo "== 正例 docs-only免b=="
@@ -852,8 +859,8 @@ grep -q 'landq_merge_red' "$T/psql.log" && ok "二连异常亡升件在案" || b
 echo "== 入列快照 戳龄冻结 =="
 new_case
 mk_branch "$T/o" fix/queued feat_q.txt q-content
-TIP=$(tip_of "$T/o" fix/queued); stamp "$T/o" "$TIP" "7 hours ago"
-# 案①陈戳无入列行→仍拒（快照缺席=从未三件齐入队，龄冻结不生效）
+TIP=$(tip_of "$T/o" fix/queued); stamp "$T/o" "$TIP" "3 days ago"
+# 案①>48h陈戳无入列行→仍拒（快照缺席=从未三件齐入队，龄冻结不生效）
 run_lq T_REVIEW_OK=1
 if landed "$T/o" "$TIP"; then bad "陈戳无入列竟落"; else ok "陈戳无入列不落"; fi
 # 案②陈戳+入列行在案→放行落成；合并树≡尖树但戳陈→退合并点全验不走快径

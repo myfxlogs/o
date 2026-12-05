@@ -133,16 +133,18 @@ stamp_age_s() { # $1=tip全sha → stdout=绿戳秒龄；戳缺席=rc1
 	[ -f "$gd/check-green-$1" ] || return 1
 	echo $(( $(date +%s) - $(stat -c %Y "$gd/check-green-$1" 2>/dev/null || echo 0) )) # tolerate: stat 败=0→age 巨大判陈 fail-closed
 }
-stamp_ok() { # $1=tip全sha → rc0=绿戳有效：鲜戳≤6h 或入列快照在候选窗
-	# （工单O-54606 戳龄冻结语义）：支尖戳=入队资格非保鲜承诺——sha
-	# 不变则码不变，「列车入列」事实行=三件齐入队快照，排队等待不
-	# 计龄（死亡螺旋根：24h 败冷却×6h 戳窗失配=每冷却支出冷必戳
-	# 陈重烧全谱）。合并点 check_all 是最终闸照旧全谱；复审/净合/
+stamp_ok() { # $1=tip全sha → rc0=绿戳有效：戳龄≤48h 或入列快照在候选窗
+	# （工单O-54606 戳龄冻结语义+O-60820 落地吞吐根修）：支尖戳=入队
+	# 资格非保鲜承诺——sha 不变则码不变；合并点 check_all 是最终闸
+	# 照旧全谱，故候选资格不再按 6h 戳龄反复重烧。6h 窗与 35min
+	# 全谱×排队深度失配=陈戳 treadmill（每冷却/排队支出冷必重跑），
+	# 48h 只作腐败预滤；快径跳合并点验另保 6h 鲜戳硬闸不放宽。
+	# 「列车入列」事实行=三件齐入队快照，排队等待不计龄。复审/净合/
 	# 依赖/同尖冷却各闸每拍照查不受豁免。戳文件仍须在场——缺席=
 	# 戳被撤/清，资格不成立。入列行龄界=7d 候选窗同界。
 	local age
 	age=$(stamp_age_s "$1") || return 1
-	[ "$age" -le 21600 ] && return 0
+	[ "$age" -le 172800 ] && return 0
 	[ -n "$DSN" ] || return 1
 	q "SELECT 1 FROM ops_event WHERE seat='落地件' AND event='落地'
 		AND note ~ '列车入列' AND note ~ '$1'
