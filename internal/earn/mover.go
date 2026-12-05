@@ -134,6 +134,7 @@ func (w *Worker) transfer(ctx context.Context, ccy string, amt float64, from, to
 // （residual_park 等零换手归口——登记面 fail-closed 不收）。
 // 留痕写败不回滚钱动（ALERT+计数；对账环差即报兜底）。
 func (w *Worker) afterMove(ctx context.Context, op, ccy string, amt float64, kind string, cashAmount float64, src, dst, msg string) {
+	w.dgMove() // O-69400 件②：钱动=digest action 证据（全径共用此漏斗）
 	intent, _ := json.Marshal(map[string]any{
 		"kind": "transfer", "op": op, "venue": w.venue, "ccy": ccy, "amt": amt,
 		"src": src, "dst": dst})

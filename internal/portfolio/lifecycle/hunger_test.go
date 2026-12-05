@@ -115,6 +115,14 @@ func (s *stubSensor) ProbeUnitDrift(context.Context) error {
 	return nil
 }
 
+func (s *stubSensor) ProbeNerveCensus(context.Context) error {
+	return nil
+}
+
+func (s *stubSensor) ProbeNervePulse(context.Context) error {
+	return nil
+}
+
 func (s *stubSensor) ProbeAuditCanary(context.Context) error {
 	return nil
 }
