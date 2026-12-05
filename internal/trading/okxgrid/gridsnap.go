@@ -23,13 +23,14 @@ import (
 //	判据缺=不可判不虚构（列注见迁移，消费面查 run_px NULL 自知）。
 type gridSnapVals struct {
 	minPx, maxPx, runPx              float64
+	markPx                           float64
 	investment, curBase, curQuote    float64
 	invCost, gridProfit, floatProfit float64
 	totalPnl                         float64
 	outOfRange, oorKnown             bool
 }
 
-func gridSnapCalc(d *Details) gridSnapVals {
+func gridSnapCalc(d *Details, livePx float64) gridSnapVals {
 	v := gridSnapVals{
 		minPx: parseF(d.MinPx), maxPx: parseF(d.MaxPx), runPx: parseF(d.RunPx),
 		investment: parseF(d.Investment), curBase: parseF(d.CurBaseSz),
@@ -41,32 +42,41 @@ func gridSnapCalc(d *Details) gridSnapVals {
 	if v.investment < 0 {
 		v.invCost = 0
 	}
-	v.oorKnown = v.minPx > 0 && v.maxPx > v.minPx && v.runPx > 0
-	v.outOfRange = v.oorKnown && (v.runPx < v.minPx || v.runPx > v.maxPx)
+	// O-69210 协议面取证实证：runPx=网格运行参考价非市价（algo 载荷无
+	// 市价字段——BTC 实价 44.6k 击穿地板 53.3k 时 runPx 仍躺 60.5k 报
+	// 假阴「在区间」）；出/回区间判据=livePx（ticker last），runPx 仅存档。
+	v.markPx = livePx
+	v.oorKnown = v.minPx > 0 && v.maxPx > v.minPx && livePx > 0
+	v.outOfRange = v.oorKnown && (livePx < v.minPx || livePx > v.maxPx)
 	return v
 }
 
 // gridSnap 一拍一 bot——fin_grid_snap 落行+出/回区间态变 escpost 观测。
 // 旁路语义同 skewObserve：读败/写败记日志不阻 snapSync 主径。
 func (r *Runner) gridSnap(ctx context.Context, botID int64, d *Details) {
-	v := gridSnapCalc(d)
+	livePx, err := r.ad.TickerPx(ctx, d.InstID)
+	if err != nil {
+		log.Printf("[okxgrid] bot %s ticker 活价读败（本拍区间态不可判不虚构）: %v", d.AlgoID, err)
+		livePx = 0
+	}
+	v := gridSnapCalc(d, livePx)
 	raw, _ := json.Marshal(d)
 	// 态变检测须先读上拍行——insert 后 prev 即本行（幂等跨重启读账续判）。
 	// 首拍无前行/读败=prev 保 nil 不误判（观测档旁路不阻主径）。
 	var prev *bool
 	_ = r.pool.QueryRow(ctx,
-		`SELECT out_of_range FROM fin_grid_snap WHERE algo_id=$1
+		`SELECT out_of_range FROM fin_grid_snap WHERE algo_id=$1 AND mark_px IS NOT NULL
 		 ORDER BY id DESC LIMIT 1`, d.AlgoID).Scan(&prev)
 	if _, err := r.pool.Exec(ctx, `INSERT INTO fin_grid_snap
 		(bot_id,algo_id,inst_id,state,min_px,max_px,run_px,investment,
 		 cur_base_sz,cur_quote_sz,inv_cost,grid_profit,float_profit,
-		 total_pnl,out_of_range,details)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+		 total_pnl,out_of_range,mark_px,details)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 		botID, d.AlgoID, d.InstID, d.State,
 		numOrNil(v.minPx), numOrNil(v.maxPx), numOrNil(v.runPx),
 		numOrNil(v.investment), numOrNil(v.curBase), numOrNil(v.curQuote),
 		numOrNil(v.invCost), numOrNil(v.gridProfit), numOrNil(v.floatProfit),
-		numOrNil(v.totalPnl), v.outOfRange, raw); err != nil {
+		numOrNil(v.totalPnl), v.outOfRange, numOrNil(v.markPx), raw); err != nil {
 		log.Printf("[okxgrid] bot %s grid_snap 落账败: %v", d.AlgoID, err)
 		return
 	}
@@ -88,8 +98,8 @@ func (r *Runner) gridSnap(ctx context.Context, botID int64, d *Details) {
 // gridOorObserve 出/回区间观测行（观测档——venue bot 跌出区间=网格收益
 // 停+纯裸多暴露，本票立项直接病因；观测不挤待决，处置另票）。
 func (r *Runner) gridOorObserve(ctx context.Context, d *Details, v gridSnapVals, what string) {
-	note := fmt.Sprintf("bot algo=%s inst=%s %s run_px=%.6g 区间[%.6g,%.6g] inv=%.2f 库存=%.4f 成本=%.2f 浮盈=%.2f——网格停收益/裸多暴露",
-		d.AlgoID, d.InstID, what, v.runPx, v.minPx, v.maxPx,
+	note := fmt.Sprintf("bot algo=%s inst=%s %s 判据价mark_px=%.6g 区间[%.6g,%.6g] run_px=%.6g(运行参考价存档非判据) inv=%.2f 库存=%.4f 成本=%.2f 浮盈=%.2f——网格停收益/裸多暴露",
+		d.AlgoID, d.InstID, what, v.markPx, v.minPx, v.maxPx, v.runPx,
 		v.investment, v.curBase, v.invCost, v.floatProfit)
 	if _, err := escpost.Observe(ctx, r.pool, "网格", "okxgrid_oor_"+d.InstID, note); err != nil {
 		log.Printf("[okxgrid] oor 观测写败: %v", err)
