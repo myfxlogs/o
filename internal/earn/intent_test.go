@@ -1,9 +1,12 @@
 package earn
 
 // O-40829 意向豁免桩测锚（spec 验收①②③④⑤+反证）：
-// ①venue 负债真值>0→双段零动钱；②在途/持仓/借币负债在案→双段让位；
+// ①venue 负债真值>0→双段零动钱；②在途/借币负债在案→双段让位；
 // ③他 venue 持仓不连坐（MT5 仓抵押物不在 okx 户）；④venue 读败=fail-closed
 // 不扫；⑤总闸 false=旧行为全复；反证=判据全阴性时闲钱照常被扫（闸不死）。
+// O-69400 件①：原判据②「本 venue 在持仓→全段豁免」过宽根修——改量扣制
+// positionCover（Σnotional_usd 名义上界）：仓只需保证金非全额闲余，
+// 超出 cover 部分照扫、funding 户闲资不充抵押物不受截量。
 
 import (
 	"context"
@@ -103,17 +106,58 @@ func TestIntentExemptMarginLoanOtherVenue(t *testing.T) {
 	}
 }
 
-// TestIntentExemptPositionOpen ②本 venue 在持仓（腿 venue=tstearn）→让位。
-func TestIntentExemptPositionOpen(t *testing.T) {
+// TestPositionCoverCapsTradingSweep O-69400 件①：本 venue 在持仓名义
+// 100——不再全段豁免，改量扣：trading 闲余 150−cover 100=50≤阈 100→
+// 交易户段让位零动钱+sweep_position_cover 计数门（funding 段未接
+// idleFund=不涉）。
+func TestPositionCoverCapsTradingSweep(t *testing.T) {
 	ctx, w, fake := setupW(t, &fakeAPI{}, intentKeys())
 	defer cleanupIntentPosTag(ctx, w.pool, "INTENT-POS")
-	attachBothIdle(w)
+	w.AttachIdle(func(context.Context) (float64, error) { return 150, nil })
 	w.AttachLiabCheck(func(context.Context) (bool, error) { return false, nil })
 	seedIntentPos(t, ctx, w, "INTENT-POS", w.venue)
 	if err := w.sweepIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	noMoves(t, fake, "本 venue 在持仓")
+	noMoves(t, fake, "持仓名义量扣截量")
+	if w.rej.Snapshot()["earn/sweep_position_cover"] == 0 {
+		t.Fatal("sweep_position_cover 计数门未计")
+	}
+}
+
+// TestPositionCoverExcessSweeps 反证：持仓名义 100 < 闲余超阈部——
+// cover 只截量不豁免，sweepable=500−100=400>阈→交易户段照扫动钱
+// （证明量扣制不是换皮全豁免——spec 根修验收锚）。
+func TestPositionCoverExcessSweeps(t *testing.T) {
+	ctx, w, fake := setupW(t, &fakeAPI{}, intentKeys())
+	defer cleanupIntentPosTag(ctx, w.pool, "INTENT-POS2")
+	w.AttachIdle(func(context.Context) (float64, error) { return 500, nil })
+	w.AttachLiabCheck(func(context.Context) (bool, error) { return false, nil })
+	seedIntentPos(t, ctx, w, "INTENT-POS2", w.venue)
+	if err := w.sweepIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.transfers) != 1 || len(fake.purchases) != 1 {
+		t.Fatalf("超额闲余应照扫（摆渡+申购各一）：transfers=%v purchases=%v",
+			fake.transfers, fake.purchases)
+	}
+}
+
+// TestPositionCoverFundingUnaffected funding 户闲资不充抵押物——
+// 持仓在案时 funding 段直购不受 cover 截量（500>阈→直购一笔即证；
+// 交易户段本拍让位由上测锚，本测只证 funding 径放行）。
+func TestPositionCoverFundingUnaffected(t *testing.T) {
+	ctx, w, fake := setupW(t, &fakeAPI{}, intentKeys())
+	defer cleanupIntentPosTag(ctx, w.pool, "INTENT-POS3")
+	attachBothIdle(w)
+	w.AttachLiabCheck(func(context.Context) (bool, error) { return false, nil })
+	seedIntentPos(t, ctx, w, "INTENT-POS3", w.venue)
+	if err := w.sweepIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.purchases) != 1 {
+		t.Fatalf("funding 户闲资不受持仓截量：purchases=%v", fake.purchases)
+	}
 }
 
 // TestIntentExemptPositionOtherVenue ③他 venue 持仓不连坐（MT5/DCD 仓抵押物

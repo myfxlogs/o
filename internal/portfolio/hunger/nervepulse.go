@@ -53,8 +53,9 @@ func (s *Sensor) ProbeNervePulse(ctx context.Context) error {
 			return err
 		}
 		d.silence = sil
-		if d.vital != "stale" && d.vital != "nobeat" && d.vital != "dead" {
-			continue // alive/unreg/na 不响——unreg=普查账自载非急症
+		if d.vital != "stale" && d.vital != "nobeat" && d.vital != "dead" && d.vital != "fdead" {
+			continue // alive/unreg/na 不响——unreg=普查账自载非急症;
+			// fdead=O-69400 功能死（搏动在而行动/饥饿证据双断——crit 升件同径）
 		}
 		if d.crit {
 			critDead = append(critDead, d)

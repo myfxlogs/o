@@ -22,11 +22,13 @@ import (
 
 // nerveReg 登记册单神经（ops.nerve_registry JSON 行）。
 type nerveReg struct {
-	ID        string `json:"id"`
-	Kind      string `json:"kind"` // unit|organ|producer|feed
-	PeriodS   int    `json:"period_s"`
-	Crit      bool   `json:"crit"`
-	BeatSrc   string `json:"beat_src"` // roster:X|ops_sig:S:E|ops_seat:S|table:T:C|none
+	ID         string `json:"id"`
+	Kind       string `json:"kind"` // unit|organ|producer|feed
+	PeriodS    int    `json:"period_s"`
+	Crit       bool   `json:"crit"`
+	BeatSrc    string `json:"beat_src"`              // roster:X|ops_sig:S:E|ops_seat:S|table:T:C|none
+	FuncTicket string `json:"func_ticket,omitempty"` // O-69400 件③：功能证据票——
+	// 该神经的 ops_event 量表 digest ticket（经济器官族）；空=纯机械活性判读
 	Invariant string `json:"invariant"`
 	Desc      string `json:"desc"`
 }
@@ -143,6 +145,14 @@ func (s *Sensor) ProbeNerveCensus(ctx context.Context) error {
 			lp = &last
 		}
 		vital, cause := nerveVital(n.PeriodS, last, has, n.BeatSrc, now)
+		// O-69400 件③功能不变量机读化：func_ticket 在册且机械判活——
+		// 叠加功能证据链判读（搏动在∧(行动在∨有据饥饿在)，两断=功能死
+		// vital=fdead 死因F）。机械判死不叠加（死因已定不掩盖）。
+		if n.FuncTicket != "" && vital == "alive" {
+			if fv := s.funcVital(ctx, n.FuncTicket, now); fv != "" {
+				vital, cause = "fdead", fv
+			}
+		}
 		rows = append(rows, row{id: n.ID, kind: n.Kind, desc: n.Desc, beatSrc: n.BeatSrc,
 			inv: n.Invariant, period: n.PeriodS, crit: n.Crit, last: lp,
 			vital: vital, cause: cause})
@@ -239,4 +249,47 @@ func nullInt(v int) any {
 		return nil
 	}
 	return v
+}
+
+// funcDigestStale 功能证据新鲜窗——digest 契约拍距 1h（earn 侧
+// digestEvery），3h=允许连丢两拍再判功能死（重启/IO 抖动宽限）。
+const funcDigestStale = 3 * time.Hour
+
+// funcAliveVerdicts 功能活性判词集——digest verdict 机读契约
+// （internal/earn/digest.go econDigest；形态一般化=任一经济器官
+// 产出同构 JSON 帧即入判读，census 不 import organ 内部件）。
+var funcAliveVerdicts = map[string]bool{
+	"action": true, "action_fail": true, "warrant": true,
+}
+
+// funcVital 功能证据链判读（O-69400 件③——invariant 列从文本升级
+// 为可求值判据：搏动在∧(行动在∨有据饥饿在)）。返死因类（"F"）
+// 或空串=功能证据链不断。
+// 断链三源全判 fdead：①digest 末行缺席（器官从未产出判词）②末行
+// 陈旧>3h（产线断）③verdict=starved（有条件无行动=功能死）或
+// note 解败（契约破=证据不可读按断链 fail-safe）。
+func (s *Sensor) funcVital(ctx context.Context, ticket string, now time.Time) string {
+	var ts time.Time
+	var note *string
+	if err := s.pool.QueryRow(ctx,
+		`SELECT ts,note FROM ops_event WHERE event='量表' AND ticket=$1
+		 ORDER BY id DESC LIMIT 1`, ticket).Scan(&ts, &note); err != nil {
+		return "F" // 零行=功能证据链从未建立
+	}
+	if now.Sub(ts) > funcDigestStale {
+		return "F" // digest 断供——器官判词面死
+	}
+	if note == nil {
+		return "F"
+	}
+	var doc struct {
+		Verdict string `json:"verdict"`
+	}
+	if err := json.Unmarshal([]byte(*note), &doc); err != nil {
+		return "F" // 契约破——证据不可读按断链
+	}
+	if !funcAliveVerdicts[doc.Verdict] {
+		return "F" // starved=有条件无行动=功能死；未知判词同断链
+	}
+	return ""
 }
