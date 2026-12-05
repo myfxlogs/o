@@ -74,7 +74,7 @@ func TestDesklifeDeliveredSweep(t *testing.T) {
 	ctx := context.Background()
 	id := seedDesklifeTicket(t, pool, "工单/foo-deliver: 某件交付", 1)
 	// 契形回执（完工回执词位+票号引用——CLOSESET 谓词同款）+O-46996
-	// 落地祖先账：落成行尖=回执 sha 前缀（land_queue 净合实锤）。
+	// 落地祖先账：落成行尖=回执支尖全 sha（land_queue 净合实锤）。
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO ops_event(seat,event,ticket,note)
 		 VALUES('施工','完工','', $1)`,
@@ -96,7 +96,7 @@ func TestDesklifeDeliveredSweep(t *testing.T) {
 }
 
 // O-46996 锚：契形回执在案但尖未落地（无落成/部署账）→不销；
-// 落成行尖=回执 sha 前缀补账后→销。过早销票孤儿化根修实证。
+// 落成行尖=回执支尖全 sha 补账后→销。过早销票孤儿化根修实证。
 func TestDesklifeCloseRequiresAncestor(t *testing.T) {
 	s, pool := desklifeFixture(t)
 	ctx := context.Background()
@@ -124,6 +124,49 @@ func TestDesklifeCloseRequiresAncestor(t *testing.T) {
 	}
 	if n := desklifeCloseRows(t, pool, id); n != 1 {
 		t.Fatalf("落成账后销行=%d want 1", n)
+	}
+}
+
+// TestTicketLandedBaselineShaNoClose 工单#59415 锚：回执同时载支尖全 sha
+// 与 master 基线 hex 时，基线已落地不得充支尖落地证据——#59305 形
+// （支尖 621ab1d… 未落+基线 ad31ee29d 已落）重放零误销；支尖全 sha
+// 落成行补账后才销。
+func TestTicketLandedBaselineShaNoClose(t *testing.T) {
+	s, pool := desklifeFixture(t)
+	ctx := context.Background()
+	id := seedDesklifeTicket(t, pool, "工单/foo-baseline-sha: 某件交付", 1)
+	tip := "621ab1d307913bf5d229f32f612e569b47722596"
+	baseline := "ad31ee29d586a43bd1f8afed52b24cd0086c6d7d"
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO ops_event(seat,event,ticket,note)
+		 VALUES('施工','施工收口','O-'||$1, $2)`,
+		itoa(id),
+		"[施工收口:O-"+itoa(id)+"] @ sha="+tip+" 支=fix/x 戳=check-green-"+tip+" 基线=master "+baseline[:9]+"(含上游件) 基线sha="+baseline); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO ops_event(seat,event,ticket,note)
+		 VALUES('DEPLOY','部署','','deploy ad31ee29d586 rc=0 image=o-core:ad31ee29d586'),
+		       ('落地件','落地','','落成 支=feat/base 尖=71d52d59858f35b493323eb7be0a8164e64c231e merge=ad31ee29d586a43bd1f8afed52b24cd0086c6d7d——deploy_watch接力')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := desklifeCloseRows(t, pool, id); n != 0 {
+		t.Fatalf("基线 sha 误充支尖落地销票=%d want 0", n)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO ops_event(seat,event,ticket,note)
+		 VALUES('落地件','落地','', $1)`,
+		"落成 支=fix/x 尖="+tip+" merge=999988887777——deploy_watch接力"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := desklifeCloseRows(t, pool, id); n != 1 {
+		t.Fatalf("支尖全 sha 精确落成后销行=%d want 1", n)
 	}
 }
 

@@ -114,10 +114,8 @@ func (s *Sensor) deskDeliveredSweep(ctx context.Context) error {
 }
 
 // ticketLanded O-46996 落地祖先机检（DB 证据径——o-core 无 git 面）：
-// ①据行提 sha 指纹（[0-9a-f]{9,40}，含 @sha=/sha=/check-green 戳同件 sha）；
-// ②任一指纹前缀 12 在「落地件 event=落地 note~尖=/尖末=」（land_queue
-// 净合账——每支落成行尖=支尖全 sha）或「DEPLOY 部署 rc=0 o-core:<前缀>」
-// （FREE ff 合直部署——尖即部署件）在案=祖先实锤；
+// ①据行只提显式支尖字段全 sha（sha=/尖=/尖末=/check-green-<40hex>——基线/master 等散文 hex 不作指纹，工单#59415 #59305 误销实证）；
+// ②落地件 event=落地 的尖=/尖末= 须与 40 位全 sha 精确匹配（land_queue 净合账——每支落成行尖=支尖全 sha）；DEPLOY 部署 rc=0 o-core:<前缀12> 仍作 FREE ff 合直部署祖先实锤；
 // 无指纹/无落账=fail-closed 不销（票挂开归唤知验收/巡检——宁留不冤杀）。
 func (s *Sensor) ticketLanded(ctx context.Context, id int64) bool {
 	rows, err := s.pool.Query(ctx, `SELECT r.note FROM ops_event r
@@ -131,32 +129,34 @@ func (s *Sensor) ticketLanded(ctx context.Context, id int64) bool {
 		return false // 读败 fail-closed 不销
 	}
 	defer rows.Close()
-	shaRe := regexp.MustCompile(`[0-9a-f]{9,40}`)
+	tipKeyRe := regexp.MustCompile(`(?:^|[\s@,，;；()（）])(?:sha=|支尖=|尖末=|尖=)([0-9a-f]{40})(?:[^0-9a-f]|$)`)
+	stampRe := regexp.MustCompile(`check-green-([0-9a-f]{40})(?:[^0-9a-f]|$)`)
 	seen := map[string]bool{}
-	var prefs []string
+	var shas []string
 	for rows.Next() {
 		var note string
 		if rows.Scan(&note) != nil {
 			continue
 		}
-		for _, m := range shaRe.FindAllString(note, -1) {
-			p := m
-			if len(p) > 12 {
-				p = p[:12]
-			}
-			if !seen[p] {
-				seen[p] = true
-				prefs = append(prefs, p)
+		for _, ms := range [][][]string{
+			tipKeyRe.FindAllStringSubmatch(note, -1),
+			stampRe.FindAllStringSubmatch(note, -1),
+		} {
+			for _, m := range ms {
+				if !seen[m[1]] {
+					seen[m[1]] = true
+					shas = append(shas, m[1])
+				}
 			}
 		}
 	}
-	for _, p := range prefs {
+	for _, sha := range shas {
 		var ok bool
 		if err := s.pool.QueryRow(ctx, `SELECT EXISTS(
 			SELECT 1 FROM ops_event l
-			WHERE (l.seat='落地件' AND l.event='落地' AND l.note ~ ('(尖=|尖末=)'||$1))
-			   OR (l.seat='DEPLOY' AND l.event='部署' AND l.note ~ 'rc=0' AND l.note ~ ('o-core:'||$1)))`,
-			p).Scan(&ok); err == nil && ok {
+			WHERE (l.seat='落地件' AND l.event='落地' AND l.note ~ ('(尖=|尖末=)'||$1||'([^0-9a-f]|$)'))
+			   OR (l.seat='DEPLOY' AND l.event='部署' AND l.note ~ 'rc=0' AND l.note ~ ('o-core:'||$2)))`,
+			sha, sha[:12]).Scan(&ok); err == nil && ok {
 			return true
 		}
 	}
