@@ -108,6 +108,12 @@ psql "$FIN_DSN" -qAt -c "SELECT (regexp_match(note,'o-core:([0-9a-f]+)'))[1]
   runbook 格式补升件（note 加「复证自审计前任支」）→处置档同新升件。
 
 ### ① 扫信号
+**领办制（O-68533 L3——prompt 注入「本场领办切片」=ops_esc_pending
+valence 顶1-3件，id+class/scope+v+note≤200字符/件）**：领办件=本场
+任务面——逐件处置落账（销/修/条件请求三态其一）完即收口死，不继续
+扫全场；下列全扫 SQL 仅作背景眼过/核销参照不入任务面。止血/急令
+直唤优先序不动（valence≥80 直唤件不在切片豁免域）——切片只圈
+「领几件」不改「先做什么」（惧值序照旧）。
 ```bash
 FIN_DSN=$(grep '^FIN_PG_DSN=' /opt/o-research/env | cut -d= -f2- | tr -d '"')
 # 未决升件(惧值序——ops_esc_pending=未决+valence 一体面,棒2 valence 件:

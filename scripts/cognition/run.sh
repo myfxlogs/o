@@ -230,6 +230,24 @@ scope=$COG_SCOPE
 条目是判例 canon,命中即照口径,不符再查库。件径=部署树正本。
 $RECALL"
 
+	# O-68533 L3 工作形切片——唤知领办制（valence 顶1-3件显式切片，
+	# id+class/scope+v+note≤200字符/件）：领办件=本场任务面，处置
+	# 落账完即收口死不继续扫场——「一醒扫全场」无界工作形=连环撞帽
+	# 结构病根之二（L1 治帽冤案本件治工作形，业主令#68596 分工钦定）。
+	# 切片=领办子集非唯一信号面（卡面 pending_esc 六行仍在）；valence
+	# ≥80 直唤急件优先序不动——切片只圈「领几件」不改「先做什么」。
+	# 读败=空切片不阻主径。
+	SLICE=""
+	if [ "$COG_ROLE" = cognition ] && [ -n "$FIN_DSN" ]; then
+		SLICE=$(psql "$FIN_DSN" -qAt -c "SELECT '#'||id||' '||COALESCE(esc_class,'?')||'/'||COALESCE(esc_scope,'?')||' v'||COALESCE(valence,0)||' '||left(replace(note,E'\n',' '),200) FROM ops_esc_pending ORDER BY valence DESC, id LIMIT 3" 2>/dev/null) # tolerate: 切片读败=空注入——卡面 pending_esc 兜底不阻主径
+	fi
+	[ -n "$SLICE" ] && PROMPT="$PROMPT
+
+## 本场领办切片（O-68533 L3——valence 顶1-3件惧值序）
+领办件=本场任务面：逐件处置落账（销/修/条件请求三态其一）完即收口死——不继续扫全场；
+队列全扫仅作背景眼过不入任务面；止血/急令直唤优先序不动。
+$SLICE"
+
 	# O-59241 机械状态卡（§4.2）——新会话只注入状态卡不继承全量历史;
 	# SQL/脚本确定性生成零 LLM 摘要。败=空卡注入不阻主径。
 	CARD=$("$SCRIPT_DIR/statecard.sh" 2>/dev/null || true) # tolerate: 卡生成败=空卡注入——runbook/召回面仍完整,不阻会话主径
@@ -273,20 +291,38 @@ CAP_TICK_S=${COG_TICK_S:-60}; CAP_GRACE_S=${COG_CAP_GRACE_S:-15}
 # equiv=CAP_PROMPT_MAX÷burn_p90（首场实测 6,999,813/1460s≈4.8K tok/s
 # →equiv≈416s；1800s×4.8K≈8.6M 现状不可接受）。owner 键可覆写。
 CAP_BURN_P90=4800; CAP_RESOLVE_GRACE_S=${COG_CAP_RESOLVE_GRACE_S:-120}
+# O-68533 L1 帽口径成本加权（业主令#68596 钦定分工——法医结案：三场
+# 死尸 prompt 总量 2.1-2.6M 中 cache-read 占 94-95.6%，真实 fresh
+# 仅~11万；帽把廉价 cache-read 按全价计=会计冤案）。weighted_prompt
+# =(prompt−cached)+cached×discount——discount 读 app_config
+# cognition.inflight.cache_discount，键缺=业主钉值 0.1（红线钉值
+# 不猜别值）；键坏/值域外[0,1]=fail-closed 维现状 discount=1.0
+# （=raw 全价计——不静默放松帽）。env COG_INFLIGHT_CACHE_DISCOUNT
+# 终裁覆盖=复现/干跑缝（不落账）。帽阈 2m 不动；fin_llm_usage 账源
+# 零改动（prompt/cached 本就分列在案）。
+CAP_DISCOUNT=0.1; CAP_DISCOUNT_RAW=""
 if [ -n "$FIN_DSN" ]; then
 	CAPCFG=$(psql "$FIN_DSN" -qAt -F'|' -c "SELECT key,value#>>'{}' FROM app_config
 		WHERE key IN ('cognition.budget.inflight_max_prompt_tokens',
 		              'cognition.budget.inflight_max_steps',
 		              'cognition.budget.inflight_max_wallclock_s',
-		              'cognition.budget.inflight_burn_p90_tok_s')" 2>/dev/null || true) # tolerate: 读败=fallback 值武装（安全帽读败不禁帽——册定语义）
+		              'cognition.budget.inflight_burn_p90_tok_s',
+		              'cognition.inflight.cache_discount')" 2>/dev/null || true) # tolerate: 读败=fallback 值武装（安全帽读败不禁帽——册定语义）
 	while IFS='|' read -r k v; do
 		case "$k" in
 			cognition.budget.inflight_max_prompt_tokens) [[ "$v" =~ ^[0-9]+$ ]] && CAP_PROMPT_MAX=$v ;;
 			cognition.budget.inflight_max_steps)        [[ "$v" =~ ^[0-9]+$ ]] && CAP_STEPS_MAX=$v ;;
 			cognition.budget.inflight_max_wallclock_s)  [[ "$v" =~ ^[0-9]+$ ]] && CAP_WALL_S=$v ;;
 			cognition.budget.inflight_burn_p90_tok_s)   [[ "$v" =~ ^[0-9]+$ ]] && CAP_BURN_P90=$v ;;
+			cognition.inflight.cache_discount)          CAP_DISCOUNT_RAW=$v ;;
 		esac
 	done <<< "$CAPCFG"
+fi
+# 折扣定值：env 终裁 > 配置键 > 钉值 0.1；形坏/越域=[0,1] 外→1.0 维现状。
+if [ -n "${COG_INFLIGHT_CACHE_DISCOUNT:-}" ]; then
+	[[ "$COG_INFLIGHT_CACHE_DISCOUNT" =~ ^(0(\.[0-9]+)?|1(\.0+)?)$ ]] && CAP_DISCOUNT=$COG_INFLIGHT_CACHE_DISCOUNT || CAP_DISCOUNT=1.0
+elif [ -n "$CAP_DISCOUNT_RAW" ]; then
+	[[ "$CAP_DISCOUNT_RAW" =~ ^(0(\.[0-9]+)?|1(\.0+)?)$ ]] && CAP_DISCOUNT=$CAP_DISCOUNT_RAW || CAP_DISCOUNT=1.0
 fi
 CAP_FLAG=$(mktemp "$SESSION_DIR/.inflight-flag.XXXXXX"); rm -f "$CAP_FLAG"
 DEVIN_PID_FILE="$SESSION_DIR/.inflight-pid"; rm -f "$DEVIN_PID_FILE" # 定名自清——$$ 形亡场留尸
@@ -334,56 +370,76 @@ try:
 except Exception: pass
 PY
 }
-cap_metrics() { # $1=export路径→"steps prompt"——双信道：①sessions.db
-	# 流径主径（CAP_SID 解出时——在飞实时逐 inference，export 空档不影响）;
-	# ②export 档解析兜底（完场优先径+devin 若回逐turn写——fm 在场直读,
-	# 在飞径=Σ steps[].metrics.prompt_tokens,81/81 完场档 Σ≡total
-	# 实证等价）。sid 未解∧export 双缺/撕裂=-1→本拍跳过量化闸,
-	# wallclock 恒守（canon §2.4.2 精度限——读败不宣称 token 硬帽成立）。
+cap_metrics() { # $1=export路径 $2=cache折扣→"steps ctx fresh cached weighted"
+	# ——双信道：①sessions.db 流径主径（CAP_SID 解出时——在飞实时逐
+	# inference，export 空档不影响）;②export 档解析兜底（完场优先径
+	# +devin 若回逐turn写——fm 在场直读,在飞径=Σ steps[].metrics，
+	# 81/81 完场档 Σ≡total 实证等价）。sid 未解∧export 双缺/撕裂
+	# =-1→本拍跳过量化闸,wallclock 恒守（canon §2.4.2 精度限——
+	# 读败不宣称 token 硬帽成立）。
+	# O-68533 L1：weighted=(ctx−cached)+cached×disc 逐 rid 成本加权
+	# （cached⊂ctx 口径钳回 min(c,pt) 不虚增；fresh=ctx−cached）。
 	if [ -n "${CAP_SID:-}" ]; then
 		local dm
-		dm=$(python3 - "$CAP_SID" "$DEVIN_T0" "$DEVIN_DATA/sessions.db" <<'PY'
+		dm=$(python3 - "$CAP_SID" "$DEVIN_T0" "$DEVIN_DATA/sessions.db" "$2" <<'PY'
 import sqlite3,sys
-sid,t0,db=sys.argv[1],int(sys.argv[2]),sys.argv[3]
+sid,t0,db,disc=sys.argv[1],int(sys.argv[2]),sys.argv[3],float(sys.argv[4])
 try:
 	con=sqlite3.connect(f"file:{db}?mode=ro",uri=True)
 	rows=con.execute("""SELECT json_extract(chat_message,'$.metadata.request_id') rid,
-		MAX(COALESCE(json_extract(chat_message,'$.metadata.metrics.context_input_tokens'),-1)) pt
+		MAX(COALESCE(json_extract(chat_message,'$.metadata.metrics.context_input_tokens'),-1)) pt,
+		MAX(COALESCE(json_extract(chat_message,'$.metadata.metrics.cache_read_tokens'),-1)) ct
 		FROM message_nodes
 		WHERE session_id=? AND json_extract(chat_message,'$.role')='assistant' AND created_at>=?
 		GROUP BY rid""",(sid,t0-1)).fetchall()
 	rids=[r for r in rows if r[0]]
-	pt=sum(int(p) for _,p in rows if isinstance(p,(int,float)) and p>0)
-	print(len(rids),pt)
+	ctx=fresh=cached=0; w=0.0
+	for _,p,c in rows:
+		if not (isinstance(p,(int,float)) and p>0): continue
+		p=int(p); c=int(c) if isinstance(c,(int,float)) and c>0 else 0
+		c=min(c,p)
+		ctx+=p; cached+=c; fresh+=p-c; w+=p-c+disc*c
+	print(len(rids),ctx,fresh,cached,int(round(w)))
 except Exception: sys.exit(1)
 PY
-		) && { read -r ds dp <<< "$dm"; echo "$ds $dp"; return 0; } # db 径成=权威返回(含 0 0=已量零烧)
+		) && { read -r ds dc df dch dw <<< "$dm"; echo "$ds $dc $df $dch $dw"; return 0; } # db 径成=权威返回(含 0 0 0 0=已量零烧)
 	fi
-	python3 - "$1" <<'PY' # export 兜底径（完场优先 fm→在飞 Σ steps[] 增量）
-import json,sys # 在飞径=Σ steps[].metrics.prompt_tokens 逐turn增量（81/81完场档Σ≡total_prompt_tokens r=1.000)
+	python3 - "$1" "$2" <<'PY' # export 兜底径（完场优先 fm→在飞 Σ steps[] 增量）
+import json,sys # 在飞径=Σ steps[].metrics 逐turn增量（81/81完场档Σ≡total_prompt_tokens r=1.000)
+disc=float(sys.argv[2])
 try: d=json.load(open(sys.argv[1])) # 仍不可量化=-1→token 帽本拍让位,wallclock 恒守（canon §2.4.2 精度限）
 except Exception: sys.exit(1) # 全缺/撕裂→本拍跳过量化闸
 fm=d.get('final_metrics') or {}
-st=fm.get('total_steps'); pt=fm.get('total_prompt_tokens')
+st=fm.get('total_steps'); pt=fm.get('total_prompt_tokens'); ct=fm.get('total_cached_tokens')
 steps=d.get('steps') or []
 if not isinstance(st,int) or st<0:
 	st=len(steps)
-if not isinstance(pt,int) or pt<0:
-	vals=[(x.get('metrics') or {}).get('prompt_tokens') for x in steps if isinstance(x,dict)]
-	vals=[v for v in vals if isinstance(v,int) and v>=0]
-	pt=sum(vals) if vals else -1
-print(st,pt)
+if not isinstance(pt,int) or pt<0 or not isinstance(ct,int) or ct<0:
+	pv=[];cv=[]
+	for x in steps:
+		if not isinstance(x,dict): continue
+		m=x.get('metrics') or {}
+		a=m.get('prompt_tokens'); b=m.get('cached_tokens')
+		if isinstance(a,int) and a>=0: pv.append(a)
+		if isinstance(b,int) and b>=0: cv.append(b)
+	pt=sum(pv) if pv else -1
+	ct=sum(cv) if cv else 0
+if pt<0:
+	print(st,-1,-1,-1,-1)
+else:
+	ct=min(ct,pt); fresh=pt-ct; w=fresh+disc*ct
+	print(st,pt,fresh,ct,int(round(w)))
 PY
 }
 inflight_cap_stop() { # $1=cap名 $2=已耗时 $3=实效墙钟——单发:CAP_FLAG 锁+escalate 留账+SIGINT→宽限→SIGKILL
 	[ -f "$CAP_FLAG" ] && return 0
 	echo "$1" > "$CAP_FLAG"; touch "$CAP_MARKER"
-	local st=-1 pt=-1 m
-	m=$(cap_metrics "$TRANSCRIPT_FILE" 2>/dev/null) && read -r st pt <<< "$m"
-	echo "[cognition] inflight_cap_$1: dur=${2}s steps=$st prompt=$pt wall_eff=${3:-$CAP_WALL_S}s mode=${CAP_MODE:-pending}——SIGINT→${CAP_GRACE_S}s→SIGKILL" >&2
+	local st=-1 pt=-1 mctx=-1 fr=-1 ch=-1 m
+	m=$(cap_metrics "$TRANSCRIPT_FILE" "$CAP_DISCOUNT" 2>/dev/null) && read -r st mctx fr ch pt <<< "$m"
+	echo "[cognition] inflight_cap_$1: dur=${2}s steps=$st prompt=$pt(ctx=$mctx fresh=$fr cached=$ch disc=$CAP_DISCOUNT) wall_eff=${3:-$CAP_WALL_S}s mode=${CAP_MODE:-pending}——SIGINT→${CAP_GRACE_S}s→SIGKILL" >&2
 	"$SCRIPT_DIR/escalate.sh" "$SEAT_MACHINE" '' '量表' "inflight_cap_$1" \
 		"inflight_cap_$1" \
-		"unit=$COG_UNIT outcome=blocked reason=inflight_cap_$1 dur=${2}s steps=$st prompt=$pt caps=tokens:$CAP_PROMPT_MAX/steps:$CAP_STEPS_MAX/wall:${3:-$CAP_WALL_S}s measure=${CAP_MODE:-pending} role=$COG_ROLE" \
+		"unit=$COG_UNIT outcome=blocked reason=inflight_cap_$1 dur=${2}s steps=$st prompt=$pt(ctx=$mctx fresh=$fr cached=$ch disc=$CAP_DISCOUNT) caps=tokens:$CAP_PROMPT_MAX/steps:$CAP_STEPS_MAX/wall:${3:-$CAP_WALL_S}s measure=${CAP_MODE:-pending} role=$COG_ROLE" \
 		|| true # tolerate: 升件径败=CAP_FLAG 仍载停因（壳兜底行 reason= 同源读）
 	local pid="" pg=""
 	[ -s "$DEVIN_PID_FILE" ] && read -r pid < "$DEVIN_PID_FILE"
@@ -440,9 +496,9 @@ inflight_cap_check() {
 	[ "$dur" -ge "$wall" ] && cap=wallclock
 	if [ -z "$cap" ]; then
 		local m
-		m=$(cap_metrics "$TRANSCRIPT_FILE" 2>/dev/null) && {
-			local mst mp; read -r mst mp <<< "$m"
-			[ "$mp" -ge "$CAP_PROMPT_MAX" ] && cap=prompt
+		m=$(cap_metrics "$TRANSCRIPT_FILE" "$CAP_DISCOUNT" 2>/dev/null) && {
+			local mst mctx mfr mch mw; read -r mst mctx mfr mch mw <<< "$m"
+			[ "$mw" -ge "$CAP_PROMPT_MAX" ] && cap=prompt
 			[ -z "$cap" ] && [ "$mst" -ge "$CAP_STEPS_MAX" ] && cap=steps
 		}
 	fi
