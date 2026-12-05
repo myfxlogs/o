@@ -254,6 +254,9 @@ func (a *Adapter) AIParam(ctx context.Context, instID, duration string) (*AIPara
 
 // get/post 信封解（code=0 已由传输层断言——data 段直解）。
 func (a *Adapter) get(ctx context.Context, path string, out any) error {
+	if a.c == nil {
+		return fmt.Errorf("okxgrid: venue 传输件缺席（零值 Adapter——测试/装配线外）")
+	}
 	raw, err := a.c.Get(ctx, path)
 	if err != nil {
 		return err
