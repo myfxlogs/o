@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: [ledger_diff, 对账, equity, balance, mtm, 浮盈, cfd, mt5, xmglobal, 现金基, 工单54944, 假差]
 scope: [internal/ledger, cmd/core/venue_readers, mtmReader, 对账喂数链]
+mech: [mech#同名不同券]
 summary: 对账两侧基准不一致=结构性假差——venue 侧读 Equity（含浮盈）
   而台账侧 mtm 镜像对 cfd 品种全盲（GOLD#/BTCUSD# 非 -SWAP 命名裂口），
   浮盈全额成假差且随行情呼吸（xm$0.57→$9.48 实证）。不变量=两侧同基：

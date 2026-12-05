@@ -6,6 +6,7 @@ risk: medium
 status: verified
 keywords: [fin_opp_eval direction CHECK, 闭集词表, cfd_long cfd_short, leg原语, mt5_dir_mom, direction复用, 腿形真相面]
 scope: [internal/research 评估臂, internal/platform/legset 构型闸, fin_opp_eval/fin_proposal direction 词表]
+mech: [mech#同名不同券]
 summary: fin_opp_eval/fin_proposal.direction 是 DB CHECK 闭集词表（md_1100 末版 19 词）——新方向族扩词=迁移撞在途同约束票（#35487 perp_trend 同改）；正解=族位 direction 复用已在册词（long_perp/short_perp 位语义=仓侧非 venue 形），构型真相面归 legs 原语列（cfd_long/cfd_short 须随族定义入 LegPrim 闭集）。
 first_seen: 2026-11-23
 last_verified: 2026-11-23

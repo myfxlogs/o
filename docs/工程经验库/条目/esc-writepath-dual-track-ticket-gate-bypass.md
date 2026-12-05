@@ -4,6 +4,7 @@ title: 升件写径二轨——裸 INSERT 绕票抑闸（ledger 直写升件不�
 kind: pit
 date: 2026-11-29
 source: 工单#47357（internal/ledger/diff_brief.go 裸 INSERT ops_event 升件绕 escInsert 票抑闸+写径二轨；#47358/#43866 同根实证）
+mech: [mech#单源失明]
 ---
 
 # 升件写径二轨——裸 INSERT 绕票抑闸（工单#47357）

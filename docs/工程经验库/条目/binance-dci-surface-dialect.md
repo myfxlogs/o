@@ -6,6 +6,7 @@ risk: medium
 status: verified
 keywords: [binance, DCI, dual-investment, dci/product/list, optionType, exercisedCoin, investCoin, apr百分数, canPurchase, bnd-dci, PartnerPayable, applyTime方言, IP白名单, O-49818]
 scope: [internal/trading/binanceexec dci/capital, cmd/research binance_dci, internal/research/dcd venue分派]
+mech: [mech#同名不同券]
 summary: Binance DCI 目录面=/sapi/v1/dci/product/list（签名只读，须 optionType+exercisedCoin+investCoin 三参+pageIndex 翻页至 total——参名勘误在案：本档先记 optType 系照抄病灶码，实探 -1102，详 binance-dci-optiontype-dialect）——apr=百分数串须÷100 对齐 OKX annualizedYield 小数口径、optionType=CALL/PUT 全称映 C/P、canPurchase=false 滤出、inst_id 须 bnd-dci- 前缀防与 OKX productId 撞 fin_opp_eval.inst_id；avail=Account 全额−fin_partner_payable（复用 legfunding.PartnerPayable 不重算）；applyTime 是 string|number 双态（int64 钉死=withdraw 史连败应付虚高）；签名 API IP 白名单=sg+OCI 通、dev -2015。
 first_seen: 2026-12-01
 last_verified: 2026-12-01

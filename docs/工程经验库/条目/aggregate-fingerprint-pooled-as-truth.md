@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: [liveMap, MULTI, Σqty, 变更指纹, 粒度错配, venue:type:currency, fin_nav_daily, 腐败, binance earn, 覆写]
 scope: [ledger, nav, budget, cex, 粒度错配族]
+mech: [mech#聚合当真]
 summary: 户级聚合指纹值（Currency=="MULTI" 的 Equity=Σqty 混合单位数）被按键 venue:type 分发到同户全部币种池——粒度错配致 fin_nav_daily 94 桶腐败两日、预算虚增 2.3×（被 maxNotional 帽掩未出血）
 first_seen: 2026-10-17
 last_verified: 2026-10-18

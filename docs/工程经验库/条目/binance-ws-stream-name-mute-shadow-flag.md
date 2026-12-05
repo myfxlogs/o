@@ -6,6 +6,7 @@ risk: critical
 status: verified
 keywords: [ws-dead, markPrice, !ticker@arr, 零帧, ack 后零帧, 影子封禁, shadow mute, binance, fstream, 影子旗标]
 scope: [venue-ws, binance, SG, egress-ip]
+mech: [mech#同名不同券]
 summary: REST 封禁后 WS 升级形态——按流名定向静默哑火：握手 101+订阅 ack 全成功但 markPrice/ticker 族零业务帧，bookTicker 独活；干净探针可复现=venue 侧旗标非码病
 first_seen: 2026-10-17
 last_verified: 2026-10-18

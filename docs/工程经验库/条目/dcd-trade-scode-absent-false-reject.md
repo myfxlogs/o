@@ -6,6 +6,7 @@ risk: critical
 status: verified
 keywords: [dcd, sfp, trade 响应方言, sCode 缺席, 幻影敞口, 业务拒误判, ordId]
 scope: [internal/trading/dcdexec, internal/trading/okxexec]
+mech: [mech#同名不同券]
 summary: OKX sfp/dcd trade 成单响应只有 ordId 无 sCode——""≠"0"误走业务拒支=台账 failed 但 venue 仓真开（幻影敞口）；成交判锚=order-status 定真态非响应字段猜测。
 first_seen: 2026-11-09
 ---

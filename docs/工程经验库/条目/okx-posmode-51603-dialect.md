@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: [okx, posMode, long_short_mode, posSide, 开仓腿, 51603, Order does not exist, absent, 定态, 拒码留痕]
 scope: [internal/trading/okxexec, internal/trading/execution, venue 方言装配面]
+mech: [mech#同名不同券]
 summary: OKX 双向户（long_short_mode）SWAP 开仓腿 posSide 必填——只给平仓腿补是半修；51603=确定单未建（absent 非查询败）；业务拒码 sCode≠0 必须留痕
 first_seen: 2026-10-24
 last_verified: 2026-10-24

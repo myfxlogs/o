@@ -212,9 +212,9 @@ $(cat "$COG_DREAM_INPUT")"
 	fi
 else
 	if [ "$COG_ROLE" = audit ] && [ -n "${COG_RECALL_WORDS:-}" ]; then
-		RECALL=$("$SCRIPT_DIR/recall.sh" -w "$COG_RECALL_WORDS" 2>/dev/null || true) # tolerate: 同上
+		RECALL=$(COG_SEAT_MACHINE="$SEAT_MACHINE" "$SCRIPT_DIR/recall.sh" -w "$COG_RECALL_WORDS" 2>/dev/null || true) # tolerate: 同上
 	else
-		RECALL=$("$SCRIPT_DIR/recall.sh" 2>/dev/null || true) # tolerate: 召回败=知识面缺非闸面——空串静默不阻会话主径（runbook ①½ 生成面兜底）
+		RECALL=$(COG_SEAT_MACHINE="$SEAT_MACHINE" "$SCRIPT_DIR/recall.sh" 2>/dev/null || true) # tolerate: 召回败=知识面缺非闸面——空串静默不阻会话主径（runbook ①½ 生成面兜底）
 	fi
 	PROMPT=""
 	# COG_SCOPE 审计域注入（dispatch 塞的域牌——非空即冠 prompt 首）。

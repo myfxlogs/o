@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: [探针判据, NULL空态, 活性锚, seat限定, 引证区间, 未销才抑, audit_stall, cognition_dead]
 scope: [cmd/core, internal/ledger, ops_event, esc_class]
+mech: [mech#口径随消费]
 summary: 探针「只述事实」面三坑形——NULL 空态随装臂翻转语义/活性锚混他席遮蔽本环死/销案引证面半截机读漏区间；判据评审三查清单
 first_seen: 2026-11-10
 last_verified: 2026-11-10

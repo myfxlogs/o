@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: [开源架构, 引进审计, 成本模型, venue连接器, 状态机, level-trigger, saga, Temporal, hummingbot, 裁定]
 scope: [架构引进, 钱径, 执行径, 调度环, 审计图]
+mech: [mech#单源失明]
 summary: 工单#25771（扩件令#25778 三候选→五）——开源架构引进审计：①统一成本模型②venue连接器抽象③订单/持仓FSM收口④K8s水平触发调协⑤Temporal/saga，各出adopt/reject裁定+最小引进设计；采纳件派施工票在案
 first_seen: 2026-11-20
 last_verified: 2026-11-20

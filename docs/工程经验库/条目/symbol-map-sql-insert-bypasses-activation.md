@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: [broker_symbol_map, SaveSymbolMapping, ReloadSymbolMap, Resubscribe, quoteGuard, 量级不符, 符号方言, mt5, 3001157]
 scope: [broker_symbol_map, autotrade discover, mt5 adapter, venue=3001157/15032313]
+mech: [mech#同名不同券]
 summary: 补符号映射裸写 SQL 只修一半——adapter symMap/订阅不热载；且同名符号跨 venue 可能异底层，quoteGuard 量级闸是权威兜底会实删错配行
 first_seen: 2026-10-21
 last_verified: 2026-10-21

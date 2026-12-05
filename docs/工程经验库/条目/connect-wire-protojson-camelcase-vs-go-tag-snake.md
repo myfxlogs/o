@@ -6,6 +6,7 @@ risk: medium
 status: verified
 keywords: ["connect", "protojson", "json.Unmarshal", "camelCase", "snake_case", "多词字段静默零", "测试断言假绿", "protoc-gen-go json tag"]
 scope: [测试面, connect RPC 桩测, proto 载荷断言, dashboardv1]
+mech: [mech#同名不同券]
 summary: connect 线上响应=protojson marshal（lowerCamelCase 键），而 protoc-gen-go 生成 Go 结构的 json tag=snake_case 原名——测试里用 encoding/json.Unmarshal 解 wire 字节，多词字段（venue_symbol/ct_val/spec_hash…）静默全零、单词字段（base/digits/score…）恰好命中，断言面「半绿」极难肉眼辨（venue_symbol 丢但 base 在——像字段漏设非解码病）。wire 载荷反序列化唯一正径=protojson.Unmarshal（同 proto 类型），json.Unmarshal 只许用于非 proto 结构
 first_seen: 2026-11-07
 last_seen: 2026-11-07

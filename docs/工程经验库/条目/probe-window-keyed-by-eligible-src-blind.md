@@ -6,6 +6,7 @@ risk: medium
 status: verified
 keywords: [探针滑窗, 枚举覆盖缺口, 持仓豁免, mktstruct, tick 环, klines 无史品种, 联合 universe]
 scope: [internal/research/mktstruct 市场结构探针, 多腿探针滑窗枚举面, 持仓面品种豁免槽]
+mech: [mech#名册盲]
 summary: 探针滑窗 map 以「某腿可判定品种集」为键建仓=另一腿覆盖品种静默不采——mktstruct wins map 初版按 klines 史可判集建槽，持仓面品种若无 klines 史（新上/长尾在册仓）则 tick 环永不采样、两腿全盲，持仓豁免设计意图空转。修法=滑窗键域按「全腿需求品种的并集 universe」建槽，单腿数据缺=该腿不判但窗口照采——枚举面缺口要按「每腿输入条件」反查，不按产出条件正推。
 first_seen: 2026-12-04
 last_verified: 2026-12-04

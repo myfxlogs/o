@@ -6,6 +6,7 @@ risk: medium
 status: verified
 keywords: [venue接入, 接市验收, 逐族验, scan表, 目录落表, md_tick_scan, 水位闸, scanwm, 新CEX, T-0440, 连接通不等于数据落表]
 scope: [internal/venue/onboard, internal/platform/scanwm, md_tick_scan, 接市向导]
+mech: [mech#名册盲]
 summary: 新 CEX/broker 接入验收不能止于「连接通」——必须逐族验「目录进得了 scan 表」（md_tick_scan 各族行数>0 实证）才算接市完成；族缺席类病（目录超帽截断/端点方言/权限差）连接全绿零症状，只有落表实证能暴露。通用兜底=scanwm 族谱水位闸（注册面派生期望族集，零鲜落 ≥10min 升件）
 first_seen: 2026-11-07
 last_verified: 2026-11-07

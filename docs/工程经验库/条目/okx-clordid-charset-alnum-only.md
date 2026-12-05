@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: [clOrdId, OKX, 51000, 字符集, 幂等键, venue 方言, 下单拒]
 scope: [internal/trading/execution/flow.go, 全域 venue 幂等键生成面]
+mech: [mech#同名不同券]
 summary: OKX clOrdId 只收大小写英数（≤32）——连字符等特殊符=51000 Parameter error；Place 与 Resolve 同串双拒即 ambiguous，fail-closed 兜住但单开不出（真单实勘 exec_id=1）
 first_seen: 2026-10-24
 last_verified: 2026-10-24

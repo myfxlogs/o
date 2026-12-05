@@ -6,6 +6,7 @@ risk: high
 status: verified
 keywords: [binance, DCI, dci/product/list, optionType, optType, -1102, 参数名方言, OKX串面, venue归属, feed错误, O-52057]
 scope: [internal/trading/binanceexec dci, cmd/research binance_dci, internal/research/dcd]
+mech: [mech#同名不同券]
 summary: Binance DCI product/list 的方向参名=optionType——O-49818 实装时从 OKX DCD 方言(optType)串面照抄，自 11-30 上线起 CALL/PUT 枚举全谱 -1102 Mandatory parameter 'optionType' 而错径裸词「dci CALL USDT/BTC」无 venue/surface 归属被误读成 okx/dcd 失败；参数名属协议面载荷，swagger/同 venue 他端点先例不可代证，下「参名对」结论前必须签名实探对照；feed/面级错误与日志必须恒携 venue/surface/pair 三段
 first_seen: 2026-12-01
 last_verified: 2026-12-01
