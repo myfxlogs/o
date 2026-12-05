@@ -52,11 +52,71 @@ func UndamagedExists(ctx context.Context, pool *pgxpool.Pool, class, scope strin
 	return open > 0, nil
 }
 
+// escCfgFloat 读 app_config 标量键（O-69200 预算/冷却闸配置面）——
+// 键缺席/读败/非正数=0=该闸不启用（fail-open：闸是经济件非安全件，
+// 配置缺失不挡升件——与 dedup 读败 fail-closed 防刷屏相反，因预算闸
+// 本身就是防刷屏层，读败时放行交给上层 dedup/票抑兜底）。
+func escCfgFloat(ctx context.Context, pool *pgxpool.Pool, key string) float64 {
+	var v float64
+	if err := pool.QueryRow(ctx,
+		`SELECT (value#>>'{}')::float8 FROM app_config WHERE key=$1`, key).Scan(&v); err != nil {
+		return 0
+	}
+	return v
+}
+
+// EscGate 升件经济闸（O-69200 工单②——公地悲剧根修：每源每类日配额+
+// 复火冷却，两闸均 app_config 键控、缺键不启用）：
+//
+//	① 复火冷却 esc.cooldown_seconds.<class>——同 class+scope 窗内已有
+//	  「未销」升件行→复火并观测（返非空原因串）；对象指纹由 scope 内嵌
+//	  承载（mkts scope=inst+kind、vcen scope=base+class、对账 scope=
+//	  venue+币对——同 scope=同对象同条件）。未销判据=UndamagedExists
+//	  同式升件#id 引证——已销后同 scope 复发=新事证放行（与窗内去重
+//	  语义对齐：冷却是去重窗下限的类级兜底非终态压）。
+//	② 日预算 esc.budget.<class>——今日（UTC 日）同 class「升件」行数
+//	  ≥预算→超支降观测。未配键的类不受闸（crit 信号火力不降——
+//	  spec 非目标钦定）。
+//
+// 返回 ""=放行；非空=降级原因（调用方落「观测」行不丢信息）。
+func EscGate(ctx context.Context, pool *pgxpool.Pool, class, scope string) string {
+	// esc_scope='*'=类级聚合档约定（O-69200 digest 行）——聚合行本身
+	// 即合并产物，冷却闸不适用（否则首 digest 会锁死后续 digest 窗）；
+	// 日预算仍按 class 计数生效。
+	if scope != "*" {
+		if cd := escCfgFloat(ctx, pool, "esc.cooldown_seconds."+class); cd > 0 {
+			var hit int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event e
+				WHERE e.event='升件' AND e.esc_class=$1 AND e.esc_scope=$2
+				  AND e.ts>now()-make_interval(secs=>$3)
+				  AND NOT EXISTS (SELECT 1 FROM ops_event x2 WHERE x2.ts>e.ts
+					AND x2.note LIKE '%升件#%'
+					AND (x2.note ~ ('升件#'||e.id::text||'([^0-9]|$)')
+						OR EXISTS (SELECT 1 FROM regexp_matches(x2.note,'升件#(\d+)-(\d+)','g') AS m(mm)
+							WHERE e.id BETWEEN mm[1]::bigint AND mm[2]::bigint)))`,
+				class, scope, cd).Scan(&hit); err == nil && hit > 0 {
+				return "复火冷却:同class+scope窗内已有未销升件"
+			}
+		}
+	}
+	if b := escCfgFloat(ctx, pool, "esc.budget."+class); b > 0 {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+			WHERE event='升件' AND esc_class=$1
+			  AND ts>=date_trunc('day',now())`, class).Scan(&n); err == nil && float64(n) >= b {
+			return "日预算超支"
+		}
+	}
+	return ""
+}
+
 // Insert 升件落账统一径：票抑闸→（dedupWindow>0 时）窗内未销去重→
+// 经济闸（O-69200：复火冷却/日预算，超支=降「观测」行不丢信息）→
 // INSERT ops_event(seat='探测席',event='升件',esc_class,esc_scope)。
-// 返回 inserted=是否真落行（抑/去重/写败均 false——写败 err 上抛，
+// 返回 inserted=是否真落行（抑/去重/闸降/写败均 false——写败 err 上抛，
 // 读面判据败按各自判例：票抑读败 fail-open 照插，去重读败 fail-closed
-// 不插）。dedupWindow=0=只走票抑（coreService escInsert 原行为）。
+// 不插，经济闸读败 fail-open 放行）。dedupWindow=0=只走票抑
+// （coreService escInsert 原行为）。
 func Insert(ctx context.Context, pool *pgxpool.Pool, class, scope, note string, dedupWindow time.Duration) (bool, error) {
 	if TicketSuppressed(ctx, pool, scope) {
 		return false, nil
@@ -66,6 +126,10 @@ func Insert(ctx context.Context, pool *pgxpool.Pool, class, scope, note string, 
 		if err != nil || dup {
 			return false, err // 读败/已在案=不落（fail-closed 防刷屏）
 		}
+	}
+	if reason := EscGate(ctx, pool, class, scope); reason != "" {
+		Observe(ctx, pool, class, scope, note+"〔esc-gate:"+reason+"〕")
+		return false, nil
 	}
 	_, err := pool.Exec(ctx,
 		`INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)

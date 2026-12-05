@@ -30,21 +30,29 @@
 - **名册/registry**：`fin_strategy(venue='okx') ∪ fin_position(未闭)
   ∪ fin_bot_order(launched)` 的 inst_id→base 集——**接触面**才算在册。
   fin_opp_eval/模板面机械全覆盖**不入册**（覆盖≠认知，名册盲语义本体）。
-- **不在册=候选事件**：逐 base 一帧（同 inst 一帧）。
+- **不在册=候选事件**：逐 base 判定，**O-69200 digest 化落件**——同拍
+  同档帧合一类级升件（esc_scope='*' 聚合档，note=`vcen-digest` 载
+  bases=/detail=/fps= 实例清单），替逐 base 升件（7d 实证 280 帧/
+  pending 160 行=队列第一污染源）。
 - **资产类判别**：venue `instCategory` 自判字段（实拍枚举：
   1=crypto 3=权益/代币化股票 4=商品）——3→`stock_token`、4→`commodity`、
   未识值→`cat_<n>`、1/缺席→`crypto`。优先级=新颖度降序（3>未识>4>1）。
 - **valence 分层**：`knownClasses={crypto,commodity}`——类外一律新类
   升档（fail-safe 方向=宁可多唤不可漏新类）：
-  - `venue_inst_newclass`（tier2，valence 80）=新资产类新品——
+  - `venue_inst_newclass`（tier2，valence **55**——O-69200 再锚
+    80→55：直送径=vcenclass 日闸按 esc_class 在场聚合唤起不读
+    valence，80 的真实效果=pending MAXV 恒≥80 直唤不等龄复读机；
+    55=噪底50上 MID60 下，pending 序可见、直送不受影响）=新资产类
     **研究席直送档**（dispatch_research.sh 第五触发 vcenclass 日闸键
     聚合唤起，同日多帧一唤，研究席按类聚合处置不逐 inst 烧会话）；
   - `venue_inst_new`（tier1，valence 40）=已知类常规新品事实帧。
-- **幂等纹**：`fp=vcen:<venue>:<base>:t<tier>` 载 note；reported 档=
-  ops_event esc_class∈两档 ∧ esc_scope=`<venue>:<base>` 的最高 tier
-  （esc_scope 索引面批量对账，重启零内存依赖）。同 base 同档或降档
-  不续帧；**升档续帧**（reported<tier 现档）允许——如目录互证后类目
-  翻新。读败=不落防刷屏（fail-closed）。
+- **幂等纹**：双轨——digest note `bases=` CSV 逐 base 补档+
+  `fps=` 串载 per-base `fp=vcen:<venue>:<base>:t<tier>`；reported 档=
+  ops_event esc_class∈两档 的最高 tier（①per-base esc_scope=
+  `<venue>:<base>` 索引面 ②digest note bases= 串解析——升件+观测
+  同收，经济闸降级观测行同样计已报）。同 base 同档或降档不续帧；
+  **升档续帧**（reported<tier 现档）允许——如目录互证后类目翻新。
+  读败=不落防刷屏（fail-closed）。
 - **节流**：escLoop 60s 槽内 censusEvery=15min 自节流；单普查落件
   fireCap=40（tier 降序先落新资产类）——首跑名册盲存量分拍排水，
   稳态=只捕真新上市。

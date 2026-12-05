@@ -100,6 +100,8 @@ func countNotes(t *testing.T, ctx context.Context, d *Detector, like string) int
 }
 
 // TestCrashReplay 2026-12-02 BTC 崩盘窗回放（硬验收锚）——破位+量异双发。
+// O-69200 digest 化：非持仓面事件合一类级升件（scope='*'），member fps
+// 在 note 对账串——断言面从逐条升件改聚合行。
 func TestCrashReplay(t *testing.T) {
 	ctx, d := setup(t)
 	inst := "BTC-USDT-SWAP"
@@ -108,37 +110,37 @@ func TestCrashReplay(t *testing.T) {
 	if err := d.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	rows := escRows(t, ctx, d, "market_structure", inst)
-	if len(rows) < 2 {
-		t.Fatalf("want ≥2 events got %d: %v", len(rows), rows)
+	// 聚合行——scope='*' class=market_structure 单行载双事件
+	rows := escRows(t, ctx, d, "market_structure", "*")
+	if len(rows) != 1 {
+		t.Fatalf("digest 应合一类级升件 got %d: %v", len(rows), rows)
 	}
-	var rb, vs string
-	for _, n := range rows {
-		if strings.Contains(n, "range_break") {
-			rb = n
-		}
-		if strings.Contains(n, "vol_spike") {
-			vs = n
-		}
+	dg := rows[0]
+	if !strings.Contains(dg, "mktsdigest") || !strings.Contains(dg, "n=2") {
+		t.Fatalf("digest 帧形坏: %s", dg)
 	}
-	if rb == "" || vs == "" {
-		t.Fatalf("破位/量异双类缺: %v", rows)
+	if !strings.Contains(dg, "range_break") || !strings.Contains(dg, "vol_spike") {
+		t.Fatalf("digest 缺双类 member: %s", dg)
 	}
-	if !strings.Contains(rb, "dir=down") || !strings.Contains(rb, "fp=mkt:okx:BTC-USDT-SWAP:range_break:") {
-		t.Fatalf("破位帧形坏: %s", rb)
+	if !strings.Contains(dg, ":down:") {
+		t.Fatalf("digest member 方向缺: %s", dg)
 	}
-	if !strings.Contains(vs, "volx=") || !strings.Contains(vs, "fp=") {
-		t.Fatalf("量异帧形坏: %s", vs)
+	// per-inst 升件行应零——聚合后不再逐条落
+	if n := len(escRows(t, ctx, d, "market_structure", inst)); n != 0 {
+		t.Fatalf("非持仓面不应逐条升件 n=%d", n)
 	}
-	// 幂等回归——同窗重扫零重复帧
+	// 幂等回归——同窗重扫零重复帧（digest member fps 对账兜底）
 	if err := d.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n := countNotes(t, ctx, d, "%fp=mkt:okx:BTC-USDT-SWAP:range_break%"); n != 1 {
+	if n := countNotes(t, ctx, d, "%mkt:okx:BTC-USDT-SWAP:range_break:2026%"); n != 1 {
 		t.Fatalf("重扫重复帧 n=%d", n)
 	}
-	if n := countNotes(t, ctx, d, "%fp=mkt:okx:BTC-USDT-SWAP:vol_spike%"); n != 1 {
+	if n := countNotes(t, ctx, d, "%mkt:okx:BTC-USDT-SWAP:vol_spike:2026%"); n != 1 {
 		t.Fatalf("量异重扫重复帧 n=%d", n)
+	}
+	if n := len(escRows(t, ctx, d, "market_structure", "*")); n != 1 {
+		t.Fatalf("重扫重复 digest n=%d", n)
 	}
 }
 
@@ -254,8 +256,9 @@ func TestStaleBarNoEvent(t *testing.T) {
 }
 
 // TestFireDiscipline O-60830 火力纪律——信息档 event='观测' 不入待决、
-// 崩盘级 rapid_move（非持仓 sev≥2）仍升件、同 inst 同 kind 4h 冷却窗
-// 内续帧降观测档。
+// 崩盘级 rapid_move（非持仓 sev≥2）升件轨、同 inst 同 kind 4h 冷却窗
+// 内续帧降观测档。O-69200：非持仓升件轨=digest 缓冲→Check/flush 尾
+// 类级单升（scope='*'），观测档仍逐条 scope=inst。
 func TestFireDiscipline(t *testing.T) {
 	ctx, d := setup(t)
 	inst := "SOL-USDT-SWAP" // 非持仓全宇宙档
@@ -265,6 +268,15 @@ func TestFireDiscipline(t *testing.T) {
 		var n int
 		if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
 			WHERE esc_scope=$1 AND event=$2`, inst, event).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	digestN := func() int {
+		t.Helper()
+		var n int
+		if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+			WHERE esc_class='market_structure' AND esc_scope='*' AND event='升件'`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -281,14 +293,18 @@ func TestFireDiscipline(t *testing.T) {
 	if n := count("升件"); n != 0 {
 		t.Fatalf("sev=1 信息档误入待决 n=%d", n)
 	}
-	// ②sev=2 崩盘级——4h -15%（阈 7%，sev=int(15/7)=2）→升件
+	// ②sev=2 崩盘级——4h -15%（阈 7%，sev=int(15/7)=2）→digest 缓冲
 	d.wins[inst] = &instWin{ring: []tickSample{
 		{ts: now.Add(-240 * time.Minute), px: 100},
 		{ts: now, px: 85},
 	}}
 	d.rapidLeg(ctx, inst, d.wins[inst])
-	if n := count("升件"); n != 1 {
-		t.Fatalf("崩盘级应升件 n=%d", n)
+	d.flushDigest(ctx)
+	if n := count("升件"); n != 0 {
+		t.Fatalf("非持仓面不应逐条升件 n=%d", n)
+	}
+	if n := digestN(); n != 1 {
+		t.Fatalf("崩盘级应聚 digest 升件 n=%d", n)
 	}
 	// ③冷却——lastEsc 预置同 inst|kind，sev=3 续帧（fp 异）窗内降观测
 	d.lastEsc[inst+"|rapid_move"] = now
@@ -297,7 +313,7 @@ func TestFireDiscipline(t *testing.T) {
 		{ts: now, px: 78}, // -22% → sev=3，fp 与 s2 异帧
 	}}
 	d.rapidLeg(ctx, inst, d.wins[inst])
-	if n := count("升件"); n != 1 {
+	if n := count("升件"); n != 0 {
 		t.Fatalf("冷却窗内续帧不应新升 n=%d", n)
 	}
 	if n := count("观测"); n != 2 {

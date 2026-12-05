@@ -30,6 +30,8 @@ const (
 	statsTTL     = time.Hour                    // 统计窗缓存期
 	ringKeep     = 4*time.Hour + 10*time.Minute // tick 滑窗深度（4h 腿+余量）
 	escCooldown  = 4 * time.Hour                // O-60830 幂等冷却——同 inst 同 kind 升件窗内续帧降观测档
+	digestWindow = 30 * time.Minute             // O-69200 非持仓面聚合窗——Check 尾冲刷类级 digest 升件
+	digestMax    = 25                           // digest 单窗实例上限（note 体量界+fps 对账串长界）
 )
 
 // bar 单棒（确认棒才进窗——形成中帧非事实）。
@@ -64,6 +66,11 @@ type Detector struct {
 	statsAt time.Time
 	fired   map[string]bool      // fp 快径册——重启后 DB 对账兜底
 	lastEsc map[string]time.Time // O-60830 冷却册——key=inst|kind 上次升件时刻
+	// O-69200 件③聚合——非持仓面 market_structure 事件入 digest 缓冲，
+	// Check 尾按窗/上限冲刷类级单升（esc_scope='*' 聚合档）；持仓面
+	// market_structure_pos 恒逐事件升件不聚合（离钱近火力不降）。
+	digest     []digestEntry // 元型/冲刷见 mktstruct_digest.go（棘轮拆分）
+	lastDigest time.Time
 }
 
 // New 装配（now=time.Now 生产拍）。
@@ -109,6 +116,7 @@ func (d *Detector) Check(ctx context.Context) error {
 			d.rapidLeg(ctx, inst, w)
 		}
 	}
+	d.flushDigest(ctx)
 	return nil
 }
 
@@ -134,6 +142,29 @@ func (d *Detector) covered(inst string) tier {
 	default:
 		return tierTail
 	}
+}
+
+// tickSource 行情采样缝实现——生产=md_tick_scan 全表（tickSrc 桩测
+// 注假面时本函数不达）。
+func (d *Detector) tickSource(ctx context.Context) (map[string]float64, error) {
+	if d.tickSrc != nil {
+		return d.tickSrc(ctx)
+	}
+	rows, err := d.pool.Query(ctx, `SELECT inst_id,last::float8 FROM md_tick_scan WHERE last>0`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]float64{}
+	for rows.Next() {
+		var inst string
+		var px float64
+		if err := rows.Scan(&inst, &px); err != nil {
+			return nil, err
+		}
+		out[inst] = px
+	}
+	return out, rows.Err()
 }
 
 // medUSD 中位日成交名义（vol_ccy×c——USD 近似分层口径，canonical §3）。
