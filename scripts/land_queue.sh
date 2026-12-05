@@ -122,6 +122,22 @@ REMOTE_M=$(git rev-parse origin/master 2>/dev/null) # tolerate: 同上
 [ -n "$LOCAL_M" ] && [ "$LOCAL_M" = "$REMOTE_M" ] \
 	|| { say "部署树 master≠origin/master——让位合流/盖戳流"; exit 0; }
 
+# ── O-69700 在制死亡判官拍（hunger 探针族 models 宿主径）──────────
+# 拓扑裁定：探针物理证据域（worktree/git//proc/绿戳）全在本机——
+# o-core 容器无 git 无 /opt/o（intakecap #68720 hungertick败 实证
+# 同病），hungerTick 内嵌径由宿主能力闸静默让位；真实拍点=本脚本
+# 15min 拍内自闸 ~6h 节奏（末 construction_wip 量表行龄>5.5h 才唤
+# tools/constarvebeat 同函数）。闸自愈：探针败/未落量表行→下拍重试；
+# 壳件未落地前 file 闸静默（合前不刷 say 噪音）；壳败=say 记不阻
+# 落地主径。探针写径=ops_event 量表+escpost 升件唯一径。
+if [ -f "$REPO/tools/constarvebeat/main.go" ]; then
+	LASTCW=$(q "SELECT extract(epoch from now()-max(ts))::int FROM ops_event WHERE event='量表' AND ticket='construction_wip'")
+	if [ -z "$LASTCW" ] || [ "$LASTCW" -gt 19800 ]; then
+		( cd "$REPO" && timeout 600 go run ./tools/constarvebeat ) >/dev/null 2>&1 \
+			|| say "constarvebeat 跑败——在制死亡判官本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
+	fi
+fi
+
 recent_fail() { # $1=tip全sha → rc0=24h内有「落地败」行（同尖冷却）
 	[ -n "$DSN" ] || return 1
 	q "SELECT 1 FROM ops_event WHERE seat='落地件' AND event='落地'

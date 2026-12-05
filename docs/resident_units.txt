@@ -64,7 +64,7 @@ scripts/cognition/dispatch.sh|定时脚本|15min|dev(models)|唤知机触发拍�
 scripts/cognition/dispatch_research.sh|定时脚本|15min|dev(models)|研究机触发拍本体——五触发（intake_dry/breed_dry/求知票/venue推荐/venue新品新类vcenclass日闸）唤研究席（o-research-dispatch.service ExecStart）
 scripts/cognition/dispatch_worker.sh|定时脚本|15min|dev(models)|施工机触发拍本体——OPEN工单在案唤施工席会话+亡unit收口壳兜底（o-worker-dispatch.service ExecStart）
 scripts/deploy_watch.sh|定时脚本|15min|dev(models)|部署自醒守望本体——master HEAD vs产线镜像滞差→自动部署/升件+o-core-clean水位（o-deploy-watch.service ExecStart）
-scripts/land_queue.sh|定时脚本|15min|dev(models)|落地队列本体——复审过支→master机械合+merge簿记+D-0048分席闸（o-land-queue.service ExecStart）
+scripts/land_queue.sh|定时脚本|15min|dev(models)|落地队列本体——复审过支→master机械合+merge簿记+D-0048分席闸+在制死亡判官拍（O-69700 constarvebeat自闸~6h，同函数hunger探针族）（o-land-queue.service ExecStart）
 scripts/mirror_push.sh|定时脚本|15min+事件|dev(models)|镜面推本体——推已绿sha非HEAD（o-mirror-push.service ExecStart+o-green-stamp.path触发）
 scripts/ops_relay.sh|定时脚本|15min/1min|dev(models)|RSI摆渡本体——收口/审计行→飞书业主屏；urgent档=P1急件即发（o-ops-relay/.urgent.service ExecStart）
 scripts/unit_watch.sh|定时脚本|5min|dev(models)|建制单元查件本体——ops.unit_registry期望×systemctl实查差分落账+beat覆写（o-unit-watch.service ExecStart）
