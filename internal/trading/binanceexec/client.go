@@ -1,7 +1,12 @@
-// Package binanceexec —— Binance spot 只读面最小钱径件（O-47514：挖矿入金
-// 簿记正道——凭据向导受理+充值史读+入金簿记+BTC 余额进 NAV；只读面禁
-// 交易/下单/划转）。纪律同 okxexec：凭据只自 app_secrets 密文列解；
-// h1 钉死传输（h2 感染病灶同律）；HMAC-SHA256 签名（query+timestamp）。
+// Package binanceexec —— Binance 钱径最小件（O-47514 挖矿入金簿记正道
+// 只读面：凭据向导受理+充值史读+入金簿记+BTC 余额进 NAV；O-50205 增
+// SAPI 写面两件——DCI subscribe 申购/Earn redeem 赎回，自动申购执行
+// 链消费）。写面覆盖实况（O-60890 取证）：下单 POST /api/v3/order 与
+// 划转 POST /sapi/v1/asset/transfer 均缺席——spot 交易/资金摆渡无执行
+// 件；roster execute 角色翻转不唤醒任何下单径（xvenueFleet cex 仅 okx
+// 在册实现 fail-closed）。纪律同 okxexec：凭据只自 app_secrets 密文
+// 列解；h1 钉死传输（h2 感染病灶同律）；HMAC-SHA256 签名（query+
+// timestamp）。
 package binanceexec
 
 import (
