@@ -161,20 +161,10 @@ func (r *Runner) snapSync(ctx context.Context) error {
 			parseF(d.RunPx), parseF(d.Fee), d.FeeCcy, parseF(d.FundingFee), raw); err != nil {
 			return err
 		}
-		st := d.State
-		if st == "stopped" || st == "stopping" {
-			st = "stopped"
-			if _, err := r.pool.Exec(ctx,
-				`UPDATE fin_bot_order SET state=$2,stopped_at=COALESCE(stopped_at,now()),
-				 last_details=$3,last_synced_at=now() WHERE id=$1 AND state='launched'`,
-				b.id, st, raw); err != nil {
-				return err
-			}
-		} else if _, err := r.pool.Exec(ctx,
-			`UPDATE fin_bot_order SET last_details=$2,last_synced_at=now() WHERE id=$1`,
-			b.id, raw); err != nil {
+		if err := r.gridSyncState(ctx, b.id, d, raw); err != nil {
 			return err
 		}
+		r.gridSnap(ctx, b.id, d) // O-68900：fin_grid_snap 落账+出/回区间观测（旁路不阻主径）
 	}
 	return nil
 }

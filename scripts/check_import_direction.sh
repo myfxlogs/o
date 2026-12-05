@@ -99,6 +99,8 @@ internal/trading/execution -> internal/trading/okxexec
 # 读面唯一真源——mt5/roster.go 名册读面宿主；mt5 为叶包不回指两域无环）。
 internal/trading/execution -> internal/mt5
 internal/trading/okxgrid -> internal/platform/config
+# O-68900：网格快照态变观测走 escpost 唯一 Go 写径（ledger/funding→escpost O-52774 先例同形）。
+internal/trading/okxgrid -> internal/platform/escpost
 internal/trading/okxgrid -> internal/platform/roster
 internal/trading/okxgrid -> internal/trading/okxexec
 internal/risk -> internal/platform/rejects
