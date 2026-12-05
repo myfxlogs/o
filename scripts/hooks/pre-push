@@ -13,6 +13,11 @@
 # --no-verify=违例本身（物理可绕,账/CI/探针四重可溯）。
 set -uo pipefail
 
+# O-69090 急诊 break-glass 挂账（spec①门本体——破门行机读豁免对应闸）。
+# 库缺席/DSN 缺=bg_gate_exempt 恒拒=fail-closed 常态径不受影响。
+# shellcheck source=../breakglass_lib.sh
+. "$(dirname "$0")/../breakglass_lib.sh" 2>/dev/null || true # tolerate: source 败=破门判无人——戳闸照旧
+
 remote="$1"
 case "$remote" in
     origin) ;;
@@ -31,10 +36,22 @@ stamp_ok() {
     # $1=被推 sha，$2=ref 名（报文用）
     [ "$1" = "0000000000000000000000000000000000000000" ] && return 0  # 删 ref 无 head
     local stamp="$GITDIR/check-green-$1"
-    [ -f "$stamp" ] || fail "$2 无绿戳——先跑 scripts/check_all.sh 绿了再推（伪戳=违例入案）"
-    local age=$(( $(date +%s) - $(date -r "$stamp" +%s) ))
-    [ "$age" -le 21600 ] || fail "$2 绿戳已陈（${age}s>6h）——check_all.sh 重跑盖新戳"
-    return 0
+    if [ -f "$stamp" ]; then
+        local age=$(( $(date +%s) - $(date -r "$stamp" +%s) ))
+        if [ "$age" -le 21600 ]; then return 0; fi
+        # O-69090：陈戳亦入急诊豁免判（急诊件天然无戳——绕=戳 靶命中
+        # sha 本体或 merge ^2 支尖，bg_sha_cands 双面试在库内）
+        if bg_gate_exempt 戳 "sha:$1" >/dev/null 2>&1; then
+            echo "⚠ [pre-push] $2 急诊破门豁免绿戳闸（破门在案——追验义务挂破门截时限）" >&2
+            return 0
+        fi
+        fail "$2 绿戳已陈（${age}s>6h）——check_all.sh 重跑盖新戳"
+    fi
+    if bg_gate_exempt 戳 "sha:$1" >/dev/null 2>&1; then
+        echo "⚠ [pre-push] $2 急诊破门豁免绿戳闸（破门在案——追验义务挂破门截时限）" >&2
+        return 0
+    fi
+    fail "$2 无绿戳——先跑 scripts/check_all.sh 绿了再推（伪戳=违例入案）"
 }
 
 while read -r local_ref local_sha remote_ref remote_sha; do

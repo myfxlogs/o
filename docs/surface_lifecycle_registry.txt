@@ -29,3 +29,7 @@ fin_valuation_ccy
 # last_scan_ts/beat_n upsert 刷新非追加积累；消费=projector→
 # md_eval_pulse.last_scan_ts→o-core pulseGateCheck 活性闸读面
 md_eval_beat
+# O-69090——反射弧枚举册（fin_0330）：固定行集≤5（业主令级变更才增），
+# 非追加积累面；消费=hunger ProbeReflexArc 每拍全表读+breakglass_lib
+# 复活径判读——登记册本体非终态积累
+fin_reflex_arc

@@ -109,6 +109,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# O-69090 急诊 break-glass 挂账（spec①门本体——破门行机读豁免对应闸；
+# 绕=词表见 breakglass_lib.sh 头注：戳/复审/合并验 三 token 供本件）。
+# DSN 对齐本件 O_LAND_DSN 注入面（桩测同源——禁租A注B同 testdb 律）。
+# shellcheck source=breakglass_lib.sh
+. "$(dirname "$0")/breakglass_lib.sh" 2>/dev/null || true # tolerate: 库缺席=破门判无人——fail-closed 常态径
+export O_BG_DSN="${O_BG_DSN:-$DSN}"
+
 exec 9>"$LOCK"
 flock -n 9 || { say "他实例在途——让位本拍"; exit 0; }
 
@@ -559,7 +566,17 @@ TRAIN=""; STRANDED=""; TN=0; PROV_F=$(mktemp /tmp/lq-prov-XXXXXX 2>/dev/null || 
 : > "$PROV_F" 2>/dev/null || PROV_F="" # tolerate: 建文件败=同上退化
 while read -r br tip; do
 	[ -n "$br" ] && [ -n "$tip" ] || continue
+	# O-69090 急诊破门判（spec①）：绕∋戳∧复审 双 token+靶命中支尖=戳/
+	# 复审要件豁免；合并验 token 不入此判（混列不豁——合并点验跳否
+	# 在落成段按全列复核）。依赖/净合两闸不豁（物理前提非验证义务）。
+	BGFL=0
+	if bg_gate_exempt 戳 "sha:$tip" >/dev/null 2>&1 \
+		&& bg_gate_exempt 复审 "sha:$tip" >/dev/null 2>&1; then
+		BGFL=1
+		say "$br 急诊破门在案——戳/复审要件豁免（追验挂破门截时限）"
+	fi
 	recent_fail "$tip" && { say "跳 $br——同尖24h败冷却"; continue; }
+	if [ "$BGFL" = 1 ]; then :; else
 	stamp_ok "$tip" || {
 		_sc=${STAMP_WHY:-stamp_stale}
 		[ "$_sc" = "stamp_missing" ] && _sev="绿戳文件缺席" \
@@ -569,7 +586,10 @@ while read -r br tip; do
 		if audit_exempt "$br"; then audit_park "$br"; else STRANDED="$STRANDED $br($(lq_cause_suffix "$_sc"))"; fi
 		continue
 	}
-	if docs_only_diff "$tip"; then
+	fi
+	if [ "$BGFL" = 1 ]; then
+		say "$br docs/复审要件——急诊破门豁免"
+	elif docs_only_diff "$tip"; then
 		say "$br docs-only 差分——免复审行(b)"
 	else
 		review_ok "$br" "$tip"; _rrc=$?
@@ -604,7 +624,7 @@ while read -r br tip; do
 	# 冻结（排队不计龄），stamp_ok 陈戳回落本行判定。龄界=候选 7d 窗。
 	_sage=$(stamp_age_s "$tip" 2>/dev/null) || _sage="?" # tolerate: stat 败=如实记 ? 不阻断入列
 	fact "列车入列 支=$br 尖=$tip 戳龄=${_sage}s——三件齐入队快照(排队不计龄/O-54606)"
-	TRAIN="$TRAIN$br $tip
+	TRAIN="$TRAIN$br $tip $BGFL
 "
 	# 入列支新增迁移 basename 并入 provides——供列内后续支依赖判
 	_tmb=$(git merge-base origin/master "$tip" 2>/dev/null) # tolerate: 败=空→不产 provides 行
@@ -786,7 +806,7 @@ fi
 # 迁移依赖合并时复核：base=实合 HEAD 演进（origin/master→逐支 merge
 # sha），前序支被剔则依赖落空支同剔不合缺依迁移。
 LANDED=""; CUR_BASE="origin/master"
-while read -r br tip; do
+while read -r br tip bgfl; do
 	[ -n "$br" ] && [ -n "$tip" ] || continue
 	# 列车内迁移依赖复核（对实合面——provides 仅构造期乐观面，此处为准）
 	_tmb=$(git merge-base origin/master "$tip" 2>/dev/null) # tolerate: 败=空→跳过复核放行(支自带 check_all⑨保底)
@@ -843,7 +863,7 @@ $TRAILERS"
 	[ -n "$MSHA" ] || { fact "落地败 支=$br 尖=$tip 因=merge后HEAD不可解"; continue; }
 	[ "$(git -C "$WT/wt" rev-parse 'HEAD^2' 2>/dev/null)" = "$tip" ] \
 		|| { fact "落地暂缓 支=$br 尖=$tip 因=merge未成真合(Already-up-to-date竞动)——下拍重扫"; continue; }
-	LANDED="$LANDED$br $tip $MSHA
+	LANDED="$LANDED$br $tip $MSHA $bgfl
 "
 	CUR_BASE="$MSHA"
 	say "列车合 $br → $MSHA"
@@ -862,6 +882,15 @@ FINAL=$(git -C "$WT/wt" rev-parse HEAD 2>/dev/null) # tolerate: 败=空串落下
 #    点 check_all 一次（列车全列共享一次 CI——spec①省 N-1 次串行验）。
 #    O-54606 补闸：快径跳验=支尖戳是唯一实证，须鲜戳≤6h——入列快照
 #    豁免只放行「合并点谱照跑」径，陈戳支合并树≡尖树时退全验不裸迁。
+# O-69090 急诊破门合并验豁免（spec②）：全列成员皆急诊（入列判
+# bgfl=1 且绕∋合并验 靶命中支尖）才跳合并点 check_all——混列照跑
+# （豁免不外溢常态支；急诊支被连带验=超额验证非欠账）。
+ALLBG=1
+while read -r _b _t _m _f; do
+	[ -n "$_b" ] || continue
+	[ "$_f" = "1" ] || { ALLBG=0; break; }
+	bg_gate_exempt 合并验 "sha:$_t" >/dev/null 2>&1 || { ALLBG=0; break; }
+done <<< "$LANDED"
 GD=$(git -C "$WT/wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) # tolerate: 败=空串落下行戳验拒
 MTREE=$(git -C "$WT/wt" rev-parse 'HEAD^{tree}' 2>/dev/null)               # tolerate: 败=空串→不走快径退全验
 LAST_TIP=$(printf '%s' "$LANDED" | tail -1 | awk '{print $2}')
@@ -872,7 +901,9 @@ if [ -n "$MTREE" ] && [ -n "$TTREE" ] && [ "$MTREE" = "$TTREE" ] \
 	_fage=$(stamp_age_s "$LAST_TIP" 2>/dev/null || echo 999999) # tolerate: stat 败=巨大龄判陈退全验
 	[ "$_fage" -le 21600 ] && _FAST=1
 fi
-if [ "$_FAST" = 1 ]; then
+if [ "$ALLBG" = 1 ]; then
+	fact "落成急诊 列车$LN支 tips=$TTIPS——全列急诊破门合并验豁免跳合并点check_all（绕=合并验在案,追验义务挂破门截时限）"
+elif [ "$_FAST" = 1 ]; then
 	if cp "$GD/check-green-$LAST_TIP" "$GD/check-green-$FINAL" 2>/dev/null; then
 		fact "落成快径 列车$LN支 尖末=$LAST_TIP merge=$FINAL——合并树≡末支尖树跳合并点重验(内容=已戳件,戳随树迁)"
 	else
@@ -926,7 +957,7 @@ ORIG_M=$(git rev-parse origin/master 2>/dev/null) # tolerate: 败=空→自动�
 if (cd "$REPO" && bash -c "$PUSH_CMD origin $FINAL:master" >/dev/null 2>&1); then
 	say "列车落成 $LN 支 → master $FINAL"
 	# 每支落成行照旧（支名+尖+merge sha 审计粒度不丢，spec③）
-	while read -r br tip msha; do
+	while read -r br tip msha _bgfl; do
 		[ -n "$br" ] && fact "落成 支=$br 尖=$tip merge=$msha——deploy_watch接力ff+部署(列车$LN支)"
 	done <<< "$LANDED"
 	# 落成自动销票细胞（工单O-33182）：支名+commit面+合并commit面三源
@@ -936,7 +967,7 @@ if (cd "$REPO" && bash -c "$PUSH_CMD origin $FINAL:master" >/dev/null 2>&1); the
 	# 件——无回执强销/susp·rulable误销洞同修：多段epic干一半不冤杀）。
 	# ORIG_M 空=区间退化整段跳（巡检旧径兜）。
 	SEEN_TID=" "
-	while [ -n "$ORIG_M" ] && read -r br tip msha; do
+	while [ -n "$ORIG_M" ] && read -r br tip msha _bgfl; do
 		[ -n "$br" ] || continue
 		TSET=$( { printf '%s\n' "$br"
 			git -C "$REPO" log --format=%B "$ORIG_M..$tip" 2>/dev/null
