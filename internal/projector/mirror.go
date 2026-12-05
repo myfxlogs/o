@@ -33,8 +33,16 @@ const qFunding = `SELECT ts,venue,inst_id,funding_rate,next_funding_rate,next_fu
 // 镜像（serve/dualwrite 同形零占位参——set=nil 走 queryTs 零参径）。
 const qSignal = `SELECT kind,key,val,meta,ts FROM md_signal ORDER BY ts`
 
+// O-60920：消费臂扩——btcdisp 挖矿BTC比价面消费 md_dcd_product 全集
+// BTC-USD C 向在架产品（非策略域）——谓词只投活策略 product_id 时
+// 全策略退役=镜像结构性断流（SG 冻结 11-10 实证，谓词窄于消费同
+// KB mirror-predicate-narrower-than-consumer 判例）。臂=消费谓词
+// 原样（venue/direction/uly 前缀），过期产品 ts 不再推进自然退出
+// 增量流，SG 存量行 expiry>now() 消费面自筛。
 const qDcd = `SELECT ts,venue,surface,uly,product_id,direction,strike,expiry,annualized_yield,min_size,max_size,spot,raw
-	FROM md_dcd_product WHERE ts>$1 AND product_id=ANY($2) ORDER BY ts`
+	FROM md_dcd_product WHERE ts>$1
+	AND (product_id=ANY($2) OR (venue='okx' AND direction='C' AND uly LIKE 'BTC-USD%'))
+	ORDER BY ts`
 
 // evalFreshArms 「应在 SG 可见的 fin_opp_eval 行」谓词臂单源（O-52778——
 // 增量镜像 qEvalFresh 与对账补漏 repairForwardGap 共吃同一份，禁抄

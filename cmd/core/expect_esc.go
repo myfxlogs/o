@@ -88,6 +88,10 @@ var expectDecls = []expectDecl{
 		`SELECT count(*) FROM ops_event WHERE event='量表'
 			AND ticket='pulse_gate' AND ts>now()-interval '9 hours'`, 1,
 		"pulseGateCheck 断供——评臂活性脉搏闸停更（O-54603 闸死谁知道 watchdog 兜底）"},
+	{"ds_freshness", "量表 ds_freshness(6h拍+变fp即发)",
+		`SELECT count(*) FROM ops_event WHERE event='量表'
+			AND ticket='ds_freshness' AND ts>now()-interval '12 hours'`, 1,
+		"dsFreshnessCheck 断供——数据集鲜度普查停更（O-60910 孤儿数据集免疫面死了谁看——独立径监督钉④）"},
 }
 
 // expectProdEscCheck 期望产出面探——注册表册逐件对拍:实产<阈=升件

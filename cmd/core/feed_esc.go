@@ -79,6 +79,7 @@ func (c coreService) escLoop(ctx context.Context, al *notify.Alerter) {
 		c.expectProdEscCheck(ctx, deadSince) // 元探通用形——生产面期望产出 vs 实产差分(工单#10605 B)
 		c.pulseGateCheck(ctx, deadSince)     // 评臂活性脉搏闸（O-54603——enabled 模板超龄分级升件+量表心跳）
 		c.mktstructEscCheck(ctx, msDet)      // 市场结构探针（O-60730——破位/崩涨/量异三类事件升件;纯感知零交易径）
+		c.dsFreshnessCheck(ctx, deadSince)   // 数据集鲜度普查（O-60910——孤儿数据集免疫细胞,md_*/fin_*注册表max龄vs TTL+双因分立）
 		c.metricBeats(ctx, deadSince)        // 量表探群(件见 metric_beats.go——本文件棘轮线满)
 		c.selfEscMeterFlush(ctx)             // 自观降级日结(#22578①——日界翻落上日计数行)
 	}

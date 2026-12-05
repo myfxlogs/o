@@ -94,7 +94,8 @@ func seedMdFacts(t *testing.T, md *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	_, err = md.Exec(context.Background(), `INSERT INTO md_dcd_product(ts,venue,surface,uly,product_id,direction,annualized_yield,expiry,raw)
-		VALUES (now(),'okx','dcd','BTC-USDT','DCD-1','C',0.11,now()+interval '30 days','{}')`)
+		VALUES (now(),'okx','dcd','ETH-USD','DCD-1','C',0.11,now()+interval '30 days','{}'),
+		       (now(),'okx','dcd','BTC-USD','DCD-BTC-1','C',0.12,now()+interval '30 days','{}')`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,15 +136,22 @@ func TestActiveSetPredicate(t *testing.T) {
 	if n := count(t, sg, "SELECT count(*) FROM md_signal"); n != 5 {
 		t.Fatalf("signal 全量镜像应 5 行（全 kind 全键）: %d", n)
 	}
-	// dcd 谓词：无 dcd_call 活策略→零投影；补活策略→投影。
-	if n := count(t, sg, "SELECT count(*) FROM md_dcd_product"); n != 0 {
-		t.Fatal("无 dcd_call 活策略应零投影")
+	// dcd 谓词（O-60920 双臂）：BTC-USD C 消费臂无策略亦投（btcdisp
+	// 全集消费面）；ETH-USD 策略臂无 dcd_call 活策略→零投影；补活
+	// 策略→投影。
+	if n := count(t, sg, "SELECT count(*) FROM md_dcd_product WHERE product_id='DCD-BTC-1'"); n != 1 {
+		t.Fatalf("BTC-USD C 消费臂应无策略投影: %d", n)
+	}
+	if n := count(t, sg, "SELECT count(*) FROM md_dcd_product WHERE product_id='DCD-1'"); n != 0 {
+		t.Fatal("无 dcd_call 活策略应零投影（ETH-USD 非消费臂）")
 	}
 	if _, err := sg.Exec(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd)
 		VALUES ('DCD-1','dcd_call','paper',500)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Reconcile(ctx, false); err != nil {
+	// full 重对账：策略集变更后旧行 ts<水印，增量径不可见——boot/杀连
+	// 自愈径（resetWm）才是集变更收敛面。
+	if err := r.Reconcile(ctx, true); err != nil {
 		t.Fatalf("reconcile2: %v", err)
 	}
 	if n := count(t, sg, "SELECT count(*) FROM md_dcd_product WHERE product_id='DCD-1'"); n != 1 {
