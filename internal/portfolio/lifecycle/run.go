@@ -70,6 +70,7 @@ func (r *Runner) Run(ctx context.Context, errc chan<- error) {
 	go r.minerLoop(ctx)          // T-0385：教训矿工拍（同正径——12h 慢拍独立槽）
 	go r.paramIntakeLoop(ctx)    // #23296：裁定参数包进气道拍（同正径——5min 慢拍独立槽）
 	go r.riskunitShadowLoop(ctx) // O-54602：风险单位 shadow 旁路拍（同正径——60min 慢拍独立槽）
+	go r.intakeCapLoop(ctx)      // O-68300：WIP帽背压探针拍（同正径——15min 慢拍独立槽）
 	r.drillFeedStart(ctx)        // 工单#45468：probe 演习凭据产线（scan 拍踢+慢拍兜底）
 	// 事件化（T-0048：周期环拆——策略/评估卡行变 ev_strategy/ev_eval 驱动）。
 	events.ListenLoop(ctx, r.pool, "lifecycle",

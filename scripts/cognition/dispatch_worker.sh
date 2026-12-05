@@ -73,6 +73,29 @@ WHERE workable AND dispatchable IS NOT TRUE AND tkind='工单'" 2>/dev/null)
 BACKLOG_N=${BACKLOG_N:-0}
 [ "$TICKET_N" -ge 1 ] || exit 0 # 零 OPEN 票=静默退(常态)
 
+# O-68300 件A闸：intake_freeze 背压——在飞工程支超帽（>3）期间工单桌
+# 停派新件。机械判据=探针信号行态：最新 intake_freeze 行新于最新
+# intake_resume 行=冻结中；唯一例外=业主手动放行行（event 含「放行」
+# 且新于 freeze 行——放行只豁免其后之 freeze 纪元）。硬帽无例外分类
+# 器（钱径急件/维护件本版不豁免——防博弈面业主全权裁定在案）。
+FREEZE=$(psql "$DSN" -qAt -c "SELECT CASE
+	WHEN (SELECT max(ts) FROM ops_event WHERE event='观测' AND esc_scope='intake_freeze')
+	   > COALESCE((SELECT max(ts) FROM ops_event WHERE event='观测' AND esc_scope='intake_resume'), '-infinity'::timestamptz)
+	 AND NOT EXISTS (SELECT 1 FROM ops_event r
+	   WHERE r.event LIKE '%放行%'
+	     AND r.ts > (SELECT max(ts) FROM ops_event WHERE event='观测' AND esc_scope='intake_freeze'))
+	THEN 1 ELSE 0 END" 2>/dev/null)
+FREEZE=${FREEZE:-0}
+if [ "$FREEZE" = "1" ]; then
+	# 节流落账：1h 一行唤起拒（freeze 态每拍不重复刷账——簿记尽力不阻判）
+	psql "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
+		SELECT '施工机','唤起拒','','intake_freeze 背压——工单桌停派新件（O-68300 件A闸；放行=event含『放行』新于freeze行）'
+		WHERE NOT EXISTS (SELECT 1 FROM ops_event WHERE seat='施工机' AND event='唤起拒'
+		  AND note ~ 'intake_freeze' AND ts>now()-interval '1 hour')" >/dev/null 2>&1 || true # tolerate: 拒唤报账尽力——DSN 写败仅本机 stderr 留迹
+	echo "[dispatch-worker] intake_freeze 背压冻结——本拍停派新件" >&2
+	exit 0
+fi
+
 # 空扫簇退避（工单#23931②——dispatchable集≠可拣集错配出血收）：
 # 2h唤起≥3拍而施工act零产(claim/receipt/suspend/resume/close皆算产)
 # =连唤皆空扫,本拍退避不烧钱——真可拾票下一拍再验(退避非压制,
