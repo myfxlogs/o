@@ -37,6 +37,8 @@ type hungerSensor interface {
 	ProbeWorkerCloseout(ctx context.Context) error
 	ProbeDeployWatch(ctx context.Context) error
 	ProbeUnitDrift(ctx context.Context) error
+	ProbeNerveCensus(ctx context.Context) error // O-69100：本体觉普查账（登记册×末搏→fin_nerve_census）
+	ProbeNervePulse(ctx context.Context) error  // O-69100：脉象watchdog（末拍census判读→crit升件/noncrit观测）
 	ProbeAuditCanary(ctx context.Context) error
 	ProbeDeskOrphan(ctx context.Context) error
 	ProbeBreedStall(ctx context.Context) error      // O-39330：candidate 族卡零产出断流（注册→臂建无主转换感知器）
@@ -185,6 +187,16 @@ func (r *Runner) hungerTick(ctx context.Context) {
 	if err := r.sensor.ProbeUnitDrift(ctx); err != nil {
 		log.Printf("[lifecycle] hungertick 建制单元差分探针败: %v", err)
 		r.hungerEscalate(ctx, "unitdrift_probe", err)
+	}
+	// O-69100 本体觉双细胞同槽（同款败情隔离位——普查先落账脉象后判读,
+	// census 败=脉象读旧拍让位不误报;登记册缺/空=fail-closed 升件不静默）。
+	if err := r.sensor.ProbeNerveCensus(ctx); err != nil {
+		log.Printf("[lifecycle] hungertick 神经普查探针败: %v", err)
+		r.hungerEscalate(ctx, "nervecensus_probe", err)
+	}
+	if err := r.sensor.ProbeNervePulse(ctx); err != nil {
+		log.Printf("[lifecycle] hungertick 神经脉象探针败: %v", err)
+		r.hungerEscalate(ctx, "nervepulse_probe", err)
 	}
 	// 业主令 2026-11-21 审计雷探针同槽（同款败情隔离位——假命题升件
 	// 播种+处置核实度机械量：审计/处置席「核实过」vs「橡皮章」分）。
