@@ -164,7 +164,7 @@ review_ok() { # $1=br名 $2=tip全sha → rc0=复审过行在且写行席≠完�
 	# rc 分因（O-35491⑤/源票#35488——跳支日志三因合并串致唤知直造支
 	# 「回执缺」与「复审缺」不可分诊）：rc2=无DSN rc3=完工回执缺/作者席
 	# 不可证（分席不可证 fail-closed）rc4=复审过行缺/同席复审
-	local br="$1" tip="$2" bre aseat
+	local br="$1" tip="$2" bre aseat cseat
 	[ -n "$DSN" ] || return 2
 	bre=$(printf '%s' "$br" | sed 's/[][\\.*^$()+?{}|]/\\&/g') # tolerate: sed 恒 rc0——纯转义器非闸
 	# O-38132 根修：回执判词=宣告位非引述位——契词须在行首窗（≤40 字符）
@@ -193,6 +193,34 @@ review_ok() { # $1=br名 $2=tip全sha → rc0=复审过行在且写行席≠完�
 	q "SELECT 1 FROM ops_event
 		WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*${tip}'
 		AND seat <> '$aseat' LIMIT 1" | grep -q . || return 4
+	# O-68300 件B：复审独立性锚=同票施工收口行席——复审过行 seat 须≠
+	# 施工收口行 seat（收口席≠首回执席时旧 aseat 判据留自审自放缝，
+	# 2026-12-05 实证应急态同 seat 自审自放）。同席仅「应急授权」
+	# 字样显式行放行+记一笔；无授权=rc4 拒+原因行。收口席=aseat 时
+	# 上行 seat<>aseat 已覆盖同席判据，本段跳过省两查。
+	cseat=$(q "SELECT seat FROM ops_event
+		WHERE event='施工收口'
+		AND (note ~ ('$bre' || '([^0-9A-Za-z/_-]|\$)') OR note ~ '${tip:0:9}')
+		ORDER BY id DESC LIMIT 1")
+	cseat=$(printf '%s' "$cseat" | tr -d "\"'\\")
+	if [ -n "$cseat" ] && [ "$cseat" != "落地件" ] && [ "$cseat" != "$aseat" ]; then
+		# 异席复审在案（≠aseat∧≠cseat）→ 件B 过
+		q "SELECT 1 FROM ops_event
+			WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*${tip}'
+			AND seat NOT IN ('$aseat','$cseat') LIMIT 1" | grep -q . && return 0
+		# 同席复审带「应急授权」→ 放行+记一笔（落地族事实行——event=处置
+		# 对落地件席 sem_gate 只放「工单#% 销」形，故用落地行载簿记）
+		if q "SELECT 1 FROM ops_event
+			WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*${tip}'
+			AND seat='$cseat' AND note ~ '应急授权' LIMIT 1" | grep -q .; then
+			[ -n "$DSN" ] && "$PSQL" "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
+				VALUES('落地件','落地','','复审同席应急放行 br=$br 尖=${tip:0:9}——复审过行席=$cseat=施工收口行席，复审 note 载『应急授权』显式行在案（O-68300 件B）" >/dev/null 2>&1 || true # tolerate: 簿记写败不阻放行判定
+			return 0
+		fi
+		[ -n "$DSN" ] && "$PSQL" "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
+			VALUES('落地件','落地','','复审独立性拒 br=$br 尖=${tip:0:9}——复审过行席=$cseat=施工收口行席同席且无『应急授权』显式行（O-68300 件B 自审自放闸）" >/dev/null 2>&1 || true # tolerate: 拒因行写败不翻拒判
+		return 4
+	fi
 	return 0
 }
 mergeable() { # $1=tip → rc0=对 origin/master 净合（merge-tree 预检，不动工树）

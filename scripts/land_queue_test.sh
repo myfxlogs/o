@@ -96,6 +96,9 @@ case "$sql" in
     echo "INSERT 0 1";;
   *ops_esc\(*) echo "${T_ESC_ID:-900001}";; # ops_esc() 升件函件桩——返假 id
   INSERT*) echo "INSERT 0 1";;
+  *施工收口*ORDER*BY*id*DESC*) printf '%s\n' "${T_CSEAT:-}";; # O-68300 件B 收口席查询桩——T_CSEAT=席名（缺省空=无收口行→件B跳过；case 模式内单引号被语法剥除故不配 event=' 形）
+  *应急授权*) [ "${T_REVIEW_AUTH:-0}" = 1 ] && echo 1;; # 件B 同席复审授权行在否桩
+  *复审过*seat*NOT*IN*) [ "${T_REVIEW_INDEP:-0}" = 1 ] && echo 1;; # 件B 异席复审（≠aseat∧≠cseat）在否桩
   *复审过*)
     # 模拟 seat<>作者席 谓词：同席→空集（分席不可证不落）
     author="${T_AUTHOR_SEAT:-施工席}"
@@ -879,6 +882,52 @@ rm -f "$T/check.count"
 run_lq T_REVIEW_OK=1 CHECK_COUNT_FILE="$T/check.count"
 if landed "$T/o" "$TIPF"; then ok "鲜戳支落成"; else bad "鲜戳支未落"; fi
 [ ! -s "$T/check.count" ] && ok "鲜戳快径零验不回归" || bad "鲜戳支竟跑合并点验"
+
+# ═══ O-68300 件B：复审独立性锚=施工收口行席（同席拒/异席放/应急授权放）═══
+echo "== 件B 复审独立性锚 =="
+# 案①同席拒：aseat=外席(完工回执) cseat=施工席 复审席=施工席(=cseat≠aseat
+#   旧判据放行)无授权→rc4拒+拒因行
+new_case
+mk_branch "$T/o" fix/bseat-same feat_bs1.txt bs1
+TIP=$(tip_of "$T/o" fix/bseat-same); stamp "$T/o" "$TIP"
+: > "$T/aseat_rows.tsv"
+printf '%s\t%s\t%s\t%s\n' 1 外席 完工回执 "完工回执 fix/bseat-same @ ${TIP:0:9}——首报工" >> "$T/aseat_rows.tsv"
+run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/bseat-same T_TIP9="${TIP:0:9}" \
+  T_REVIEW_OK=1 T_REVIEW_SEAT=施工席 T_CSEAT=施工席
+if landed "$T/o" "$TIP"; then bad "复审席=收口席竟落"; else ok "复审席=收口席同席拒"; fi
+grep -q '复审独立性拒.*bseat-same' "$T/psql.log" && ok "同席拒因行落账" || bad "同席拒无拒因行"
+
+# 案②异席放：aseat=外席 cseat=施工席 复审席=唤知(∉{aseat,cseat})→放行
+new_case
+mk_branch "$T/o" fix/bseat-diff feat_bs2.txt bs2
+TIP=$(tip_of "$T/o" fix/bseat-diff); stamp "$T/o" "$TIP"
+: > "$T/aseat_rows.tsv"
+printf '%s\t%s\t%s\t%s\n' 1 外席 完工回执 "完工回执 fix/bseat-diff @ ${TIP:0:9}——首报工" >> "$T/aseat_rows.tsv"
+run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/bseat-diff T_TIP9="${TIP:0:9}" \
+  T_REVIEW_OK=1 T_REVIEW_SEAT=唤知 T_CSEAT=施工席 T_REVIEW_INDEP=1
+if landed "$T/o" "$TIP"; then ok "复审席异席放行落成"; else bad "异席复审未放行"; fi
+
+# 案③应急授权放：aseat=外席 cseat=施工席 复审席=施工席(=cseat)但复审
+#   note 载「应急授权」→放行+记一笔
+new_case
+mk_branch "$T/o" fix/bseat-auth feat_bs3.txt bs3
+TIP=$(tip_of "$T/o" fix/bseat-auth); stamp "$T/o" "$TIP"
+: > "$T/aseat_rows.tsv"
+printf '%s\t%s\t%s\t%s\n' 1 外席 完工回执 "完工回执 fix/bseat-auth @ ${TIP:0:9}——首报工" >> "$T/aseat_rows.tsv"
+run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/bseat-auth T_TIP9="${TIP:0:9}" \
+  T_REVIEW_OK=1 T_REVIEW_SEAT=施工席 T_CSEAT=施工席 T_REVIEW_AUTH=1
+if landed "$T/o" "$TIP"; then ok "应急授权同席复审放行落成"; else bad "应急授权未放行"; fi
+grep -q '复审同席应急放行.*bseat-auth' "$T/psql.log" && ok "应急放行记一笔在账" || bad "应急放行无簿记行"
+
+# 案④对照：cseat=aseat(同席收口回执)→件B跳过旧判据已覆盖→放行不误伤
+new_case
+mk_branch "$T/o" fix/bseat-sameae feat_bs4.txt bs4
+TIP=$(tip_of "$T/o" fix/bseat-sameae); stamp "$T/o" "$TIP"
+: > "$T/aseat_rows.tsv"
+printf '%s\t%s\t%s\t%s\n' 1 施工席 施工收口 "[施工收口:O-68300] @ sha=$TIP 支=fix/bseat-sameae 已推" >> "$T/aseat_rows.tsv"
+run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/bseat-sameae T_TIP9="${TIP:0:9}" \
+  T_REVIEW_OK=1 T_REVIEW_SEAT=唤知 T_CSEAT=施工席
+if landed "$T/o" "$TIP"; then ok "收口席=aseat件B跳过不误伤"; else bad "cseat=aseat被误拒"; fi
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]
