@@ -72,6 +72,7 @@ func (c coreService) selfAwareBeat(ctx context.Context) {
 		count(*) FILTER (WHERE state='live'),
 		count(*) FILTER (WHERE state='probe'),
 		(SELECT count(*) FROM fin_position WHERE state<>'closed')
+		+(SELECT count(*) FROM fin_external_position WHERE state IN ('open','stale'))
 		FROM fin_strategy`).Scan(&liveN, &probeN, &posN)
 	if nav != nil && navTs != nil && *nav > 0 {
 		// 年化判据输入单源 annualJudgment（令#34702③部署本金口径+

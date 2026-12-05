@@ -66,16 +66,13 @@ oe_lock() { # $1=note
     >/dev/null 2>&1 || true # tolerate: 等锁行写败不阻断跑——审计件非硬闸（同纪元3已退 GC 行式）
 }
 
-# 工单#53534：整机互斥闸（fd6）——跨 worktree 并发跑共享测资无互斥
-# 致死实证（2026-12-01 20:03 列车合并点×20:07 施工盖戳互染双红,
-# 隔离复现全绿）。TOPKEY/fd9 只串同 checkout（跨 wt 并发=设计内合法
-# 恰是病灶）；fd10 只罩租约+go test 段；迁移排练/桥审计/env 探测等
-# 全链他段共享测资面=互染域。修法候选①采纳：入口整机 flock 串行化
-# ——成本=排队延迟（票面在案），收益=并发互染致死绝根。fd 谱重排:
-# 6=整机全局锁(最先拿防序倒)/9=TOPKEY/7=SHA戳域/8=DB租约/10=谱锁。
-# 阻塞上界 7200s（双跑链式最坏窗——超时 fail 报 holder 不假绿）；
-# flock OFD 语义=进程亡锁自释无尸占。
+# O-69600 件②：整机互斥锁退役——#53534 fd6 全脚本串行的保守度超真实
+# 约束（测绘 docs/运维/O-69600-pipeline-throughput.md：非测试段全只读
+# 面=文件扫/只读 prod 查询/append-only INSERT；可变态面=test 谱资源
+# 已由 N 槽信号量+testdb 租约+戳域各自隔离）。回退档=事故应急径：
+# CHECK_ALL_MACHINE_LOCK=1 恢复整机串行（原 fd6 语义逐字保留）。
 MLOCK="/tmp/o-checkall-machine-global.lock"
+if [ "${CHECK_ALL_MACHINE_LOCK:-0}" = "1" ]; then
 exec 6>"$MLOCK"
 if ! flock -n 6 2>/dev/null; then
   MHOLDER=$(fuser "$MLOCK" 2>/dev/null | tr -s ' ' '\n' | grep -v "^$$\$" | head -3 | tr '\n' ' ' || true) # tolerate: 同 fd9 holder 取证形
@@ -90,6 +87,7 @@ if ! flock -n 6 2>/dev/null; then
   oe_lock "check_all 整机互斥锁到手（前跑已退续跑）"
   echo "✅ [check-all] 整机互斥锁到手（前跑已退）——续跑" >&2
 fi
+fi # CHECK_ALL_MACHINE_LOCK=1 回退档收口（缺省跳过整机串行）
 
 exec 9>"$LOCK"
 if ! flock -n 9 2>/dev/null; then
@@ -215,34 +213,26 @@ fi
 # 再 herestring 判，两处消费面同式。
 PG_NAMES=$(docker ps --format '{{.Names}}' 2>/dev/null || true) # tolerate: docker 缺席/查询败=按无 test PG 处理（DSN 不注入）
 
-# 工单#24623 件①：go test 段全机串行——测试库字母族池隔离 schema 互踩
-# 但资源层零隔离（5 端口=5 谱并发×-p12=60 测试二进制同机抢 CPU/IO→pgx
-# 帧超时→env-contention 假红，票面 6 连实证）。票钦「谱调度归一=
-# testdb-lease 全局串」：fd10 全局锁罩住租约+go test 全段——
-#   ①先拿全局锁再租端口（防「持港等锁+持锁等港」循环死锁——全局串行
-#     下端口恒空，池化机制留作单谱内分库语义不动）；
-#   ②等锁可观测同 TOPKEY 锁形（oe_lock 落账+holder+锁龄）；
-#   ③等锁上界 O_CHECKTEST_GLOBAL_WAIT 默认 5400s（全谱 ~30min×前跑
-#     1~2 在途仍兜得住；超限 fail 报 holder 不假绿）；
-#   ④docs-only 不占（无 go test 段不入队——同租约跳过语义）。
-GTEST_LOCK="/tmp/o-checktest-global.lock"
-# 坑位（testdb_lease 头注同坑）：exec 重定向禁搭 2>/dev/null——
-# 会把调用方 stderr 整体永久吞掉（成功也吞）;if ! 语境包住=
-# 开败不炸脚本只报 bash 自错→降级径（判不准不硬闸,同 lease infra 径）。
-if ! exec 10>"$GTEST_LOCK"; then GTEST_LOCK=""; fi
-if [ -n "$GTEST_LOCK" ] && [ "$MODE" != "docs-only" ] && [ "$MODE" != "scripts-sh" ]; then
-  if ! flock -n 10 2>/dev/null; then
-    HOLDER=$(fuser "$GTEST_LOCK" 2>/dev/null | tr -s ' ' '\n' | grep -v "^$$\$" | head -3 | tr '\n' ' ' || true) # tolerate: fuser 败/空集=holder 未知如实报 ?
-    HPID=$(printf '%s' "$HOLDER" | awk '{print $1}')
-    LOCK_AGE=$(ps -o etimes= -p "$HPID" 2>/dev/null | tr -d ' ' || true) # tolerate: holder 已退=锁龄空串如实落 ?
-    echo "⏳ [check-all] go test 全局谱等锁——前谱在途 holder pid=[${HOLDER:-?}]（票#24623 全局串；锁龄=${LOCK_AGE:-?}s，阻塞上界 ${O_CHECKTEST_GLOBAL_WAIT:-5400}s）" >&2
-    oe_lock "check_all go test 全局谱等锁 holder=[${HOLDER:-?}] 锁龄=${LOCK_AGE:-?}s"
-    if ! flock -w "${O_CHECKTEST_GLOBAL_WAIT:-5400}" 10; then
-      oe_lock "check_all go test 全局谱等锁超时 holder=[${HOLDER:-?}] 锁龄=${LOCK_AGE:-?}s"
-      fail "go test 全局谱等锁超时 ${O_CHECKTEST_GLOBAL_WAIT:-5400}s——holder pid=[${HOLDER:-?}]（锁=$GTEST_LOCK）；前谱仍在途或锁泄漏，ps 核查后重试"
-    fi
-    oe_lock "check_all go test 全局谱锁到手（前谱已退续跑）"
-    echo "✅ [check-all] go test 全局谱锁到手（前谱已退）——续跑" >&2
+# O-69600 件②：go test 段单槽互斥→N 槽信号量（/tmp/o-checktest-slot-*.lock，
+# scripts/checktest_slot.sh）——#24623 全局串的资源约束实为「5端口×-p12
+# =60测试二进制抢 CPU/IO→pgx 超时」，N=2 槽=24 二进制对 12 核 IO 主导
+# 谱可承受（实测见 docs/运维/O-69600-pipeline-throughput.md）；testdb
+# 租约 5 端口池天然 ≥槽数，schema 隔离不变。语义保留：①先拿槽再租
+# 端口防持港等锁+持锁等港循环死锁；②等锁可观测 oe_lock 同形；③上界
+# O_CHECKTEST_GLOBAL_WAIT 缺省 5400s 超时 fail 报 holder 不假绿；
+# ④docs-only/scripts-sh 不占槽；⑤失败隔离=槽独立 OFD 一路崩只放本槽。
+# fd6 整机锁已退役（见上段）——非测试段并行面=文件扫/只读 prod 查询。
+CHECKTEST_SLOT_HELD=""; CHECKTEST_SLOT_FD=""; CHECKTEST_SLOT_WAITED=0
+if [ "$MODE" != "docs-only" ] && [ "$MODE" != "scripts-sh" ]; then
+  source "$(pwd -P)/scripts/checktest_slot.sh"
+  CHECKTEST_SLOT_WAIT_CB=oe_lock
+  if ! checktest_slots_acquire; then
+    oe_lock "check_all go test 槽位等锁超时 ${CHECKTEST_SLOT_WAIT:-5400}s holders=[$(checktest_slots_busy_report)]"
+    fail "go test 槽位等锁超时 ${CHECKTEST_SLOT_WAIT:-5400}s——holders=[$(checktest_slots_busy_report)]（槽=${CHECKTEST_SLOTS}）；前谱仍在途或锁泄漏，ps 核查后重试"
+  fi
+  if [ "${CHECKTEST_SLOT_WAITED:-0}" = "1" ]; then
+    oe_lock "check_all go test 槽位到手 $(basename "$CHECKTEST_SLOT_HELD")（前谱已退续跑）"
+    echo "✅ [check-all] go test 槽位到手 $(basename "$CHECKTEST_SLOT_HELD")（前谱已退）——续跑" >&2
   fi
 fi
 
@@ -263,7 +253,10 @@ run_go_test() { # $1=fail-msg $2..=go test 参数（包集/./...）
   local msg="$1" out rc=0
   shift # fail-msg 出参数表——go test 实参从 $2 起（混入=malformed import path 假红）
   out=$(mktemp) || fail "mktemp 败——测试输出无处落"
-  go test "$@" -timeout=1800s 7>&- 8>&- 10>&- 2>&1 | tee "$out" >&2 || rc=$? # 8>&-：租约 fd 不传子进程（泄漏测试进程不得持库锁）;10>&-：全局谱锁同理（票#24623 锁泄漏=全机谱饿死）;7>&-：SHA戳域锁同理（fd8→fd7 移域后同防泄）
+  # 8>&-：租约 fd 不传子进程（泄漏测试进程不得持库锁）;11>&-..15>&-：
+  # go test 槽位 fd 同防泄（O-69600 N 槽信号量——子进程继承持槽 fd=
+  # 锁泄漏饿死邻槽，同票#24623 全局谱锁防泄律扩域）;7>&-：SHA戳域锁同理。
+  go test "$@" -timeout=1800s 7>&- 8>&- 11>&- 12>&- 13>&- 14>&- 15>&- 2>&1 | tee "$out" >&2 || rc=$?
   if [ "$rc" -ne 0 ]; then
     if grep -q 'panic: test timed out' "$out" && grep -q 'jackc/pgx' "$out"; then
       printf 'env-contention\n' >> "$STAMP.mode"

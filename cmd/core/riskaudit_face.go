@@ -28,6 +28,7 @@ type raReport struct {
 	fams                []riskaudit.Family
 	marginU             float64 // NaN=无有效账户
 	over, near, missing int
+	mining              *dashboardv1.MiningExposure // O-69300 矿存敞口区（nil=未登记语境缺席）
 }
 
 // raBuild 现算装配——单源读败→局部让位（warns 记名），NAV 败=navOK
@@ -77,6 +78,7 @@ func (c coreService) raBuild(ctx context.Context) *raReport {
 	if margins, err := c.rcpMargins(ctx, cfg); err == nil {
 		r.marginU = portcap.MarginU(margins) // portcap 单源——审计零平行口径
 	}
+	r.mining = c.raMiningExposure(ctx, r.atoms) // O-69300 件③——外生输入区（atoms 定稿后合成）
 	return r
 }
 
@@ -93,6 +95,7 @@ func (c coreService) GetRiskAudit(ctx context.Context,
 	req *dashboardv1.GetRiskAuditRequest) (*dashboardv1.GetRiskAuditResponse, error) {
 	r := c.raBuild(ctx)
 	resp := &dashboardv1.GetRiskAuditResponse{
+		MiningExposure: r.mining,
 		Summary: &dashboardv1.RiskAuditSummary{
 			AsOf:          tsProto(r.asof),
 			NavUsd:        raOpt(r.nav),
@@ -168,6 +171,11 @@ func (r *raReport) fp() string {
 		fmt.Fprintf(&b, "|F%s:%.3f:%.0f:%.3f:%s", f.Fam,
 			raQZ(f.UnitN*1000)/1000, raQZ(f.NCap), raQZ(f.CapUtil*1000)/1000,
 			f.CapState)
+	}
+	if r.mining != nil { // 矿存敞口区入指纹——估计/对拍/净敞口真变必翻帧
+		fmt.Fprintf(&b, "|M%s:%s:%s:%s", raMiningFp(r.mining.InventoryUsd),
+			raMiningFp(r.mining.HedgeShortUsd), raMiningFp(r.mining.SystemNetUsd),
+			raMiningFp(r.mining.NetExposureUsd))
 	}
 	sum := md5.Sum([]byte(b.String()))
 	return hex.EncodeToString(sum[:])
