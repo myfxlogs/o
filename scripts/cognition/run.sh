@@ -492,8 +492,10 @@ fi
 # 型坏=usage_unreadable 升件+禁续标（下拍不 resume,不虚构零成本——
 # 用量不可知是事实账，LLM 摘要不许生成）。
 USAGE_PARSED=0
-if [ -s "$TRANSCRIPT_FILE" ] && [ -n "$FIN_DSN" ]; then
-	UOUT=$(python3 - "$TRANSCRIPT_FILE" 2>/dev/null <<'PY'
+if [ -n "$FIN_DSN" ]; then
+	UOUT=""
+	if [ -s "$TRANSCRIPT_FILE" ]; then
+		UOUT=$(python3 - "$TRANSCRIPT_FILE" 2>/dev/null <<'PY'
 import json,sys
 try:
 	d=json.load(open(sys.argv[1])); fm=d.get('final_metrics') or {}
@@ -505,7 +507,37 @@ try:
 except SystemExit: raise
 except Exception: sys.exit(2)
 PY
-) || UOUT="" # 解析败=空（set -e 不杀——坏 export 走禁续+升件径非静默死）
+) || UOUT="" # 解析败=空（set -e 不杀——坏 export 走流径兜底/禁续升件径非静默死）
+	fi
+	# O-64433 帽停 usage 流径兜底：export=异步完场档，SIGINT/SIGKILL 帽停场
+	# 常零字节；sessions.db message_nodes 已在飞逐 inference 落行（同 rid
+	# live+终写双写须去重）。此处取 session 全窗累计总量而非本场增量——
+	# fin_llm_usage 水印语义=session cumulative total，续会话差分不双计。
+	if [ -z "$UOUT" ]; then
+		[ -n "${CAP_SID:-}" ] || CAP_SID=$(cap_resolve_sid 2>/dev/null || true) # tolerate: sid解析败=量测全盲——UOUT空后走 usage_unreadable 如实径，不虚构零成本
+		if [ -n "${CAP_SID:-}" ]; then
+			UOUT=$(python3 - "$DEVIN_DATA/sessions.db" "$CAP_SID" 2>/dev/null <<'PY'
+import sqlite3,sys
+db,sid=sys.argv[1],sys.argv[2]
+try:
+	con=sqlite3.connect(f"file:{db}?mode=ro",uri=True)
+	rows=con.execute("""SELECT json_extract(chat_message,'$.metadata.request_id') rid,
+		MAX(COALESCE(json_extract(chat_message,'$.metadata.metrics.context_input_tokens'),0)),
+		MAX(COALESCE(json_extract(chat_message,'$.metadata.metrics.cache_read_tokens'),0)),
+		MAX(COALESCE(json_extract(chat_message,'$.metadata.metrics.output_tokens'),0))
+		FROM message_nodes
+		WHERE session_id=? AND json_extract(chat_message,'$.role')='assistant'
+		GROUP BY rid""",(sid,)).fetchall()
+	rows=[r for r in rows if r[0]]
+	if not rows: sys.exit(2)
+	print(sid)
+	print(len(rows),sum(int(r[1]) for r in rows),sum(int(r[2]) for r in rows),sum(int(r[3]) for r in rows))
+except SystemExit: raise
+except Exception: sys.exit(2)
+PY
+) || UOUT="" # db 缺/零行=空——量测全盲仍走 usage_unreadable 如实径
+		fi
+	fi
 	if [ -n "$UOUT" ]; then
 		USID=$(sed -n '1p' <<< "$UOUT"); read -r U_STEPS U_PROMPT U_CACHED U_COMP <<< "$(sed -n '2p' <<< "$UOUT")"
 		# 复审#59866②水印读败硬界:stdin psql 无 ON_ERROR_STOP 时 SQL

@@ -59,6 +59,11 @@ fi
 # regime:due 按 regime_prompt.md 契约产读数；细胞件不立登记。
 "$SCRIPT_DIR/regimedigest.sh" || true # tolerate: 读数面败=本拍无标件无评分,主触发面不受阻
 
+# 唤知前零 LLM 机械压实（工单O-64433）：market_structure 噪声按 tier
+# 归 digest、持仓品种同 scope 旧帧归最新帧——只插 append-only 事实行，
+# 不碰对账/部署/钱径独立件；在 dispatcher 读未决面前执行，防「扫雪 treadmill」。
+python3 "$SCRIPT_DIR/esccompact.py" --write >/dev/null 2>&1 || true # tolerate: 压实败=本拍按原面触发，不因清扫件盲钱径
+
 MIN_N=${COG_MIN_N:-1}; MIN_AGE=${COG_MIN_AGE:-600}; BURST_N=${COG_BURST_N:-5}
 
 # 未决升件: 后随 ops_event 无 note 引「升件#<id>」处置行=未处置。
