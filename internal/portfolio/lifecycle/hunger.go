@@ -37,15 +37,18 @@ type hungerSensor interface {
 	ProbeWorkerCloseout(ctx context.Context) error
 	ProbeDeployWatch(ctx context.Context) error
 	ProbeUnitDrift(ctx context.Context) error
+	ProbeNerveCensus(ctx context.Context) error // O-69100：本体觉普查账（登记册×末搏→fin_nerve_census）
+	ProbeNervePulse(ctx context.Context) error  // O-69100：脉象watchdog（末拍census判读→crit升件/noncrit观测）
 	ProbeAuditCanary(ctx context.Context) error
 	ProbeDeskOrphan(ctx context.Context) error
-	ProbeBreedStall(ctx context.Context) error      // O-39330：candidate 族卡零产出断流（注册→臂建无主转换感知器）
-	ProbeDeskLifecycle(ctx context.Context) error   // O-39400：票桌生命周期（交付实据销/前提死亡/陈腐衰减阀）
-	ProbeDecompWatch(ctx context.Context) error     // O-39480：已部署分解眼（bot/paper 正分量∧负件吞噬）
-	ProbeOppCensus(ctx context.Context) error       // O-39480：机会面普查眼（inst×机制矩阵→fin_opp_map+升件）
-	ProbeIdleVerdictGate(ctx context.Context) error // O-36962：有理闲置判词缺停泊基线=不合格件闸
-	ProbeDispatchStarve(ctx context.Context) error  // O-48093：派发道认领超时哨（dispatchable票龄>阈→dispatch_starved升件）
-	ProbeIntakeCap(ctx context.Context) error       // O-68300：WIP帽背压探针（在飞支>3→intake_freeze信号行——15min独立槽非本拍）
+	ProbeBreedStall(ctx context.Context) error         // O-39330：candidate 族卡零产出断流（注册→臂建无主转换感知器）
+	ProbeDeskLifecycle(ctx context.Context) error      // O-39400：票桌生命周期（交付实据销/前提死亡/陈腐衰减阀）
+	ProbeDecompWatch(ctx context.Context) error        // O-39480：已部署分解眼（bot/paper 正分量∧负件吞噬）
+	ProbeOppCensus(ctx context.Context) error          // O-39480：机会面普查眼（inst×机制矩阵→fin_opp_map+升件）
+	ProbeIdleVerdictGate(ctx context.Context) error    // O-36962：有理闲置判词缺停泊基线=不合格件闸
+	ProbeDispatchStarve(ctx context.Context) error     // O-48093：派发道认领超时哨（dispatchable票龄>阈→dispatch_starved升件）
+	ProbeConstructionStarve(ctx context.Context) error // O-69700：在制死亡判官（worktree五连判→construction_starved升件+全景量表）
+	ProbeIntakeCap(ctx context.Context) error          // O-68300：WIP帽背压探针（在飞支>3→intake_freeze信号行——15min独立槽非本拍）
 	MineLessons(ctx context.Context) (int, error)
 }
 
@@ -186,6 +189,16 @@ func (r *Runner) hungerTick(ctx context.Context) {
 		log.Printf("[lifecycle] hungertick 建制单元差分探针败: %v", err)
 		r.hungerEscalate(ctx, "unitdrift_probe", err)
 	}
+	// O-69100 本体觉双细胞同槽（同款败情隔离位——普查先落账脉象后判读,
+	// census 败=脉象读旧拍让位不误报;登记册缺/空=fail-closed 升件不静默）。
+	if err := r.sensor.ProbeNerveCensus(ctx); err != nil {
+		log.Printf("[lifecycle] hungertick 神经普查探针败: %v", err)
+		r.hungerEscalate(ctx, "nervecensus_probe", err)
+	}
+	if err := r.sensor.ProbeNervePulse(ctx); err != nil {
+		log.Printf("[lifecycle] hungertick 神经脉象探针败: %v", err)
+		r.hungerEscalate(ctx, "nervepulse_probe", err)
+	}
 	// 业主令 2026-11-21 审计雷探针同槽（同款败情隔离位——假命题升件
 	// 播种+处置核实度机械量：审计/处置席「核实过」vs「橡皮章」分）。
 	if err := r.sensor.ProbeAuditCanary(ctx); err != nil {
@@ -225,6 +238,13 @@ func (r *Runner) hungerTick(ctx context.Context) {
 	if err := r.sensor.ProbeDispatchStarve(ctx); err != nil {
 		log.Printf("[lifecycle] hungertick 派发超时哨探针败: %v", err)
 		r.hungerEscalate(ctx, "dispstarve_probe", err)
+	}
+	// 工单O-69700 在制死亡判官同槽（同款败情隔离位——票生命周期
+	// 四段补中段裸奔：worktree五连判全中→construction_starved 升件+
+	// construction_wip 全景量表常态帧）。
+	if err := r.sensor.ProbeConstructionStarve(ctx); err != nil {
+		log.Printf("[lifecycle] hungertick 在制死亡探针败: %v", err)
+		r.hungerEscalate(ctx, "constarve_probe", err)
 	}
 	rep, err := r.sensor.Detect(ctx)
 	if err != nil {

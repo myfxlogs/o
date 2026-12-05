@@ -94,6 +94,10 @@ type Worker struct {
 	// lastReserveTopup 抵押保底泊资冷却锚（O-41364——15min 窗内不重复
 	// RedeemToTrading：读面滞后/连败防锤 venue）。
 	lastReserveTopup time.Time
+	// dg/dgMu 决策上下文聚合窗（O-69400 件②——拍聚合 digest 落
+	// ops_event 量表；独立锁因 afterMove 走 w.mu 持锁执行径跨径竞）。
+	dgMu sync.Mutex
+	dg   econWin
 }
 
 // NewWorker 装配（api 未挂接=现率采集岗；AttachVenue 后停泊钱动上岗）。
@@ -107,6 +111,7 @@ func NewWorker(pool *pgxpool.Pool, cfg *config.Client) *Worker {
 			"residual_exposure", "residual_clear_failed", "residual_exempted",
 			"residual_clear_halted", "sweep_intent_exempt",
 			"sweep_collateral_reserve", "reserve_topup_failed", "reserve_topup_cooldown",
+			"sweep_position_cover", "cover_read_fail",
 			"clearer_absent", "gross_fallback"),
 		rateFn: func(ctx context.Context) (okxexec.RateSummary, error) {
 			return okxexec.LendingRateSummary(ctx, defaultCcy)
@@ -150,6 +155,7 @@ func (w *Worker) Run(ctx context.Context, errc chan<- error) {
 // scan 一拍三件：现率采样（独立——败不连坐扫额）+抵押保底泊资（O-41364
 // ——sweep 反向=redeem 复用件，钱先到判据才有据）+扫额回拢+残币归口。
 func (w *Worker) scan(ctx context.Context) error {
+	w.dgBeat() // O-69400 件②：器官搏动计数+到窗 digest 冲刷
 	w.pollRate(ctx)
 	w.collateralReserveTopup(ctx)
 	if err := w.sweepIdle(ctx); err != nil {
@@ -197,16 +203,19 @@ func (w *Worker) autoPurchaseOn() bool {
 // 败=计数+ALERT+同因 5min 退避）。
 func (w *Worker) depositIdleFunding(ctx context.Context, amt float64) bool {
 	if !w.autoPurchaseOn() {
+		w.dgSkip("auto_purchase_off")
 		return false // T-0342 防线内再闸——停用中直购不发（钱留 funding 户）
 	}
 	// T-0149 返修①：入段前同参 5min 退避闸——lastSweepFailAmt/At 读闸与
 	// 交易户径同构（连败两拍第二拍不重发死锁环根修）。
 	if time.Since(w.lastSweepFailAt) < 5*time.Minute && math.Abs(amt-w.lastSweepFailAmt) < 0.01 {
 		w.rej.Inc("sweep_backoff")
+		w.dgSkip("sweep_backoff")
 		return false
 	}
 	if !w.mu.TryLock() {
 		w.rej.Inc("sweep_busy")
+		w.dgSkip("sweep_busy")
 		return false
 	}
 	defer w.mu.Unlock()
