@@ -34,6 +34,7 @@ fin_position_domain	fin
 fin_execution	fin
 fin_order_leg	fin
 fin_position	fin
+fin_external_position	fin
 fin_account	fin
 fin_cashflow	fin
 fin_ledger_snapshot	fin

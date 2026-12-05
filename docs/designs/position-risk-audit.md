@@ -16,6 +16,18 @@
 | `cmc_pos` | `fin_cmc_positions` 每账户最新抓取批 | 按 account+instrument+direction 聚合为原子；gross=Σ|qty|×评估价中值；`margin_amount` 汇总=exact margin |
 | `trx_*` | `fin_trx_account` 最新快照 | trx_liquid/trx_stake 两原子；质押部分 locked（unfreeze 期不可减）；风险单位 `not_applicable` |
 | `holding_*` | `fin_holding` | 停泊/Earn/现货原子；`notional` 列=ccy 计价名义额（fin_0013 钦定——非 USD），stable ccy 才按 USD 本位入值（notional 优先 amount 兜底）；非 stable 无价折算→不入原子+`insufficient:holding:<kind>:<ccy>` 警告记名（fail-closed 显缺非虚构） |
+| `external_enrolled` | `fin_external_position state IN ('open','stale')`（O-69300——venue_pos_beat 同源 positions 枚举登记的册外实仓） | venue 实读快照：gross=notionalUsd；net=±gross（SWAP/FUTURES 单腿精确，余型=NaN）；margin=imr 实读 exact/杠杆 proxy/1x 名义保守；stale→`stale_source`；无 fam→帽上下文不适用如实缺 |
+
+**矿存敞口区**（O-69300 件③——`GetRiskAuditResponse.mining_exposure`，
+非原子行）：挖矿库存=off-book 外生多头输入，`mining.*` config 键面
+（est_btc/daily_yield_btc/owner_share）由裁定/业主面维护非系统自估
+（owner 写域——DM 自主径物理不可达）。净敞口=库存多−对冲空−
+系统内净多（对冲空=external_enrolled∧inst=hedge.inst_id∧net<0
+原子和；系统内净多=交易面 atoms net 可测和剔对冲腿防双减、trx/
+holding 停泊剔出）。quality_flags 恒带 `exogenous_input`——
+外生输入登记值防误当实测；`est_ledger_diverge`=估计与
+mined_inventory 账末值偏差>0.005BTC（裁定面校准提示）；
+`mining_config_missing`=est_btc 键未登记。
 
 ## 二、字段契约
 
@@ -91,6 +103,10 @@
    `missing_count>0` 时降级 `partial_cap`（部分可测欠判——不给
    「帽内」安全错觉；零已测+零缺输入=真空仓帽内如实）。
    原子级帽对照只分 under/over（near=聚合带宽语义，fam 行为权威判态）。
+4. `mining_exposure`（O-69300）：矿存敞口区——外生输入登记
+   （§一尾注），非原子行不入 rows/families；键缺/区不适用=消息
+   缺席。量表帧 `mining={...}` 段同源携带（指纹含区量化值——
+   敞口真变必翻帧）。
 
 ## 六、账行与读面分工
 
