@@ -157,3 +157,24 @@ func TestBaseOf(t *testing.T) {
 		}
 	}
 }
+
+// TestDigestBases O-69200 digest note bases= 串抽取——reportedTiers
+// 双轨幂等的解析面：bases= token 至首空白止，detail=/fps= 段不参与。
+func TestDigestBases(t *testing.T) {
+	note := "vcen-digest venue=okx tier=t2 n=3 bases=XRIVN,XRIOT,XNEAR " +
+		"detail=XRIVN:stock_token:XRIOT-USDT|XRIOT:stock_token:XRIOT-USDT " +
+		"fps=vcen:okx:XRIVN:t2;vcen:okx:XRIOT:t2 fp=vcend:20261205T0630:t2:n3"
+	got := digestBases(note)
+	want := []string{"XRIVN", "XRIOT", "XNEAR"}
+	if len(got) != len(want) {
+		t.Fatalf("digestBases=%v 应 %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("digestBases[%d]=%s 应 %s", i, got[i], want[i])
+		}
+	}
+	if got := digestBases("vcen okx base=BTC class=crypto tier=t1 insts=BTC-USDT fp=vcen:okx:BTC:t1"); got != nil {
+		t.Fatalf("per-base note 不应误抽 bases= got=%v", got)
+	}
+}

@@ -204,6 +204,9 @@ func (d *Detector) rapidLeg(ctx context.Context, inst string, w *instWin) {
 // fire fp 纹幂等落件——快径册→DB 对账→分级落账（O-60830 火力纪律）：
 // 结构件恒升件；rapid_move 仅崩盘级（持仓面保灵敏/余 sev≥2 双阈）；
 // 同 inst|kind 4h 冷却窗内续帧降观测档（event='观测'不入待决）。
+// O-69200 件③：非持仓面 market_structure 事件不再逐条升件——入
+// digest 缓冲由 Check 尾冲刷类级单升（esc_scope='*' 聚合档，note
+// 携 member fps 串）；持仓面 market_structure_pos 恒逐事件不聚合。
 func (d *Detector) fire(ctx context.Context, inst, kind, dir, anchor string, sev int, body string) {
 	fp := fmt.Sprintf("mkt:okx:%s:%s:%s:s%d", inst, kind, anchor, sev)
 	if d.fired[fp] {
@@ -215,9 +218,12 @@ func (d *Detector) fire(ctx context.Context, inst, kind, dir, anchor string, sev
 		class = "market_structure_pos"
 	}
 	var n int
+	// fp 对账双档——per-inst 升件行（scope=inst）+digest 聚合行
+	// （scope='*'，member fps 在 note 串内）；fp 自带 inst 语义，
+	// 跨 scope 命中即同事件已报（聚合行计已报——不重入缓冲）。
 	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE esc_class=$1 AND esc_scope=$2 AND note LIKE '%'||$3||'%'`,
-		class, inst, fp).Scan(&n); err != nil || n > 0 {
+		WHERE esc_class=$1 AND esc_scope = ANY($2::text[]) AND note LIKE '%'||$3||'%'`,
+		class, []string{inst, "*"}, fp).Scan(&n); err != nil || n > 0 {
 		return // 读败=不落防刷屏（fp 对账 fail-closed）；在案=幂等
 	}
 	esc := kind != "rapid_move" || pos || sev >= 2 // O-60830 分级判据
@@ -227,6 +233,15 @@ func (d *Detector) fire(ctx context.Context, inst, kind, dir, anchor string, sev
 	}
 	note := fmt.Sprintf("mkts %s tier=%s %s anchor=%s sev=s%d fp=%s",
 		kind, tierName(d.covered(inst)), body, anchor, sev, fp)
+	if esc && !pos {
+		// 聚合径——入缓冲待 flushDigest 类级单升；lastEsc 缓冲时点
+		// 起算（事件已在升件轨，不再另计）。
+		d.digest = append(d.digest, digestEntry{
+			inst: inst, kind: kind, dir: dir, anchor: anchor, sev: sev, fp: fp})
+		d.lastEsc[ck] = d.now()
+		d.fired[fp] = true
+		return
+	}
 	var err error
 	if esc {
 		_, err = escpost.Insert(ctx, d.pool, class, inst, note, 0)
@@ -239,27 +254,6 @@ func (d *Detector) fire(ctx context.Context, inst, kind, dir, anchor string, sev
 	if err == nil {
 		d.fired[fp] = true
 	}
-}
-
-func (d *Detector) tickSource(ctx context.Context) (map[string]float64, error) {
-	if d.tickSrc != nil {
-		return d.tickSrc(ctx)
-	}
-	rows, err := d.pool.Query(ctx, `SELECT inst_id,last::float8 FROM md_tick_scan WHERE last>0`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]float64{}
-	for rows.Next() {
-		var inst string
-		var px float64
-		if err := rows.Scan(&inst, &px); err != nil {
-			return nil, err
-		}
-		out[inst] = px
-	}
-	return out, rows.Err()
 }
 
 func median(xs []float64) float64 {
