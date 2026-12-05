@@ -69,6 +69,16 @@ if [[ "$sql" == *"SELECT seat FROM ops_event"* && "$sql" == *"seat NOT IN"* ]]; 
   exit 0
 fi
 case "$sql" in
+  *lr:dedup*) [ "${T_LANDREJ_SEEN:-0}" = 1 ] && echo 1;; # O-69900 落地拒24h节流去重桩——1=同支同尖同因已在案→land_reject 静默返
+  *落地件*落地拒*) [ "${T_LANDREJ_FAIL:-0}" = 1 ] && exit 1;; # 落地拒 INSERT 桩——T_LANDREJ_FAIL=1 模拟写败（say断流警断言面）
+  *rd:rc3_cnt*) echo "${T_RCPT_CNT:-0}";;   # O-69900 review_diag rc3 回执族计数桩
+  *rd:rc3_ev*) echo "${T_RCPT_NOTE:-}";;    # rc3 证据行（receipt_sha_drift 最新回执行）
+  *rd:rc4_gate_cnt*) echo "${T_GATE_CNT:-0}";;    # rc4 闸形复审过行(尖=tip)计数
+  *rd:rc4_gate_seats*) echo "${T_GATE_SEATS:-?}";; # 闸形行席集（same_seat 证据位）
+  *rd:rc4_drift_cnt*) echo "${T_DRIFT_CNT:-0}";;   # rc4 异sha闸形行计数
+  *rd:rc4_drift_shas*) echo "${T_DRIFT_SHAS:-?}";;  # 异sha闸形行 sha 集
+  *rd:rc4_fmt_cnt*) echo "${T_FMT_CNT:-0}";;      # rc4 畸形复审过族行计数
+  *rd:rc4_fmt_ev*) echo "${T_FMT_NOTE:-}";;       # 畸形行证据（review_format 最新行）
   *ops_ticket_desk*unnest*|*unnest*ops_ticket_desk*)
     # 落成自动销票 desk∧回执闸桩（工单O-33182）：T_DESK_ROWS 行形
     # tid\tclosed(t/f/'')\tsusp(t/f)\trulable(t/f)\treceipt(t/f)——
@@ -204,7 +214,7 @@ run_lq() { # 余参=桩应答覆写（T_AUTHOR_SEAT/T_REVIEW_OK/T_REVIEW_SEAT/T_
     O_LAND_PSQL="$T/bin/psql" O_LAND_CHECK_ALL="bash $T/stub_check.sh" \
     O_LAND_BOOTSTRAP=true O_LAND_PUSH="git push" O_LAND_WT="$T/wt" \
     O_LAND_LOCK="$T/lq.lock" PSQL_LOG="$T/psql.log" T_ASEAT_STATE="$T/aseat.state" "$@" \
-    bash "$LQ" >/dev/null 2>&1
+    bash "$LQ" >"${LQ_OUT:-/dev/null}" 2>&1
 }
 landed() { # $1=repo $2=tip → rc0=tip 已并入 origin/master
   git -C "$1" fetch -q origin 2>/dev/null
@@ -928,6 +938,117 @@ printf '%s\t%s\t%s\t%s\n' 1 施工席 施工收口 "[施工收口:O-68300] @ sha
 run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/bseat-sameae T_TIP9="${TIP:0:9}" \
   T_REVIEW_OK=1 T_REVIEW_SEAT=唤知 T_CSEAT=施工席
 if landed "$T/o" "$TIP"; then ok "收口席=aseat件B跳过不误伤"; else bad "cseat=aseat被误拒"; fi
+
+# ═══ O-69900 件①②：落地拒结构化落账+滞留集逐支因由后缀 ═══
+echo "== 件①② 落地拒落账+分诊后缀 =="
+
+# 案① stamp_missing：缺戳支→落地拒行(因=stamp_missing)+滞留集（戳缺）缀+升件载证
+new_case
+mk_branch "$T/o" fix/lrnostamp feat_lrn1.txt lrn1
+TIP=$(tip_of "$T/o" fix/lrnostamp)
+run_lq T_REVIEW_OK=1
+if landed "$T/o" "$TIP"; then bad "缺戳支竟落"; else ok "缺戳支不落"; fi
+grep -q "落地拒 支=fix/lrnostamp 尖=$TIP rc=1 因=stamp_missing" "$T/psql.log" \
+  && ok "落地拒行因=stamp_missing在账" || bad "缺戳无落地拒行/因不符"
+grep -q "fix/lrnostamp(戳缺)" "$T/psql.log" && ok "滞留集（戳缺）后缀在升件" || bad "滞留集无因由后缀"
+
+# 案② rc3→receipt_missing：回执族行=0→落地拒因=receipt_missing+（回执缺）缀
+new_case
+mk_branch "$T/o" fix/lrnr3 feat_lrn2.txt lrn2
+TIP=$(tip_of "$T/o" fix/lrnr3); stamp "$T/o" "$TIP"
+: > "$T/aseat_rows.tsv"
+run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/lrnr3 T_TIP9="${TIP:0:9}" T_REVIEW_OK=1
+if landed "$T/o" "$TIP"; then bad "回执缺支竟落"; else ok "回执缺支不落"; fi
+grep -q "因=receipt_missing" "$T/psql.log" && ok "rc3分诊因=receipt_missing" || bad "rc3未分诊/因不符"
+grep -q "fix/lrnr3(回执缺)" "$T/psql.log" && ok "滞留集（回执缺）后缀" || bad "滞留集无回执缺缀"
+
+# 案③ rc3→receipt_sha_drift：回执族在案但关联不证→因=receipt_sha_drift
+new_case
+mk_branch "$T/o" fix/lrnr3d feat_lrn3.txt lrn3
+TIP=$(tip_of "$T/o" fix/lrnr3d); stamp "$T/o" "$TIP"
+: > "$T/aseat_rows.tsv"
+run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/lrnr3d T_TIP9="${TIP:0:9}" \
+  T_REVIEW_OK=1 T_RCPT_CNT=2 T_RCPT_NOTE="完工回执 fix/异支 @ deadbeef——旧sha"
+grep -q "因=receipt_sha_drift" "$T/psql.log" && ok "rc3分诊因=receipt_sha_drift" || bad "回执漂移未分诊"
+grep -q "证=.*回执族行=2在案" "$T/psql.log" && ok "漂移证据位载回执行数" || bad "漂移证据位缺"
+
+# 案④ rc4→review_format（spec验收锚：畸形复审行→因=review_format可见）
+new_case
+mk_branch "$T/o" fix/lrnr4f feat_lrn4.txt lrn4
+TIP=$(tip_of "$T/o" fix/lrnr4f); stamp "$T/o" "$TIP"
+: > "$T/aseat_rows.tsv"
+printf '%s\t%s\t%s\t%s\n' 1 外席 完工回执 "完工回执 fix/lrnr4f @ ${TIP:0:9}——首报工" >> "$T/aseat_rows.tsv"
+run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/lrnr4f T_TIP9="${TIP:0:9}" \
+  T_REVIEW_OK=0 T_FMT_CNT=1 T_FMT_NOTE="复审过(devin-cli独立复审):O-69900@${TIP:0:9}"
+if landed "$T/o" "$TIP"; then bad "畸形复审支竟落"; else ok "畸形复审支不落"; fi
+grep -q "因=review_format" "$T/psql.log" && ok "rc4分诊因=review_format（畸形行可见）" || bad "畸形复审未分诊"
+grep -q "复审过族畸形行=1" "$T/psql.log" && ok "format证据位载畸形行数+最新行" || bad "format证据位缺"
+grep -q "fix/lrnr4f(复审格式)" "$T/psql.log" && ok "滞留集（复审格式）后缀" || bad "滞留集无复审格式缀"
+
+# 案⑤ rc4→review_absent：复审过族全无→因=review_absent
+new_case
+mk_branch "$T/o" fix/lrnr4a feat_lrn5.txt lrn5
+TIP=$(tip_of "$T/o" fix/lrnr4a); stamp "$T/o" "$TIP"
+: > "$T/aseat_rows.tsv"
+printf '%s\t%s\t%s\t%s\n' 1 外席 完工回执 "完工回执 fix/lrnr4a @ ${TIP:0:9}——首报工" >> "$T/aseat_rows.tsv"
+run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/lrnr4a T_TIP9="${TIP:0:9}" T_REVIEW_OK=0
+grep -q "因=review_absent" "$T/psql.log" && ok "rc4分诊因=review_absent" || bad "复审缺未分诊"
+grep -q "fix/lrnr4a(复审缺)" "$T/psql.log" && ok "滞留集（复审缺）后缀" || bad "滞留集无复审缺缀"
+
+# 案⑥ rc4→review_sha_drift：闸形行在案但sha≠尖→因=review_sha_drift+（复审漂移）
+new_case
+mk_branch "$T/o" fix/lrnr4d feat_lrn6.txt lrn6
+TIP=$(tip_of "$T/o" fix/lrnr4d); stamp "$T/o" "$TIP"
+: > "$T/aseat_rows.tsv"
+printf '%s\t%s\t%s\t%s\n' 1 外席 完工回执 "完工回执 fix/lrnr4d @ ${TIP:0:9}——首报工" >> "$T/aseat_rows.tsv"
+run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/lrnr4d T_TIP9="${TIP:0:9}" \
+  T_REVIEW_OK=0 T_DRIFT_CNT=1 T_DRIFT_SHAS=81f74a6de4f8f6d86e584e9bb07e1fb44e05cc09
+grep -q "因=review_sha_drift" "$T/psql.log" && ok "rc4分诊因=review_sha_drift" || bad "复审漂移未分诊"
+grep -q "其sha=81f74a6de4f8f6d86e584e9bb07e1fb44e05cc09" "$T/psql.log" && ok "漂移证据位载旧sha" || bad "漂移证据位缺sha"
+grep -q "fix/lrnr4d(复审漂移)" "$T/psql.log" && ok "滞留集（复审漂移）后缀" || bad "滞留集无复审漂移缀"
+
+# 案⑦ rc4→review_same_seat：闸形行在案但席撞→因=review_same_seat+（复审同席）
+new_case
+mk_branch "$T/o" fix/lrnr4s feat_lrn7.txt lrn7
+TIP=$(tip_of "$T/o" fix/lrnr4s); stamp "$T/o" "$TIP"
+: > "$T/aseat_rows.tsv"
+printf '%s\t%s\t%s\t%s\n' 1 外席 完工回执 "完工回执 fix/lrnr4s @ ${TIP:0:9}——首报工" >> "$T/aseat_rows.tsv"
+run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/lrnr4s T_TIP9="${TIP:0:9}" \
+  T_REVIEW_OK=0 T_GATE_CNT=1 T_GATE_SEATS=施工席
+grep -q "因=review_same_seat" "$T/psql.log" && ok "rc4分诊因=review_same_seat" || bad "同席复审未分诊"
+grep -q "席=施工席" "$T/psql.log" && ok "同席证据位载席集" || bad "同席证据位缺席"
+grep -q "fix/lrnr4s(复审同席)" "$T/psql.log" && ok "滞留集（复审同席）后缀" || bad "滞留集无同席缀"
+
+# 案⑧ 24h节流：同支同尖同因已在案→落地拒不重复INSERT（dedup生效）
+new_case
+mk_branch "$T/o" fix/lrthr feat_lrn8.txt lrn8
+TIP=$(tip_of "$T/o" fix/lrthr)
+run_lq T_REVIEW_OK=1 T_LANDREJ_SEEN=1
+if landed "$T/o" "$TIP"; then bad "缺戳支竟落"; else ok "节流案支不落"; fi
+_dedup_n=$(grep -c "lr:dedup" "$T/psql.log"); _ins_n=$(grep -c "VALUES('落地件','落地拒'" "$T/psql.log")
+[ "$_ins_n" = "0" ] && ok "24h节流：落地拒行零重复INSERT" || bad "节流案竟写落地拒行($_ins_n)"
+[ "$_dedup_n" -ge 1 ] && ok "节流案dedup查询确发" || bad "节流案dedup未发"
+
+# 案⑨ 写败say不静默：落地拒INSERT败→say断流警（LQ_OUT捕获）
+new_case
+mk_branch "$T/o" fix/lrwf feat_lrn9.txt lrn9
+TIP=$(tip_of "$T/o" fix/lrwf)
+LQ_OUT="$T/lq.out" run_lq T_REVIEW_OK=1 T_LANDREJ_FAIL=1
+grep -q "落地拒行写败" "$T/lq.out" && ok "写败say断流警不静默" || bad "写败静默无警"
+
+# 案⑩ merge_conflict 落地拒：冲突支→落地拒因=merge_conflict（并存既有落地败+esc）
+new_case
+git -C "$T/o" checkout -q -b fix/lrcf master
+echo cf-a > "$T/o/cf.txt"; git -C "$T/o" add -A; git -C "$T/o" commit -qm cf
+TIP=$(git -C "$T/o" rev-parse fix/lrcf)
+git -C "$T/o" push -qu origin fix/lrcf
+git -C "$T/o" checkout -q master
+echo cf-b > "$T/o/cf.txt"; git -C "$T/o" add -A; git -C "$T/o" commit -qm mastercf
+git -C "$T/o" push -qu origin master
+stamp "$T/o" "$TIP"
+run_lq T_REVIEW_OK=1
+if landed "$T/o" "$TIP"; then bad "冲突支竟落"; else ok "冲突支不落"; fi
+grep -q "因=merge_conflict" "$T/psql.log" && ok "冲突落地拒因=merge_conflict" || bad "冲突无落地拒行"
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]

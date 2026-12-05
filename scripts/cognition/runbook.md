@@ -436,11 +436,14 @@ facesnap 白名单罩位保留，勿找独白产线。）
   晾2h46m:①「修复已上线」两次假销（部署≠修复——销票引的部署
   sha不含修复commit）②候审支无消费者:施工席land_scope留候审,
   唤知无复审合并步=权限真空）:
-  ①复审者写「复审过 sha=<支尖全sha>」记事行（seat=复审者——
-  作者≠复审者分席照旧；复审三维=内部一致/oracle对拍/边界语义
-  判词载行内）——落地队列（scripts/land_queue.sh,工单#22577/
-  D-0048③）三件齐（鲜戳≤6h+复审过行+净合）机械合 master,
-  deploy_watch 照旧 ff+部署——唤知不再手合。
+  ①复审者经机械闸写「复审过 sha=<支尖全sha>」记事行——唯一径
+  =`REVIEW_SEAT=<席> bash scripts/review_pass.sh O-<票> <支名>
+  '<三维判词>'`（O-69900 件③：自读尖sha/自验分席/按闸正则落行，
+  徒手 SQL 写复审行=违规；seat=复审者——作者≠复审者分席照旧；
+  复审三维=内部一致/oracle对拍/边界语义判词载行内）——落地队列
+  （scripts/land_queue.sh,工单#22577/D-0048③）三件齐（鲜戳≤6h
+  +复审过行+净合）机械合 master,deploy_watch 照旧 ff+部署——
+  唤知不再手合。
   ②销码修票过机检——`git merge-base --is-ancestor <修复sha>
   <部署sha>` 成立才算「已上线」;部署rc=0非修复证据。
   ③真外席依赖件（condreq供物/业主裁/凭据断供）立案同拍必须
