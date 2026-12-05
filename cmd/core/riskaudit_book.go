@@ -65,6 +65,10 @@ func (c coreService) raAtoms(ctx context.Context, cfg rcpCfg) ([]riskaudit.RawAt
 	add("holding", func() ([]riskaudit.RawAtom, []string, error) {
 		return c.raHoldingAtoms(ctx, cfg)
 	})
+	add("external", func() ([]riskaudit.RawAtom, []string, error) {
+		rows, err := c.raExternalAtoms(ctx)
+		return rows, nil, err
+	})
 	return atoms, gaps
 }
 

@@ -34,6 +34,7 @@ fin_position_domain	fin
 fin_execution	fin
 fin_order_leg	fin
 fin_position	fin
+fin_external_position	fin
 fin_account	fin
 fin_cashflow	fin
 fin_ledger_snapshot	fin
@@ -154,3 +155,4 @@ fin_llm_usage	fin
 probe_info	fin
 fin_grid_snap	fin
 fin_reflex_arc	fin
+fin_nerve_census	fin

@@ -129,6 +129,22 @@ REMOTE_M=$(git rev-parse origin/master 2>/dev/null) # tolerate: 同上
 [ -n "$LOCAL_M" ] && [ "$LOCAL_M" = "$REMOTE_M" ] \
 	|| { say "部署树 master≠origin/master——让位合流/盖戳流"; exit 0; }
 
+# ── O-69700 在制死亡判官拍（hunger 探针族 models 宿主径）──────────
+# 拓扑裁定：探针物理证据域（worktree/git//proc/绿戳）全在本机——
+# o-core 容器无 git 无 /opt/o（intakecap #68720 hungertick败 实证
+# 同病），hungerTick 内嵌径由宿主能力闸静默让位；真实拍点=本脚本
+# 15min 拍内自闸 ~6h 节奏（末 construction_wip 量表行龄>5.5h 才唤
+# tools/constarvebeat 同函数）。闸自愈：探针败/未落量表行→下拍重试；
+# 壳件未落地前 file 闸静默（合前不刷 say 噪音）；壳败=say 记不阻
+# 落地主径。探针写径=ops_event 量表+escpost 升件唯一径。
+if [ -f "$REPO/tools/constarvebeat/main.go" ]; then
+	LASTCW=$(q "SELECT extract(epoch from now()-max(ts))::int FROM ops_event WHERE event='量表' AND ticket='construction_wip'")
+	if [ -z "$LASTCW" ] || [ "$LASTCW" -gt 19800 ]; then
+		( cd "$REPO" && timeout 600 go run ./tools/constarvebeat ) >/dev/null 2>&1 \
+			|| say "constarvebeat 跑败——在制死亡判官本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
+	fi
+fi
+
 recent_fail() { # $1=tip全sha → rc0=24h内有「落地败」行（同尖冷却）
 	[ -n "$DSN" ] || return 1
 	q "SELECT 1 FROM ops_event WHERE seat='落地件' AND event='落地'
@@ -149,13 +165,18 @@ stamp_ok() { # $1=tip全sha → rc0=绿戳有效：戳龄≤48h 或入列快照�
 	# 「列车入列」事实行=三件齐入队快照，排队等待不计龄。复审/净合/
 	# 依赖/同尖冷却各闸每拍照查不受豁免。戳文件仍须在场——缺席=
 	# 戳被撤/清，资格不成立。入列行龄界=7d 候选窗同界。
+	# O-69900：拒因出口 STAMP_WHY（stamp_missing|stamp_stale）供
+	# 落地拒行/滞留后缀消费——判定语义不动只加暴露。
 	local age
-	age=$(stamp_age_s "$1") || return 1
+	STAMP_WHY=""
+	age=$(stamp_age_s "$1") || { STAMP_WHY=stamp_missing; return 1; }
 	[ "$age" -le 172800 ] && return 0
-	[ -n "$DSN" ] || return 1
-	q "SELECT 1 FROM ops_event WHERE seat='落地件' AND event='落地'
+	[ -n "$DSN" ] || { STAMP_WHY=stamp_stale; return 1; }
+	if q "SELECT 1 FROM ops_event WHERE seat='落地件' AND event='落地'
 		AND note ~ '列车入列' AND note ~ '$1'
-		AND ts>now()-interval '7 days' LIMIT 1" | grep -q .
+		AND ts>now()-interval '7 days' LIMIT 1" | grep -q .; then return 0; fi
+	STAMP_WHY=stamp_stale
+	return 1
 }
 docs_only_diff() { # $1=tip → rc0=差分全中 docs/**|skills/**|*.md（check_all docs-only 同口径）
 	local mb p
@@ -233,6 +254,125 @@ review_ok() { # $1=br名 $2=tip全sha → rc0=复审过行在且写行席≠完�
 mergeable() { # $1=tip → rc0=对 origin/master 净合（merge-tree 预检，不动工树）
 	git merge-tree --write-tree origin/master "$1" >/dev/null 2>&1
 }
+
+# ── 落地拒结构化落账+分诊（工单O-69900 件①②）──
+# 五票假待并实证：scan 环逐支拒只进 say/journal——拒因物理存在信息上
+# 不存在（负结果不上行族病，同 earn 梯链默死）。修法=拒支逐支落
+# 「落地拒」事实行：支/尖sha/rc码/因由枚举/证据位机读载账；滞留集
+# 后缀带当拍拒因（沿用（面外）（依赖未合）缀制扩全谱）。
+# 节流=同支同尖同因 24h 一行（新尖/因变=新行正当——新信息非复读）。
+# 因由枚举闭集：stamp_missing|stamp_stale|receipt_missing|
+# receipt_sha_drift|review_absent|review_sha_drift|review_format|
+# review_same_seat|mig_dep|merge_conflict。
+land_reject() { # $1=br $2=tip全sha $3=rc码 $4=因枚举 $5=证据串
+	local br="$1" tip="$2" rc="$3" cause="$4" ev="$5" bre
+	[ -n "$DSN" ] || return 0
+	bre=$(printf '%s' "$br" | sed 's/[][\\.*^$()+?{}|]/\\&/g') # tolerate: sed 恒 rc0——纯转义器非闸
+	q "SELECT 1 FROM ops_event WHERE event='落地拒' /* lr:dedup */
+		AND note ~ '支=${bre}([^0-9A-Za-z/_-]|\$)' AND note ~ '尖=${tip}'
+		AND note ~ '因=${cause}([^0-9A-Za-z_]|\$)'
+		AND ts>now()-interval '24 hours' LIMIT 1" | grep -q . && return 0
+	local n; n=$(sqlq "落地拒 支=$br 尖=$tip rc=$rc 因=$cause 证=$ev")
+	"$PSQL" "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
+		VALUES('落地件','落地拒','','$n')" >/dev/null 2>&1 \
+		|| say "落地拒行写败（断流警——拒因将再入 journal-only）支=$br 因=$cause"
+}
+lq_cause_suffix() { # 因枚举→滞留集中文后缀（（面外）（依赖未合）缀制扩谱）
+	case "$1" in
+		stamp_missing)        echo 戳缺;;
+		stamp_stale)          echo 戳陈;;
+		receipt_missing)      echo 回执缺;;
+		receipt_sha_drift)    echo 回执漂移;;
+		review_absent)        echo 复审缺;;
+		review_sha_drift)     echo 复审漂移;;
+		review_format)        echo 复审格式;;
+		review_same_seat)     echo 复审同席;;
+		mig_dep)              echo 依赖未合;;
+		*)                    echo 要件未过;;
+	esac
+}
+review_diag() { # $1=br $2=tip全sha $3=rc(3|4) → stdout="cause|evidence"
+	# review_ok rc3/rc4 细分拒因——谓词与 review_ok 同族不另造口径：
+	# 关联键=票号(O-<tid>/工单#<tid>/ticket列)优先、支名词边界兜底；
+	# tid 缺席（无票号前缀支）退化支名单键。rc3=回执侧先判（作者席
+	# 不可证挡在复审判之前）；rc4=复审侧四分。
+	local br="$1" tip="$2" rrc="$3" tid bre assoc="" out cnt ev
+	tid=$(printf '%s' "$br" | sed -n 's|^[a-z][a-z]*/\([0-9][0-9]*\)-.*|\1|p' | head -1) # tolerate: 无票号前缀=空
+	bre=$(printf '%s' "$br" | sed 's/[][\\.*^$()+?{}|]/\\&/g')
+	if printf '%s' "$tid" | grep -qE '^[0-9]+$'; then
+		assoc="(ticket ~ '^(O-|工单#)?${tid}\$' OR note ~ 'O-${tid}([^0-9]|\$)'
+			OR note ~ '工单#${tid}([^0-9]|\$)' OR note ~ '${bre}([^0-9A-Za-z/_-]|\$)')"
+	else
+		assoc="(note ~ '${bre}([^0-9A-Za-z/_-]|\$)')"
+	fi
+	if [ "$rrc" = "3" ]; then
+		# 回执族谓词镜像 review_ok aseat 取行（event 族∨note 行首窗∨
+		# 处置取证形），seat 排除复审/落地件+复审过行自排除照旧。
+		cnt=$(q "SELECT count(*) FROM ops_event WHERE /* rd:rc3_cnt */
+			(event ~ '完工|候审|施工收口|工单完工|回执'
+			 OR note ~ '^.{0,40}(完工回执|完工推支候审|候审回执|施工收口)'
+			 OR (event='处置' AND note ~ '^O-[0-9]+[^@]*@[0-9a-f]{9,40}'))
+			AND note !~ '^复审过[[:space:]]*sha='
+			AND seat NOT IN ('复审席','落地件') AND $assoc")
+		cnt=$(printf '%s' "$cnt" | tr -d '[:space:]')
+		case "$cnt" in ''|*[!0-9]*) cnt=0;; esac
+		if [ "$cnt" -eq 0 ]; then
+			out="receipt_missing|回执族行=0（关联=票${tid:-?}/支$br）——完工回执未落或作者席不可证"
+		else
+			ev=$(q "SELECT left(note,80) FROM ops_event WHERE /* rd:rc3_ev */
+				(event ~ '完工|候审|施工收口|工单完工|回执'
+				 OR note ~ '^.{0,40}(完工回执|完工推支候审|候审回执|施工收口)'
+				 OR (event='处置' AND note ~ '^O-[0-9]+[^@]*@[0-9a-f]{9,40}'))
+				AND note !~ '^复审过[[:space:]]*sha='
+				AND seat NOT IN ('复审席','落地件') AND $assoc
+				ORDER BY id DESC LIMIT 1" | tr '\n' ' ')
+			out="receipt_sha_drift|回执族行=${cnt}在案但未载支名/尖前9（aseat不可证——疑绑旧sha/异支；最新=${ev:-?}）"
+		fi
+	elif [ "$rrc" = "4" ]; then
+		# rc4 复审侧：①闸形行在案→席撞（same_seat）；②闸形行异sha→漂移；
+		# ③复审过族行畸形→format；④全无→absent。
+		cnt=$(q "SELECT count(*) FROM ops_event /* rd:rc4_gate_cnt */
+			WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*${tip}'")
+		cnt=$(printf '%s' "$cnt" | tr -d '[:space:]')
+		case "$cnt" in ''|*[!0-9]*) cnt=0;; esac
+		if [ "$cnt" -gt 0 ]; then
+			local seats
+			seats=$(q "SELECT string_agg(DISTINCT seat,',') FROM ops_event /* rd:rc4_gate_seats */
+				WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*${tip}'")
+			out="review_same_seat|闸形复审过行=${cnt}席=${seats:-?}——席撞完工/收口席或缺应急授权（O-68300件B）"
+		else
+			cnt=$(q "SELECT count(*) FROM ops_event WHERE /* rd:rc4_drift_cnt */
+				note ~ '^复审过[[:space:]]*sha=[0-9a-f]{40}'
+				AND note !~ 'sha=[[:space:]]*${tip}' AND $assoc")
+			cnt=$(printf '%s' "$cnt" | tr -d '[:space:]')
+			case "$cnt" in ''|*[!0-9]*) cnt=0;; esac
+			if [ "$cnt" -gt 0 ]; then
+				local shas
+				shas=$(q "SELECT string_agg(DISTINCT substring(note from 'sha=([0-9a-f]{9,40})'),',') /* rd:rc4_drift_shas */
+					FROM ops_event WHERE note ~ '^复审过[[:space:]]*sha=[0-9a-f]{40}'
+					AND note !~ 'sha=[[:space:]]*${tip}' AND $assoc")
+				out="review_sha_drift|闸形复审过行=${cnt}其sha=${shas:-?}≠尖${tip:0:9}——支尖已漂旧审不认"
+			else
+				cnt=$(q "SELECT count(*) FROM ops_event WHERE /* rd:rc4_fmt_cnt */
+					note ~ '^复审过' AND note !~ '^复审过[[:space:]]*sha=[0-9a-f]{40}'
+					AND $assoc")
+				cnt=$(printf '%s' "$cnt" | tr -d '[:space:]')
+				case "$cnt" in ''|*[!0-9]*) cnt=0;; esac
+				if [ "$cnt" -gt 0 ]; then
+					ev=$(q "SELECT left(note,80) FROM ops_event WHERE /* rd:rc4_fmt_ev */
+						note ~ '^复审过' AND note !~ '^复审过[[:space:]]*sha=[0-9a-f]{40}'
+						AND $assoc ORDER BY id DESC LIMIT 1" | tr '\n' ' ')
+					out="review_format|复审过族畸形行=${cnt}（闸要行首『复审过 sha=<全40sha>』；最新=${ev:-?}）"
+				else
+					out="review_absent|复审过行=0（关联=票${tid:-?}/支$br）"
+				fi
+			fi
+		fi
+	else
+		out="" # 未分类 rc 不落地拒（因由枚举闭集——不硬塞枚举外因）
+	fi
+	printf '%s' "$out"
+}
 mig_dep_miss() { # $1=tip $2=base-ref [$3=provides文件] → stdout=缺依清单; rc0=齐 rc1=缺
 	# 列车感知时序闸核心（工单O-32267）：base=已合基线（origin/master 或
 	# 列车实合 HEAD sha），provides=列内先序支自带迁移 basename 文件。
@@ -261,6 +401,7 @@ mig_dep_gate() { # $1=br名 $2=tip [$3=provides文件] → rc0=依赖序合法�
 	local br="$1" tip="$2" prov="${3:-}" miss rc
 	miss=$(mig_dep_miss "$tip" origin/master "$prov"); rc=$?
 	[ "$rc" -eq 0 ] && return 0
+	MIGDEP_MISS="$miss" # O-69900：缺依清单出口供落地拒行证据位
 	say "跳 $br——迁移依赖未合：$(printf '%s' "$miss" | tr '\n' ' ' | sed 's/ $//')（目标须先在 origin/master/列内先序支或同支自带）"
 	return 1
 }
@@ -436,7 +577,15 @@ while read -r br tip; do
 	fi
 	recent_fail "$tip" && { say "跳 $br——同尖24h败冷却"; continue; }
 	if [ "$BGFL" = 1 ]; then :; else
-	stamp_ok "$tip" || { say "跳 $br——戳缺/戳陈"; if audit_exempt "$br"; then audit_park "$br"; else STRANDED="$STRANDED $br"; fi; continue; }
+	stamp_ok "$tip" || {
+		_sc=${STAMP_WHY:-stamp_stale}
+		[ "$_sc" = "stamp_missing" ] && _sev="绿戳文件缺席" \
+			|| _sev="戳龄>48h且无列车入列快照(戳龄=$(stamp_age_s "$tip" 2>/dev/null || echo '?')s)"
+		say "跳 $br——戳缺/戳陈($_sc)"
+		land_reject "$br" "$tip" 1 "$_sc" "$_sev"
+		if audit_exempt "$br"; then audit_park "$br"; else STRANDED="$STRANDED $br($(lq_cause_suffix "$_sc"))"; fi
+		continue
+	}
 	fi
 	if [ "$BGFL" = 1 ]; then
 		say "$br docs/复审要件——急诊破门豁免"
@@ -445,18 +594,29 @@ while read -r br tip; do
 	else
 		review_ok "$br" "$tip"; _rrc=$?
 		if [ "$_rrc" -ne 0 ]; then
+			_cause=""; _ev=""
 			case "$_rrc" in
 				2) say "跳 $br——无DSN(复审要件不可读)" ;;
-				3) say "跳 $br——完工回执缺/作者席不可证(唤知直造支分席不可证→fail-closed)" ;;
-				4) say "跳 $br——复审过行缺/同席复审" ;;
+				3|4)
+					_diag=$(review_diag "$br" "$tip" "$_rrc")
+					_cause=${_diag%%|*}; _ev=${_diag#*|}
+					[ -n "$_cause" ] && land_reject "$br" "$tip" "$_rrc" "$_cause" "$_ev"
+					say "跳 $br——复审要件未过(rc=$_rrc 因=${_cause:-未分类})" ;;
 				*) say "跳 $br——复审要件未过(rc=$_rrc)" ;;
 			esac
-			if audit_exempt "$br"; then audit_park "$br"; else STRANDED="$STRANDED $br"; fi; continue
+			if audit_exempt "$br"; then audit_park "$br"
+			else STRANDED="$STRANDED $br($(lq_cause_suffix "${_cause:-}"))"; fi
+			continue
 		fi
 	fi
-	mig_dep_gate "$br" "$tip" "$PROV_F" || { if audit_exempt "$br"; then audit_park "$br"; else STRANDED="$STRANDED $br(依赖未合)"; fi; continue; }
+	mig_dep_gate "$br" "$tip" "$PROV_F" || {
+		land_reject "$br" "$tip" 1 mig_dep "${MIGDEP_MISS:-缺依清单未取}"
+		if audit_exempt "$br"; then audit_park "$br"; else STRANDED="$STRANDED $br(依赖未合)"; fi
+		continue
+	}
 	if ! mergeable "$tip"; then
 		fact "落地败 支=$br 尖=$tip 因=对origin/master不可净合(merge-tree冲突)——支须重基,同尖冷却24h"
+		land_reject "$br" "$tip" 1 merge_conflict "merge-tree预检对origin/master冲突"
 		esc "landq_conflict_${br//\//_}" "部署/landq_merge_conflict: 支=$br 尖=$tip 对origin/master不可净合——须重基或人工裁决,支入24h冷却待处置"
 		continue
 	fi
@@ -602,7 +762,11 @@ fi
 # 滞留支并进旧升件影子=候审支零升件零事驱,实证:07:15 audit/1121-life
 # 升件后 fix/forensic-sim-finro 候审支当拍静默）:逐名对拍最近一次升件
 # note——有支名未被覆盖即升件（事驱=滞留集变化）;全集已覆盖且<6h 不升
-# （同集续滞防自喂）,≥6h 同集重升(轮询兜底——绑绿戳6h鲜度窗:滞留过窗戳反正陈,再喊边际成本为零)
+# （同集续滞防自喂）,≥6h 同集重升(轮询兜底)。O-69900 考古注记：
+# 「绑绿戳6h鲜度窗:滞留过窗戳反正陈」依据已随 O-54606 戳龄冻结失效
+# （戳龄≤48h/入列快照在窗=新鲜，支可持鲜戳滞留数日）——6h 窗定位
+# 已从「戳陈前再喊」改为「聚合提醒节拍」，逐支持续信号由「落地拒」
+# 事实行承担（24h/支同尖同因节流，拒因枚举+证据位机读）。
 if [ -n "$STRANDED" ] && [ -n "$DSN" ]; then
 	LAST_NOTE=$(q "SELECT note FROM ops_event WHERE event='升件'
 		AND esc_scope='landq_starved' ORDER BY id DESC LIMIT 1" 2>/dev/null)
@@ -617,7 +781,10 @@ if [ -n "$STRANDED" ] && [ -n "$DSN" ]; then
 		SLIST=$(printf '%s\n' $STRANDED | paste -sd, -)
 		# note 整体过 sqlq——支名=会话可控输入,refname 合法含引号/分号
 		# (复审驳#1实证:裸拼注入面可伪造复审过行绕闸),与 esc/fact 同径
-		SNOTE=$(sqlq "部署/landq_starved: 未并支滞留——缺落地要件(戳缺/戳陈或复审过行缺)或扫描面外(无前缀/仅本地/超窗,标面外)或迁移依赖未合:$SLIST——归会话补戳+复审/改名入面推远端/判废清支;要件齐land_queue自落勿手工合")
+		# O-69900 件②：逐支后缀=当拍拒因枚举（戳缺/戳陈/回执缺/回执漂移/
+		# 复审缺/复审漂移/复审格式/复审同席/依赖未合/面外/要件未过）——
+		# 唤知一行知逐支何病；逐支证据位=ops_event event='落地拒' 行。
+		SNOTE=$(sqlq "部署/landq_starved: 未并支滞留——逐支后缀=当拍拒因(戳缺/戳陈/回执缺/回执漂移/复审缺/复审漂移/复审格式/复审同席/依赖未合/面外/要件未过),证据=ops_event落地拒行:$SLIST——归会话按因处置(补戳/补回执/走scripts/review_pass.sh补契形复审/判废清支);要件齐land_queue自落勿手工合")
 		"$PSQL" "$DSN" -c "INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)
 			VALUES('探测席','升件','','$SNOTE','部署','landq_starved')" >/dev/null 2>&1 \
 			|| say "landq_starved 升件写败（不阻断）"

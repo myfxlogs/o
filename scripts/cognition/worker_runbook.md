@@ -173,14 +173,18 @@ cd /opt/o && git fetch origin -q --prune && git for-each-ref \
   真成立（必要时跑针对性测试/追实现径，不绿读绿）；
 - 边界语义——错径/拒径/并发/空集/超时等边角 fail-closed 与否。
 
-**写行**——三维皆过则：
+**写行**——三维皆过则走机械闸（O-69900 件③：复审落账唯一径，
+徒手 SQL 写复审行=违规——69100/69200 畸形行「出生即死」实证）：
 
 ```bash
-psql "$FIN_DSN" -c "INSERT INTO ops_event(seat,event,ticket,note)
-  VALUES('复审席','复审过','','复审过 sha=<尖全sha> ——支 <支名>
-  （完工回执出处=<ops_event id/out>）。复审三维判词：内部一致=<判词>;
-  oracle对拍=<判词>;边界语义=<判词>）"
+REVIEW_SEAT=<你的席名> bash scripts/review_pass.sh O-<票号> <支名> \
+  '复审三维判词：内部一致=<判词>;oracle对拍=<判词>;边界语义=<判词>（完工回执出处=<ops_event id>）'
 ```
+
+脚本自读支尖全 sha（不信手抄）、自验 seat≠aseat/cseat（撞席拒写
++明示；应急径 REVIEW_EMERGENCY=1 须 note 载『应急授权』）、按
+land_queue 闸正则一字不差落行并自验。票号取支名数字前缀
+（fix/69100-xxx→O-69100）。
 
 三维任一不过=**不写复审过行**——写「处置」行载败因（支名+
 三维哪维红+证据行）归会话；**不自修支**（修码归作者席/新票）。

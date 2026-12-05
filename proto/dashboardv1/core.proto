@@ -1053,8 +1053,25 @@ message RiskAuditFamily {
   string cap_state = 9;                // no_cap/under_cap/near_cap/over_cap
   int64 missing_count = 10;
 }
+// 矿存敞口——外生多头输入登记（O-69300 件③）：挖矿库存=off-book
+// 天然多头（f2pool→币安），config mining.* 键面由裁定/业主面维护
+// 非系统自估。净敞口=库存多−对冲空−系统内净多（系统内净多=atoms
+// net 可测和剔 hedge 腿——对冲空单列不双减）。全字段 optional——
+// 不可测/键缺=缺席非 0；quality_flags 恒带 exogenous_input 防误当实测。
+message MiningExposure {
+  optional double inventory_btc = 1;      // 当前估计库存 BTC（mining.est_btc 裁定登记值）
+  optional double inventory_usd = 2;      // 库存×BTC 最新价估值 USD
+  optional double owner_share = 3;        // 业主个人份额比（mining.owner_share——信息位）
+  optional double daily_yield_btc = 4;    // 预计日产量 BTC（mining.daily_yield_btc）
+  optional double ledger_btc = 5;         // mined_inventory 账最新实测 BTC（对拍参照非输入）
+  optional double hedge_short_usd = 6;    // 对冲空腿名义 USD（册内 external_enrolled 实测）
+  optional double system_net_usd = 7;     // 系统内净多 USD（atoms net 可测和，剔对冲腿防双减）
+  optional double net_exposure_usd = 8;   // 净敞口=库存多−对冲空−系统内净多
+  repeated string quality_flags = 9;      // exogenous_input/est_ledger_diverge/mining_config_missing
+}
 message GetRiskAuditResponse {
   RiskAuditSummary summary = 1;
   repeated RiskAuditAtom rows = 2;
   repeated RiskAuditFamily families = 3;
+  MiningExposure mining_exposure = 4;     // 矿存敞口区——键缺/不可测=消息缺席
 }

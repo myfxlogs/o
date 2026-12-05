@@ -124,6 +124,12 @@ func venuePosOnce(ctx context.Context, pool *pgxpool.Pool,
 		acctID, seen); err != nil {
 		return err
 	}
+	// O-69300 册外仓登记——同源 positions 枚举复用（零新增 venue 拉取）：
+	// venue 实仓而 fin_position 执行面无记录者 upsert fin_external_position
+	// 入合并风险面（登记=纯簿记；写败 log 续拍不炸本环）。
+	if err := enrollExternalPositions(ctx, pool, acctID, poss, own); err != nil {
+		log.Printf("[ext-pos] 册外仓登记拍败（下拍重试）: %v", err)
+	}
 	return venueFlatOrphans(ctx, pool, poss, own, flatSeen)
 }
 
