@@ -52,6 +52,14 @@ func (c coreService) riskAuditBeat(ctx context.Context) {
 			raNum(a.UnitN), raNum(a.RUnit), raNum(a.MaxLoss), raNum(a.ImpliedF),
 			strings.Join(a.Quality, "+"))
 	}
+	if r.mining != nil { // O-69300 件③——矿存敞口区量表段（exogenous_input 口径显式）
+		fmt.Fprintf(&b, " mining={inv_btc:%s inv_usd:%s share:%s yld:%s ledger:%s hedge:%s sysnet:%s net:%s q:%s}",
+			raOptNum(r.mining.InventoryBtc), raOptNum(r.mining.InventoryUsd),
+			raOptNum(r.mining.OwnerShare), raOptNum(r.mining.DailyYieldBtc),
+			raOptNum(r.mining.LedgerBtc), raOptNum(r.mining.HedgeShortUsd),
+			raOptNum(r.mining.SystemNetUsd), raOptNum(r.mining.NetExposureUsd),
+			strings.Join(r.mining.QualityFlags, "+"))
+	}
 	if _, err := c.pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note)
 		VALUES('探测席','量表','position_risk_audit',$1)`, b.String()); err != nil {
 		log.Printf("[beat] riskaudit 写败: %v", err)
