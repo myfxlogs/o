@@ -17,10 +17,11 @@ import (
 // ledger runner 对账环——navFn 闭包同源 svc 装配面）。
 func wireLedgerReport(ctx context.Context, errc chan error, pool *pgxpool.Pool,
 	cfg *config.Client, navFn func(context.Context) (map[string]float64, error),
-	alerter *notify.Alerter) *ledger.Runner {
+	alerter *notify.Alerter, svc coreService) *ledger.Runner {
 	mk, _ := config.ReadMasterKey()
 	pusher := report.NewPusher(pool, cfg, mk)
-	go report.NewRunner(pool, pusher).WithConfig(cfg).WithNav(navFn).Run(ctx, errc)
+	go report.NewRunner(pool, pusher).WithConfig(cfg).WithNav(navFn).
+		WithAnnualizer(svc.reportAnnualizer()).Run(ctx, errc) // O-60870 年化判据单源回注
 	lr := ledger.NewRunner(pool, cfg).WithAlerter(alerter)
 	go lr.Run(ctx, errc)
 	return lr

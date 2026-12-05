@@ -29,15 +29,39 @@ const realizedKinds = `('interest','funding_settle','trade_pnl','fee','rollback_
 // 升件#10063②：venue<>'sim' 显拒夹具域（simdrill 以真 inst 播 venue='sim'
 // 行——演习成本不得入业主盈亏面；meta_esc 商业探针同口径先滤）+仓侧
 // simdrill 模板域同拒（纸面仓腿差/裸袋非实现损益）。
+// O-60870：配对 NULL 腿补收——fin_0236 判别规则同源（decision 源
+// position_ref NULL 现货腿±120s 同 venue/ccy 反向在册仓腿+币种锚=
+// 仓腿被误记成账外腿），按配对仓 closed_at 归窗——VVV 实证：买腿
+// #1524 挂仓86、卖腿 #1525 落 NULL 不补收=单边 -24.29 幻影亏
+// （fin_pnl_net 视图同规则已收两腿，dashboard 差 2x 主因之一）。
 const realizedSQL = `SELECT COALESCE(
-	  (SELECT sum(amount) FROM fin_cashflow
+	  COALESCE((SELECT sum(amount) FROM fin_cashflow
 	    WHERE kind IN ` + realizedKinds + ` AND venue<>'sim' AND occurred_at>=$1 AND occurred_at<$2
-	    AND ccy IN ('USDT','USD'))
+	    AND ccy IN ('USDT','USD')),0)
 	+ COALESCE((SELECT sum(c.amount) FROM fin_cashflow c
 	    JOIN fin_position p ON p.id=c.position_ref
 	    WHERE c.kind IN ('spot_buy','spot_sell') AND c.ccy IN ('USDT','USD')
+	      AND c.venue<>'sim'
 	      AND p.closed_at>=$1 AND p.closed_at<$2
 	      AND NOT EXISTS(SELECT 1 FROM fin_strategy s WHERE s.id=p.strategy_ref
+	        AND s.template_ref LIKE 'simdrill%')),0)
+	+ COALESCE((SELECT sum(f.amount) FROM fin_cashflow f
+	    JOIN LATERAL (
+	      SELECT m.position_ref FROM fin_cashflow m
+	      JOIN fin_order_leg ol ON m.source_table='fin_order_leg' AND ol.id=m.source_ref
+	      JOIN fin_risk_decision d ON f.source_table='fin_risk_decision' AND d.id=f.source_ref
+	      WHERE m.position_ref IS NOT NULL AND m.kind IN ('spot_buy','spot_sell')
+	        AND m.venue=f.venue AND m.ccy=f.ccy
+	        AND sign(m.amount)=-sign(f.amount)
+	        AND m.occurred_at BETWEEN f.occurred_at-interval '120 seconds'
+	                            AND f.occurred_at+interval '120 seconds'
+	        AND split_part(ol.inst_id,'-',1)=d.intent->>'ccy'
+	      LIMIT 1) pair ON true
+	    JOIN fin_position p2 ON p2.id=pair.position_ref
+	    WHERE f.kind IN ('spot_buy','spot_sell') AND f.position_ref IS NULL
+	      AND f.ccy IN ('USDT','USD') AND f.venue<>'sim'
+	      AND p2.closed_at>=$1 AND p2.closed_at<$2
+	      AND NOT EXISTS(SELECT 1 FROM fin_strategy s WHERE s.id=p2.strategy_ref
 	        AND s.template_ref LIKE 'simdrill%')),0)
 	+ COALESCE((SELECT sum(p.bare_bag_usd) FROM fin_position p
 	    WHERE p.closed_at>=$1 AND p.closed_at<$2
@@ -58,11 +82,31 @@ func RealizedDaily(ctx context.Context, pool *pgxpool.Pool, since time.Time) ([]
 	rows, err := pool.Query(ctx, `SELECT d, sum(v) FROM (
 	  SELECT (occurred_at AT TIME ZONE 'UTC')::date d, amount::float8 v FROM fin_cashflow
 	    WHERE kind IN `+realizedKinds+` AND venue<>'sim' AND occurred_at>=$1
+	    AND ccy IN ('USDT','USD')
 	  UNION ALL
 	  SELECT (p.closed_at AT TIME ZONE 'UTC')::date, c.amount::float8 FROM fin_cashflow c
 	    JOIN fin_position p ON p.id=c.position_ref
-	    WHERE c.kind IN ('spot_buy','spot_sell') AND p.closed_at>=$1
+	    WHERE c.kind IN ('spot_buy','spot_sell') AND c.ccy IN ('USDT','USD')
+	      AND c.venue<>'sim' AND p.closed_at>=$1
 	      AND NOT EXISTS(SELECT 1 FROM fin_strategy s WHERE s.id=p.strategy_ref
+	        AND s.template_ref LIKE 'simdrill%')
+	  UNION ALL
+	  SELECT (p2.closed_at AT TIME ZONE 'UTC')::date, f.amount::float8 FROM fin_cashflow f
+	    JOIN LATERAL (
+	      SELECT m.position_ref FROM fin_cashflow m
+	      JOIN fin_order_leg ol ON m.source_table='fin_order_leg' AND ol.id=m.source_ref
+	      JOIN fin_risk_decision d ON f.source_table='fin_risk_decision' AND d.id=f.source_ref
+	      WHERE m.position_ref IS NOT NULL AND m.kind IN ('spot_buy','spot_sell')
+	        AND m.venue=f.venue AND m.ccy=f.ccy
+	        AND sign(m.amount)=-sign(f.amount)
+	        AND m.occurred_at BETWEEN f.occurred_at-interval '120 seconds'
+	                            AND f.occurred_at+interval '120 seconds'
+	        AND split_part(ol.inst_id,'-',1)=d.intent->>'ccy'
+	      LIMIT 1) pair ON true
+	    JOIN fin_position p2 ON p2.id=pair.position_ref
+	    WHERE f.kind IN ('spot_buy','spot_sell') AND f.position_ref IS NULL
+	      AND f.ccy IN ('USDT','USD') AND f.venue<>'sim' AND p2.closed_at>=$1
+	      AND NOT EXISTS(SELECT 1 FROM fin_strategy s WHERE s.id=p2.strategy_ref
 	        AND s.template_ref LIKE 'simdrill%')
 	  UNION ALL
 	  SELECT (p.closed_at AT TIME ZONE 'UTC')::date, p.bare_bag_usd::float8 FROM fin_position p

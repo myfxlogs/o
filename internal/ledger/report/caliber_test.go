@@ -99,3 +99,77 @@ func TestRealizedCaliber(t *testing.T) {
 		t.Fatalf("逐日序列=%v（期望 [0.3 -4.0]）", ds)
 	}
 }
+
+// O-60870 配对 NULL 腿补收锚（VVV 实证病灶）：decision 源
+// position_ref NULL 现货腿±120s 同 venue/ccy 反向在册仓腿+币种锚
+// =仓腿被误记成账外腿——fin_0236/fin_pnl_net 同规则，Realized 须收
+// 两腿按配对仓 closed_at 归窗；无配对 NULL 腿仍排除（账外变现不入）。
+func TestRealizedPairedNullLeg(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tbl := range []string{"fin_cashflow", "fin_position", "fin_execution",
+		"fin_order_leg", "fin_risk_decision"} {
+		if _, err := pool.Exec(ctx, "DELETE FROM "+tbl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() {
+		for _, tbl := range []string{"fin_cashflow", "fin_position", "fin_execution",
+			"fin_order_leg", "fin_risk_decision"} {
+			_, _ = pool.Exec(ctx, "DELETE FROM "+tbl)
+		}
+	}()
+	now := time.Now()
+	y, m, d := now.UTC().Date()
+	today0 := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	var eid, pid, lid, did int64
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_execution(inst_id,notional_usd,state)
+		VALUES('VVV-USDT-SWAP',25,'closed') RETURNING id`).Scan(&eid); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_position(execution_id,inst_id,notional_usd,closed_at)
+		VALUES($1,'VVV-USDT-SWAP',25,$2) RETURNING id`, eid, now).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_order_leg(execution_id,leg_no,cl_ord_id,venue,side,inst_id,sz,state)
+		VALUES($1,1,'cl-vvv','okx','buy','VVV-USDT-SWAP',1,'filled') RETURNING id`, eid).Scan(&lid); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_risk_decision(ts,intent,decision,reason,config_gen,kind)
+		VALUES($1,'{"ccy":"VVV"}','allow','allow',1,'open') RETURNING id`, now).Scan(&did); err != nil {
+		t.Fatal(err)
+	}
+	// 腿集：仓腿买 -24.29（挂 posD）+配对 NULL 卖 +24.24（decision 源）
+	// +无配对 NULL 买 -7（同向无反向锚——账外腿仍排除）。
+	legs := []struct {
+		kind string
+		amt  float64
+		pos  *int64
+		st   string
+		sr   int64
+		at   time.Time
+	}{
+		{"spot_buy", -24.29, &pid, "fin_order_leg", lid, now.Add(-time.Second)},
+		{"spot_sell", 24.24, nil, "fin_risk_decision", did, now},
+		{"spot_buy", -7, nil, "fin_risk_decision", did, now.Add(2 * time.Second)},
+	}
+	for i, r := range legs {
+		if _, err := pool.Exec(ctx, `INSERT INTO fin_cashflow(kind,venue,ccy,amount,position_ref,source_ref,source_table,occurred_at)
+			VALUES($1,'okx','USDT',$2,$3,$4,$5,$6)`, r.kind, r.amt, r.pos, r.sr, r.st, r.at); err != nil {
+			t.Fatal(err)
+		}
+		_ = i
+	}
+	v, err := Realized(ctx, pool, today0, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 腿差=-24.29+24.24=-0.05（配对两腿同窗归 posD.closed_at）；
+	// -7 无配对 NULL 腿排除——旧径只收 -24.29=单边幻影亏病灶。
+	if want := -0.05; v < want-0.001 || v > want+0.001 {
+		t.Fatalf("今日实现盈亏=%v（期望 %v——配对 NULL 腿补收）", v, want)
+	}
+}

@@ -19,6 +19,7 @@ type KpiState = {
   net30: number;
   net30Days: number; // 日报覆盖行数（合计口径披露——缺行不冒充30d）
   ann: number | null; // 年化率（小数——报告 metrics.annualized 原值）
+  annBase: number | null; // 年化分母（metrics.capital_base——部署均值/NAV 回退，O-60870 可追溯面）
   deploy: number | null; // exposure/navTotal 比率
 };
 
@@ -77,10 +78,9 @@ export function ProfitKpiStrip() {
           net30Days++;
         }
       }
-      const ann =
-        metricOf(monthly.reports?.[0]?.metrics, "annualized") ??
-        metricOf(weekly.reports?.[0]?.metrics, "annualized") ??
-        null;
+      const annRep = monthly.reports?.[0] ?? weekly.reports?.[0];
+      const ann = metricOf(annRep?.metrics, "annualized") ?? null;
+      const annBase = metricOf(annRep?.metrics, "capital_base") ?? null;
       const nav = ov.navTotal;
       const exposure = cockpit.money?.exposure ?? 0;
       setKpi({
@@ -90,6 +90,7 @@ export function ProfitKpiStrip() {
         net30,
         net30Days,
         ann,
+        annBase,
         deploy: nav > 0 ? exposure / nav : null,
       });
       setErr(false);
@@ -145,8 +146,14 @@ export function ProfitKpiStrip() {
         value={kpi.ann != null ? `${(kpi.ann * 100).toFixed(1)}%` : "—"}
         cls={kpi.ann != null && kpi.ann > 0 ? "u-good" : kpi.ann != null && kpi.ann < 0 ? "u-bad" : ""}
         dot={{ state: kpi.ann == null ? 1 : kpi.ann > 0 ? 0 : 1, breathe: kpi.ann != null && kpi.ann > 0 }}
-        dotTitle="月报年化（net/本金基数×12——报告口径）"
-        note={kpi.ann == null ? "报告未出年化键" : undefined}
+        dotTitle="报告年化（fin_pnl_net 策略桶窗和×系数÷部署本金均值——annualJudgment 判据单源，O-60870）"
+        note={
+          kpi.ann == null
+            ? "报告未出年化键"
+            : kpi.annBase != null
+              ? `基数 $${kpi.annBase.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}`
+              : undefined
+        }
       />
       <Kpi
         label="部署率"
