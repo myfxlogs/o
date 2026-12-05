@@ -238,6 +238,12 @@ gorun_ff_restart() { # $1=ff 前 sha $2=ff 后 sha ——变更集命中单元�
 	done
 	return 0
 }
+# O-69090 急诊 break-glass 挂账（spec③用完留证探针——每拍必经段置，
+# 与心跳同径全出口覆盖）：破门频率探针+超时未追验 valence95 升件+
+# ACTIVE 破门追验补唤。库缺席/DSN 缺=静默退（审计件非硬闸）。
+# shellcheck source=breakglass_lib.sh
+. "$(dirname "$0")/breakglass_lib.sh" 2>/dev/null && bg_watchdog || true # tolerate: 库缺席/探针败不翻部署判——下拍重估
+
 git fetch origin master -q 2>/dev/null
 LOCAL=$(git rev-parse master 2>/dev/null); REMOTE=$(git rev-parse origin/master 2>/dev/null)
 [ -n "$LOCAL" ] && [ -n "$REMOTE" ] || { HB_STATE=ref缺; say "ref 缺——退出"; exit 0; }
@@ -364,7 +370,8 @@ if [ -z "$DEPLOYED" ] || [ "${HEAD:0:${#DEPLOYED}}" != "$DEPLOYED" ]; then
 			esc "deploy_ocore_window_config" "部署/deploy_ocore_window_config: 窗配置非法 deploy.ocore_window_utc=$OW_SPEC（须 UTC HH:MM-HH:MM）——fail-closed 本拍不换钱径,归唤知会话修配置"
 			OW_DEFER=1
 			say "窗配置非法（$OW_SPEC）——fail-closed 本拍不换"
-		elif ! ow_in_window "$OW_SPEC" "$NOW_EPOCH"; then
+		elif ! ow_in_window "$OW_SPEC" "$NOW_EPOCH" \
+			&& ! bg_gate_exempt 窗 "sha:$HEAD" >/dev/null 2>&1; then # O-69090：急诊破门豁免部署窗（绕=窗 在案才放行）
 			OW_DEFER=1
 			OW_QUEUED=$(psql "$DSN" -qAt -c "SELECT count(*) FROM ops_event WHERE seat='DEPLOY' AND event='部署' AND note LIKE 'ocore-window 入窗 sha=$SHORT%' AND ts>now()-interval '7 days'" 2>/dev/null)
 			if [ "${OW_QUEUED:-0}" = 0 ]; then
@@ -421,6 +428,13 @@ if [ -z "$DEPLOYED" ] || [ "${HEAD:0:${#DEPLOYED}}" != "$DEPLOYED" ]; then
 			exit 0
 		fi
 		cst=${CIV%%|*}; _civr=${CIV#*|}; cc=${_civr%%|*}; cstart=${_civr##*|}
+		# O-69090：急诊破门豁免 CI 闸（绕=CI 在案+靶命中 HEAD/其 merge ^2——
+		# 急诊 sha 常无 CI 或红 CI，追验义务挂破门截时限不豁）
+		if ! { [ "$cst" = completed ] && [ "$cc" = success ]; } \
+			&& bg_gate_exempt CI "sha:$HEAD" >/dev/null 2>&1; then
+			cst=completed; cc=success
+			say "急诊破门豁免 build-test CI 闸（破门在案——追验挂截时限）"
+		fi
 		case "$cst" in
 			completed)
 				if [ "$cc" != success ]; then

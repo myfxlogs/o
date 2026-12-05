@@ -46,6 +46,7 @@ type hungerSensor interface {
 	ProbeIdleVerdictGate(ctx context.Context) error // O-36962：有理闲置判词缺停泊基线=不合格件闸
 	ProbeDispatchStarve(ctx context.Context) error  // O-48093：派发道认领超时哨（dispatchable票龄>阈→dispatch_starved升件）
 	ProbeIntakeCap(ctx context.Context) error       // O-68300：WIP帽背压探针（在飞支>3→intake_freeze信号行——15min独立槽非本拍）
+	ProbeReflexArc(ctx context.Context) error       // O-69090：反射弧枚举表驱动停件（失血型→停+烙痕+急诊梯唤醒三联动）
 	MineLessons(ctx context.Context) (int, error)
 }
 

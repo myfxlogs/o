@@ -317,6 +317,14 @@ AWAIT_WIN_S=${COG_AWAIT_WIN_S:-7200}
 [ "$REGIME_DUE" -gt 0 ] && [ -n "$TRIGGER" ] && TRIGGER="$TRIGGER regime:due"
 [ -z "$TRIGGER" ] && [ "$REGIME_DUE" -gt 0 ] && [ $(( NOW - LAST_WOKE )) -gt 21600 ] && TRIGGER="regime:due"
 [ -z "$TRIGGER" ] && [ $(( NOW - LAST_WOKE )) -gt 21600 ] && TRIGGER="sweep:6h"
+# ── O-69090 急诊梯（spec②机器发现型——反射烙痕行在场=即刻唤醒压过一切
+# 节流：MIN_AGE/valence 阈/6h 兜底全让位——失血型不排队；单飞/预算/
+# 模型路由/跨机锁闸不豁=串行认知与经济红线非节流）。签名面含反射顶
+# id——新烙痕=新签名自然放行，同面已消费=抑制照旧（破门族另有
+# breakglass watchdog valence95 兜底不依赖本梯）。
+REFLEX_TOP=$(psql "$DSN" -qAt -c "SELECT COALESCE(max(id),0) FROM ops_event WHERE event='急诊反射' AND ts>now()-interval '24 hours'" 2>/dev/null)
+case "$REFLEX_TOP" in ''|*[!0-9]*) REFLEX_TOP=0;; esac
+[ "$REFLEX_TOP" -gt 0 ] && TRIGGER="breakglass:$REFLEX_TOP${TRIGGER:+ $TRIGGER}"
 # ── 审批带宽保底（工单O-30294——proposed→裁定=决策席人工件,救火信号
 # 可无限挤占审批带宽:evalfloor.sh 出 evalage_h/eidle/evalfloor 议程
 # 因子——fin_opp_eval proposed 最老龄>app_config阈 ∧ 连续N拍零审批
@@ -357,7 +365,7 @@ if [ -n "$OREPO" ] && [ "${PBR_FETCH:-0}" = 1 ]; then
 		'refs/remotes/origin/audit/*' 'refs/remotes/origin/t/*' 2>/dev/null \
 		| sort | paste -sd, -)
 fi
-SIG=$(printf '%s' "e=$ESC_IDS|a=$AWAIT_IDS|r=$RULE_IDS|b=$BR_TIPS|g=$REGIME_DUE|f=${PBR_FETCH:-0}" | md5sum | cut -c1-32)
+SIG=$(printf '%s' "e=$ESC_IDS|a=$AWAIT_IDS|r=$RULE_IDS|b=$BR_TIPS|g=$REGIME_DUE|f=${PBR_FETCH:-0}|x=${REFLEX_TOP:-0}" | md5sum | cut -c1-32)
 SUPPRESS=0
 if [ -n "$TRIGGER" ]; then
 	read -r LAST_SIG LAST_DONE < <(psql "$DSN" -qAt <<'SQL' 2>/dev/null | tr '|' ' '
