@@ -174,6 +174,31 @@ func (a *Adapter) Pending(ctx context.Context) ([]Details, error) {
 	return out, nil
 }
 
+// History GET orders-algo-history——已停/完结 bot 史全列（O-68900 读面补：
+// 与 Pending 对称的历史面；行形与 details 同族故复用 Details 载——
+// 字段缺=空串容忍，Raw 留全量原行）。
+func (a *Adapter) History(ctx context.Context) ([]Details, error) {
+	var out []Details
+	q := url.Values{"algoOrdType": {"grid"}}.Encode()
+	if err := a.get(ctx, "/api/v5/tradingBot/grid/orders-algo-history?"+q, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Positions GET grid/positions?algoId=——单 bot 网格仓位明细（O-68900；
+// census_gap.md#349 端点在案）。字段级形未取证——按「字段透传+信封解」
+// 钦定零业务语义：整行 RawMessage 全载荷直通不裁剪（丢载荷=信息损失
+// 教训锚），消费面自行解键。
+func (a *Adapter) Positions(ctx context.Context, algoID string) ([]json.RawMessage, error) {
+	var out []json.RawMessage
+	q := url.Values{"algoOrdType": {"grid"}, "algoId": {algoID}}.Encode()
+	if err := a.get(ctx, "/api/v5/tradingBot/grid/positions?"+q, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SubOrder 子单（live|filled——网格引擎自管腿，记账不逐腿只审计用）。
 type SubOrder struct {
 	OrdID   string `json:"ordId"`

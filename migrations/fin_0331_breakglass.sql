@@ -1,5 +1,5 @@
 -- depends_on: fin_0328_instcensus_valence.sql
--- fin_0330_breakglass.sql —— O-69090 急诊 break-glass 通道两锚
+-- fin_0331_breakglass.sql（原0330与68900撞号改号——pre-commit闸判同号silent-skip） —— O-69090 急诊 break-glass 通道两锚
 -- （业主令 2026-12-05「这斧头是我指定给待审席处理。如果在执行中,
 --   发现了重大漏洞,没有急诊,是不对的」；spec=prompts/
 --   O-69090-breakglass-emergency-lane.md 三问裁案钉死）：
