@@ -133,16 +133,18 @@ stamp_age_s() { # $1=tip全sha → stdout=绿戳秒龄；戳缺席=rc1
 	[ -f "$gd/check-green-$1" ] || return 1
 	echo $(( $(date +%s) - $(stat -c %Y "$gd/check-green-$1" 2>/dev/null || echo 0) )) # tolerate: stat 败=0→age 巨大判陈 fail-closed
 }
-stamp_ok() { # $1=tip全sha → rc0=绿戳有效：鲜戳≤6h 或入列快照在候选窗
-	# （工单O-54606 戳龄冻结语义）：支尖戳=入队资格非保鲜承诺——sha
-	# 不变则码不变，「列车入列」事实行=三件齐入队快照，排队等待不
-	# 计龄（死亡螺旋根：24h 败冷却×6h 戳窗失配=每冷却支出冷必戳
-	# 陈重烧全谱）。合并点 check_all 是最终闸照旧全谱；复审/净合/
+stamp_ok() { # $1=tip全sha → rc0=绿戳有效：戳龄≤48h 或入列快照在候选窗
+	# （工单O-54606 戳龄冻结语义+O-60820 落地吞吐根修）：支尖戳=入队
+	# 资格非保鲜承诺——sha 不变则码不变；合并点 check_all 是最终闸
+	# 照旧全谱，故候选资格不再按 6h 戳龄反复重烧。6h 窗与 35min
+	# 全谱×排队深度失配=陈戳 treadmill（每冷却/排队支出冷必重跑），
+	# 48h 只作腐败预滤；快径跳合并点验另保 6h 鲜戳硬闸不放宽。
+	# 「列车入列」事实行=三件齐入队快照，排队等待不计龄。复审/净合/
 	# 依赖/同尖冷却各闸每拍照查不受豁免。戳文件仍须在场——缺席=
 	# 戳被撤/清，资格不成立。入列行龄界=7d 候选窗同界。
 	local age
 	age=$(stamp_age_s "$1") || return 1
-	[ "$age" -le 21600 ] && return 0
+	[ "$age" -le 172800 ] && return 0
 	[ -n "$DSN" ] || return 1
 	q "SELECT 1 FROM ops_event WHERE seat='落地件' AND event='落地'
 		AND note ~ '列车入列' AND note ~ '$1'
@@ -693,6 +695,23 @@ else
 		TMEM=$(printf '%s' "$LANDED" | awk '{printf "%s@%s ",$1,substr($2,1,9)}')
 		TSCOPE="landq_merge_red_train_$(printf '%s' "$LANDED" | md5sum | cut -c1-8)" # tolerate: md5sum 败=空→scope 退化 landq_merge_red_train_（仍分桶）
 		DIGEST=$(lq_fail_digest "$COUT")
+		# O-60820 合并点异常亡判据：digest 首败=<无关键行>=check_all 未走
+		# fail()径（fail 恒印 ❌ 关键行——无关键行=进程被杀/环境死非支
+		# 病灶；实证 12-02#58905 尾=fd6等锁行、12-04#62213 mktstruct 列
+		# 车持 fd6 互斥锁窗内 dream-build 假红烧 24h 同尖冷却）。首击=
+		# 落地暂缓不落败行（recent_fail 冷却不咬）下拍重试；同尖 24h 内
+		# 二连异常亡=疑支自带闸件病→落地败升件照旧人工定性（fail-closed）。
+		if printf '%s' "$DIGEST" | grep -qF '首败=[<无关键行>]'; then
+			_TIPRE=$(printf '%s' "$LANDED" | awk '{printf "%s|", $2}' | sed 's/|$//')
+			_ABN=$(q "SELECT count(*) FROM ops_event WHERE seat='落地件'
+				AND event='落地' AND note LIKE '%check_all异常亡%'
+				AND ts>now()-interval '24 hours' AND note ~ '$_TIPRE'" 2>/dev/null)
+			case "${_ABN:-0}" in ''|*[!0-9]*) _ABN=0;; esac
+			if [ "$_ABN" -lt 1 ]; then
+				fact "落地暂缓 列车$LN支 tips=$TTIPS 因=合并点check_all异常亡(无闸判红行=进程亡/环境死非支病灶) digest=$DIGEST——下拍重试"
+				exit 0
+			fi
+		fi
 		fact "落地败 列车$LN支 tips=$TTIPS 成员=$TMEM 因=合并点check_all红 digest=$DIGEST"
 		esc "$TSCOPE" "部署/landq_merge_red: 列车$LN支($TMEM)合并点check_all红 digest=$DIGEST——列组合红须人工定性(拆列/修支/撤票)"
 		exit 0

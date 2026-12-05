@@ -9,8 +9,8 @@
 # 已合放/无声明放 四态；
 # 列车级落地败行（工单O-51979）：tips=40位全sha载全列尖（recent_fail
 # 同尖冷却咬合）+check_all红 digest=首关键行+末2行（≤720字符）；
-# 戳龄冻结（工单O-54606）：陈戳无入列仍拒/入列快照放行退全验不走快径/
-# 鲜戳快径零验不回归三案。
+# 戳龄冻结（工单O-54606+O-60820吞吐修）：>48h陈戳无入列仍拒/7h戳
+# 候选放行/入列快照放行退全验不走快径/鲜戳快径零验不回归。
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 LQ="$HERE/land_queue.sh"
@@ -129,6 +129,7 @@ case "$sql" in
     for _t in ${T_REWORK_TIDS:-}; do [ "$_t" = "$_tid" ] && _rw=1; done
     echo "$_rw";;
   *EXTRACT*landq_starved*) echo "${T_STARVED_AGE:-99999}";;
+  *check_all异常亡*) echo "${T_ABN_COUNT:-0}";; # O-60820 异常亡二连计数桩——0=首击暂缓径
   *count*esc_scope*|*esc_scope*count*) echo "${T_ESC_ROWS:-0}";; # esc()去重计数桩——0=无在案升件→INSERT放行（列车冲突/合红升件断言面）
   *列车入列*)
     # 入列快照桩（O-54606）：T_ADMIT_SHAS=空格分隔已入列 tip 全sha——
@@ -260,13 +261,20 @@ run_lq T_REVIEW_OK=1
 if landed "$T/o" "$TIP"; then bad "冲突支竟落"; else ok "冲突不落"; fi
 grep -q '落地败.*冲突' "$T/psql.log" && ok "冲突落地败行在账" || bad "冲突无落地败行"
 
-# ═══ 反例5：戳陈(>6h) → 不落 ═══
-echo "== 反例 戳陈=="
+# ═══ 反例5：戳陈(>48h)且无入列快照 → 不落；7h 戳不再误拒 ═══
+echo "== 反例 戳陈>48h无入列 =="
 new_case
 mk_branch "$T/o" fix/stale feat_st.txt st
-TIP=$(tip_of "$T/o" fix/stale); stamp "$T/o" "$TIP" "7 hours ago"
+TIP=$(tip_of "$T/o" fix/stale); stamp "$T/o" "$TIP" "3 days ago"
 run_lq T_REVIEW_OK=1
 if landed "$T/o" "$TIP"; then bad "陈戳竟落"; else ok "陈戳不落"; fi
+
+echo "== 正例 7h戳候选放行 =="
+new_case
+mk_branch "$T/o" fix/stale7h feat_st7.txt st7
+TIP=$(tip_of "$T/o" fix/stale7h); stamp "$T/o" "$TIP" "7 hours ago"
+run_lq T_REVIEW_OK=1
+if landed "$T/o" "$TIP"; then ok "7h戳候选放行落成"; else bad "7h戳仍被误拒"; fi
 
 # ═══ 正例2：docs-only 差分免复审行(b) ═══
 echo "== 正例 docs-only免b=="
@@ -817,12 +825,42 @@ _n2=$(grep -cE '落地败 (列车|支)' "$T/psql.log")
   || bad "冷却失效新增落地败行 $_n1→$_n2"
 [ ! -s "$T/check.count" ] && ok "冷却跳支零重验" || bad "冷却跳支仍跑check_all"
 
+# ═══ O-60820：合并点异常亡——无闸判红行首击暂缓不烧冷却/二连升件 ═══
+echo "== 合并点check_all异常亡判据 =="
+new_case
+mk_branch "$T/o" fix/abndeath feat_ab.txt ab-content
+TIP=$(tip_of "$T/o" fix/abndeath); stamp "$T/o" "$TIP"
+echo master-moved2 > "$T/o/m3.txt"
+git -C "$T/o" add m3.txt && git -C "$T/o" commit -qm "master 进位2" \
+  && git -C "$T/o" push -qu origin master
+# 异常亡桩：rc1 但零闸判红行（模拟进程被杀——尾行=正常OK件非❌/FAIL）
+cat > "$T/stub_check_abn.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "── go build"
+echo "OK[some-gate] 四列全绿"
+exit 1
+EOF
+chmod +x "$T/stub_check_abn.sh"
+rm -f "$T/psql.log" "$T/check.count"
+run_lq T_REVIEW_OK=1 CHECK_COUNT_FILE="$T/check.count" O_LAND_CHECK_ALL="bash $T/stub_check_abn.sh"
+if landed "$T/o" "$TIP"; then bad "异常亡支竟落"; else ok "异常亡不落"; fi
+grep -q '落地暂缓.*check_all异常亡' "$T/psql.log" \
+  && ok "异常亡首击落地暂缓行" || bad "异常亡无暂缓行: $(grep '落地' "$T/psql.log" | tail -3)"
+grep -q '落地败 列车' "$T/psql.log" && bad "异常亡首击竟烧落地败(冷却误咬)" \
+  || ok "异常亡首击不烧落地败冷却"
+grep -q 'landq_merge_red' "$T/psql.log" && bad "异常亡首击竟升件" \
+  || ok "异常亡首击不升件"
+# 二连异常亡（同尖24h内）→落地败+升件照旧（疑支闸件病 fail-closed）
+run_lq T_REVIEW_OK=1 T_ABN_COUNT=1 CHECK_COUNT_FILE="$T/check.count" O_LAND_CHECK_ALL="bash $T/stub_check_abn.sh"
+grep -q '落地败 列车' "$T/psql.log" && ok "二连异常亡落地败行" || bad "二连异常亡无落地败"
+grep -q 'landq_merge_red' "$T/psql.log" && ok "二连异常亡升件在案" || bad "二连异常亡无升件"
+
 # ═══ O-54606：戳龄冻结——入列快照豁免陈戳（排队不计龄）+快径须鲜戳 ═══
 echo "== 入列快照 戳龄冻结 =="
 new_case
 mk_branch "$T/o" fix/queued feat_q.txt q-content
-TIP=$(tip_of "$T/o" fix/queued); stamp "$T/o" "$TIP" "7 hours ago"
-# 案①陈戳无入列行→仍拒（快照缺席=从未三件齐入队，龄冻结不生效）
+TIP=$(tip_of "$T/o" fix/queued); stamp "$T/o" "$TIP" "3 days ago"
+# 案①>48h陈戳无入列行→仍拒（快照缺席=从未三件齐入队，龄冻结不生效）
 run_lq T_REVIEW_OK=1
 if landed "$T/o" "$TIP"; then bad "陈戳无入列竟落"; else ok "陈戳无入列不落"; fi
 # 案②陈戳+入列行在案→放行落成；合并树≡尖树但戳陈→退合并点全验不走快径
