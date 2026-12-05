@@ -98,6 +98,7 @@ cognition.budget.inflight_max_prompt_tokens	owner	在飞硬帽prompt阈（O-6072
 cognition.budget.inflight_max_steps	owner	在飞硬帽steps阈（O-60720——初值60,事故场126步半数内）
 cognition.budget.inflight_max_wallclock_s	owner	在飞硬帽墙钟阈（O-60720——初值1800s,export不可读时唯一恒守帽）
 cognition.budget.inflight_burn_p90_tok_s	owner	在飞帽量测缺席期墙钟当量换算率（O-60780——equiv=prompt帽÷burn_p90使墙钟单独守单场token期望≤帽,初值4800=首场受帽会话实测4.8K tok/s,读败按册定fallback仍武装）
+cognition.inflight.cache_discount	owner	在飞帽cache-read成本折扣（O-68533 L1——weighted=(ctx−cached)+cached×d,业主钉值缺省0.1/键坏=1.0维现状,帽阈2m不动）
 cognition.model.triage	owner	常规扫描/await批量模型档（O-59241——候选swe-2-1-high,业主可裁）
 cognition.model.deep	owner	钱径复杂诊断/业主显式域深审模型档（O-59241——候选swe-2-1-max,唯一升max径）
 cognition.budget.dream_daily_tokens	owner	做梦日prompt帽（O-60770——dream-organ canonical §4钦定400K=醒着日预算5%;DM写径不可达防自放,调额=业主显式写径）

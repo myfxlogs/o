@@ -93,10 +93,11 @@ write_export() { # $1=steps $2=cum_tok $3=final(1=完场档含 final_metrics)
 emit_inference() { # 每 turn 一次 agent 推理——同 rid 双行(在飞+终写真实形)
 	[ "$DB_ON" = 1 ] && return 0
 	rid_n=$((rid_n+1)); cur_tok=$((rid_n*${STUB_TOK_INC:-0}))
+	cur_ct=$((rid_n*${STUB_CACHE_INC:-0})) # O-68533 L1：cache_read 累计分量（0=旧形全 fresh）
 	node=$((node+2)) # 每 rid 双行占两 node_id——+2 防 UNIQUE 冲突
-	python3 - "$DB" "$SID" "$node" "$rid_n" "$cur_tok" "$PWD" <<'PY'
+	python3 - "$DB" "$SID" "$node" "$rid_n" "$cur_tok" "$cur_ct" "$PWD" <<'PY'
 import sqlite3,sys,json,time
-db,sid,node,ridn,pt,cwd=sys.argv[1],sys.argv[2],int(sys.argv[3]),int(sys.argv[4]),int(sys.argv[5]),sys.argv[6]
+db,sid,node,ridn,pt,ct,cwd=sys.argv[1],sys.argv[2],int(sys.argv[3]),int(sys.argv[4]),int(sys.argv[5]),int(sys.argv[6]),sys.argv[7]
 now=int(time.time())
 con=sqlite3.connect(db)
 con.execute("CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,working_directory TEXT NOT NULL,backend_type TEXT NOT NULL,model TEXT NOT NULL,agent_mode TEXT NOT NULL,created_at INTEGER NOT NULL,last_activity_at INTEGER NOT NULL,title TEXT,main_chain_id INTEGER,shell_last_seen_index INTEGER DEFAULT 0,cogs_json TEXT,workspace_dirs TEXT,hidden INTEGER NOT NULL DEFAULT 0,metadata TEXT)")
@@ -104,7 +105,7 @@ con.execute("CREATE TABLE IF NOT EXISTS message_nodes(row_id INTEGER PRIMARY KEY
 con.execute("CREATE INDEX IF NOT EXISTS idx_message_nodes_session ON message_nodes(session_id)")
 con.execute("INSERT OR IGNORE INTO sessions(id,working_directory,backend_type,model,agent_mode,created_at,last_activity_at) VALUES(?,?,?,?,?,?,?)",(sid,cwd,"local","stub","bypass",now,now))
 rid=f"rid-{ridn}"
-msg=json.dumps({"message_id":"m"+rid,"role":"assistant","content":"","metadata":{"request_id":rid,"metrics":{"context_input_tokens":pt,"output_tokens":1,"cache_read_tokens":0}}})
+msg=json.dumps({"message_id":"m"+rid,"role":"assistant","content":"","metadata":{"request_id":rid,"metrics":{"context_input_tokens":pt,"output_tokens":1,"cache_read_tokens":ct,"input_tokens":max(0,pt-ct)}}})
 for dup in range(2):  # 同 rid 双写=真实在飞 live+终写形——量测须 request_id 去重
 	con.execute("INSERT INTO message_nodes(session_id,node_id,chat_message,created_at) VALUES(?,?,?,?)",(sid,node+dup,msg,now))
 con.commit(); con.close()
@@ -165,14 +166,16 @@ run_case() { # $1=tag
 		O_WORKER_RUNTIME_DIR="$T/rt" O_WORKER_DEVIN_BIN="$T/bin/devin" \
 		O_DEVIN_DATA_DIR="$T/devindata" \
 		REPORT_ENV_FILE="$T/env" COG_RUNBOOK="$T/runbook.md" \
-		COG_UNIT="u-$1" COG_ROLE=cognition COG_EXPORT_WAIT_S=2 \
+		COG_UNIT="u-$1" COG_ROLE="${STUB_ROLE:-cognition}" COG_EXPORT_WAIT_S=2 \
 		COG_TICK_S=1 COG_CAP_GRACE_S="${STUB_GRACE:-2}" COG_CAP_EXPORT_WAIT_S=2 \
 		COG_CAP_RESOLVE_GRACE_S="${STUB_RESOLVE_GRACE:-120}" \
+		COG_INFLIGHT_CACHE_DISCOUNT="${STUB_DISC_ENV:-}" \
 		PSQL_LOG="$T/psql.log" DEVIN_ARGS_LOG="$T/devin-args.log" \
 		STUB_LIST="${STUB_LIST:-[]}" STUB_LIM="${STUB_LIM:-}" \
 		STUB_CAPCFG="${STUB_CAPCFG:-$CAPS_FAST}" \
 		STUB_TURNS="${STUB_TURNS:-0}" STUB_TURN_S="${STUB_TURN_S:-1}" \
-		STUB_TOK_INC="${STUB_TOK_INC:-0}" STUB_MUTE="${STUB_MUTE:-0}" \
+		STUB_TOK_INC="${STUB_TOK_INC:-0}" STUB_CACHE_INC="${STUB_CACHE_INC:-0}" \
+		STUB_MUTE="${STUB_MUTE:-0}" \
 		STUB_NO_DB="${STUB_NO_DB:-0}" STUB_EXPORT_LIVE="${STUB_EXPORT_LIVE:-0}" \
 		STUB_INT_EXPORT="${STUB_INT_EXPORT:-0}" \
 		STUB_IGNORE_INT="${STUB_IGNORE_INT:-0}" STUB_RC="${STUB_RC:-0}" \
@@ -300,6 +303,56 @@ STUB_LIST='[{"session_id":"stub-sess-x"}]' \
 # ⑦新场 OK=1→CAP_MARKER 自清（前拍无帽停）
 [ ! -f "$CAPDIR/.inflight-capped" ] \
 	&& ok "完整场→CAP_MARKER 自清" || bad "完整场 CAP_MARKER 未清"
+
+# ⑧ L1 成本加权——cache-read 95% 场不再冤死（O-68533：法医结案
+# pear-antelope 等三场死尸 ctxΣ2.1-2.6M 中 cached 占94-95.6%）。
+# TOK_INC=80K/turn 累计 ctx、CACHE_INC=76K/turn 累计 cached(95%)：
+# weighted/rid=ctx−0.9×cached=11.6K×n，5 turn 累计 174K<200K 帽——
+# 同形裸计 ctx 第3 turn 已 360K≥200K 必死（对照②冤案根修实证）。
+# 键缺席=钉值 0.1 生效。
+rm -f "$CAPDIR/.inflight-capped"
+STUB_CAPCFG=$'cognition.budget.inflight_max_prompt_tokens|200000\ncognition.budget.inflight_max_steps|999\ncognition.budget.inflight_max_wallclock_s|999\ncognition.budget.inflight_burn_p90_tok_s|4800' \
+	STUB_TURNS=5 STUB_TURN_S=1 STUB_TOK_INC=80000 STUB_CACHE_INC=76000 run_case cap_weighted
+! grep -q "reason=inflight_cap" "$T/psql.log" \
+	&& ok "L1加权(键缺=0.1)→cache95%场不触prompt帽——冤案解除" \
+	|| bad "L1加权仍撞帽: $(cap_reason)"
+grep -q "INSERT INTO fin_llm_usage" "$T/psql.log" \
+	&& ok "L1加权场→完场 usage 落账" || bad "L1加权场 usage 缺行"
+
+# ⑧b 键坏=fail-closed 维现状——discount=abc→折扣=1.0=raw 全价计，
+# 同形场第3 turn ctx=360K≥200K 必触帽（不静默放松帽实证）。
+rm -f "$CAPDIR/.inflight-capped"
+STUB_CAPCFG=$'cognition.budget.inflight_max_prompt_tokens|200000\ncognition.budget.inflight_max_steps|999\ncognition.budget.inflight_max_wallclock_s|999\ncognition.budget.inflight_burn_p90_tok_s|4800\ncognition.inflight.cache_discount|abc' \
+	STUB_TURNS=99 STUB_TURN_S=1 STUB_TOK_INC=80000 STUB_CACHE_INC=76000 run_case cap_disc_bad
+[ "$(cap_reason)" = "reason=inflight_cap_prompt" ] \
+	&& ok "折扣键坏→fail-closed维现状仍撞帽" || bad "键坏放松帽: $(cap_reason)"
+grep -q "disc=1.0" "$T/psql.log" \
+	&& ok "折扣键坏→disc=1.0 落账实证" || bad "disc=1.0 证据缺"
+
+# ⑧c 显式折扣键生效——discount=0.9（cached 近全价）：weighted/rid
+# =4K+0.9×76K=72.4K×n，第2 turn 累计 217K≥200K 触帽——与⑧同形
+# 0.1 存活对照，证配置值真被读非钉死。
+rm -f "$CAPDIR/.inflight-capped"
+STUB_CAPCFG=$'cognition.budget.inflight_max_prompt_tokens|200000\ncognition.budget.inflight_max_steps|999\ncognition.budget.inflight_max_wallclock_s|999\ncognition.budget.inflight_burn_p90_tok_s|4800\ncognition.inflight.cache_discount|0.9' \
+	STUB_TURNS=99 STUB_TURN_S=1 STUB_TOK_INC=80000 STUB_CACHE_INC=76000 run_case cap_disc_09
+[ "$(cap_reason)" = "reason=inflight_cap_prompt" ] \
+	&& ok "discount=0.9 显式键→加权口径随键变即触帽" || bad "显式折扣未生效: $(cap_reason)"
+grep -q "disc=0.9" "$T/psql.log" \
+	&& ok "discount=0.9 落账实证" || bad "disc=0.9 证据缺"
+
+# ⑨ L3 领办切片注入——cognition 角色 prompt 尾须含「本场领办切片」
+# 块+桩行（devin-args.log=spawn 实参全量）；worker 角色不注入
+# （切片=唤知领办面——施工道领工单非领升件）。
+rm -f "$T/devin-args.log"
+STUB_TURNS=0 run_case slice_cog
+grep -q "本场领办切片" "$T/devin-args.log" \
+	&& ok "L3→cognition prompt 含领办切片块" || bad "领办切片块缺席"
+grep -q "#9 断流/x(v85)" "$T/devin-args.log" \
+	&& ok "L3→切片载 valence 顶件行" || bad "切片件行缺席"
+rm -f "$T/devin-args.log"
+STUB_ROLE=worker STUB_TURNS=0 run_case slice_wrk
+! grep -q "本场领办切片" "$T/devin-args.log" \
+	&& ok "L3→worker 角色不注入领办切片（唤知面专属）" || bad "worker 误注入切片"
 
 echo "== run_inflight_test: PASS=$PASS FAIL=$FAILN"
 [ "$FAILN" = 0 ]
