@@ -45,6 +45,10 @@ type UniverseCatalog struct {
 	// famErr 本轮族读败记账（T-0427 族级 fail-closed——FamSet 该族上抛
 	// 让位不虚构空集；Symbols 面降级不连带照供；下轮 refresh 全量重记）。
 	famErr map[string]error
+	// cat instId→instCategory（O-60810 venue 自判资产类元数据面——
+	// 1=crypto 3=权益/代币化股票 4=商品；与 fam 成员同闸同源，调用面
+	// 禁第二套 instruments 归一）。
+	cat map[string]string
 }
 
 // NewUniverseCatalog 装配（get=venue REST 公开读件；ttl<=0=UniverseTTL）。
@@ -84,6 +88,22 @@ func (u *UniverseCatalog) Set(ctx context.Context) (map[string]bool, error) {
 // 语义——T-0427 起粗扫谱域按族扩全，本出口保留兼容面）。
 func (u *UniverseCatalog) SwapSet(ctx context.Context) (map[string]bool, error) {
 	return u.FamSet("SWAP")(ctx)
+}
+
+// Category 目录 instCategory 元数据面（O-60810——venue 新品普查资产类
+// 判别原料：instCategory=venue 自判类目，1=crypto/3=权益/代币化股票/
+// 4=商品，未知值=潜在新类；TTL 同 refresh 供给，读败上抛不污旧账）。
+func (u *UniverseCatalog) Category(ctx context.Context) (map[string]string, error) {
+	if err := u.refresh(ctx); err != nil {
+		return nil, err
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	out := make(map[string]string, len(u.cat))
+	for k, v := range u.cat {
+		out[k] = v
+	}
+	return out, nil
 }
 
 // FamSet 族谱域闸集（T-0427——instType ∈ SWAP/SPOT/FUTURES 扫册三族；
@@ -134,14 +154,16 @@ func (u *UniverseCatalog) refresh(ctx context.Context) error {
 		return err
 	}
 	var sw []struct {
-		InstID string `json:"instId"`
-		State  string `json:"state"`
+		InstID       string `json:"instId"`
+		State        string `json:"state"`
+		InstCategory string `json:"instCategory"`
 	}
 	if err := json.Unmarshal(raw, &sw); err != nil {
 		return err
 	}
 	var swap, spot, fut, all []string
 	famErr := map[string]error{}
+	cat := map[string]string{}
 	seenSpot := map[string]bool{}
 	var derivedSpot []string // T-0445：基币现货派生键暂存——入集权归 SPOT 族读成与否定夺
 	for _, i := range sw {
@@ -150,6 +172,7 @@ func (u *UniverseCatalog) refresh(ctx context.Context) error {
 		}
 		swap = append(swap, i.InstID)
 		all = append(all, i.InstID)
+		cat[i.InstID] = i.InstCategory
 		// T-0129 根修沿用：宇宙放开须含现货腿面——SWAP 基币现货对同入
 		// 订阅集（对冲腿现价源非指数价——index-tickers 不可代）。T-0427
 		// SPOT 族并集为主、本派生臂保留兜底（SPOT 族读败日基币现货腿
@@ -171,8 +194,9 @@ func (u *UniverseCatalog) refresh(ctx context.Context) error {
 		famErr["SPOT"] = err
 	} else {
 		var sp []struct {
-			InstID string `json:"instId"`
-			State  string `json:"state"`
+			InstID       string `json:"instId"`
+			State        string `json:"state"`
+			InstCategory string `json:"instCategory"`
 		}
 		if err := json.Unmarshal(raw, &sp); err != nil {
 			famErr["SPOT"] = err
@@ -181,6 +205,7 @@ func (u *UniverseCatalog) refresh(ctx context.Context) error {
 				if i.State == "live" && strings.HasSuffix(i.InstID, "-USDT") {
 					spot = append(spot, i.InstID)
 					all = append(all, i.InstID)
+					cat[i.InstID] = i.InstCategory
 				}
 			}
 			if len(spot) == 0 {
@@ -202,10 +227,11 @@ func (u *UniverseCatalog) refresh(ctx context.Context) error {
 		famErr["FUTURES"] = err
 	} else {
 		var futResp []struct {
-			InstID string `json:"instId"`
-			Alias  string `json:"alias"`
-			Uly    string `json:"uly"`
-			State  string `json:"state"`
+			InstID       string `json:"instId"`
+			Alias        string `json:"alias"`
+			Uly          string `json:"uly"`
+			State        string `json:"state"`
+			InstCategory string `json:"instCategory"`
 		}
 		if err := json.Unmarshal(raw, &futResp); err != nil {
 			famErr["FUTURES"] = err
@@ -215,6 +241,7 @@ func (u *UniverseCatalog) refresh(ctx context.Context) error {
 					fut = append(fut, i.InstID)
 					all = append(all, i.InstID)
 					all = append(all, i.Uly)
+					cat[i.InstID] = i.InstCategory
 				}
 			}
 			if len(fut) == 0 {
@@ -222,6 +249,6 @@ func (u *UniverseCatalog) refresh(ctx context.Context) error {
 			}
 		}
 	}
-	u.swap, u.spot, u.fut, u.all, u.famErr, u.at = swap, spot, fut, all, famErr, time.Now()
+	u.swap, u.spot, u.fut, u.all, u.famErr, u.cat, u.at = swap, spot, fut, all, famErr, cat, time.Now()
 	return nil
 }
