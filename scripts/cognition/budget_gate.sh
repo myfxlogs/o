@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # budget_gate.sh —— 自主 LLM 唤起统一预算闸（O-59240/cognition-economics.md §2.3 钦定）。
-# 五类 dispatcher（cognition/worker/self/research/audit）在跨机锁/systemd-run
+# 六类 dispatcher（cognition/worker/self/research/audit/dream）在跨机锁/systemd-run
 # 前的唯一调用面——判径单点禁各写一份；机械件（探测/采集/部署/账）不经此闸。
+# dream 角色附加专帽 cognition.budget.dream_daily_tokens（O-60770——做梦日耗
+# ≤醒着日预算 5%，键缺/读败=fail-closed）。
 # 用法: budget_gate.sh <role> <trigger-note>
 #   rc0=放行且落 budget_admit 量表行（role/sessions/prompt/limits/trigger 机读）；
 #   rc1=阻止——budget_block 量表行 10min 节流（量表非升件=不自喂唤）。
@@ -24,6 +26,7 @@ DSN=$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"')
 case "$ROLE" in
 	cognition) SEAT=唤知机 ;; worker) SEAT=施工机 ;; self) SEAT=自我机 ;;
 	research) SEAT=研究机 ;; audit) SEAT=审计机 ;;
+	dream) SEAT=做梦机 ;;
 	*) echo "[budget-gate] role 非法: $ROLE" >&2; exit 1 ;;
 esac
 
@@ -67,7 +70,7 @@ case "$TRIPPED" in true|false) ;; *) block "cfg_unreadable:tripped=$TRIPPED" ;; 
 # ③④日用量计数（读败=block——计数不可知不放行）。
 SESS_USED=$(psql "$DSN" -qAt -c "SELECT count(*) FROM ops_event
 	WHERE event='唤起' AND ts>current_date
-	AND seat IN ('唤知机','施工机','自我机','研究机','审计机')" 2>/dev/null)
+	AND seat IN ('唤知机','施工机','自我机','研究机','审计机','做梦机')" 2>/dev/null)
 [[ "$SESS_USED" =~ ^[0-9]+$ ]] || block "count_unreadable:sessions"
 PROMPT_USED=$(psql "$DSN" -qAt -c "SELECT COALESCE(sum(prompt_delta),0)::bigint
 	FROM fin_llm_usage WHERE ts>current_date" 2>/dev/null)
@@ -86,6 +89,19 @@ trip() { # $1=破因——机械置位+参数调整行（闸只能停不能复;�
 
 [ $((SESS_USED + 1)) -le "$MAX_SESS" ] || trip "daily_sessions"
 [ "$PROMPT_USED" -le "$MAX_PROMPT" ] || trip "daily_prompt_tokens"
+
+# O-60770 dream 角色专帽（dream-organ canonical §4 钦定——「做梦不能比
+# 醒着还贵」机读钉死：dream 日耗 ≤醒着日预算 5%；键缺/读败=fail-closed
+# block 不猜默认）。全局闸过后才查——dream 仍受日总帽/熔断同规约束。
+if [ "$ROLE" = dream ]; then
+	DMAX=$(psql "$DSN" -qAt -c "SELECT value#>>'{}' FROM app_config
+		WHERE key='cognition.budget.dream_daily_tokens'" 2>/dev/null)
+	[[ "$DMAX" =~ ^[0-9]+$ ]] || block "cfg_unreadable:dream_daily_tokens=$DMAX"
+	DUSED=$(psql "$DSN" -qAt -c "SELECT COALESCE(sum(prompt_delta),0)::bigint
+		FROM fin_llm_usage WHERE ts>current_date AND role='dream'" 2>/dev/null)
+	[[ "$DUSED" =~ ^[0-9]+$ ]] || block "count_unreadable:dream_prompt"
+	[ "$DUSED" -lt "$DMAX" ] || block "dream_daily_tokens:$DUSED/$DMAX"
+fi
 
 # 放行——admit 机读账行（读面=预算审计径）。
 printf '%s\n' "INSERT INTO ops_event(seat,event,ticket,note)
