@@ -406,19 +406,44 @@ if [ -z "$DEPLOYED" ] || [ "${HEAD:0:${#DEPLOYED}}" != "$DEPLOYED" ]; then
 		# 部署。待闸/查询败=fail-closed 让位本拍；红=升件断供（闸不重置,
 		# HEAD 换绿 sha 自解）。只罩真实部署径——谱系证空水位件无产线
 		# 触碰,不耗 gh 调用。
+		# O-68534 待闸龄根修：CIV 三段=status|conclusion|started_at——
+		# 待闸龄=check-run started_at 起算（CI 真实在飞时长）。原 %ct
+		# commit 龄实证误火#68231：merge commit 提交时戳早于推送
+		# 66min+（land_queue 批处理窗），bf0f3411 CI 在飞仅24min
+		# 即被判>90min 升 deploy_ci_pending（CI 实况 cancelled@30min
+		# 系并发取消非断供，自愈后 deploy rc=0 在案）。gh 查询败
+		# rc≠0=无 check-run 实证不升 pending（#60086 同族误火面）。
 		CIV=$(gh api "repos/myfxlogs/o/commits/$HEAD/check-runs?per_page=100" \
-			--jq '.check_runs | map(select(.name=="build-test")) | sort_by(.id) | last | .status + " " + (.conclusion // "")' 2>/dev/null)
-		case "$CIV" in
-			"completed success") ;;
-			"completed failure"|"completed cancelled"|"completed timed_out"|"completed startup_failure"|"completed action_required")
-				HB_STATE=CI红断
-				esc "deploy_ci_red" "部署/deploy_ci_red: master=$SHORT build-test conclusion='${CIV##* }'——CI 红件禁部署,闸不重置（HEAD 换绿 sha 自解）——归唤知会话修/revert"
-				exit 0 ;;
+			--jq '.check_runs | map(select(.name=="build-test")) | sort_by(.id) | last | "\(.status // "null")|\(.conclusion // "")|\(.started_at // "")"' 2>/dev/null); _ghrc=$?
+		if [ "$_ghrc" -ne 0 ]; then
+			HB_STATE=CI待闸
+			say "build-test 查询败——待闸让位本拍（无 check-run 实证不升 pending）"
+			exit 0
+		fi
+		cst=${CIV%%|*}; _civr=${CIV#*|}; cc=${_civr%%|*}; cstart=${_civr##*|}
+		case "$cst" in
+			completed)
+				if [ "$cc" != success ]; then
+					HB_STATE=CI红断
+					esc "deploy_ci_red" "部署/deploy_ci_red: master=$SHORT build-test conclusion='$cc'——CI 红件禁部署,闸不重置（HEAD 换绿 sha 自解）——归唤知会话修/revert"
+					exit 0
+				fi ;;
 			*)
 				HB_STATE=CI待闸
-				HAGE=$(git log -1 --format=%ct "$HEAD" 2>/dev/null); HAGE=$(( NOW_EPOCH - ${HAGE:-$NOW_EPOCH} ))
-				[ "$HAGE" -gt 5400 ] && esc "deploy_ci_pending" "部署/deploy_ci_pending: master=$SHORT build-test 未绿(check='${CIV:-查询败/缺席}')待闸 $(( HAGE/60 ))min>90——部署挂起,归唤知会话查 gh auth/CI 断供"
-				say "build-test 未绿（${CIV:-查询败/缺席}）——待闸让位本拍"
+				# started_at 缺=queued 未启/缺席——回落 commit 龄末位
+				# 兜底（queued-forever/缺席面覆盖不丢；in_progress 必有
+				# started_at 主径已根修）。
+				cage=""
+				if [ -n "$cstart" ]; then
+					_cse=$(date -d "$cstart" +%s 2>/dev/null || true) # tolerate: 时戳解败=空走兜底
+					[ -n "${_cse:-}" ] && cage=$(( NOW_EPOCH - _cse ))
+				fi
+				if [ -z "${cage:-}" ] || [ "$cage" -lt 0 ]; then
+					HAGE=$(git log -1 --format=%ct "$HEAD" 2>/dev/null)
+					cage=$(( NOW_EPOCH - ${HAGE:-$NOW_EPOCH} ))
+				fi
+				[ "$cage" -gt 5400 ] && esc "deploy_ci_pending" "部署/deploy_ci_pending: master=$SHORT build-test 未绿(check='$cst $cc')待闸 $(( cage/60 ))min>90——部署挂起,归唤知会话查 gh auth/CI 断供"
+				say "build-test 未绿（$cst $cc）——待闸让位本拍"
 				exit 0 ;;
 		esac
 		say "滞差: 部署=$DEPLOYED vs master=$SHORT——起部署"

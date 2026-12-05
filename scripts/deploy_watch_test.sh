@@ -192,9 +192,11 @@ chmod +x "$T/bin/systemctl"
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 # gh 桩：build-test check-runs 应答面——deploy_watch 取 --jq 后形
-# 「<status> <conclusion>」（缺省绿；T_CIV 注入红/待闸态重放）。
+# 「status|conclusion|started_at」（O-68534 三段；缺省绿；T_CIV 注入
+# 红/待闸态重放；T_CIV_RC=1 模拟查询败 rc≠0——O-68534 不升 pending 面）。
 case "$*" in
-  *check-runs*) printf '%s\n' "${T_CIV:-completed success}";;
+  *check-runs*) [ "${T_CIV_RC:-0}" = 1 ] && exit 1
+    printf '%s\n' "${T_CIV:-completed|success|}";;
 esac
 exit 0
 EOF
@@ -274,7 +276,7 @@ run_dw() { # $1=now epoch [$2=T_WIN] [$3=T_MAXH] [$4=T_CLEANWM] [$5=T_QUEUED] [$
 		O_DEPLOY_NOW_EPOCH="$1" T_DEPLOYED="$BASE" \
 		T_WIN="${2:-19:00-21:00}" T_MAXH="${3:-26}" \
 		T_CLEANWM="${4:-}" T_QUEUED="${5:-0}" T_DIRTYN="${T_DIRTYN:-0}" \
-		T_CIV="${6:-completed success}" \
+		T_CIV="${6:-completed|success|}" T_CIV_RC="${T_CIV_RC:-0}" \
 		T_ESC_PRI_FAIL="${T_ESC_PRI_FAIL:-0}" \
 		T_ESC_FB_FAIL_SCOPE="${T_ESC_FB_FAIL_SCOPE:-}" \
 		T_HB_LAST_STATE="${T_HB_LAST_STATE:-}" T_HB_LAST_AGE="${T_HB_LAST_AGE:-999999}" \
@@ -373,7 +375,7 @@ has '脏树连拍拒部' "$T/psql.log" && bad "单拍竟升件" || ok "单拍零
 # CIV=failure 重放→升件 INSERT 引号转义后落 PSQL_OK。═══
 echo "== ⑪ CI红断引号面 =="
 new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
-run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59 26 "" 0 "completed failure"
+run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59 26 "" 0 "completed|failure|"
 has 'deploy_ci_red' "$T/psql_ok.log" && ok "CI红断升件落账" || bad "CI红断升件缺/SQL破"
 # O-30514 引号面升级：note/scope 走 psql -v 参数化——值不进 SQL 文本
 # （引号断径结构性绝根），桩记 det 原文 conclusion='failure' 单引号
@@ -387,7 +389,7 @@ has 'CI红断' "$T/out" && ok "CI红断判词" || bad "CI红断判词缺"
 # 操作不是仿写;envfile 供 escalate 自取 DSN（它只读 env 文件不读 env 变量）。
 echo "== ⑫ esc主径断兜底 =="
 new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
-T_ESC_PRI_FAIL=1 run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59 26 "" 0 "completed failure"
+T_ESC_PRI_FAIL=1 run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59 26 "" 0 "completed|failure|"
 has '部署/deploy_ci_red:——' "$T/psql_ok.log" && ok "兜底升件落账" || bad "兜底升件缺"
 has '心跳 CI红断 esc写败' "$T/psql.log" && ok "心跳载 esc写败" || bad "心跳载败缺"
 has 'esc缺' "$T/psql.log" && bad "兜底在案竟误补火" || ok "兜底在案零误补"
@@ -398,7 +400,7 @@ has 'esc缺' "$T/psql.log" && bad "兜底在案竟误补火" || ok "兜底在案
 echo "== ⑬ esc全径断自审 =="
 new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
 T_ESC_PRI_FAIL=1 T_ESC_FB_FAIL_SCOPE=deploy_ci_red \
-	run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59 26 "" 0 "completed failure"
+	run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59 26 "" 0 "completed|failure|"
 has 'deploy_esc_missing' "$T/psql_ok.log" && ok "自审补火落账" || bad "自审补火缺"
 has '心跳 CI红断 esc缺' "$T/psql.log" && ok "心跳载 esc缺" || bad "心跳 esc缺缺"
 has 'esc写败' "$T/psql.log" && ok "心跳载 esc写败" || bad "esc写败缺"
@@ -546,7 +548,7 @@ has '锁持让位' "$T/out" && ok "锁持让位判词" || bad "锁持让位判�
 # ④b CI 待闸 early-exit 仍先 sync。
 echo "== ㉙ tree-sync案④b CI待闸先sync =="
 new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
-run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59 26 "" 0 "queued"
+run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59 26 "" 0 "queued||"
 has 'build-test 未绿' "$T/out" && ok "CI待闸判词" || bad "CI待闸判词缺"
 [ -s "$T/rsync.log" ] && ok "CI待闸径 tree-sync 先跑" || bad "CI待闸径 tree-sync 被绕开"
 [ ! -s "$T/calls.log" ] && ok "CI待闸零换件" || bad "CI待闸竟换件"
@@ -586,6 +588,45 @@ run_dw "$(now_of '2026-11-20 10:00:00')"
 has 'dirty-leak' "$T/sg/docs/base.md" && bad "脏树内容泄漏进 synced 树" || ok "脏树内容零泄漏"
 cmp -s <(git -C "$T/o" show HEAD:docs/base.md) "$T/sg/docs/base.md" \
 	&& ok "synced 件=HEAD 精确内容" || bad "synced 件非 HEAD 内容"
+
+# ㉜ O-68534 待闸龄根修——#68231 误火重放：commit 龄 16.5h>90min
+# 但 check-run started_at 仅 30min 前（merge commit 提交时戳早于
+# 推送窗——CI 真实在飞时长未达阈）→ 不得升 deploy_ci_pending。
+echo "== ㉜ CI待闸龄=started_at 实证（误火重放） =="
+new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
+run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59 26 "" 0 "in_progress||2026-11-20T19:00:00Z"
+has 'build-test 未绿' "$T/out" && ok "CI待闸让位判词" || bad "CI待闸判词缺"
+! has 'deploy_ci_pending' "$T/psql.log" \
+	&& ok "started_at 30min<90min→不误升 pending（#68231 根修）" \
+	|| bad "commit 龄误火仍在: $(grep -o 'deploy_ci_pending' "$T/psql.log" | head -1)"
+[ ! -s "$T/calls.log" ] && ok "待闸零换件" || bad "待闸竟换件"
+
+# ㉜b CI 真实滞闸>90min 仍须升——started_at 2.5h 前在飞未绿。
+echo "== ㉜b CI真滞>90min仍升pending =="
+new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
+run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59 26 "" 0 "in_progress||2026-11-20T17:00:00Z"
+has 'deploy_ci_pending' "$T/psql.log" \
+	&& ok "started_at 150min>90min→真滞仍升 pending" || bad "真滞闸漏升"
+has '待闸 150min>90' "$T/psql.log" \
+	&& ok "pending note 载 started_at 实龄 150min" || bad "pending note 龄不实"
+
+# ㉜c gh 查询败 rc≠0 不升 pending——无 check-run 实证不误报
+# （#60086 '查询败/缺席' 同族误火面根修）。
+echo "== ㉜c gh查询败不升pending =="
+new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
+T_CIV_RC=1 run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59 26 "" 0 ""
+has 'build-test 查询败' "$T/out" && ok "查询败判词" || bad "查询败判词缺"
+! has 'deploy_ci_pending' "$T/psql.log" \
+	&& ok "查询败→不升 pending（无实证不误报）" || bad "查询败竟升 pending"
+[ ! -s "$T/calls.log" ] && ok "查询败零换件" || bad "查询败竟换件"
+
+# ㉜d 缺席 check-run（rc0 但空集→null||）旧 commit 龄兜底仍升——
+# queued-forever/缺席面覆盖不丢（started_at 缺=末位兜底语义）。
+echo "== ㉜d 缺席check-run兜底仍升 =="
+new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
+run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59 26 "" 0 "null||"
+has 'deploy_ci_pending' "$T/psql.log" \
+	&& ok "缺席+commit龄>90min→兜底升 pending（覆盖不丢）" || bad "缺席面漏升"
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]
