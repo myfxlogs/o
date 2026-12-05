@@ -226,6 +226,23 @@ func (a *Adapter) SubOrders(ctx context.Context, algoID, typ string) ([]SubOrder
 
 // ── 公共面（无鉴权——AI 参/格数界/最小投） ──
 
+// TickerLast GET /market/ticker?instId=——现货最新成交价（公共端点；
+// 破带判官判据价——O-62131：Details.RunPx 出带后实证冻结不可用，
+// 判据价必须用 venue 实时 ticker 不用 bot 自报运行价）。
+func (a *Adapter) TickerLast(ctx context.Context, instID string) (float64, error) {
+	var out []struct {
+		Last string `json:"last"`
+	}
+	q := url.Values{"instId": {instID}}.Encode()
+	if err := a.get(ctx, "/api/v5/market/ticker?"+q, &out); err != nil {
+		return 0, err
+	}
+	if len(out) == 0 {
+		return 0, fmt.Errorf("ticker %s 空回执", instID)
+	}
+	return parseF(out[0].Last), nil
+}
+
 // AIParam AI 建议参数（公共端点——取证实测 BTC-USDT 7D 返 gridNum=67）。
 type AIParam struct {
 	InstID         string `json:"instId"`
