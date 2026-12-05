@@ -1,5 +1,5 @@
--- depends_on: fin_0331_esc_economics.sql
--- fin_0332_ops_esc_econ_gate.sql —— O-69200 升件经济闸·函件侧对拍
+-- depends_on: fin_0334_esc_economics.sql
+-- fin_0336_ops_esc_econ_gate.sql —— O-69200 升件经济闸·函件侧对拍
 -- （escpost.EscGate Go 径同语义——两轨同闸防写径分叉；工单②「统一
 --   探针升件写径入 escpost 面」的 .sh 半侧）：
 --   ① 复火冷却——app_config esc.cooldown_seconds.<class> 存在(>0)且

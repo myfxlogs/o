@@ -1,5 +1,5 @@
 -- depends_on: fin_0329_dcd_funding_backfill.sql
--- fin_0331_esc_economics.sql —— 工单O-69200 升件经济学根修·件①解剖账+预算种子：
+-- fin_0334_esc_economics.sql —— 工单O-69200 升件经济学根修·件①解剖账+预算种子：
 --   24h 升件 N=2955、复火率 98%、自处置率 1%（公地悲剧）——本迁移落：
 --   ① fin_esc_anatomy 解剖快照表（类×源 7d 拆解：量/复火/未决/滞留龄，
 --     预算初值的事实底座——tools/escanatomy 每日拍写）；
