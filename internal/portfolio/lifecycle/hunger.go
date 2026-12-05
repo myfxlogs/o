@@ -41,13 +41,14 @@ type hungerSensor interface {
 	ProbeNervePulse(ctx context.Context) error  // O-69100：脉象watchdog（末拍census判读→crit升件/noncrit观测）
 	ProbeAuditCanary(ctx context.Context) error
 	ProbeDeskOrphan(ctx context.Context) error
-	ProbeBreedStall(ctx context.Context) error      // O-39330：candidate 族卡零产出断流（注册→臂建无主转换感知器）
-	ProbeDeskLifecycle(ctx context.Context) error   // O-39400：票桌生命周期（交付实据销/前提死亡/陈腐衰减阀）
-	ProbeDecompWatch(ctx context.Context) error     // O-39480：已部署分解眼（bot/paper 正分量∧负件吞噬）
-	ProbeOppCensus(ctx context.Context) error       // O-39480：机会面普查眼（inst×机制矩阵→fin_opp_map+升件）
-	ProbeIdleVerdictGate(ctx context.Context) error // O-36962：有理闲置判词缺停泊基线=不合格件闸
-	ProbeDispatchStarve(ctx context.Context) error  // O-48093：派发道认领超时哨（dispatchable票龄>阈→dispatch_starved升件）
-	ProbeIntakeCap(ctx context.Context) error       // O-68300：WIP帽背压探针（在飞支>3→intake_freeze信号行——15min独立槽非本拍）
+	ProbeBreedStall(ctx context.Context) error         // O-39330：candidate 族卡零产出断流（注册→臂建无主转换感知器）
+	ProbeDeskLifecycle(ctx context.Context) error      // O-39400：票桌生命周期（交付实据销/前提死亡/陈腐衰减阀）
+	ProbeDecompWatch(ctx context.Context) error        // O-39480：已部署分解眼（bot/paper 正分量∧负件吞噬）
+	ProbeOppCensus(ctx context.Context) error          // O-39480：机会面普查眼（inst×机制矩阵→fin_opp_map+升件）
+	ProbeIdleVerdictGate(ctx context.Context) error    // O-36962：有理闲置判词缺停泊基线=不合格件闸
+	ProbeDispatchStarve(ctx context.Context) error     // O-48093：派发道认领超时哨（dispatchable票龄>阈→dispatch_starved升件）
+	ProbeConstructionStarve(ctx context.Context) error // O-69700：在制死亡判官（worktree五连判→construction_starved升件+全景量表）
+	ProbeIntakeCap(ctx context.Context) error          // O-68300：WIP帽背压探针（在飞支>3→intake_freeze信号行——15min独立槽非本拍）
 	MineLessons(ctx context.Context) (int, error)
 }
 
@@ -237,6 +238,13 @@ func (r *Runner) hungerTick(ctx context.Context) {
 	if err := r.sensor.ProbeDispatchStarve(ctx); err != nil {
 		log.Printf("[lifecycle] hungertick 派发超时哨探针败: %v", err)
 		r.hungerEscalate(ctx, "dispstarve_probe", err)
+	}
+	// 工单O-69700 在制死亡判官同槽（同款败情隔离位——票生命周期
+	// 四段补中段裸奔：worktree五连判全中→construction_starved 升件+
+	// construction_wip 全景量表常态帧）。
+	if err := r.sensor.ProbeConstructionStarve(ctx); err != nil {
+		log.Printf("[lifecycle] hungertick 在制死亡探针败: %v", err)
+		r.hungerEscalate(ctx, "constarve_probe", err)
 	}
 	rep, err := r.sensor.Detect(ctx)
 	if err != nil {
