@@ -19,7 +19,7 @@ timer 被拔无人知——缺席本身不可见最恶形态)/C 状态机卡死(
   +escpost 写径），自身脉=fin_nerve_census 行新鲜度+o-core roster
   心跳+unit_watch 建制面三微环在案（递归不无穷——生物互盯同构）。
 - **定律三 普查机生定律**：名册机器生成非手写。登记册=
-  `app_config ops.nerve_registry`（fin_0331 种子 22 神经）+
+  `app_config ops.nerve_registry`（fin_0333 种子 22 神经）+
   census 动态面（roster 在册器官全量并入+ops_event 近 7d 活跃席位
   黑户 diff）——双向 diff：登记而静默=病(vital=stale/nobeat);
   搏动而未登记=黑户神经(vital=unreg,病种 D 兼治)。
@@ -28,7 +28,7 @@ timer 被拔无人知——缺席本身不可见最恶形态)/C 状态机卡死(
 
 | 件 | 落点 | 说明 |
 |---|---|---|
-| ①普查账 | `fin_0331_nerve_census.sql`+`hunger/nervecensus.go` | fin_nerve_census 快照表（末搏/拍距/沉默/死因A-E/crit/不变量全列）+ProbeNerveCensus 6h 拍；ops.nerve_registry 机读登记册；resident_units.txt 拍距机读域指针 |
+| ①普查账 | `fin_0333_nerve_census.sql`+`hunger/nervecensus.go` | fin_nerve_census 快照表（末搏/拍距/沉默/死因A-E/crit/不变量全列）+ProbeNerveCensus 6h 拍；ops.nerve_registry 机读登记册；resident_units.txt 拍距机读域指针 |
 | ②脉象watchdog | `hunger/nervepulse.go` | ProbeNervePulse 同槽判读末拍 census：crit 死→escpost.Insert 升件 class=神经坏死 scope=nerve_dead_crit/*（惧值80即吃档）;noncrit→Observe 观测档+6h 同态节流；unreg/alive/na 不响 |
 | ③搏动补装 | 本票机制件 | beat_src 方言 roster:/ops_sig:/ops_seat:/table:/none——none+应搏= nobeat/E 自动现形即 retrofit 候选清单；事件驱无搏源(period_s=0)=na 不重复计病（静默≠死，进程活性归 unit_watch 在案） |
 | ④反射弧接口 | scope 前缀 `nerve_dead_crit/` | O-69090 反射弧枚举接口位——crit 神经坏死升件行 esc_scope 前缀机读，本票只留接口不建反射 |
