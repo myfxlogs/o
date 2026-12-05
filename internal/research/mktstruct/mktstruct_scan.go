@@ -201,15 +201,17 @@ func (d *Detector) rapidLeg(ctx context.Context, inst string, w *instWin) {
 	}
 }
 
-// fire fp 纹幂等升件——快径册→DB 对账→escpost.Insert；持仓面品种
-// class=market_structure_pos（valence 85）余=market_structure（65）。
+// fire fp 纹幂等落件——快径册→DB 对账→分级落账（O-60830 火力纪律）：
+// 结构件恒升件；rapid_move 仅崩盘级（持仓面保灵敏/余 sev≥2 双阈）；
+// 同 inst|kind 4h 冷却窗内续帧降观测档（event='观测'不入待决）。
 func (d *Detector) fire(ctx context.Context, inst, kind, dir, anchor string, sev int, body string) {
 	fp := fmt.Sprintf("mkt:okx:%s:%s:%s:s%d", inst, kind, anchor, sev)
 	if d.fired[fp] {
 		return
 	}
+	pos := d.holds[inst]
 	class := "market_structure"
-	if d.holds[inst] {
+	if pos {
 		class = "market_structure_pos"
 	}
 	var n int
@@ -218,9 +220,23 @@ func (d *Detector) fire(ctx context.Context, inst, kind, dir, anchor string, sev
 		class, inst, fp).Scan(&n); err != nil || n > 0 {
 		return // 读败=不落防刷屏（fp 对账 fail-closed）；在案=幂等
 	}
+	esc := kind != "rapid_move" || pos || sev >= 2 // O-60830 分级判据
+	ck := inst + "|" + kind
+	if esc && d.now().Sub(d.lastEsc[ck]) < escCooldown {
+		esc = false // 冷却窗内续帧不新升——降观测档如实记
+	}
 	note := fmt.Sprintf("mkts %s tier=%s %s anchor=%s sev=s%d fp=%s",
 		kind, tierName(d.covered(inst)), body, anchor, sev, fp)
-	if _, err := escpost.Insert(ctx, d.pool, class, inst, note, 0); err == nil {
+	var err error
+	if esc {
+		_, err = escpost.Insert(ctx, d.pool, class, inst, note, 0)
+		if err == nil {
+			d.lastEsc[ck] = d.now()
+		}
+	} else {
+		_, err = escpost.Observe(ctx, d.pool, class, inst, note)
+	}
+	if err == nil {
 		d.fired[fp] = true
 	}
 }

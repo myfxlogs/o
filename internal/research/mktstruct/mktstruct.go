@@ -29,6 +29,7 @@ const (
 	barMaxAge    = 36 * time.Hour               // 陈棒不出新事件（禁陈旧 bar 出新鲜事件）
 	statsTTL     = time.Hour                    // 统计窗缓存期
 	ringKeep     = 4*time.Hour + 10*time.Minute // tick 滑窗深度（4h 腿+余量）
+	escCooldown  = 4 * time.Hour                // O-60830 幂等冷却——同 inst 同 kind 升件窗内续帧降观测档
 )
 
 // bar 单棒（确认棒才进窗——形成中帧非事实）。
@@ -61,13 +62,15 @@ type Detector struct {
 	wins    map[string]*instWin
 	holds   map[string]bool
 	statsAt time.Time
-	fired   map[string]bool // fp 快径册——重启后 DB 对账兜底
+	fired   map[string]bool      // fp 快径册——重启后 DB 对账兜底
+	lastEsc map[string]time.Time // O-60830 冷却册——key=inst|kind 上次升件时刻
 }
 
 // New 装配（now=time.Now 生产拍）。
 func New(pool *pgxpool.Pool) *Detector {
 	return &Detector{pool: pool, now: time.Now, tickSrc: nil,
-		wins: map[string]*instWin{}, holds: map[string]bool{}, fired: map[string]bool{}}
+		wins: map[string]*instWin{}, holds: map[string]bool{},
+		fired: map[string]bool{}, lastEsc: map[string]time.Time{}}
 }
 
 // Check 一拍：持仓面→棒史窗→tick 采样→三类检测。任一读败=fail-closed
