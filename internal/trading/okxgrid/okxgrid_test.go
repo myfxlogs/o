@@ -111,3 +111,30 @@ func TestWithdrawIncome(t *testing.T) {
 		t.Fatalf("profit=%v err=%v", p, err)
 	}
 }
+
+func TestHistoryPath(t *testing.T) {
+	st := &stubDoer{getRaw: json.RawMessage(`[{"algoId":"h1","state":"stopped","instId":"BTC-USDT"}]`)}
+	ad := NewAdapter(st)
+	rows, err := ad.History(context.Background())
+	if err != nil || len(rows) != 1 || rows[0].AlgoID != "h1" || rows[0].State != "stopped" {
+		t.Fatalf("history=%+v err=%v", rows, err)
+	}
+	if !strings.Contains(st.gotGet[0], "orders-algo-history") || !strings.Contains(st.gotGet[0], "algoOrdType=grid") {
+		t.Fatalf("path=%s", st.gotGet[0])
+	}
+}
+
+func TestPositionsPath(t *testing.T) {
+	st := &stubDoer{getRaw: json.RawMessage(`[{"algoId":"p1","pos":"1.5","someNewField":"keepme"}]`)}
+	ad := NewAdapter(st)
+	rows, err := ad.Positions(context.Background(), "p1")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("positions=%v err=%v", rows, err)
+	}
+	if !strings.Contains(string(rows[0]), "someNewField") {
+		t.Fatalf("全载荷透传失=%s", rows[0])
+	}
+	if !strings.Contains(st.gotGet[0], "grid/positions") || !strings.Contains(st.gotGet[0], "algoId=p1") {
+		t.Fatalf("path=%s", st.gotGet[0])
+	}
+}
