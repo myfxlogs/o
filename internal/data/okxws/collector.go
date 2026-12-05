@@ -2,8 +2,6 @@ package okxws
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -140,8 +138,8 @@ func (c *Collector) Run(ctx context.Context, errc chan<- error) {
 			continue
 		}
 		c.depth5Syms = c.depth5Symbols(ctx) // 桥面深度集热启（重连拍刷新）
-		gen := c.cfg.Generation()
-		err = c.dialLoop(ctx, syms, gen)
+		fp := subscriptionFingerprint(syms, c.depth5Syms)
+		err = c.dialLoop(ctx, syms, fp)
 		if ctx.Err() != nil {
 			return
 		}
@@ -155,45 +153,9 @@ func (c *Collector) Run(ctx context.Context, errc chan<- error) {
 	}
 }
 
-// symbols 从 config 快照读标的集（JSON 数组；逐键 fail-closed——非 USDT 键域拒入计数）。
-func (c *Collector) symbols(ctx context.Context) ([]string, error) {
-	raw, err := c.cfg.Get(symbolsKey)
-	if err != nil {
-		return nil, err
-	}
-	var all []string
-	if err := json.Unmarshal(raw, &all); err != nil {
-		return nil, fmt.Errorf("%s JSON 解析: %w", symbolsKey, err)
-	}
-	var out []string
-	for _, s := range all {
-		if s == "*" { // 宇宙放开：装配层实读面（SWAP 全谱+季度期货 tick）
-			if c.ExpandSymbols == nil {
-				return nil, errors.New("okx.symbols=* 但 ExpandSymbols 未挂——fail-closed")
-			}
-			exp, err := c.ExpandSymbols(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("宇宙扩读败（fail-closed 不虚构标的集）: %w", err)
-			}
-			out = append(out, exp...)
-			continue
-		}
-		if !isUSDTInst(s) {
-			c.rej.Inc("non_usdt_instid")
-			log.Printf("[okxws] 非 USDT 计价标的拒订: %s（业主令杂币不采）", s)
-			continue
-		}
-		out = append(out, s)
-	}
-	if len(out) == 0 {
-		return nil, errors.New("标的集过滤后为空")
-	}
-	return out, nil
-}
-
-// dialLoop 单连接生命周期：dial→订阅→读循环+ping+看门狗+config 代次探针。
-// 返回终因（错误/代次变）——外层退避重连。
-func (c *Collector) dialLoop(ctx context.Context, syms []string, gen int64) error {
+// dialLoop 单连接生命周期：dial→订阅→读循环+ping+看门狗+订阅面指纹探针。
+// 返回终因（错误/订阅面变）——外层退避重连。
+func (c *Collector) dialLoop(ctx context.Context, syms []string, fp string) error {
 	conn, _, err := websocket.DefaultDialer.DialContext(ctx, c.url, http.Header{})
 	if err != nil {
 		return fmt.Errorf("dial: %w", err)
@@ -284,8 +246,8 @@ func (c *Collector) dialLoop(ctx context.Context, syms []string, gen int64) erro
 			if idle := time.Since(time.Unix(0, c.lastFrame.Load())); c.lastFrame.Load() != 0 && idle > dataIdle {
 				return fmt.Errorf("业务帧静默 %s > %s（ack≠存活——看门狗判死重连）", idle.Round(time.Second), dataIdle)
 			}
-			if c.cfg.Generation() != gen {
-				return fmt.Errorf("config 代次 %d→%d（%s 热启——重连换订阅面）", gen, c.cfg.Generation(), symbolsKey)
+			if nfp, err := c.subscriptionFingerprintNow(ctx); err == nil && nfp != fp {
+				return fmt.Errorf("订阅面指纹变（%s/depth5/目录热启——重连换订阅面）", symbolsKey)
 			}
 		}
 	}
