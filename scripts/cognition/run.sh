@@ -223,6 +223,18 @@ scope=$COG_SCOPE
 
 "
 	PROMPT="$PROMPT$(cat "$RUNBOOK")"
+	# O-73678 自我连续性预算底——COG_FLOOR=1 场（dispatch_self 底内
+	# 降级放行：共享日帽/跳闸被占仍唤）注入薄拍契：判词先行+最小探查
+	# +收口即死。缩上下文/缩工作形=薄拍本体——降级模型(swe-2-1-high)
+	# 由 dispatcher 落,本块钉行为面：先落判词再谈深扫,帽停不再无判词死。
+	if [ "$COG_ROLE" = self ] && [ "${COG_FLOOR:-}" = 1 ]; then
+		PROMPT="$PROMPT
+
+## 本拍=自我连续性保底薄拍（O-73678 floor——共享预算帽被占的降级唤）
+判词先行：读上拍判词+止血面后**先落一条判词行**（seat='自我' event='判词'，
+格式照 runbook 第N拍契），再做最小补充探查；薄拍不深扫全场、不施工、不领
+新票——收口即死。帽停风险下判词必须在会话前段落账，绝不留到末段。"
+	fi
 	[ -n "$RECALL" ] && PROMPT="$PROMPT
 
 ## KB 召回案卷（自动注入——按本拍未决升件词面命中 TOP8）
@@ -719,6 +731,18 @@ if [ -n "$FIN_DSN" ]; then
 		| psql "$FIN_DSN" -qAt -v seat="$SEAT_MACHINE" \
 		-v note="unit=$COG_UNIT role=$COG_ROLE sid=${USID:-?} outcome=$OUTCOME dur=$(( $(date +%s) - T0 ))s" \
 		>/dev/null 2>&1 || true # tolerate: outcome 账写败=日报读面缺角——不阻收口,usage 行仍携 outcome 字段
+fi
+# O-73678 自我连续性缺口明账——self 场亡前无判词（帽停/败/杀/静默）
+# 落 self_verdict_gap 量表行：判词缺席不再无声——「无判词死」从黑洞
+# 变明账行（unit/reason/dur 机读）；floor 保底拍下拍 gate 必放行=
+# 缺口有主不孤儿，24h 空白判据有对账面。判词真源仍归会话自写——
+# 本行=存在性簿记层不替判词语义层（两层不替律同收口契）。
+if [ "$COG_ROLE" = self ] && [ "$OK" != 1 ] && [ -n "$FIN_DSN" ]; then
+	printf '%s\n' "INSERT INTO ops_event(seat,event,ticket,note)
+		VALUES(:'seat','量表','self_verdict_gap',:'note')" \
+		| psql "$FIN_DSN" -qAt -v seat="$SEAT_MACHINE" \
+		-v note="unit=$COG_UNIT reason=$REASON dur=$(( $(date +%s) - T0 ))s——判词缺席明账:亡前未落判词(帽停/败/杀);floor保底下拍gate放行接续" \
+		>/dev/null 2>&1 || true # tolerate: 缺口账写败=唤起败行仍在案——不阻收口
 fi
 [ -s "$TRANSCRIPT_FILE" ] || rm -f "$TRANSCRIPT_FILE"
 # O-60770 dream 尾段——巩固器产物 dream_cards.txt（SESSION_DIR 内）

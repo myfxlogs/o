@@ -155,6 +155,8 @@ var ownerKeyGlobs = []string{
 	"cognition.model.deep",                        // 钱径复杂诊断深审模型档（O-59241——候选swe-2-1-max）
 	"cognition.budget.dream_daily_tokens",         // 做梦日prompt帽（O-60770——400K=醒着日预算5%,DM写径不可达）
 	"cognition.prompt.mode",                       // 冷启注入模式（O-60770——full影子期/card迁移态,翻切归业主显式写径）
+	"cognition.budget.self_floor_sessions",        // 自我连续性预算底会话数（O-73678——role=self保底层,键缺=无底fail-closed）
+	"cognition.budget.self_floor_prompt_tokens",   // 自我连续性预算底日prompt量（O-73678——初值30M≈5-6场triage薄拍）
 }
 
 // credentialRE 凭证形键硬拒（先于一切通配——任何键形含凭证词即 owner；

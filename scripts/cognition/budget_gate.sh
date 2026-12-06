@@ -37,14 +37,18 @@ esac
 # 键读面（jsonb 标量 #>>'{}' 出裸文——bool/数直取,串去引号）。
 KV=$(psql "$DSN" -qAt -F'|' -c "SELECT key, value#>>'{}' FROM app_config WHERE key IN
 	('cognition.autonomy.enabled','cognition.budget.tripped',
-	 'cognition.budget.daily_sessions','cognition.budget.daily_prompt_tokens')" 2>/dev/null)
+	 'cognition.budget.daily_sessions','cognition.budget.daily_prompt_tokens',
+	 'cognition.budget.self_floor_sessions','cognition.budget.self_floor_prompt_tokens')" 2>/dev/null)
 AUTONOMY=""; TRIPPED=""; MAX_SESS=""; MAX_PROMPT=""
+FLOOR_SESS=""; FLOOR_PROMPT=""
 while IFS='|' read -r k v; do
 	case "$k" in
 		cognition.autonomy.enabled) AUTONOMY=$v ;;
 		cognition.budget.tripped) TRIPPED=$v ;;
 		cognition.budget.daily_sessions) MAX_SESS=$v ;;
 		cognition.budget.daily_prompt_tokens) MAX_PROMPT=$v ;;
+		cognition.budget.self_floor_sessions) FLOOR_SESS=$v ;;
+		cognition.budget.self_floor_prompt_tokens) FLOOR_PROMPT=$v ;;
 	esac
 done <<< "$KV"
 
@@ -87,8 +91,30 @@ case "$TRIPPED" in true|false) ;; *) block "cfg_unreadable:tripped=$TRIPPED" ;; 
 [[ "$MAX_PROMPT" =~ ^[0-9]+$ ]] || block "cfg_unreadable:daily_prompt=$MAX_PROMPT"
 
 # ①②开关面
-[ "$AUTONOMY" = "true" ] || block "autonomy_off"
-[ "$TRIPPED" = "false" ] || block "tripped"
+autonomy_off() { [ "$AUTONOMY" != "true" ]; }
+autonomy_off && block "autonomy_off"
+
+# O-73678 自我连续性预算底（role=self 专属 floor——共享日帽/跳闸
+# 被占满时自我席仍保底薄拍；autonomy_off=业主冻结绝对面上方已拦
+# 不绕；floor 键缺/型坏/自用量读败=0=无底回落共享判据 fail-closed）。
+# floor_ok=1 仅当：floor 双键合法∧self 今日会话<prompt 双底内。
+FLOOR_OK=0; FLOOR_MODE=shared; SELF_SESS="?"; SELF_PROMPT="?"
+if [ "$ROLE" = self ]; then
+	[[ "$FLOOR_SESS" =~ ^[0-9]+$ && "$FLOOR_PROMPT" =~ ^[0-9]+$ ]] \
+		&& [ "$FLOOR_SESS" -gt 0 ] && [ "$FLOOR_PROMPT" -gt 0 ] || FLOOR_SESS=0
+	if [ "$FLOOR_SESS" -gt 0 ] 2>/dev/null; then
+		SELF_SESS=$(psql "$DSN" -qAt -c "SELECT count(*) FROM ops_event
+			WHERE event='唤起' AND ts>current_date AND seat='自我机'" 2>/dev/null)
+		SELF_PROMPT=$(psql "$DSN" -qAt -c "SELECT COALESCE(sum(prompt_delta),0)::bigint
+			FROM fin_llm_usage WHERE ts>current_date AND role='self'" 2>/dev/null)
+		[[ "$SELF_SESS" =~ ^[0-9]+$ && "$SELF_PROMPT" =~ ^[0-9]+$ ]] \
+			&& [ "$SELF_SESS" -lt "$FLOOR_SESS" ] && [ "$SELF_PROMPT" -lt "$FLOOR_PROMPT" ] \
+			&& FLOOR_OK=1
+	fi
+fi
+# tripped：floor 在底内者绕行（跳闸=共享帽机破之果——底=钦定保底
+# 层非逃帽；autonomy_off 上方已绝对拦）。他因 block 节流不动。
+[ "$TRIPPED" = "false" ] || [ "$FLOOR_OK" = 1 ] || block "tripped"
 
 # ③④日用量计数（读败=block——计数不可知不放行）。
 SESS_USED=$(psql "$DSN" -qAt -c "SELECT count(*) FROM ops_event
@@ -99,11 +125,8 @@ PROMPT_USED=$(psql "$DSN" -qAt -c "SELECT COALESCE(sum(prompt_delta),0)::bigint
 	FROM fin_llm_usage WHERE ts>current_date" 2>/dev/null)
 [[ "$PROMPT_USED" =~ ^[0-9]+$ ]] || block "count_unreadable:prompt"
 
-trip() { # $1=破因——机械置位+参数调整行+跳闸升件（O-70020②：置位同写径
-	# 同步 ops_esc 高valence升件——「跳了闸没人知道」病根拔除：破因/计数/
-	# 复机路径载 note,scope=budget_tripped class=资金闸 valence90档,
-	# prefix 日界=当日去重键;日界自愈细胞 breaker_heal.sh 在案——计数器
-	# 回额内自动复位,事故型自愈仍升件请业主审,人工复机权不剥夺）
+trip_flag() { # 破项机破副作用（置位+参数调整行+跳闸升件）——不 block,
+	# 供 floor 保底径复用：共享帽破仍须机械置闸堵他因席位,自我底内放行。
 	local r=$1
 	printf '%s\n' "UPDATE app_config SET value='true'::jsonb WHERE key='cognition.budget.tripped';
 		INSERT INTO ops_event(seat,event,ticket,note)
@@ -115,11 +138,36 @@ trip() { # $1=破因——机械置位+参数调整行+跳闸升件（O-70020②
 		"budget_tripped_$(date +%F)" \
 		"budget_gate 跳闸——破因=$r sessions=$SESS_USED/$MAX_SESS prompt_delta=$PROMPT_USED/$MAX_PROMPT;日界自愈在案(O-70020):当日计数回额内自动复位tripped=false,事故型(单日token>80%额∨单场weighted>5M)自愈仍升件请业主审;人工复机=app_config cognition.budget.tripped=false" \
 		|| true # tolerate: 升件径败=闸停语义不受阻——参数调整行已载破因,末环静默退
-	block "breach:$r"
 }
 
-[ $((SESS_USED + 1)) -le "$MAX_SESS" ] || trip "daily_sessions"
-[ "$PROMPT_USED" -le "$MAX_PROMPT" ] || trip "daily_prompt_tokens"
+trip() { # $1=破因——机械置位+参数调整行+跳闸升件（O-70020②：置位同写径
+	# 同步 ops_esc 高valence升件——「跳了闸没人知道」病根拔除：破因/计数/
+	# 复机路径载 note,scope=budget_tripped class=资金闸 valence90档,
+	# prefix 日界=当日去重键;日界自愈细胞 breaker_heal.sh 在案——计数器
+	# 回额内自动复位,事故型自愈仍升件请业主审,人工复机权不剥夺）
+	trip_flag "$1"
+	block "breach:$1"
+}
+
+# ③④日帽判定——floor 在底内者破项不阻,降级放行（mode=floor 由
+# dispatcher 落降级模型/缩上下文）；破项机破副作用照走（他因席位
+# 仍被 tripped 堵——底=钦定保底层非逃帽）。已跳闸态下破项不重复
+# 落参数调整行（当日破因已载,breaker_heal 日界自愈同口径）。
+SESS_BREACH=0; PROMPT_BREACH=0
+[ $((SESS_USED + 1)) -le "$MAX_SESS" ] || SESS_BREACH=1
+[ "$PROMPT_USED" -le "$MAX_PROMPT" ] || PROMPT_BREACH=1
+if [ "$SESS_BREACH" = 1 ] || [ "$PROMPT_BREACH" = 1 ]; then
+	if [ "$FLOOR_OK" = 1 ]; then
+		[ "$TRIPPED" = "true" ] || trip_flag "$([ "$SESS_BREACH" = 1 ] && echo daily_sessions || echo daily_prompt_tokens)"
+		FLOOR_MODE=floor
+	elif [ "$SESS_BREACH" = 1 ]; then
+		trip "daily_sessions"
+	else
+		trip "daily_prompt_tokens"
+	fi
+elif [ "$TRIPPED" = "true" ] && [ "$FLOOR_OK" = 1 ]; then
+	FLOOR_MODE=floor # 跳闸态（非本拍新破）下底内自我=降级薄拍保底
+fi
 
 # O-60770 dream 角色专帽（dream-organ canonical §4 钦定——「做梦不能比
 # 醒着还贵」机读钉死：dream 日耗 ≤醒着日预算 5%；键缺/读败=fail-closed
@@ -134,10 +182,16 @@ if [ "$ROLE" = dream ]; then
 	[ "$DUSED" -lt "$DMAX" ] || block "dream_daily_tokens:$DUSED/$DMAX"
 fi
 
-# 放行——admit 机读账行（读面=预算审计径）。
+# 放行——admit 机读账行（读面=预算审计径）。mode=floor=底内降级保底拍
+# （dispatcher 据此落降级模型/缩上下文）；stdout FLOOR_ADMIT 标记供
+# dispatch_self 机读分流（他因 role 不产此行——floor 底 self 专属）。
+NOTE="role=$ROLE sessions=$((SESS_USED + 1))/$MAX_SESS prompt_delta=$PROMPT_USED/$MAX_PROMPT trigger=$TRIGGER mode=$FLOOR_MODE"
+if [ "$FLOOR_MODE" = floor ]; then
+	NOTE="$NOTE self_sess=$SELF_SESS/$FLOOR_SESS self_prompt=$SELF_PROMPT/$FLOOR_PROMPT"
+	echo "[budget-gate] FLOOR_ADMIT role=$ROLE self_sess=$SELF_SESS/$FLOOR_SESS self_prompt=$SELF_PROMPT/$FLOOR_PROMPT"
+fi
 printf '%s\n' "INSERT INTO ops_event(seat,event,ticket,note)
 	VALUES(:'seat','量表','budget_admit',:'note')" \
-	| psql "$DSN" -qAt -v seat="$SEAT" \
-	-v note="role=$ROLE sessions=$((SESS_USED + 1))/$MAX_SESS prompt_delta=$PROMPT_USED/$MAX_PROMPT trigger=$TRIGGER" \
+	| psql "$DSN" -qAt -v seat="$SEAT" -v note="$NOTE" \
 	>/dev/null 2>&1 || true # tolerate: 账行写败不阻放行——判据已过,账失=审计面缺口非闸面
 exit 0

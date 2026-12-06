@@ -26,6 +26,8 @@ printf '%s\n' "$sql" >> "${PSQL_LOG:-/dev/null}"
 case "$sql" in
 	*bg:episode*) printf '%s' "${STUB_EPISODE:-}";; # O-70230 episode探测桩——1=自上次admit以来已有autonomy_off块在案→静默
 	*FROM\ app_config*) printf '%s\n' "$STUB_CFG" ;;
+	*seat=\'自我机\'*) echo "${STUB_SELF_SESS:-0}" ;; # O-73678 self底用量——引号须转义(裸'在pattern被当引号吞);须在泛 ops_event*唤起 前
+	*role=\'self\'*) echo "${STUB_SELF_PROMPT:-0}" ;; # O-73678 self底prompt——同上须在泛 fin_llm_usage 前
 	*ops_event*唤起*) echo "${STUB_SESS:-0}" ;;
 	*fin_llm_usage*) echo "${STUB_PROMPT:-0}" ;;
 	INSERT*|UPDATE*) echo "OK" ;;
@@ -40,13 +42,23 @@ cognition.budget.tripped|false
 cognition.budget.daily_sessions|12
 cognition.budget.daily_prompt_tokens|8000000'
 
-run_gate() { # $1=role; env: STUB_CFG/STUB_SESS/STUB_PROMPT
+run_gate() { # $1=role; env: STUB_CFG/STUB_SESS/STUB_PROMPT/STUB_SELF_*
 	rm -f "$T/psql.log"
 	env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T" REPORT_ENV_FILE="$T/env" \
 		PSQL_LOG="$T/psql.log" STUB_CFG="${STUB_CFG:-$CFG_OK}" \
 		STUB_SESS="${STUB_SESS:-0}" STUB_PROMPT="${STUB_PROMPT:-0}" \
+		STUB_SELF_SESS="${STUB_SELF_SESS:-0}" STUB_SELF_PROMPT="${STUB_SELF_PROMPT:-0}" \
 		STUB_EPISODE="${STUB_EPISODE:-}" \
 		bash "$GATE" "$1" "trig:test" >/dev/null 2>&1
+}
+run_gate_out() { # 同 run_gate 但 stdout 留捕（FLOOR_ADMIT 机读标验收面）
+	rm -f "$T/psql.log"
+	env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T" REPORT_ENV_FILE="$T/env" \
+		PSQL_LOG="$T/psql.log" STUB_CFG="${STUB_CFG:-$CFG_OK}" \
+		STUB_SESS="${STUB_SESS:-0}" STUB_PROMPT="${STUB_PROMPT:-0}" \
+		STUB_SELF_SESS="${STUB_SELF_SESS:-0}" STUB_SELF_PROMPT="${STUB_SELF_PROMPT:-0}" \
+		STUB_EPISODE="${STUB_EPISODE:-}" \
+		bash "$GATE" "$1" "trig:test" 2>/dev/null
 }
 
 # ① autonomy=false → block,零 admit 零 spawn 语义
@@ -162,6 +174,71 @@ env -i PATH="$T/bin2:/usr/bin:/bin" HOME="$T" REPORT_ENV_FILE="$T/env" \
 [ ! -s "$T/srun.log" ] && ok "autonomy=false→dispatcher 零 systemd-run" || bad "block 下 systemd-run 被调"
 ! grep -q "INSERT INTO ops_event(seat,event,ticket,note).*唤起'" "$T/psql.log" \
 	&& ok "block 下零唤起行" || bad "block 下唤起行落账"
+
+# ⑨ O-73678 自我连续性预算底（role=self floor——共享帽破/跳闸仍保底薄拍）
+CFG_FLOOR='cognition.autonomy.enabled|true
+cognition.budget.tripped|false
+cognition.budget.daily_sessions|12
+cognition.budget.daily_prompt_tokens|8000000
+cognition.budget.self_floor_sessions|6
+cognition.budget.self_floor_prompt_tokens|30000000'
+
+# ⑨a 共享 sessions 破+self 底内→floor 放行（rc0+FLOOR_ADMIT+mode=floor+
+#    破项机破副作用照走——他因席位仍被 tripped 堵,底=保底层非逃帽）
+GATE_OUT=$(STUB_CFG="$CFG_FLOOR" STUB_SESS=12 STUB_SELF_SESS=2 STUB_SELF_PROMPT=1000000 \
+	run_gate_out self); rc=$?
+[ $rc -eq 0 ] && ok "floor:共享帽破+self底内→放行" || bad "floor 放行被拦 rc=$rc"
+printf '%s' "$GATE_OUT" | grep -q 'FLOOR_ADMIT' \
+	&& ok "floor:stdout FLOOR_ADMIT 机读标" || bad "FLOOR_ADMIT 标缺"
+printf '%s' "$GATE_OUT" | grep -q 'self_sess=2/6' \
+	&& ok "floor:标载 self_sess=2/6" || bad "self_sess 计数缺"
+grep -q 'mode=floor' "$T/psql.log" && ok "floor:admit 行 mode=floor" || bad "admit mode 缺"
+grep -q 'self_prompt=1000000/30000000' "$T/psql.log" \
+	&& ok "floor:admit 行载 self_prompt 底内计数" || bad "self_prompt 计数缺"
+grep -q "UPDATE app_config SET value='true'::jsonb WHERE key='cognition.budget.tripped'" "$T/psql.log" \
+	&& ok "floor:破项仍机械置 tripped(他因照堵)" || bad "floor 逃帽未置闸"
+grep -q 'budget_tripped_' "$T/psql.log" && ok "floor:跳闸升件照走" || bad "floor 升件缺"
+
+# ⑨b tripped=true+floor 底内→放行 mode=floor（已跳不重复落参数调整行）
+CFG_FLOOR_T="${CFG_FLOOR/tripped|false/tripped|true}"
+GATE_OUT=$(STUB_CFG="$CFG_FLOOR_T" STUB_SESS=0 STUB_SELF_SESS=1 STUB_SELF_PROMPT=500 \
+	run_gate_out self); rc=$?
+[ $rc -eq 0 ] && ok "floor:跳闸态底内→放行" || bad "tripped+floor 被拦 rc=$rc"
+printf '%s' "$GATE_OUT" | grep -q 'FLOOR_ADMIT' && ok "floor:跳闸态 FLOOR_ADMIT" || bad "跳闸态标缺"
+! grep -q "UPDATE app_config SET value='true'" "$T/psql.log" \
+	&& ok "floor:已跳闸不重复置位" || bad "已跳闸重复落参数调整"
+grep -q 'mode=floor' "$T/psql.log" && ok "floor:跳闸态 admit mode=floor" || bad "跳闸态 mode 缺"
+
+# ⑨c floor 底外（self 会话达底）+共享破→block fail-closed 回落
+STUB_CFG="$CFG_FLOOR" STUB_SESS=12 STUB_SELF_SESS=6 STUB_SELF_PROMPT=100 run_gate self
+[ $? -eq 1 ] && ok "floor:底外+共享破→block" || bad "floor 底外放行"
+grep -q 'reason=breach:daily_sessions' "$T/psql.log" && ok "floor:底外 block 载破因" || bad "底外破因缺"
+
+# ⑨d prompt 破+floor 底内→放行（prompt 维同径）
+GATE_OUT=$(STUB_CFG="$CFG_FLOOR" STUB_SESS=0 STUB_PROMPT=8000001 \
+	STUB_SELF_SESS=3 STUB_SELF_PROMPT=2000000 run_gate_out self); rc=$?
+[ $rc -eq 0 ] && ok "floor:prompt破+self底内→放行" || bad "prompt破 floor 被拦 rc=$rc"
+printf '%s' "$GATE_OUT" | grep -q 'FLOOR_ADMIT' && ok "floor:prompt破 FLOOR_ADMIT" || bad "prompt破标缺"
+
+# ⑨e floor self 专属——他因 role 同配置同破量→仍 block（底不外溢）
+STUB_CFG="$CFG_FLOOR" STUB_SESS=12 STUB_SELF_SESS=0 STUB_SELF_PROMPT=0 run_gate cognition
+[ $? -eq 1 ] && ok "floor:他因 role 底不适用→block" || bad "floor 外溢放行"
+
+# ⑨f autonomy_off+floor 键在→仍 block（业主冻结绝对面不绕）
+CFG_FLOOR_OFF="${CFG_FLOOR/enabled|true/enabled|false}"
+STUB_CFG="$CFG_FLOOR_OFF" STUB_SESS=12 STUB_SELF_SESS=0 STUB_SELF_PROMPT=0 run_gate self
+[ $? -eq 1 ] && ok "floor:autonomy_off 绝对面不绕→block" || bad "floor 绕冻结位"
+grep -q 'reason=autonomy_off' "$T/psql.log" && ok "floor:冻结 block 载 autonomy_off" || bad "冻结因缺"
+
+# ⑨g floor 键缺/型坏→self 回落共享判据（fail-closed 不静默放宽）
+STUB_CFG='cognition.autonomy.enabled|true
+cognition.budget.tripped|false
+cognition.budget.daily_sessions|12
+cognition.budget.daily_prompt_tokens|8000000
+cognition.budget.self_floor_sessions|abc
+cognition.budget.self_floor_prompt_tokens|30000000' \
+	STUB_SESS=12 STUB_SELF_SESS=0 STUB_SELF_PROMPT=0 run_gate self
+[ $? -eq 1 ] && ok "floor:键型坏→回落共享判据 block" || bad "floor 型坏放行"
 
 echo "budget_gate_test: PASS=$PASS FAIL=$FAILN"
 [ "$FAILN" -eq 0 ]

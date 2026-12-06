@@ -92,7 +92,14 @@ SQL
 [ -z "$TRIGGER" ] && exit 0 # 查询败=不唤,fail-closed
 
 # O-59240 统一预算闸（五类同一入口——判径单点 scripts/cognition/budget_gate.sh）。
-"$SCRIPT_DIR/budget_gate.sh" self "$TRIGGER" || exit 0
+# O-73678 自我连续性预算底：gate stdout FLOOR_ADMIT=底内降级保底拍——
+# 共享日帽/跳闸被占仍放行，但落薄拍形（降级模型 swe-2-1-high+COG_FLOOR=1
+# 缩上下文/帽收）——「我」不被预算帽整层掐死，薄判成本低止血/认错不可缺。
+GATE_OUT=$("$SCRIPT_DIR/budget_gate.sh" self "$TRIGGER") || exit 0
+SELF_MODEL=swe-2-1-max; SELF_FLOOR=
+if printf '%s\n' "$GATE_OUT" | grep -q 'FLOOR_ADMIT'; then
+	SELF_MODEL=swe-2-1-high; SELF_FLOOR=1
+fi
 
 # 唤起单写径: 7969 唤知/7970 审计/7971 自我/7972 施工——四锁四账。
 # 条件插入免 DELETE(append-only 铁律):「30min 唤起在案且无唤起败/果/
@@ -126,7 +133,8 @@ systemd-run --user --unit="$UNIT" --collect \
 	--property=RuntimeMaxSec=7200 \
 	--setenv=COG_UNIT="$UNIT" \
 	--setenv=COG_ROLE=self \
-	--setenv=COG_RUN_MODEL=swe-2-1-max \
+	--setenv=COG_RUN_MODEL="$SELF_MODEL" \
+	${SELF_FLOOR:+--setenv=COG_FLOOR=$SELF_FLOOR} \
 	--setenv=COG_RUNBOOK="$SCRIPT_DIR/self_runbook.md" \
 	"$SCRIPT_DIR/run.sh" || {
 		psql "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)

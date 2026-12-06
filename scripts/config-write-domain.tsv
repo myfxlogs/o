@@ -106,6 +106,8 @@ cognition.model.triage	owner	常规扫描/await批量模型档（O-59241——�
 cognition.model.deep	owner	钱径复杂诊断/业主显式域深审模型档（O-59241——候选swe-2-1-max,唯一升max径）
 cognition.budget.dream_daily_tokens	owner	做梦日prompt帽（O-60770——dream-organ canonical §4钦定400K=醒着日预算5%;DM写径不可达防自放,调额=业主显式写径）
 cognition.prompt.mode	owner	冷启注入模式（O-60770——full=runbook全文影子期默认/card=runbook_card+检索指令≤15KB;影子期对拍后翻切归业主显式写径非机械自翻）
+cognition.budget.self_floor_sessions	owner	自我连续性预算底会话数（O-73678——role=self专属保底层:共享日帽/跳闸被占仍保底薄拍,双键同缺/型坏=0=无底回落共享判据fail-closed;调额=业主显式写径）
+cognition.budget.self_floor_prompt_tokens	owner	自我连续性预算底日prompt量（O-73678——role=self专属保底层prompt底,初值30M≈5-6场triage档薄拍;自用量达底=回落共享判据block,autonomy_off冻结位不绕）
 research.binance_dci.exec_templates	owner	币安DCI自动申购授权模板名单（O-52778——真钱自动申购范围=业主钦定裁#51029只裁BTC-C=dcd_call;名单外模板零venue调用零提案零分流,键缺/读败/空数组=CALL-only fail-closed）
 okxgrid.verdict_enabled	dm	bot判官环开关（业主令2026-11-21全域自判授权——判据O自定,缺省true）
 okxgrid.stop_loss_frac	dm	判平亏穿线frac×投额（判官判据,缺省0.15）
