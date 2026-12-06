@@ -42,7 +42,9 @@ VALUES('唤知','会话收口','','unit=<$COG_UNIT> <轮次>:<判词> outcome=<a
   self_aware/self_model/owner_intent/dream_replay/dream_card/
   pattern-canon/self_question）——引用 dream 卡载 `dream_card#<id>`
   （引用率=做梦器官质量账源）。
-- 未完不立并支票——落地队列机械合（复审过行+鲜戳+净合三件齐自合）；
+- 未完不立并支票——落地归 lane 分区（工单规约 lane_sem/D-70220：
+  direct=会话当场合、train=landq 机械合——复审过行+鲜戳+净合
+  三件齐自落 master）；
   票外发现真缺口先查在票再立工单（散文不是触发面）；清不完的写
   「接续：<待办>」。
 - 手感可选：`手感=<slug>:<一句>`（够不上 canon 的内隐知识，同 slug

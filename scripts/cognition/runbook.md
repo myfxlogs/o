@@ -408,11 +408,13 @@ facesnap 白名单罩位保留，勿找独白产线。）
   **辨义**：业主令「直接根修不走止血」（#19887）指码面不打补丁；
   钱面止血=敞口归零，二者不相代——根修照走全谱闸，血不等它。
 - **要码修** → `git worktree add /opt/o-wt/<名>` → `bash scripts/bootstrap_worktree.sh`
-  → 改 → `bash scripts/check_all.sh` → 支推 origin → 复审过行齐→落地队列
-  机械合 master（候审契①/D-0048③）→ deploy_watch ff+部署。
-  部署树只许 `git pull --ff-only` 对齐 origin/master——**禁本地
-  merge --no-ff**（本地 merge 点不入 origin=分叉源堵落地链，
-  工单#22949；merge 簿记归 land_queue 单写者，勿手动推 master）
+  → 改 → `bash scripts/check_all.sh` → 支推 origin → 复审过行齐→按
+  lane= 分道落地（工单规约 lane_sem/D-70220：direct=值守席当场合、
+  train=落地队列机械合候审契①/D-0048③、未声明=会话道 fail-closed）
+  → deploy_watch ff+部署。
+  部署树常态对齐只许 `git pull --ff-only`——master 合入须持要件
+  （绿戳+复审过 sha 绑定），禁无证合/手工推 master（本地 merge 点
+  不入 origin=分叉源堵落地链，工单#22949/#53727）
 - **要退役/上下架策略** → **系统自裁**（业主令 2026-11-10：「策略该上
   该退由 system 自行决定,我只管出钱/出凭证/收收益」——上退役一律
   **不再走条件请求**）：判词载证据（死法一句+实据）→
@@ -603,9 +605,10 @@ admit_block——防点是「不许再进」者落此;防点在别环（仓位/�
 ### ④ 收口
 每个摸过的升件都有处置行（销/修/条件请求三态其一）；
 清不完的在一行处置 note 里写「接续：<待办>」；
-**未完链（推支未merge）不再立并支票**——落地队列机械合
-（工单#22577/D-0048③：复审过 sha=<尖全sha> 行+鲜戳≤6h+净合
-三件齐→land_queue 自合 master,deploy_watch 接力部署,零会话）；
+**未完链（推支未merge）不再立并支票**——落地归 lane 分区
+（工单规约 lane_sem/D-70220：direct=会话当场合、train=landq
+机械合——复审过 sha=<尖全sha> 行+鲜戳≤6h+净合三件齐，
+deploy_watch 接力部署）；
 复审过行缺/支红/冲突=落地件落「落地败」事实行载因归会话,
 不立票。未并支计数见每日一行 housekeeping_daily。
 - **票外发现必补票**（#11773 案：勘面挖出「日K面全库零表」落了

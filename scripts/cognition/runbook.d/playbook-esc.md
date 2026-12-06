@@ -269,8 +269,9 @@
       （工位行=器官态唯一权威——event='工位'，态变皆落断言行：
       认领施工落 build、竣工落 done；散文注记不再判态）。
   - 未并支（fix/feat/audit/t，尖 7d 内）计数与名单见每日一行
-    housekeeping_daily——不升件；合并归落地队列机械步（复审过
-    行+鲜戳+净合三件齐自落 master），判废=删支。
+    housekeeping_daily——不升件；合并归 lane 分区（工单规约
+    lane_sem/D-70220：direct=会话当场合、train=landq 机械步——
+    复审过行+鲜戳+净合三件齐自落 master），判废=删支。
   - `orphan_hypothesis_proposed` 特注：fin_opp_hypothesis=需求账
     （缺 executor/数据面/venue 的诉求卡），**不是**评估输入——
     评估器只枚举 grammar.Families() 闭集码面族。proposed 久滞=
@@ -358,8 +359,9 @@
      **先亲眼看它红**（不红=命题存疑,走 3）；
   2. 红→按 note 修法改实现（不改测试断言——测试断言的是正确语义；
      断言本身错才改,note 写明为何）→ GREEN → `check_all` → 推支 →
-     复审过行齐→落地队列机械合（免疫件触及则 `免疫件:` trailer
-     随支尖承袭——部署树禁本地 merge，工单#22949）→ 处置行 note 引 升件#id
+     复审过行齐→按 lane= 分道落地（direct=会话当场合、train=landq
+     机械合；免疫件触及则 `免疫件:` trailer 随支尖承袭——master
+     合入要件=绿戳+复审过 sha 绑定，工单#22949/#53727）→ 处置行 note 引 升件#id
      +修复 commit sha（**修复 commit 正文必引 `升件#<id>`**——
      found_by 度量靠它派生,漏引=机发现被记成人发现）；
   3. 不红/命题假→销+note 写「底层命题判词:假+依据」，并

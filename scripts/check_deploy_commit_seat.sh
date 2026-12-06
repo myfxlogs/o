@@ -30,7 +30,7 @@ case "$SUBJ" in
   \[角色:施工\]*)
     echo "FAIL(T-0467): 部署树 /opt/o master 直落 [角色:施工] commit——" >&2
     echo "  §9 前移闸：施工禁在部署树提交（判例=T-0367 abe3fd1a 直落实证）。" >&2
-    echo "  正当径：票支 worktree 施工→check_all 绿→支推 origin→复审过行→落地队列机械合 master（部署树禁本地 merge，工单#22949）。" >&2
+    echo "  正当径：票支 worktree 施工→check_all 绿→支推 origin→复审过行→按 lane= 分道落地（direct=会话当场合∥train=landq 机械合，工单规约 lane_sem/D-70220；合入要件=绿戳+复审过 sha 绑定，禁无证合——工单#22949/#53727）。" >&2
     echo "  拒因 subj=[$SUBJ]" >&2
     exit 1 ;;
 esac

@@ -49,7 +49,10 @@
 ## 3. 工作面隔离（防占位——纪元3 沿用）
 
 - **`/opt/o` 部署树=master 常检**：只许 pull --ff-only/deploy 与账本
-  docs 提交（merge 簿记归 land_queue 单写者，禁本地 merge——工单#22949）。
+  docs 提交；master 合入归 lane 分区（D-70220/工单规约 lane_sem：
+  direct=处理会话当场合、train=land_queue 机械合、未声明=会话道
+  fail-closed），合入要件=绿戳+复审过 sha 绑定，禁无证合/手工推
+  master（工单#22949/#53727——单写者律已由 lane 分区取代）。
   码面改动一律 worktree——违者闸拦+计次。
 - **工作面=自己的 worktree**：`git worktree add /opt/o-wt/<名>`，
   用毕 `git worktree remove`+删支（wt_gc 人工径——纪元3 起无机扫件，
