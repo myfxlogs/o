@@ -1,0 +1,13 @@
+[Unit]
+Description=o-branchclean.service 支树卫生清扫（ancestor-of-master 支删+worktree三断言拆——工单O-70190；纯卫生面不动master接力，与机器操作工程票停令不冲突）
+# ConditionPathExists：脚本未并前单元不跑——零空跑失败噪音（deploypipe 同先例）。
+ConditionPathExists=/opt/o/scripts/branchclean.sh
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/o
+Environment=PATH=/home/mluser/.local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/bin/bash /opt/o/scripts/branchclean.sh
+NoNewPrivileges=true
+TimeoutStartSec=600
+TimeoutStopSec=30

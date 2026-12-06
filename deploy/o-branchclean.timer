@@ -1,0 +1,10 @@
+[Unit]
+Description=o-branchclean.timer 支树卫生清扫拍（30min——祖先支/worktree 垃圾回收，O-70190）
+
+[Timer]
+OnCalendar=*:0/30
+Persistent=true
+Unit=o-branchclean.service
+
+[Install]
+WantedBy=timers.target
