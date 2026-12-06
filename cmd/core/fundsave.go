@@ -76,8 +76,11 @@ func fundSaveBalances(ctx context.Context, pool *pgxpool.Pool, okcli *okxexec.Cl
 		return fmt.Errorf("savings 读败: %w", err)
 	}
 	var rows []struct {
-		Ccy string `json:"ccy"`
-		Amt string `json:"amt"`
+		Ccy        string `json:"ccy"`
+		Amt        string `json:"amt"`
+		LoanAmt    string `json:"loanAmt"`
+		PendingAmt string `json:"pendingAmt"`
+		Earnings   string `json:"earnings"`
 	}
 	if json.Unmarshal(sav, &rows) != nil {
 		return fmt.Errorf("savings parse")
@@ -141,8 +144,82 @@ func fundSaveBalances(ctx context.Context, pool *pgxpool.Pool, okcli *okxexec.Cl
 	}
 	dcdSyncEvents(ctx, pool, live)
 	dcdSettleReconcile(ctx, pool, ords)
+	snapLockedPositions(ctx, pool, ords, rows)
 	restOKAt.Store(time.Now().UnixNano())
 	return nil
+}
+
+// snapLockedPositions 锁仓面慢拍采集（O-60940——「活钱+finance 锁仓」
+// 分母的锁仓成分账本体：dcd 在持单名义+earn 持仓 upsert 进
+// fin_locked_snap，小时级幂等——快照间隔内结算/赎回行 last_seen
+// 老化出消费窗自然退役）。写败只 log 不炸对账面（口径账非硬闸——
+// venue 读面缺席=本轮零快照下轮补，禁假零 upsert）。
+func snapLockedPositions(ctx context.Context, pool *pgxpool.Pool,
+	ords []okxexec.DcdOrder, sav []struct {
+		Ccy        string `json:"ccy"`
+		Amt        string `json:"amt"`
+		LoanAmt    string `json:"loanAmt"`
+		PendingAmt string `json:"pendingAmt"`
+		Earnings   string `json:"earnings"`
+	}) {
+	if pool == nil {
+		return
+	}
+	// 小时级闸：全表 max(last_seen) 新鲜窗内跳写（慢拍幂等——同窗
+	// 重复拍零 churn；首跑/窗过期=采）。
+	var fresh bool
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(max(last_seen) > now()-interval '55 minutes', false)
+		FROM fin_locked_snap WHERE venue='okx'`).Scan(&fresh); err == nil && fresh {
+		return
+	}
+	type row struct {
+		scope, ccy, source, ref string
+		amt                     float64
+		detail                  string
+	}
+	var ups []row
+	for _, od := range ords {
+		// 锁仓在持集=dcd 名义未结/在途态（live/pending_*——settled/
+		// redeemed 已出锁仓面走回款余额径，不入快照）。
+		locked := false
+		for _, s := range []string{"live", "pending_settle", "pending_redeem"} {
+			if strings.EqualFold(od.State, s) {
+				locked = true
+			}
+		}
+		if !locked {
+			continue
+		}
+		amt := okxexec.ParseF(od.NotionalSz)
+		if amt == 0 {
+			continue
+		}
+		det, _ := json.Marshal(map[string]any{
+			"productId": od.ProductID, "state": od.State,
+			"strike": od.Strike, "settleTime": od.SettleTime})
+		ups = append(ups, row{"okx:dcd", od.NotionalCcy, "dcd_order", od.OrdID, amt, string(det)})
+	}
+	for _, r2 := range sav {
+		amt := okxexec.ParseF(r2.Amt)
+		if amt == 0 {
+			continue
+		}
+		det, _ := json.Marshal(map[string]any{
+			"loanAmt":    okxexec.ParseF(r2.LoanAmt),
+			"pendingAmt": okxexec.ParseF(r2.PendingAmt),
+			"earnings":   okxexec.ParseF(r2.Earnings)})
+		ups = append(ups, row{"okx:earn", r2.Ccy, "earn_savings", "", amt, string(det)})
+	}
+	for _, u := range ups {
+		if _, err := pool.Exec(ctx, `INSERT INTO fin_locked_snap(venue,scope,ccy,source,ref_id,amt,detail,last_seen)
+			VALUES('okx',$1,$2,$3,$4,$5,$6::jsonb,now())
+			ON CONFLICT (venue,scope,ccy,source,ref_id) DO UPDATE SET
+			  amt=EXCLUDED.amt, detail=EXCLUDED.detail, last_seen=now()`,
+			u.scope, u.ccy, u.source, u.ref, u.amt, u.detail); err != nil {
+			log.Printf("WARN [fundsave] 锁仓快照 upsert 败 %s/%s %s: %v", u.scope, u.ccy, u.source, err)
+			return
+		}
+	}
 }
 
 // dcdSyncEvents LIVE 集指纹对账（T-0101 到期收口：在持集变动=LIVE→SETTLED

@@ -9,6 +9,7 @@ import (
 	"context"
 	"log"
 	"math"
+	"strings"
 )
 
 // reconRow 对拍行（账户×币——eq=venue 实读/net=账本净额含组件归户；
@@ -16,6 +17,10 @@ import (
 type reconRow struct {
 	acct, venue, ccy string
 	eq, net          float64
+	// vLocked/lLocked 锁仓分量（O-60940——venue 侧 finance 锁仓读数
+	// （dcd:* 分量名族）/账本侧锁仓组件（dcdBase 归户额）；差额成分行
+	// fin_recon_component 的原料，活钱差+锁仓差=总差恒等可分解）。
+	vLocked, lLocked float64
 	// suppressed 在途源侧临时抑制标记（O-53707 R4——镜像机件置位：
 	// 孤立负差被 open intent 源侧覆盖→不写腿不告警，delta 留账上
 	// 待目的侧到位守恒配对；到期未结清走 intent stuck 升件径）。
@@ -25,7 +30,8 @@ type reconRow struct {
 // reconRows 对拍行集装配（原 reconAccounts 前段原样——账户遍历/
 // 读面存在性/组件归户/mtm 并入一处；读败键让位不入集）。
 func (r *Runner) reconRows(ctx context.Context, accts []AccountRow,
-	ven map[[2]string]float64, wl map[[2]string]bool,
+	ven map[[2]string]float64, vparts VenueParts,
+	wl map[[2]string]bool,
 	parked, dcdBase, nativeBase map[[2]string]float64) []reconRow {
 	// 组件归户预计算（每 venue 的 earn/dcd/trading 账户——compAccount
 	// 同规则;无对应 sub_type=该组件不入任何账户对拍）。
@@ -101,11 +107,13 @@ func (r *Runner) reconRows(ctx context.Context, accts []AccountRow,
 				continue
 			}
 			// 组件归户（venue 级台账量→账户——compAccount 规则同源）。
+			var lLocked float64 // O-60940：账本侧锁仓分量=dcd 基线归户额
 			if compOf(v, "earn") == a.ID {
 				net += parked[[2]string{v, ccy}]
 			}
 			if compOf(v, "dcd") == a.ID {
-				net += dcdBase[[2]string{v, ccy}]
+				lLocked = dcdBase[[2]string{v, ccy}]
+				net += lLocked
 			}
 			if tradingOf(v) == a.ID {
 				net += nativeBase[[2]string{v, ccy}]
@@ -113,7 +121,16 @@ func (r *Runner) reconRows(ctx context.Context, accts []AccountRow,
 					net += mtmMap[[2]string{v, ccy}]
 				}
 			}
-			rs = append(rs, reconRow{acct: a.ID, venue: v, ccy: ccy, eq: ven[k], net: net})
+			// O-60940：venue 侧锁仓分量=分量名族 dcd*（dcd/dcd:<pid>——
+			// finance 锁仓在持名义；funding/earn/trading 分量=活钱面）。
+			var vLocked float64
+			for _, p := range vparts[[2]string{a.ID, ccy}] {
+				if p.Name == "dcd" || strings.HasPrefix(p.Name, "dcd:") {
+					vLocked += p.Amount
+				}
+			}
+			rs = append(rs, reconRow{acct: a.ID, venue: v, ccy: ccy, eq: ven[k],
+				net: net, vLocked: vLocked, lLocked: lLocked})
 		}
 	}
 	return rs
@@ -132,7 +149,7 @@ func (r *Runner) reconAccounts(ctx context.Context,
 		log.Printf("WARN [ledger] 账户册读败——本轮对账让位: %v", err)
 		return nil
 	}
-	rs := r.reconRows(ctx, accts, ven, wl, parked, dcdBase, nativeBase)
+	rs := r.reconRows(ctx, accts, ven, vparts, wl, parked, dcdBase, nativeBase)
 	// O-49025：okx 三桶 USDT 搬移腿当拍簿记——venue 实读镜像先行，
 	// rs.net 原地回写使告警判据见镜像后净额（可见差腿簿非豁免）。
 	r.mirrorBucketTransfers(ctx, rs, accts, tol)
@@ -184,7 +201,7 @@ func (r *Runner) reconAccounts(ctx context.Context,
 			over = diff > tol+exempt
 		}
 		r.alertLedgerDiff(ctx, x.acct, x.venue, x.ccy, x.eq, x.net, tol, exempt, diff,
-			over, acctParts(vparts, x.acct, x.ccy), dout)
+			over, x.vLocked, x.lLocked, acctParts(vparts, x.acct, x.ccy), dout)
 	}
 	return nil
 }

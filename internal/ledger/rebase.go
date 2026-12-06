@@ -78,7 +78,7 @@ func (r *Runner) rebaseDecree(ctx context.Context) {
 		log.Printf("WARN [ledger] 重锚账户册读败——本轮让位 armed 保留: %v", err)
 		return
 	}
-	rows := r.reconRows(ctx, accts, ven, wl, parked, dcdBase, nativeBase)
+	rows := r.reconRows(ctx, accts, ven, nil, wl, parked, dcdBase, nativeBase)
 	// ⑤ 令簿记行——重锚明细锚（业主令 2026-11-25「旧账都不要了,以昨天
 	//    的账为基点」+spec /opt/o-research/prompts/O-33206——cashflow 行
 	//    source_ref 全指本行;event='簿记' 矩阵外不受 sem_gate 闸）。

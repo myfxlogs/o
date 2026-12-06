@@ -157,7 +157,7 @@ func TestEscalationNoteHeadIsHuman(t *testing.T) {
 	ctx := context.Background()
 	r := trkRunner(pool)
 	incidentExempts(t, pool)
-	r.alertLedgerDiff(ctx, "", "okx", "USDT", 9477.46, 9544.69, 0.50, 70.92, 67.23, true, incidentParts(), nil)
+	r.alertLedgerDiff(ctx, "", "okx", "USDT", 9477.46, 9544.69, 0.50, 70.92, 67.23, true, 0, 0, incidentParts(), nil)
 	var note string
 	if err := pool.QueryRow(ctx,
 		`SELECT note FROM ops_event WHERE event='升件' AND esc_scope='ledger_diff_okx_USDT'

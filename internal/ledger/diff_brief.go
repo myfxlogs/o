@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -169,10 +170,15 @@ func (r *Runner) noiseFloorSuppress(ctx context.Context, scope string, diffUSD, 
 // O-38064：dout≠nil=非本位键——币量+币名为主量（有价附≈$x.xx/无价明
 // 写折不出），币量永不冠 $；dout=nil=本位键逐字节守恒。
 func (r *Runner) alertLedgerDiff(ctx context.Context, acct, venue, ccy string,
-	eq, net, tol, exempt, diffUSD float64, over bool, parts []BalPart, dout *diffOut) {
+	eq, net, tol, exempt, diffUSD float64, over bool,
+	vLocked, lLocked float64, parts []BalPart, dout *diffOut) {
 	if !over {
 		return
 	}
+	// O-60940：差额成分行落 fin_recon_component——活钱差/锁仓漏计/真差
+	// 三分机读账（over 闸内每键一行；写败只计数不炸告警径）。
+	r.writeReconComponent(ctx, acct, venue, ccy, eq, net, vLocked, lLocked,
+		exempt, diffUSD, dout)
 	// O-53334③ 费尘分级择回（O-53707 R4——审计要求明说替代关系：
 	// O-53413 滞回闸管「销案后带内振荡复火」，不管「首次小额噪声
 	// 升件」两轴正交不替代；本闸=升件前置分级，残差≤ledger.fee_dust_
@@ -248,4 +254,34 @@ func (r *Runner) alertLedgerDiff(ctx context.Context, acct, venue, ccy string,
 	}
 	_, _ = escpost.Insert(ctx, r.pool, "对账", scope, note, 24*time.Hour)
 	log.Printf("ALERT [ledger] 对账差 %s/%s venue=%.4f ledger=%.4f（容差 %.2f）", venue, ccy, eq, net, tol)
+}
+
+// writeReconComponent 对拍差额成分行（O-60940 口径账——活钱差=
+// (eq-vLocked)−(net-lLocked)、锁仓差=vLocked−lLocked，恒等式
+// cash_diff+locked_diff=eq−net；dominant=|分量|大者，balanced=均衡
+// ±1e-9——真差/复合嫌疑归唤知分诊不机判）。diff_qty 仅非本位键载
+// 币量差（dout.qty），本位键 NULL 如实。
+func (r *Runner) writeReconComponent(ctx context.Context, acct, venue, ccy string,
+	eq, net, vLocked, lLocked, exempt, diffUSD float64, dout *diffOut) {
+	cashDiff := (eq - vLocked) - (net - lLocked)
+	lockedDiff := vLocked - lLocked
+	dominant := "balanced"
+	if math.Abs(lockedDiff) > math.Abs(cashDiff)+1e-9 {
+		dominant = "locked"
+	} else if math.Abs(cashDiff) > math.Abs(lockedDiff)+1e-9 {
+		dominant = "cash"
+	}
+	var qty any
+	if dout != nil {
+		qty = dout.qty
+	}
+	if _, err := r.pool.Exec(ctx, `INSERT INTO fin_recon_component
+		(account_id,venue,ccy,venue_total,venue_locked,ledger_total,ledger_locked,
+		 cash_diff,locked_diff,exempt,diff_qty,diff_usd,dominant)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		acct, venue, ccy, eq, vLocked, net, lLocked,
+		cashDiff, lockedDiff, exempt, qty, diffUSD, dominant); err != nil {
+		r.rej.Inc("write_err")
+		log.Printf("WARN [ledger] 对拍成分行写败 %s/%s: %v", acct, ccy, err)
+	}
 }
