@@ -65,6 +65,13 @@ STUB_SESS=12 run_gate self
 grep -q "UPDATE app_config SET value='true'::jsonb WHERE key='cognition.budget.tripped'" "$T/psql.log" \
 	&& ok "超限机械置 tripped=true" || bad "tripped 置位缺"
 grep -q "参数调整" "$T/psql.log" && ok "置位携参数调整行" || bad "参数调整行缺"
+# O-70020② 跳闸即升件——同写径同步 ops_esc 升件(scope=budget_tripped,
+# class=资金闸 valence90档, prefix 日界去重键),note 载破因/计数/复机路径。
+grep -q "varg:scp=budget_tripped" "$T/psql.log" && ok "跳闸同步升件 scope=budget_tripped" || bad "跳闸升件缺"
+grep -q "varg:cls=资金闸" "$T/psql.log" && ok "升件 class=资金闸(valence≥85档)" || bad "升件 class 错"
+grep -q "varg:prefix=budget_tripped_" "$T/psql.log" && ok "升件 prefix 日界去重键" || bad "升件 prefix 缺"
+grep -q "varg:detail=.*破因=daily_sessions" "$T/psql.log" && ok "升件 detail 载破因" || bad "升件 detail 缺破因"
+grep -q "varg:detail=.*复机" "$T/psql.log" && ok "升件 detail 载复机路径" || bad "升件 detail 缺复机径"
 
 # ④ 超 prompt → block+trip
 STUB_PROMPT=8000001 run_gate research

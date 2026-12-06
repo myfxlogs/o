@@ -54,6 +54,12 @@ fi
 # 坑实证)；纯Go码件豁免。审计面机械查=本件,判据正本=工单规约D节。
 "$SCRIPT_DIR/closeoutcert.sh" || true # tolerate: 监控败=本拍无升件,主触发面不受阻
 
+# 预算闸日界自愈+帽制量表细胞（工单O-70020——「跳了闸没人知道」病根
+# 拔除：tripped 日界自愈复位+事故型升件请业主审+cognition_daily 日量表；
+# 跳闸升件在 budget_gate.sh trip() 同写径本件不重复）。拍内细胞层
+# 同 sessionpulse/closeoutcert 先例不立登记。
+"$SCRIPT_DIR/breaker_heal.sh" || true # tolerate: 自愈/量表败=本拍静默,主触发面不受阻
+
 # 体制读数到期判+对拍细胞（工单O-32603）：regime_digest 龄满评分落
 # regime_score + 指纹变/超龄落 regime_due 标件——唤知会话经 trigger
 # regime:due 按 regime_prompt.md 契约产读数；细胞件不立登记。
