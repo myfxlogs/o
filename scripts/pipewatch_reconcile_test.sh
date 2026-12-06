@@ -31,8 +31,13 @@ esac
 SH
 	cat > "$t/bin/tmux" <<SH
 #!/usr/bin/env bash
-echo "tmux \$*" >> '$t/syslog'
+echo "tmux \$* envTMUX=\${TMUX-unset}" >> '$t/syslog'
 if [ "\$1" = has-session ]; then [ -f '$t/tmuxpipe' ]; else touch '$t/tmuxpipe'; fi
+SH
+	cat > "$t/bin/psql" <<SH
+#!/usr/bin/env bash
+echo "psql \$*" >> '$t/syslog'
+exit 0
 SH
 	cat > "$t/bin/pgrep" <<SH
 #!/usr/bin/env bash
@@ -44,7 +49,7 @@ SH
 touch '$t/pkilled'
 exit 0
 SH
-	chmod +x "$t/bin/systemctl" "$t/bin/tmux" "$t/bin/pgrep" "$t/bin/pkill"
+	chmod +x "$t/bin/systemctl" "$t/bin/tmux" "$t/bin/psql" "$t/bin/pgrep" "$t/bin/pkill"
 	printf '%s' "$t"
 }
 
@@ -53,7 +58,7 @@ runrec(){ # $1=fixture → stdout/stderr 合流
 	PATH="$t/bin:$PATH" \
 	O_PW_SRC="$t/src/pipewatch.py" O_PW_DST="$t/run/pipewatch.py" \
 	O_PW_UNIT_SRC="$t/src/o-pipewatch.service" O_PW_SYSTEMD_DIR="$t/units" \
-	O_PW_SYSTEMCTL="$t/bin/systemctl" O_PW_TMUX="$t/bin/tmux" O_PW_DSN= \
+	O_PW_SYSTEMCTL="$t/bin/systemctl" O_PW_TMUX="$t/bin/tmux" O_PW_DSN= TMUX=/tmp/fakeinner,1,0 \
 	bash scripts/pipewatch_reconcile.sh 2>&1
 }
 
@@ -93,6 +98,10 @@ out=$(runrec "$T2"); rc=$?
 [ $rc = 0 ] && [ -f "$T2/pkilled" ] && grep -q 'migrate-adhoc' <<<"$out" \
 	&& grep -q 'start o-pipewatch.service' "$T2/syslog" \
 	&& ok "ad-hoc gen 迁移 systemd 无双源" || bad "ad-hoc 迁移败 rc=$rc out=$(tail -2 <<<"$out")"
+
+! grep -q '^psql ' "$T/syslog" && ! grep -q '^psql ' "$T2/syslog" \
+	&& ok "O_PW_DSN显式空=桩测零真库写径" || bad "桩测仍触真库写径"
+if grep '^tmux ' "$T/syslog" | grep -qE 'envTMUX=(tmux|/tmp/fakeinner)'; then bad "tmux标准环境被污染"; elif grep '^tmux ' "$T/syslog" | grep -q 'envTMUX=unset'; then ok "tmux标准环境不污染"; else bad "tmux环境证据缺"; fi
 
 rm -rf "$T" "$T2"
 echo "PASS=$PASS FAIL=$FAIL"

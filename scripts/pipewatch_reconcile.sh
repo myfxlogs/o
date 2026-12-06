@@ -14,9 +14,10 @@ UNIT_SRC=${O_PW_UNIT_SRC:-deploy/o-pipewatch.service}
 UNIT=o-pipewatch.service
 UNIT_DIR=${O_PW_SYSTEMD_DIR:-$HOME/.config/systemd/user}
 SYSTEMCTL=${O_PW_SYSTEMCTL:-systemctl --user}
-TMUX=${O_PW_TMUX:-tmux}
+TMUX_BIN=${O_PW_TMUX:-tmux}
+tmuxdo(){ env -u TMUX "$TMUX_BIN" "$@"; } # tmux 标准 env 名禁占用——内层发起须剥 TMUX 防嵌套/server分裂
 ENVF=${REPORT_ENV_FILE:-/opt/o-research/env}
-DSN=${O_PW_DSN:-$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"' || true)} # tolerate: env缺席=DSN空,簿记段自跳过不翻物理reconcile
+DSN=${O_PW_DSN-$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"' || true)} # tolerate: env缺席=DSN空,簿记段自跳过不翻物理reconcile；O_PW_DSN显式空=桩测禁写实库
 say(){ echo "[pipewatch] $*"; }
 
 [ -f "$SRC" ] || { say "正本缺席 $SRC"; exit 1; }
@@ -72,10 +73,10 @@ elif ! $SYSTEMCTL is-active "$UNIT" >/dev/null 2>&1; then
 	actions="${actions}start "
 fi
 
-if ! $TMUX has-session -t pipe 2>/dev/null; then
-	if $TMUX new-session -d -s pipe -x 220 -y 50 "/usr/bin/python3 $DST show" 2>/dev/null; then
+if ! tmuxdo has-session -t pipe 2>/dev/null; then
+	if tmuxdo new-session -d -s pipe -x 220 -y 50 "/usr/bin/python3 $DST show" 2>/dev/null; then
 		actions="${actions}show "
-	elif ! $TMUX has-session -t pipe 2>/dev/null; then
+	elif ! tmuxdo has-session -t pipe 2>/dev/null; then
 		say "tmux pipe 重造败"; exit 1
 	fi
 fi

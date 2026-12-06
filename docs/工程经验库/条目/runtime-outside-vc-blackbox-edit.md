@@ -6,7 +6,7 @@ risk: high
 status: verified
 keywords: [版本控制外, 黑箱改, 运行位, pipewatch, 监视者无人监视, 单向正本, symlink]
 scope: [部署, 监控面, /opt/o-research/bin, resident_units]
-summary: 常驻运行位件不在任何 git 仓=黑箱改无征兆——无史无回滚无复审，坏编辑=监控盲死（监视者无人监视的递归洞）。O-70100 实案：pipewatch.py 在 /opt/o-research/bin 原地被两 agent 一夜迭改。正解=码面入仓正本+运行位单向引用（symlink 或直接读仓），部署=git ff→mtime→自载，黑箱改运行位=改部署树工作面下拍 pull 即覆。
+summary: 常驻运行位件不在任何 git 仓=黑箱改无征兆——无史无回滚无复审，坏编辑=监控盲死（监视者无人监视的递归洞）。O-70100 实案：pipewatch.py 在 /opt/o-research/bin 原地被两 agent 一夜迭改。正解=仓内正本+部署 reconcile 单向拷贝运行 artifact；symlink 直读仓曾被否——黑箱经 symlink 会脏 /opt/o 部署树而非被覆盖。
 first_seen: 2026-12-06
 last_verified: 2026-12-06
 skills: []
@@ -17,6 +17,8 @@ evidence_refs:
     ref: tools/pipewatch/pipewatch.py（首 commit=运行位 sha1 13115c2a7131316c3ad9676fff5562f7bf6beeb0 历史抢救）
   - type: code
     ref: deploy/o-pipewatch.service（gen 常驻环入册 resident_units oci单元）
+  - type: code
+    ref: scripts/pipewatch_reconcile.sh（仓内正本→运行artifact单向拷贝闭路）
 ---
 
 # 运行位件版本控制外=黑箱改无征兆——监视者无人监视的递归洞
@@ -34,13 +36,14 @@ evidence_refs:
 ## 正解（O-70100 落地形态）
 
 - **单向正本**：码面入仓（`tools/pipewatch/pipewatch.py`），
-  运行位 `/opt/o-research/bin/pipewatch.py` 降格 symlink 指仓件
-  ——禁双正本并存；运行位直接读仓亦可（systemd ExecStart 指仓径）。
-- **部署=自载**：git ff 更新仓件→mtime 变→gen/show 环
-  `os.path.getmtime(__file__)` 自 execv 重载零停机——
-  部署管道零新增件。
-- **黑箱改物理封闭**：改运行位=穿 symlink 改 `/opt/o` 部署树
-  工作面——下拍 pull/部署即覆或 dirty 拒合，静默漂移绝种。
+  运行位 `/opt/o-research/bin/pipewatch.py` 只是部署 artifact，
+  由 `scripts/pipewatch_reconcile.sh` 单向拷贝收敛——禁双正本并存。
+- **部署=reconcile**：deploy_watch tree-sync 后调用 reconcile；
+  runtime/unit 漂移才修，稳态幂等零刷屏。gen 常驻归 systemd，
+  show 归 tmux/watchdog，避免双源竞写状态文件。
+- **黑箱改物理封闭**：黑箱改运行 artifact 不脏 `/opt/o` 部署树，
+  下一拍 reconcile 直接覆回。symlink 直读仓方案已被否：它会把
+  黑箱编辑传导成 `/opt/o` 部署树脏面，不是真正封闭。
 - **常驻件入册**：gen 环立 `deploy/o-pipewatch.service`
   （Type=simple Restart=always）+ `docs/resident_units.txt`
   登记——check_resident_units 对拍闸在案，新常驻监控面
