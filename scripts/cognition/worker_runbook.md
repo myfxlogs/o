@@ -123,10 +123,15 @@ psql "$FIN_DSN" -qAt -c "SELECT seat,ts FROM ops_event
 
 ```bash
 psql "$FIN_DSN" -c "INSERT INTO ops_event(seat,event,ticket,note)
-  VALUES('施工席','处置','','工单#<id> 完工回执——<干了什么一句话>;
-  证据=<sha∨文件径∨部署ts∨实测行>;建议销|复验点=<若需唤知复验>')"
+  VALUES('施工席','处置','','工单#<id> 完工回执 lane=direct|train——<干了什么一句话>;
+  支=<支名> 尖=<sha>;证据=<sha∨文件径∨部署ts∨实测行>;建议销|复验点=<若需唤知复验>')"
 ```
 
+- **`lane=` 机读键必含**（工单O-70030）：`lane=direct`=直部署道——
+  deploypipe.sh 接力（戳→复审→ff合master→落成→清场全程零会话）；
+  `lane=train`=列车道（钱径全谱/land_scope REVIEW 面——land_queue
+  班期合）。缺省视同 train（旧回执兼容）。**零钱径工程票回执必带
+  `lane=direct`**——不带=deploypipe 不消费=直部署断链。
 - **字面『完工回执』键字必含**：land_queue review_ok 按词面配对回执席
   定作者席（#22975——『完工推支候审』散文词不配即分席不可证支永晾），
   换词=回执失效。
@@ -134,6 +139,28 @@ psql "$FIN_DSN" -c "INSERT INTO ops_event(seat,event,ticket,note)
   （唤知销票引证面就是验这个）。
 - 干一半断=写处置行「接续——<进度锚>」——下个会话（或唤知收养）
   按锚续，不烂尾不丢账。
+
+### ③a-免陪跑 直部署收口契（工单O-70030/D-cog1②）
+
+零钱径工程票（land_scope 判 FREE∨票面明标直部署）**收口点=「推支+
+回执+check_all 起手」三件齐即退场**——戳/复审/合master/清场全归
+deploypipe.sh 机器接力（o-deploypipe.timer 5min 拍），**会话禁在
+原地陪跑轮询等戳**（check_all 零 token 但陪跑烧步=会计冤案实证，
+工人 18min 撞 60 步帽死亡案在册）。
+
+三件清单（缺一=接力断）：
+1. `git push origin <支>`——支尖上远端（deploypipe 亦会补推，但
+   复审面须见新尖，先推省一拍）；
+2. 完工回执带 `lane=direct 支=<支> 尖=<sha>`——deploypipe 绑定键；
+3. detached check_all 起手（戳产线——会话件亡 deploypipe 自愈补验）：
+
+```bash
+SHA=$(git rev-parse HEAD)
+systemd-run --user --unit=o-dpcheck-${SHA:0:12} --collect   --property=RuntimeMaxSec=7200   --property=WorkingDirectory="$PWD"   bash scripts/check_all.sh
+```
+
+起手后**立即写会话收口行退场**——戳落/deploypipe 推 master/落成
+清场皆非会话事；复审过行由复审席照常消费（sha 钉同尖不变）。
 
 ### ③b 候审支复审——land_queue 前段消费者（工单#23795）
 
