@@ -83,3 +83,89 @@ func TestRequestTxAtomic(t *testing.T) {
 		t.Fatalf("RequestTx 应 gap+榜行各一（got gap=%d board=%d）", gapN, boardN)
 	}
 }
+
+// O-70070 锚桩：ExpansionPaused 三态——键缺=fail-open false/
+// true=抑发/false=放行;键在册值翻转语义精确。
+func TestExpansionPausedTriState(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = pool.Exec(ctx, "DELETE FROM app_config WHERE key='venue.expansion.paused'")
+	if ExpansionPaused(ctx, pool) {
+		t.Fatal("键缺应fail-open false")
+	}
+	_, err := pool.Exec(ctx, "INSERT INTO app_config(key,value) VALUES('venue.expansion.paused','true')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ExpansionPaused(ctx, pool) {
+		t.Fatal("true应抑发")
+	}
+	if _, err := pool.Exec(ctx, "UPDATE app_config SET value='false' WHERE key='venue.expansion.paused'"); err != nil {
+		t.Fatal(err)
+	}
+	if ExpansionPaused(ctx, pool) {
+		t.Fatal("false应放行")
+	}
+	_, _ = pool.Exec(ctx, "DELETE FROM app_config WHERE key='venue.expansion.paused'")
+}
+
+// O-70070 锚桩②：近拒反哺+抑制说明行。rejected<30d=抑发；更新的 fulfilled
+// 行=解禁；>30d=重评放行。Note 24h 同 venue 幂等一行。
+func TestExpansionCredentialSuppressedFeedback(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO app_config(key,value) VALUES('venue.expansion.paused','false')
+		ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`); err != nil {
+		t.Fatal(err)
+	}
+	venue := "supp70070"
+	if sup, _ := ExpansionCredentialSuppressed(ctx, pool, venue); sup {
+		t.Fatal("无 rejected 行不应抑制")
+	}
+	if err := Request(ctx, pool, "credential", venue, "venue-credential", `{"ask":"请供凭据"}`); err != nil {
+		t.Fatal(err)
+	}
+	var gapID int64
+	if err := pool.QueryRow(ctx, `SELECT id FROM fin_condition_gap
+		WHERE kind='credential' AND venue=$1 AND surface='venue-credential' AND state='pending'`, venue).Scan(&gapID); err != nil {
+		t.Fatal(err)
+	}
+	if err := Resolve(ctx, pool, gapID, "rejected", "业主暂不扩"); err != nil {
+		t.Fatal(err)
+	}
+	sup, reason := ExpansionCredentialSuppressed(ctx, pool, venue)
+	if !sup || !strings.Contains(reason, "rejected<30d") {
+		t.Fatalf("近拒应抑制并携因: sup=%v reason=%q", sup, reason)
+	}
+	for i := 0; i < 2; i++ {
+		if err := NoteExpansionSuppression(ctx, pool, venue, "test", reason); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var notes int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE event='条件抑制' AND note LIKE 'venue=`+venue+` %'`).Scan(&notes); err != nil || notes != 1 {
+		t.Fatalf("抑制说明行应24h幂等一行: n=%d err=%v", notes, err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_condition_gap(kind,venue,surface,state,resolved_at,resolve_note)
+		VALUES('credential',$1,'venue-credential','fulfilled',now(),'凭据已供')`, venue); err != nil {
+		t.Fatal(err)
+	}
+	if sup, _ := ExpansionCredentialSuppressed(ctx, pool, venue); sup {
+		t.Fatal("更新 fulfilled 行后应解禁")
+	}
+	oldVenue := "supp70070old"
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_condition_gap(kind,venue,surface,state,resolved_at,resolve_note)
+		VALUES('credential',$1,'venue-credential','rejected',now()-interval '31 days','旧拒')`, oldVenue); err != nil {
+		t.Fatal(err)
+	}
+	if sup, _ := ExpansionCredentialSuppressed(ctx, pool, oldVenue); sup {
+		t.Fatal("31d 前旧拒应出抑制窗放行重评")
+	}
+}

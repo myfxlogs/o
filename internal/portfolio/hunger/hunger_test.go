@@ -155,6 +155,10 @@ func TestRespondSequenceRunsAllStepsWithRows(t *testing.T) {
 		ON CONFLICT (venue) DO UPDATE SET state='recommended',kyc_ok=true`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO app_config(key,value) VALUES('venue.expansion.paused','false')
+		ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`); err != nil {
+		t.Fatal(err)
+	}
 	rep := &Report{Triggered: true, WindowDays: 3, Reasons: []string{"zero_proposal:桩景"}}
 	steps, err := s.Respond(ctx, rep)
 	if err != nil {
@@ -200,6 +204,43 @@ func TestRespondSequenceRunsAllStepsWithRows(t *testing.T) {
 		`SELECT count(DISTINCT note) FROM ops_event WHERE event='饥饿响应' AND ticket=''`,
 	).Scan(&evn); err != nil || evn < 4 {
 		t.Fatalf("步事件行不齐: %d", evn)
+	}
+}
+
+// O-70070 锚桩：扩面暂停全局闸下 venue 推进零新请托、抑制说明行在案，
+// Note 不得把 recommended 误报成零候选；重跑说明行 24h 幂等。
+func TestVenueAdvanceExpansionPausedSuppression(t *testing.T) {
+	s, pool := hungerFixture(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO app_config(key,value) VALUES('venue.expansion.paused','true')
+		ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_venue_candidate(venue,kind,state,kyc_ok)
+		VALUES('pausev70070','cex-perp','recommended',true)
+		ON CONFLICT (venue) DO UPDATE SET state='recommended',kyc_ok=true`); err != nil {
+		t.Fatal(err)
+	}
+	var step StepResult
+	for i := 0; i < 2; i++ {
+		var err error
+		step, err = s.stepVenueAdvance(ctx, &Report{})
+		if err != nil {
+			t.Fatalf("venue推进拍%d: %v", i+1, err)
+		}
+	}
+	var gaps int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_condition_gap
+		WHERE kind='credential' AND venue='pausev70070'`).Scan(&gaps); err != nil || gaps != 0 {
+		t.Fatalf("扩面暂停应零请托: n=%d err=%v", gaps, err)
+	}
+	if !strings.Contains(step.Note, "抑制1个") || !strings.Contains(step.Note, "全抑制=零推进") {
+		t.Fatalf("步note应如实载抑制非零候选: %s", step.Note)
+	}
+	var notes int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE event='条件抑制' AND note LIKE 'venue=pausev70070 %'`).Scan(&notes); err != nil || notes != 1 {
+		t.Fatalf("抑制说明行应在案且24h幂等: n=%d err=%v", notes, err)
 	}
 }
 
