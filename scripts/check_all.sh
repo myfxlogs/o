@@ -411,4 +411,7 @@ if [ "$BRIDGE_DEFERRED" = 1 ]; then
   exit 0
 fi
 date -Is > "$STAMP.tmp.$$" && mv -f "$STAMP.tmp.$$" "$STAMP"   # 原子发布——tmp写毕rename,mirror_push/pre-push 永不见半戳
+# 事件触发单文件：o-green-stamp.path 改盯此件 PathChanged。戳本体持久存在
+# （pre-push 证据）不能作 Exists 触发面，否则几千旧戳恒真=10s环路。
+printf '%s %s\n' "$(git rev-parse HEAD)" "$(date -Is)" > "$GITDIR/check-green-trigger"
 echo "✅ [check-all] 全链绿（mode=$MODE）——戳落 $STAMP" >&2

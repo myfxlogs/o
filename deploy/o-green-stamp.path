@@ -1,9 +1,10 @@
 # o-green-stamp.path —— GW-001 段A 绿戳文件事件件：check_all 盖戳
 # （scripts/check_all.sh→git-common-dir/check-green-<SHA>）落件即触发
 # o-mirror-push.service——镜面推主径由 15min timer 改事件驱动
-# （timer 留作漏缝兜底）。PathExistsGlob 实测语义（systemd 255）：
-# 仅「新匹配件出现」触发——.git 常规 churn（index/FETCH_HEAD 等非
-# 匹配件）不误触；戳龄/HEAD包含/ff 三闸仍在 mirror_push 内裁。
+# （timer 留作漏缝兜底）。触发面根修（O-70150）：戳本体是持久证据，PathExistsGlob 对几千旧戳恒真
+# →mirror_push/deploy_watch 10s环路。check_all 落戳后改写单一
+# check-green-trigger，path 只盯该文件变更；戳龄/HEAD包含/ff 三闸仍在
+# mirror_push 内裁。
 # 2026-11-11 产线实证：裸 check-green-* 把 .mode/.deferred 侧件+戳域
 # rm/recreate churn 全计触发——check_all 跑期每分钟级 mirror_push→
 # ExecStartPost→deploy_watch rc=1 刷屏（HEAD 未推时）。glob 收窄=
@@ -12,7 +13,7 @@
 Description=o-green-stamp 绿戳落件触发镜面推
 
 [Path]
-PathExistsGlob=/opt/o/.git/check-green-[0-9a-f]???????????????????????????????????????
+PathChanged=/opt/o/.git/check-green-trigger
 Unit=o-mirror-push.service
 
 [Install]
