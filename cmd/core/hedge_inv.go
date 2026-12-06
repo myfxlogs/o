@@ -123,6 +123,21 @@ func deriveInventory(ctx context.Context, pool *pgxpool.Pool, src hedgeBinanceSr
 	if !hedgeInvWriteDue(last, lastTs, time.Now(), found, inv) {
 		return nil
 	}
+	// O-70240 入账感知：库存环比上行≥eps=入账事件——level≠event 根修
+	// （mined_inventory 是量不是事；业主负反馈#75757「入账零响应」实证
+	// 断点=②认知——入账不成事件无处置环可见）。独立 ticket=处置环/
+	// 账页可查「入账到达」；对冲面检查归 hedge 拍尾照旧（hedge_gap/
+	// hedge_exec 在案）。先写本行再写量行——本行写败=err 上抛下拍
+	// 重试双行同出（零丢失向）；量行写败=下拍 last 未变→本行重写
+	// 一次=有界重影非静默漏（重影<漏报——入账事件不许蒸发）。
+	if found && inv-last >= hedgeInvEpsBTC {
+		infeedNote := fmt.Sprintf("挖矿入账感知：库存 %.6f→%.6f BTC（+%.6f）——对冲面检查归 hedge 拍尾（hedge_gap/hedge_exec 在案）",
+			last, inv, inv-last)
+		if _, err := pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note)
+			VALUES('探测席','量表','mining_infeed',$1)`, infeedNote); err != nil {
+			return fmt.Errorf("入账感知行落败: %w", err)
+		}
+	}
 	sem, _ := json.Marshal(map[string]any{"btc_qty": inv, "src": "derive"})
 	note := fmt.Sprintf("mined_inventory auto derive：现货 %.6f+活期 %.6f−应付 %.6f=库存 %.6f BTC（DCI在持 %.6f 不入对冲基数——已带call封顶;venue 实读推导）",
 		spot["BTC"], earnBTC, payable, inv, dciBTC)

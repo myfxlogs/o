@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -122,6 +123,10 @@ func TestDeriveInventoryAnchor(t *testing.T) {
 	if qty < 0.0042-1e-9 || qty > 0.0042+1e-9 {
 		t.Fatalf("新行 qty 应=0.0042: %v", qty)
 	}
+	// O-70240：环比上行≥eps=入账事件——mining_infeed 独立 ticket 落账。
+	if n := hedgeRows(t, pool, "mining_infeed"); n != 1 {
+		t.Fatalf("入账上行应落 mining_infeed 一行: %d", n)
+	}
 }
 
 // 验收③：venue 读败→零行（不写0谎报——三读源逐一断验）。
@@ -188,6 +193,50 @@ func TestDeriveInventoryHeartbeat(t *testing.T) {
 	// 差=0<eps 但龄13h>12h→心跳补行。
 	if n := hedgeRows(t, pool, "mined_inventory"); n != 2 {
 		t.Fatalf("心跳应补行: mined_inventory=%d 期望2", n)
+	}
+}
+
+// O-70240 入账感知三态：上行→mining_infeed 行；下行/同值→零行；
+// 首行（found=false 基线建立）→零行（非入账事件）。
+func TestDeriveInventoryInfeed(t *testing.T) {
+	pool, _ := hedgeFixture(t)
+	ctx := context.Background()
+	src := &hedgeStubBinance{
+		spot: map[string]float64{"BTC": 0.010},
+		earn: []binanceexec.EarnPositionRow{earnRow(t, "BTC", 0.0)},
+	}
+	// 首行=基线建立——非入账事件零 infeed 行。
+	if err := deriveInventory(ctx, pool, src); err != nil {
+		t.Fatal(err)
+	}
+	if n := hedgeRows(t, pool, "mining_infeed"); n != 0 {
+		t.Fatalf("首行基线不应落 infeed: %d", n)
+	}
+	// 下行（现货减半→库存降）→零 infeed。
+	src.spot = map[string]float64{"BTC": 0.005}
+	if err := deriveInventory(ctx, pool, src); err != nil {
+		t.Fatal(err)
+	}
+	if n := hedgeRows(t, pool, "mining_infeed"); n != 0 {
+		t.Fatalf("下行不应落 infeed: %d", n)
+	}
+	// 上行回补（+0.005≥eps）→infeed 一行，note 载新旧值。
+	src.spot = map[string]float64{"BTC": 0.010}
+	if err := deriveInventory(ctx, pool, src); err != nil {
+		t.Fatal(err)
+	}
+	if n := hedgeRows(t, pool, "mining_infeed"); n != 1 {
+		t.Fatalf("上行应落 infeed 一行: %d", n)
+	}
+	var note string
+	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
+		WHERE ticket='mining_infeed' ORDER BY id DESC LIMIT 1`).Scan(&note); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"0.005000", "0.010000", "+0.005000"} {
+		if !strings.Contains(note, want) {
+			t.Fatalf("infeed note 应载新旧值与差量（缺 %q）: %s", want, note)
+		}
 	}
 }
 
