@@ -1,0 +1,16 @@
+# o-pipewatchdog.service —— pipewatch 运行面 1min reconcile 拍壳（O-70160）：
+# 旧 /opt/o-research/bin/pipewatchdog.sh 是版本控制外常驻 shell loop，
+# 2026-12-06 实证其死後零 supervisor、末log停 10:26 而进程不在。正形=
+# timer 唤 oneshot，每拍跑仓内 scripts/pipewatch_reconcile.sh——每次取
+# 当前仓码、systemd 管拍程、无 watchdog 自身失监递归。
+[Unit]
+Description=o-pipewatchdog pipewatch运行面1min reconcile拍壳
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/o
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/o/scripts/pipewatch_reconcile.sh
+TimeoutStartSec=45s
+NoNewPrivileges=true

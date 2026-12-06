@@ -2,9 +2,10 @@
 # 归编——码面正本=tools/pipewatch/pipewatch.py，运行位=部署 reconcile
 # 拷出的 artifact（/opt/o-research/bin/pipewatch.py）单向正本；
 # gen常驻帧环入册 resident_units，L0器官心跳/L1票本位/L2堵点/L3吞吐
-# 投影全在本件。show面=tmux pipe pane 由 /opt/o-research/bin/pipeup.sh+
-# pipewatchdog.sh 维护——tmux 须交互会话非 systemd 管；gen 监督权单一
-# 归本单元，外部拉起件只在单元缺席时作 bootstrap fallback，零双写）。
+# 投影全在本件。show面=tmux pipe pane 由 o-pipewatchdog.timer→
+# scripts/pipewatch_reconcile.sh 1min reconcile 维护（O-70160——旧
+# /opt/o-research/bin/pipeup.sh+pipewatchdog.sh 黑箱 loop 退役）；
+# gen 监督权单一归本单元，零双写）。
 # 部署径：git ff 落地正本 → deploy_watch 调 scripts/pipewatch_reconcile.sh
 # 对拍拷运行 artifact → mtime 变 → gen/show os.execv 自载零停机；黑箱改
 # 运行位不脏 /opt/o 部署树，下一拍 reconcile 物理覆回。

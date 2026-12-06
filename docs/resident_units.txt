@@ -34,13 +34,13 @@ cmd/simdrill|cmd入口|日拍cron+手动|SG o-core镜像|执行径演习臂—�
 cmd/sweeper|cmd入口|常驻（日拍+30s beat）|OCI o-sweeper|PG-md清道夫——分库保留账日拍+采集臂修复环+roster beat（清道夫-md）
 cmd/trxpolldiag|cmd入口|按需一次性|dev/OCI|流水零行诊断件——TxsCollector单次Poll全链取证，只读链上+真账回填
 #
-# ── deploy 单元件（19 件——deploy/**/*.service 全量）─────────────────
+# ── deploy 单元件（20 件——deploy/**/*.service 全量）─────────────────
 # 长驻单元（Type≠oneshot，Restart=always/simple）
 o-eventbus|oci单元|常驻|OCI|事件总线OCI用户级单元——%h/o-research/bin/eventbus裸二进制，绑127.0.0.1:15436
 o-feishu-bridge|oci单元|常驻|dev(models)|飞书交互端dev用户级单元——go run ./cmd/feishubridge随/opt/o merge自取新码
 o-mech|oci单元|常驻|dev(models)|事件总线订阅唤醒臂——tools/mechwake订阅dm/mech→unit触发，ExecStopPost唤+timer兜底
 o-oci-bus-tunnel|oci单元|常驻|dev(models)|dev→OCI反向隧道——ssh -L 15436→OCI eventbus，restrict+permitopen专钥无壳
-o-pipewatch|oci单元|常驻|dev(models)|工厂层主监控——tools/pipewatch gen帧环（L0器官心跳/L1票本位/L2堵点/L3吞吐投影）；show面=tmux pipe pane经pipeup/watchdog维护（deploy/o-pipewatch.service）
+o-pipewatch|oci单元|常驻|dev(models)|工厂层主监控——tools/pipewatch gen帧环（L0器官心跳/L1票本位/L2堵点/L3吞吐投影）；show面=tmux pipe pane经o-pipewatchdog 1min reconcile维护（deploy/o-pipewatch.service）
 o-projector|oci单元|常驻|OCI|投影臂OCI用户级单元——/opt/o-projector/o-projector裸二进制+env契约
 o-readcred-tunnel|oci单元|常驻|dev(models)|readcred隧道dev:5545→SG:8095——只读钥boot内存取面，restrict+permitopen
 o-research|oci单元|常驻|OCI|研究域节点OCI用户级单元——/opt/o-research/o-research裸二进制+env契约
@@ -55,12 +55,13 @@ o-deploypipe|oci单元|5min|dev(models)|直部署接力拍壳——→scripts/de
 o-ops-relay|oci单元|15min(:8错峰)|dev(models)|RSI工作面摆渡拍壳——→scripts/ops_relay.sh收口/审计行→业主屏
 o-ops-relay-urgent|oci单元|1min|dev(models)|RSI急件摆渡拍壳——→scripts/ops_relay.sh urgent，P1/环死/部署升件即发
 o-overwatch|oci单元|6h|dev(models)|外监工哨拍壳——→tools/overwatch监账扫+飞书活卡原刷（部署前工具未落=静默退）
+o-pipewatchdog|oci单元|1min|dev(models)|pipewatch运行面reconcile拍壳——→scripts/pipewatch_reconcile.sh runtime/unit/gen/show/stale五面收敛（O-70160，旧黑箱pipeup/watchdog退役）
 o-research-dispatch|oci单元|15min|dev(models)|研究机触发拍壳——→scripts/cognition/dispatch_research.sh五触发唤研究席会话
 o-unit-watch|oci单元|5min|dev(models)|建制单元本机查件拍壳——→scripts/unit_watch.sh systemctl实查差分落账
 o-worker-dispatch|oci单元|15min|dev(models)|施工机触发拍壳——→scripts/cognition/dispatch_worker.sh OPEN工单唤施工席会话
 o-wakebus|oci单元|常驻(事件驱ev_work+漏唤timer兜底)|dev(models)|工作面唤醒总线——LISTEN ev_work攒批窗→按行(event,note)路由踹o-*-dispatch/o-land-queue单元，派发器幂等自闸（工单O-32300，tools/wakebus+deploy/o-wakebus.service）
 #
-# ── 定时脚本 payload（9 件——deploy oneshot ExecStart scripts/*.sh）──
+# ── 定时脚本 payload（10 件——deploy oneshot ExecStart scripts/*.sh）──
 scripts/audit/dispatch.sh|定时脚本|6h|dev(models)|审计机触发拍本体——域册轮换唤审计会话（o-audit-dispatch.service ExecStart）
 scripts/cognition/dispatch.sh|定时脚本|15min|dev(models)|唤知机触发拍本体——扫信号面达阈→systemd-run单飞唤知会话（o-cognition-dispatch.service ExecStart）
 scripts/cognition/dispatch_research.sh|定时脚本|15min|dev(models)|研究机触发拍本体——五触发（intake_dry/breed_dry/求知票/venue推荐/venue新品新类vcenclass日闸）唤研究席（o-research-dispatch.service ExecStart）
@@ -71,3 +72,4 @@ scripts/mirror_push.sh|定时脚本|15min+事件|dev(models)|镜面推本体—�
 scripts/deploypipe.sh|定时脚本|5min|dev(models)|直部署接力本体——lane=direct绑定→三要件(戳/复审/支尖)→推支+ff合master+落成簿记+清场；ff败机械重并续轮（o-deploypipe.service ExecStart）
 scripts/ops_relay.sh|定时脚本|15min/1min|dev(models)|RSI摆渡本体——收口/审计行→飞书业主屏；urgent档=P1急件即发（o-ops-relay/.urgent.service ExecStart）
 scripts/unit_watch.sh|定时脚本|5min|dev(models)|建制单元查件本体——ops.unit_registry期望×systemctl实查差分落账+beat覆写（o-unit-watch.service ExecStart）
+scripts/pipewatch_reconcile.sh|定时脚本|1min|dev(models)|pipewatch运行面reconcile本体——artifact/unit/gen/show/stale五面收敛+簿记（o-pipewatchdog.service ExecStart）

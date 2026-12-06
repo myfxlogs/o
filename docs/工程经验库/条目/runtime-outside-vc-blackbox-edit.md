@@ -51,6 +51,6 @@ evidence_refs:
 
 ## 残余面（同坑未收编——后续票候选）
 
-`/opt/o-research/bin/` 余下 pipeup.sh/pipewatchdog.sh/pipewatch.sh
-（v1 bash 旧版）/testrun.sh 仍版本控制外——调用面已改齐指仓径，
-但件本体黑箱改径仍开，同法可收。
+`/opt/o-research/bin/` 余下 pipewatch.sh（v1 bash 旧版）/testrun.sh
+仍版本控制外——同法可收。pipeup.sh/pipewatchdog.sh 已由 O-70160
+收编为仓内正本 shim+reconcile 单向拷贝 artifact，不再是未治黑箱面。

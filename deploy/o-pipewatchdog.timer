@@ -1,0 +1,10 @@
+[Unit]
+Description=o-pipewatchdog pipewatch运行面1min reconcile拍
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
