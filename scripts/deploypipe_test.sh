@@ -56,7 +56,17 @@ printf '%s\n' "$sql" >> "${PSQL_LOG:-/dev/null}"
 [[ "$sql" == *"count(*)"* && "$sql" == *"直部署补验"* ]] && { echo "${T_BUYAN:-0}"; exit 0; }
 [[ "$sql" == *"count(*)"* && "$sql" == *"直部署重验"* ]] && { echo "${T_CHONGYAN:-0}"; exit 0; }
 [[ "$sql" == *"extract(epoch"* ]] && { echo "${T_RAGE:-10}"; exit 0; }
-[[ "$sql" == *"复审过"* && "$sql" == *"sha="* ]] && { [ "${T_REVIEW_OFF:-0}" = "1" ] && exit 0; echo 1; exit 0; }
+[[ "$sql" == *"dp:rok"* ]] && { printf '%s' "${T_ROK_SHAS:-}"; exit 0; }
+[[ "$sql" == *"复审过"* && "$sql" == *"sha="* ]] && {
+  [ "${T_REVIEW_OFF:-0}" = "1" ] && exit 0
+  # O-70260：T_REVIEW_SHA 在场=复审行载该全sha——字面尖查询精确命中才
+  # 返 1（祖先放行走 dp:rok+git merge-base 真判，桩面只证消费语义）。
+  if [ -n "${T_REVIEW_SHA:-}" ]; then
+    _rsha=$(printf '%s' "$sql" | grep -oE '[0-9a-f]{40}' | head -1)
+    [ "$_rsha" = "$T_REVIEW_SHA" ] && { echo 1; exit 0; }
+    exit 0
+  fi
+  echo 1; exit 0; }
 exit 0
 EOF
 chmod +x "$T/bin/psql"
@@ -158,5 +168,29 @@ git -C "$T/repo" checkout -q --detach "$BASE"
 OUT=$(BR="$BR2" SHA="$SHA2" run_dp)
 grep -q "重并冲突" "$T/inserts.log" && ok "冲突落账行在案" || { bad "冲突落账缺"; echo "$OUT"; }
 [ -s "$T/inserts.log" ] && ! grep -q "直部署续 支=$BR2" "$T/inserts.log" && ok "冲突不产续行(不烧轮)" || bad "冲突仍产续行"
+
+# ══ 案⑥ 复审sha=绑定尖祖先→放行（O-70260 祖先语义）══
+# 绑定尖=M2（支两 commit 后尖），复审钉 M1（祖先）——直部署 ff 链
+# rebase/merge 移位常态形；git merge-base 真判祖先非桩面空转。
+BR=fix/90036-anc; M1=$(mk_branch "$BR" anccase)
+_ancf="anc2_$(printf '%s' "$BR" | tr '/' '_').txt"
+echo anc2 > "$T/repo/$_ancf"
+git -C "$T/repo" add "$_ancf" && git -C "$T/repo" commit -qm "anc second"
+SHA=$(git -C "$T/repo" rev-parse "$BR"); git -C "$T/repo" checkout -q --detach "$BASE"
+stamp "$SHA"
+: > "$T/inserts.log"; : > "$T/push.log"
+OUT=$(T_REVIEW_SHA="$M1" T_ROK_SHAS="$M1" run_dp)
+echo "$OUT" | grep -q "落成" && ok "祖先复审放行落成" || { bad "祖先复审未放行——70260病复"; echo "$OUT"; }
+grep -q "master" "$T/push.log" && ok "祖先案 master 推送实证" || bad "祖先案 master 推送缺"
+
+# ══ 案⑦ 复审sha=无关→仍拒（真无关不松——禁线）══
+BR=fix/90037-unrel; SHA=$(mk_branch "$BR" unrelcase); stamp "$SHA"
+# 无关 sha=另一支尖（非本支祖先）
+BRX=fix/90037-other; SHAX=$(mk_branch "$BRX" othercase)
+git -C "$T/repo" checkout -q --detach "$BASE"
+: > "$T/inserts.log"; : > "$T/push.log"
+OUT=$(T_REVIEW_SHA="$SHAX" T_ROK_SHAS="$SHAX" run_dp)
+echo "$OUT" | grep -q "复审未至" && ok "无关复审sha仍拒(复审未至)" || { bad "无关复审sha竟放行——祖先语义过宽"; echo "$OUT"; }
+[ ! -s "$T/push.log" ] && ok "无关案零推送" || bad "无关案有推送"
 
 echo ""; echo "deploypipe_test: PASS=$PASS FAIL=$FAILN"; [ "$FAILN" = 0 ]

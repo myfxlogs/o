@@ -113,10 +113,21 @@ stamp_age_s() { # $1=sha → stdout=绿戳秒龄；戳缺席=rc1
 	[ -n "$GD" ] && [ -f "$GD/check-green-$1" ] || return 1
 	echo $(( $(date +%s) - $(stat -c %Y "$GD/check-green-$1" 2>/dev/null || echo 0) )) # tolerate: stat 败=0→age 巨大判陈 fail-closed
 }
-review_ok() { # $1=sha全量 → rc0=闸形复审过行在案（sha 钉同尖）
+review_ok() { # $1=br $2=sha全量 → rc0=闸形复审过行在案（sha 钉同尖
+	# 或其祖先——O-70260 祖先语义：直部署 ff 链 rebase/merge 移位常态，
+	# 复审钉内容祖先非字面尖；复审 sha 与绑定尖无关仍拒）
 	[ -n "$DSN" ] || return 1
 	q "SELECT 1 FROM ops_event
-		WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*$1' LIMIT 1" | grep -q .
+		WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*$2' LIMIT 1" | grep -q . && return 0
+	local bre rs
+	bre=$(bre_esc "$1")
+	for rs in $(q "SELECT DISTINCT substring(note from 'sha=([0-9a-f]{40})') FROM ops_event /* dp:rok */
+		WHERE note ~ '^复审过[[:space:]]*sha=[0-9a-f]{40}'
+		AND note ~ '${bre}([^0-9A-Za-z/_-]|\$)'"); do
+		[ "$rs" = "$2" ] && continue
+		git merge-base --is-ancestor "$rs" "$2" 2>/dev/null && return 0
+	done
+	return 1
 }
 landed() { # $1=支 $2=sha → rc0=「落成」行在案（同支尖只落一次）
 	local bre; [ -n "$DSN" ] || return 1; bre=$(bre_esc "$1")
@@ -305,8 +316,8 @@ while IFS='|' read -r br sha rid; do
 		fi
 		continue
 	fi
-	# b) 复审过行在案
-	if ! review_ok "$sha"; then
+	# b) 复审过行在案（尖本体或祖先证成——O-70260）
+	if ! review_ok "$br" "$sha"; then
 		say "等 $br@${sha:0:9}——戳在复审未至（唤知③b/复审席消费面在案）"
 		continue
 	fi

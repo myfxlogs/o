@@ -28,7 +28,7 @@ if [ -f "$GUARD" ]; then
 else
   verify_exec() { "$@"; } # tolerate: 自卫件双径缺席=直通（旧径语义）
 fi
-PG_NAMES=$(verify_exec docker ps --format '{{.Names}}' 2>/dev/null | tr '\n' ' ')
+PG_NAMES=$(verify_exec docker ps --format '{{.Names}}' 2>/dev/null || true) # tolerate: docker 缺席/查询败=按无 test PG 处理（同 check_all 径——行界须保，压平单行会使 lease 池名 grep 永空）
 testdb_lease_acquire "$PG_NAMES" || { echo "❌ 租约领取败（池空/超时）"; exit 1; }
 PORT=$(echo "${O_TEST_PG_DSN:-}" | grep -oE ':[0-9]+/' | tr -dc 0-9)
 echo "── 租约: port=$PORT shards=${O_TEST_SHARDS:-?} ──"

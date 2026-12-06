@@ -329,6 +329,18 @@ run_go_test() { # $1=fail-msg $2..=go test 参数（包集/./...）
     rm -f "$out"
     fail "$msg"
   fi
+  # O-70260 件④：ledger 测试耗时进量表面——go test ok 行逐包耗时
+  # 抽取落 ops_event（setup 税复发先于 1800s 超时可见；cached 行
+  # 无实测耗时剔除如实记）。写败静默退同 _checkall_gauge 律。
+  _ldur=$(grep -E '^ok[[:space:]]+o/internal/ledger.*[0-9.]+s[[:space:]]*$' "$out" \
+    | sed -E 's#^ok[[:space:]]+(o/internal/ledger[^[:space:]]*)[[:space:]]+([0-9.]+)s.*#\1=\2s#' \
+    | tr '\n' ' ')
+  if [ -n "$_ldur" ]; then
+    _ldsn=$(grep '^FIN_PG_DSN=' /opt/o-research/env 2>/dev/null | cut -d= -f2- | tr -d '"')
+    [ -n "$_ldsn" ] && verify_exec psql "$_ldsn" -qAt -c \
+      "INSERT INTO ops_event(seat,event,ticket,note) VALUES('跑席','量表','ledger_test_dur','${_ldur}')" \
+      >/dev/null 2>&1 || true # tolerate: 量表行写败不阻断——审计件非硬闸
+  fi
   rm -f "$out"
 }
 

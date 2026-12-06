@@ -80,6 +80,7 @@ case "$sql" in
   *rd:rc4_drift_shas*) echo "${T_DRIFT_SHAS:-?}";;  # 异sha闸形行 sha 集
   *rd:rc4_fmt_cnt*) echo "${T_FMT_CNT:-0}";;      # rc4 畸形复审过族行计数
   *rd:rc4_fmt_ev*) echo "${T_FMT_NOTE:-}";;       # 畸形行证据（review_format 最新行）
+  *rok:shas*) printf '%s' "${T_ROK_SHAS:-}";;     # O-70260 祖先语义——可接受复审sha集候选行（支关联闸形行 sha 列表；缺省空=仅尖本体）
   *ops_ticket_desk*unnest*|*unnest*ops_ticket_desk*)
     # 落成自动销票 desk∧回执闸桩（工单O-33182）：T_DESK_ROWS 行形
     # tid\tclosed(t/f/'')\tsusp(t/f)\trulable(t/f)\treceipt(t/f)——
@@ -114,8 +115,19 @@ case "$sql" in
     # 模拟 seat<>作者席 谓词：同席→空集（分席不可证不落）
     author="${T_AUTHOR_SEAT:-施工席}"
     [ -n "${T_ASEAT_STATE:-}" ] && [ -s "$T_ASEAT_STATE" ] && author=$(cat "$T_ASEAT_STATE")
-    [ "${T_REVIEW_OK:-0}" = 1 ] \
-      && [ "${T_REVIEW_SEAT:-唤知}" != "$author" ] && echo 1;;
+    { [ "${T_REVIEW_OK:-0}" != 1 ] || [ "${T_REVIEW_SEAT:-唤知}" = "$author" ]; } && exit 0
+    # O-70260 sha 集判定：T_REVIEW_SHA 在场=复审行载该全sha——须∈SQL
+    # 闸形 sha 交替集（尖|祖先…，祖先语义桩面实证）；缺省=旧径任配。
+    if [ -n "${T_REVIEW_SHA:-}" ]; then
+      _sha_set=$(printf '%s' "$sql" | grep -oE '\([0-9a-f]{40}(\|[0-9a-f]{40})*\)' | head -1 | tr -d '()')
+      _sha_ok=0
+      for _s in $(printf '%s' "$_sha_set" | tr '|' ' '); do
+        [ "$_s" = "$T_REVIEW_SHA" ] && _sha_ok=1
+      done
+      [ "$_sha_ok" = 1 ] && echo 1
+    else
+      echo 1
+    fi;;
   *落地败*LIMIT*) [ "${T_FAILROW:-0}" = 1 ] && echo 1;;
   *SELECT*note*ops_event*landq_starved*) echo "${T_STARVED_NOTE:-}";;
   *完工回执*)
@@ -1085,6 +1097,43 @@ run_lq T_REVIEW_OK=1 T_LANE=direct
 # STRANDED=三件缺一候选集——direct支连评估都不进，landq_starved 升件不应含其支名
 grep -q 'landq_starved.*fix/lane-strand\|fix/lane-strand.*landq_starved' "$T/psql.log" \
   && bad "lane=direct支混入滞留告警" || ok "lane=direct支不入滞留集"
+
+# ═══ O-70260 祖先语义：复审sha=候选尖祖先即合法；无关sha仍拒 ═══
+echo "== 祖先语义 复审sha=祖先放行 =="
+new_case
+# 支两 commit：T1=复审钉点（旧尖），T2=候选尖——T1 是 T2 祖先
+# （直部署律下 merge/rebase 移位常态形，O-70200 实票误判面）。
+(cd "$T/o" && git checkout -q -b fix/lqanc master \
+  && echo a1 > anc1.txt && git add -A && git commit -qm "wip anc1" \
+  && git push -qu origin fix/lqanc)
+T1=$(tip_of "$T/o" fix/lqanc)
+(cd "$T/o" && git checkout -q fix/lqanc \
+  && echo a2 > anc2.txt && git add -A && git commit -qm "wip anc2" \
+  && git push -qu origin fix/lqanc && git checkout -q master)
+T2=$(tip_of "$T/o" fix/lqanc)
+stamp "$T/o" "$T2"
+: > "$T/aseat_rows.tsv"
+printf '%s\t%s\t%s\t%s\n' 1 施工席 完工回执 "完工回执 fix/lqanc @ ${T1:0:9}——首报工" >> "$T/aseat_rows.tsv"
+# 复审行载 T1（旧尖）——候选尖 T2 以 T1 为祖先→祖先语义放行；
+# T_ROK_SHAS=T1 桩面=支关联闸形行 sha 列表含 T1，git merge-base 真判祖先。
+run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/lqanc T_TIP9="${T2:0:9}" \
+  T_REVIEW_OK=1 T_REVIEW_SHA="$T1" T_ROK_SHAS="$T1" T_AUTHOR_SEAT=施工席
+if landed "$T/o" "$T2"; then ok "复审sha=祖先放行落成"; else bad "祖先复审未放行——70260病复"; fi
+
+echo "== 祖先语义 无关复审sha仍拒 =="
+new_case
+mk_branch "$T/o" fix/lqbad feat_bad.txt bad
+TIP=$(tip_of "$T/o" fix/lqbad); stamp "$T/o" "$TIP"
+# 无关 sha=异支尖（非本支祖先——真无关仍判拒，禁线不松）。
+mk_branch "$T/o" fix/lqother feat_oth.txt oth
+OTHERTIP=$(tip_of "$T/o" fix/lqother)
+: > "$T/aseat_rows.tsv"
+printf '%s\t%s\t%s\t%s\n' 1 施工席 完工回执 "完工回执 fix/lqbad @ ${TIP:0:9}——首报工" >> "$T/aseat_rows.tsv"
+run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/lqbad T_TIP9="${TIP:0:9}" \
+  T_REVIEW_OK=1 T_REVIEW_SHA="$OTHERTIP" T_ROK_SHAS="$OTHERTIP" T_AUTHOR_SEAT=施工席 \
+  T_DRIFT_CNT=1 T_DRIFT_SHAS="$OTHERTIP"
+if landed "$T/o" "$TIP"; then bad "无关复审sha竟放行——祖先语义过宽"; else ok "无关复审sha仍拒"; fi
+grep -q "因=review_sha_drift" "$T/psql.log" && ok "无关sha分诊因=review_sha_drift" || bad "无关sha未分诊漂移"
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]

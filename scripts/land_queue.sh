@@ -210,11 +210,30 @@ lane_of() { # $1=br名 $2=tip9 → stdout=lane值(train|direct|空)
 		AND (note ~ ('$bre' || '([^0-9A-Za-z/_-]|\$)') OR note ~ '${2}')
 		ORDER BY id DESC LIMIT 1" | head -1
 }
+# review_ok_shas $br $tip → stdout=可接受复审sha集（ERE 交替式：
+# 尖本体+关联支复审行中经 git merge-base --is-ancestor 证成的祖先
+# sha——O-70260 祖先语义：直部署律下多票并行 ff 链 rebase/merge 移位
+# 常态，复审钉的是内容祖先非字面尖；复审 sha 与候选尖无关仍拒）。
+# 关联键=支名词边界（同 aseat 取行口径）；git 证败/sha 不在仓=不入集
+# （fail-closed 退字面尖旧径）。
+review_ok_shas() {
+	local br="$1" tip="$2" bre rshas rs ok="$tip"
+	bre=$(printf '%s' "$br" | sed 's/[][\\.*^$()+?{}|]/\\&/g') # tolerate: sed 恒 rc0——纯转义器非闸
+	rshas=$(q "SELECT DISTINCT substring(note from 'sha=([0-9a-f]{40})') FROM ops_event /* rok:shas */
+		WHERE note ~ '^复审过[[:space:]]*sha=[0-9a-f]{40}'
+		AND note ~ '${bre}([^0-9A-Za-z/_-]|\$)'
+		ORDER BY 1 DESC LIMIT 40")
+	for rs in $rshas; do
+		[ "$rs" = "$tip" ] && continue
+		git merge-base --is-ancestor "$rs" "$tip" 2>/dev/null && ok="$ok|$rs"
+	done
+	printf '%s' "$ok"
+}
 review_ok() { # $1=br名 $2=tip全sha → rc0=复审过行在且写行席≠完工/候审/施工收口回执席
 	# rc 分因（O-35491⑤/源票#35488——跳支日志三因合并串致唤知直造支
 	# 「回执缺」与「复审缺」不可分诊）：rc2=无DSN rc3=完工回执缺/作者席
 	# 不可证（分席不可证 fail-closed）rc4=复审过行缺/同席复审
-	local br="$1" tip="$2" bre aseat cseat
+	local br="$1" tip="$2" bre aseat cseat okre
 	[ -n "$DSN" ] || return 2
 	bre=$(printf '%s' "$br" | sed 's/[][\\.*^$()+?{}|]/\\&/g') # tolerate: sed 恒 rc0——纯转义器非闸
 	# O-38132 根修：回执判词=宣告位非引述位——契词须在行首窗（≤40 字符）
@@ -240,8 +259,11 @@ review_ok() { # $1=br名 $2=tip全sha → rc0=复审过行在且写行席≠完�
 	[ -n "$aseat" ] || return 3 # 作者席不可考=分席不可证→fail-closed
 	aseat=$(printf '%s' "$aseat" | tr -d "\"'\\")
 	[ "$aseat" = "落地件" ] && return 3
+	# O-70260 祖先语义：可接受复审 sha 集=尖本体+关联支复审行祖先证成
+	# sha（ROK_SHAS 全局——review_diag rc4 同口径复用不另造判据）。
+	ROK_SHAS=$(review_ok_shas "$br" "$tip"); okre="$ROK_SHAS"
 	q "SELECT 1 FROM ops_event
-		WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*${tip}'
+		WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*(${okre})'
 		AND seat <> '$aseat' LIMIT 1" | grep -q . || return 4
 	# O-68300 件B：复审独立性锚=同票施工收口行席——复审过行 seat 须≠
 	# 施工收口行 seat（收口席≠首回执席时旧 aseat 判据留自审自放缝，
@@ -256,12 +278,12 @@ review_ok() { # $1=br名 $2=tip全sha → rc0=复审过行在且写行席≠完�
 	if [ -n "$cseat" ] && [ "$cseat" != "落地件" ] && [ "$cseat" != "$aseat" ]; then
 		# 异席复审在案（≠aseat∧≠cseat）→ 件B 过
 		q "SELECT 1 FROM ops_event
-			WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*${tip}'
+			WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*(${okre})'
 			AND seat NOT IN ('$aseat','$cseat') LIMIT 1" | grep -q . && return 0
 		# 同席复审带「应急授权」→ 放行+记一笔（落地族事实行——event=处置
 		# 对落地件席 sem_gate 只放「工单#% 销」形，故用落地行载簿记）
 		if q "SELECT 1 FROM ops_event
-			WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*${tip}'
+			WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*(${okre})'
 			AND seat='$cseat' AND note ~ '应急授权' LIMIT 1" | grep -q .; then
 			[ -n "$DSN" ] && "$PSQL" "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
 				VALUES('落地件','落地','','复审同席应急放行 br=$br 尖=${tip:0:9}——复审过行席=$cseat=施工收口行席，复审 note 载『应急授权』显式行在案（O-68300 件B）" >/dev/null 2>&1 || true # tolerate: 簿记写败不阻放行判定
@@ -353,27 +375,30 @@ review_diag() { # $1=br $2=tip全sha $3=rc(3|4) → stdout="cause|evidence"
 	elif [ "$rrc" = "4" ]; then
 		# rc4 复审侧：①闸形行在案→席撞（same_seat）；②闸形行异sha→漂移；
 		# ③复审过族行畸形→format；④全无→absent。
+		# O-70260：可接受 sha 集=ROK_SHAS（review_ok 祖先语义同口径——
+		# 尖本体+祖先证成sha；未算=退字面尖旧径）。
+		local okset="${ROK_SHAS:-$tip}"
 		cnt=$(q "SELECT count(*) FROM ops_event /* rd:rc4_gate_cnt */
-			WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*${tip}'")
+			WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*(${okset})'")
 		cnt=$(printf '%s' "$cnt" | tr -d '[:space:]')
 		case "$cnt" in ''|*[!0-9]*) cnt=0;; esac
 		if [ "$cnt" -gt 0 ]; then
 			local seats
 			seats=$(q "SELECT string_agg(DISTINCT seat,',') FROM ops_event /* rd:rc4_gate_seats */
-				WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*${tip}'")
+				WHERE note ~ '^复审过[[:space:]]*sha=[[:space:]]*(${okset})'")
 			out="review_same_seat|闸形复审过行=${cnt}席=${seats:-?}——席撞完工/收口席或缺应急授权（O-68300件B）"
 		else
 			cnt=$(q "SELECT count(*) FROM ops_event WHERE /* rd:rc4_drift_cnt */
 				note ~ '^复审过[[:space:]]*sha=[0-9a-f]{40}'
-				AND note !~ 'sha=[[:space:]]*${tip}' AND $assoc")
+				AND note !~ 'sha=[[:space:]]*(${okset})' AND $assoc")
 			cnt=$(printf '%s' "$cnt" | tr -d '[:space:]')
 			case "$cnt" in ''|*[!0-9]*) cnt=0;; esac
 			if [ "$cnt" -gt 0 ]; then
 				local shas
 				shas=$(q "SELECT string_agg(DISTINCT substring(note from 'sha=([0-9a-f]{9,40})'),',') /* rd:rc4_drift_shas */
 					FROM ops_event WHERE note ~ '^复审过[[:space:]]*sha=[0-9a-f]{40}'
-					AND note !~ 'sha=[[:space:]]*${tip}' AND $assoc")
-				out="review_sha_drift|闸形复审过行=${cnt}其sha=${shas:-?}≠尖${tip:0:9}——支尖已漂旧审不认"
+					AND note !~ 'sha=[[:space:]]*(${okset})' AND $assoc")
+				out="review_sha_drift|闸形复审过行=${cnt}其sha=${shas:-?}≠尖${tip:0:9}且非其祖先——复审未覆盖候选尖（O-70260祖先语义）"
 			else
 				cnt=$(q "SELECT count(*) FROM ops_event WHERE /* rd:rc4_fmt_cnt */
 					note ~ '^复审过' AND note !~ '^复审过[[:space:]]*sha=[0-9a-f]{40}'

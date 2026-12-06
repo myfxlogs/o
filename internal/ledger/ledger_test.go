@@ -424,7 +424,7 @@ func TestFundCcyOpenLegBase(t *testing.T) {
 		VALUES ($1,1,'cl-a','okx','buy','ETH-USDT',1,'filled'),
 		       ($1,2,'cl-b','okx','sell','ETH-USDT-SWAP',1,'filled'),
 		       ($1,3,'cl-c','okx','buy','DOGE-USDT',1,'placed'),
-		       ($2,1,'cl-d','okx','sell','DOGE-USDT',1,'filled')`, pid, cpid); err != nil {
+		       ($2,1,'cl-d','okx','sell','DOGE-USDT',1,'filled')`, xid, cxid); err != nil {
 		t.Fatal(err)
 	}
 	// （cashflow 表 ccy 闭集 USDT/USD——「有账无腿」形 schema 层不可存在，
