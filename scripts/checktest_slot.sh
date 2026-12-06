@@ -18,10 +18,32 @@
 #   观测缝：CHECKTEST_SLOT_WAIT_CB=回调函件名——首次检出全忙时
 #   以「槽位全忙 holders=…」单参调用一次（check_all 注入 oe_lock
 #   落 ops_event；缺省静默——桩测零 DB 依赖）。
+#   O-70110 件①车道数三级解析：O_CHECKTEST_SLOTS env（应急/桩测显式）
+#   > app_config verify.test_slots（dmwrite 可调 SSOT——缺省 2 钉
+#   fin_0343 种子；N=3+ 须 IO 余量实证，env-contention .mode 标判
+#   在案为超载实证闸）> 缺省 2。config 读径=env FIN_PG_DSN→psql
+#   （deploy_watch cfg_get 同式）；读败/键缺/非数=回退缺省——车道数
+#   属吞吐面非正确性面，判不准取保守缺省不 fail-closed。
+#   桩测缝：O_CHECKTEST_SLOTS_PSQL/O_CHECKTEST_SLOTS_ENVF（O_CLAIM_PSQL
+#   同形先例——注入假 psql/假 env 件）。
 #
 # pipefail 纪律同租约件：fuser/grep 全走变量化非管道早退形。
 
-CHECKTEST_SLOTS="${O_CHECKTEST_SLOTS:-2}"
+CHECKTEST_SLOTS_PSQL="${O_CHECKTEST_SLOTS_PSQL:-psql}"
+CHECKTEST_SLOTS_ENVF="${O_CHECKTEST_SLOTS_ENVF:-${REPORT_ENV_FILE:-/opt/o-research/env}}"
+# _checktest_slots_cfg —— app_config verify.test_slots 只读（env 显式
+# 在时本函不被调——${VAR:-$(fn)} 短路语义）；rc0=得数，rc1=键缺/读败。
+_checktest_slots_cfg() {
+	local dsn v
+	dsn=$(grep '^FIN_PG_DSN=' "$CHECKTEST_SLOTS_ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"') # tolerate: env 缺=空→config 跳过回缺省
+	[ -n "$dsn" ] || return 1
+	v=$(PGCONNECT_TIMEOUT=2 "$CHECKTEST_SLOTS_PSQL" "$dsn" -qAt -c \
+		"SELECT value #>> '{}' FROM app_config WHERE key='verify.test_slots'" 2>/dev/null | head -1) || true # tolerate: 读败=空→缺省（吞吐面非正确性面不 fail-closed）
+	v=$(printf '%s' "$v" | tr -d '[:space:]')
+	case "$v" in ''|*[!0-9]*) return 1;; esac
+	printf '%s\n' "$v"
+}
+CHECKTEST_SLOTS="${O_CHECKTEST_SLOTS:-$(_checktest_slots_cfg)}"
 case "$CHECKTEST_SLOTS" in ''|*[!0-9]*) CHECKTEST_SLOTS=2;; esac
 [ "$CHECKTEST_SLOTS" -lt 1 ] && CHECKTEST_SLOTS=1
 [ "$CHECKTEST_SLOTS" -gt 5 ] && CHECKTEST_SLOTS=5 # testdb 池=5 端口——槽>池宽必在租约段排队，CPU 面先爆不取

@@ -35,7 +35,10 @@ for p in o/internal/research/regime o/cmd/collector o/cmd/sweeper; do
   has_pkg "$p" "$PKGS" && { echo "FAIL 样本① 册外包 $p 误入 TEST_PKGS"; FAIL=1; }
 done
 
-# ── ③ docs-only / full / scripts-only ──
+# ── ③ docs-only / full / script-light（O-70110 件②——原 scripts-sh 档
+#   推广中性面：*.sh/*.py 全域+scripts/**非码=script-light 免 go test 段；
+#   deploy/web/.github 不入快道；go test 实读面 carve-out 与
+#   未知型仍 full fail-safe）──
 OUT=$(run_scope "docs/foo.md
 skills/x/SKILL.md")
 MODE=$(printf '%s\n' "$OUT" | sed -n 's/^MODE=//p')
@@ -43,14 +46,32 @@ MODE=$(printf '%s\n' "$OUT" | sed -n 's/^MODE=//p')
 OUT=$(run_scope "go.mod")
 MODE=$(printf '%s\n' "$OUT" | sed -n 's/^MODE=//p')
 [ "$MODE" = "full" ] || { echo "FAIL 样本③b MODE=$MODE want=full"; FAIL=1; }
-# ── ③c/d：scripts-sh 档（第五档——scripts/*.sh|.github/* 全中=scripts-sh
-#   免测谱免锁；scripts/ 非 .sh 件如 tsv 被 Go 消费不中档仍 full）──
 OUT=$(run_scope "scripts/check_all_scope.sh")
 MODE=$(printf '%s\n' "$OUT" | sed -n 's/^MODE=//p')
-[ "$MODE" = "scripts-sh" ] || { echo "FAIL 样本③c MODE=$MODE want=scripts-sh"; FAIL=1; }
+[ "$MODE" = "script-light" ] || { echo "FAIL 样本③c MODE=$MODE want=script-light"; FAIL=1; }
 OUT=$(run_scope "scripts/config-write-domain.tsv")
 MODE=$(printf '%s\n' "$OUT" | sed -n 's/^MODE=//p')
-[ "$MODE" = "full" ] || { echo "FAIL 样本③d MODE=$MODE want=full"; FAIL=1; }
+[ "$MODE" = "script-light" ] || { echo "FAIL 样本③d MODE=$MODE want=script-light（tsv 专属闸=check_config_write_domain 恒跑步）"; FAIL=1; }
+# ③e/f：py 全域=Go 零耦合入 light；deploy/web/.github 不入快道归 full。
+OUT=$(run_scope "tools/pipewatch/pipewatch.py")
+MODE=$(printf '%s\n' "$OUT" | sed -n 's/^MODE=//p')
+[ "$MODE" = "script-light" ] || { echo "FAIL 样本③e MODE=$MODE want=script-light（py 全域=Go零耦合）"; FAIL=1; }
+OUT=$(run_scope "deploy/o-pipewatch.service
+docs/foo.md")
+MODE=$(printf '%s\n' "$OUT" | sed -n 's/^MODE=//p')
+[ "$MODE" = "full" ] || { echo "FAIL 样本③f MODE=$MODE want=full（deploy/web/.github 未钦定入快道）"; FAIL=1; }
+# ③g/h：go test 实读面 carve-out——runbook.md 尾缀 .md 会被 docs 桶
+#   先捕，carve-out 必须先判归 full（cmd/core 桩 os.ReadFile 实读）。
+OUT=$(run_scope "scripts/cognition/runbook.md")
+MODE=$(printf '%s\n' "$OUT" | sed -n 's/^MODE=//p')
+[ "$MODE" = "full" ] || { echo "FAIL 样本③g MODE=$MODE want=full（runbook.md go test 实读面）"; FAIL=1; }
+OUT=$(run_scope "scripts/cognition/runbook.d/playbook-x.md")
+MODE=$(printf '%s\n' "$OUT" | sed -n 's/^MODE=//p')
+[ "$MODE" = "full" ] || { echo "FAIL 样本③h MODE=$MODE want=full（runbook.d 实读面）"; FAIL=1; }
+# ③i：未知型 fail-safe——testdata 系 go test 实读面不可豁仍 full。
+OUT=$(run_scope "internal/foo/testdata/bar.json")
+MODE=$(printf '%s\n' "$OUT" | sed -n 's/^MODE=//p')
+[ "$MODE" = "full" ] || { echo "FAIL 样本③i MODE=$MODE want=full（testdata 未知型）"; FAIL=1; }
 
 # ── ④ merge-scoped：.go+migrations 伴 → merge-scoped+pgstore 种子 ──
 OUT=$(run_scope "internal/research/gridfit/eval.go

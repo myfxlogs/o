@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check_all_scope.sh —— 测谱分档判定件（工单#25798 从 check_all.sh 抽出）：
 # stdin=变更净路径集（每行一路径，check_all 已提交面∪工作树面并集）；
-# stdout=两行 MODE=<docs-only|scripts-sh|scoped|merge-scoped|full> / TEST_PKGS=<包集>。
+# stdout=两行 MODE=<docs-only|script-light|scoped|merge-scoped|full> / TEST_PKGS=<包集>。
 # 判据与原内联块逐字同——抽出理由=变更样本可测：check_all_scope_test.sh
 # 直接喂路径集证「cmd/core 依赖闭包内册外包恒测」不必跑全链。
 # 四档语义不动：docs-only 免测 / scoped 定向谱 / merge-scoped+迁移proto
@@ -20,28 +20,38 @@ CODE_SEEN=0; SH_ONLY=1; SH_SEEN=0
 while IFS= read -r p; do
   [ -n "$p" ] || continue
   case "$p" in
+    # go test 实读面 carve-out（O-70110 件②判据钉——须先于 *.md/docs
+    # 档：runbook*.md 尾缀 .md 会被 docs 桶先捕，但 cmd/core 桩
+    # esc_runbook_align/audit_1110_probe os.ReadFile 实读 runbook.md
+    # +runbook.d/*.md——改动有因果爆面必须全谱不免测，判据错配=
+    # 闸级事故面 spec②钦定；scripts/meta/** 同列保守——diagnosis_test
+    # 负目录读径虽在 skip 之后成死码，复活 fin_0148_autoapprove_
+    # family.sql 即激活，fail-safe 归 full 不赌死码恒死）。
+    scripts/cognition/runbook.md|scripts/cognition/runbook.d/*|scripts/meta/*) HAS_OTHER=1; ALL_DOCS=0; SH_ONLY=0 ;;
     docs/*|skills/*|*.md) ;;
     *.go)             HAS_GO=1;    CODE_SEEN=1; ALL_DOCS=0; SH_ONLY=0 ;;
     migrations/*.sql) HAS_MIG=1;   CODE_SEEN=1; ALL_DOCS=0; SH_ONLY=0 ;;
     proto/*)          HAS_PROTO=1; CODE_SEEN=1; ALL_DOCS=0; SH_ONLY=0 ;;
-    # scripts/*.sh 与 .github/*=scripts-sh 档候选（中性基建件——Go 对
-    # .sh/CI-yaml 零耦合；ALL_DOCS 同旧律必清，docs+sh 混面免进
-    # docs-only=T-0433 首版漏清 ALL_DOCS 红桩锚同坑防）。
-    scripts/*.sh|.github/*) SH_SEEN=1; ALL_DOCS=0 ;;
-    # 安全基建件=中性：不算 docs（ALL_DOCS=0——独现/伴 docs 落
-    # full 不免测）不算清单外（HAS_OTHER 不置——伴码件入
-    # merge-scoped 定向谱）。T-0433 首版漏清 ALL_DOCS 致
-    # docs+scripts 面误判 docs-only 免测=fail-open，红桩锚在
-    # scripts/meta/tests/check_all_scope_test.sh 场景①。
-    # scripts/ 非 .sh 件（tsv 等被 Go 消费）不中 scripts-sh 档。
-    scripts/*)        ALL_DOCS=0; SH_ONLY=0 ;;
+    # script-light 档候选（O-70110 件②——业主令「转得太慢销不及全积压」
+    #   根修：docs-only 快道推广到全中性面）。Go 对该面零耦合实证=
+    #   全谱覆盖恒零不烧：*.sh 全域（scripts//tools//deploy/ 任意位）、
+    #   *.py 全域（Go 不消费 python——env-reads 硬拒域闸仍恒跑）、
+    #   scripts/** 非码件（tsv/baseline/allowlist/hooks/oci_ci 件——
+    #   Go 无 embed/读面，bash 闸步 env-reads/resident/config-write-
+    #   domain/check-lines 等在上段恒跑不豁）。deploy/web/.github 不入
+    #   本档——含码/配置且票规只钦定 scripts/非钱径码快道，未建模
+    #   验证空白不得伪装成已验证。码件由上行
+    #   *.go/migrations/proto 先捕不入此档；未知型（go.mod/go.sum/
+    #   go.work/testdata/**/Dockerfile/*.yaml/*.json/Makefile 等）仍落
+    #   *)=full fail-safe——testdata 系 go test 实读面不可豁。
+    *.sh|*.py|scripts/*) SH_SEEN=1; ALL_DOCS=0 ;;
     *)   HAS_OTHER=1; ALL_DOCS=0; SH_ONLY=0 ;;
   esac
 done <<< "$CHANGED"
 if [ "$ALL_DOCS" = 1 ]; then
   MODE=docs-only
 elif [ "$SH_ONLY" = 1 ] && [ "$SH_SEEN" = 1 ]; then
-  MODE=scripts-sh
+  MODE=script-light
 elif [ "$HAS_OTHER" = 0 ] && [ "$CODE_SEEN" = 1 ]; then
   # 定向谱候选（scoped/merge-scoped 同构）：种子=.go 包映射+
   # 迁移→pgstore+proto→gen 包映射；闭包+恒测册同式；任一步不确定回退 full

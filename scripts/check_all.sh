@@ -18,7 +18,19 @@ fail() {
   exit 1
 }
 BRIDGE_DEFERRED=0
-step() { echo "── $1" >&2; }
+# O-70110 件③⑤：步级耗时画像+验证车间量表——step() 记步名+起刻,
+# 下一 step() 调用时把上一步耗时落 $STEP_TSV（name\tsec）；末段
+# 由 _checkall_gauge 收口出 top3+车间指标。画像=在案非估——每跑
+# 全量留痕，瘦身裁定有实测谱可依（spec③「纯画像优化」钉）。
+CHECKALL_T0=$(date +%s)
+STEP_TSV="/tmp/o-check-all-steps-$$.tsv"; : > "$STEP_TSV"
+_SPREV=""; _ST0=0
+step() {
+	local _n; _n=$(date +%s)
+	[ -n "$_SPREV" ] && printf '%s\t%s\n' "$_SPREV" "$((_n - _ST0))" >> "$STEP_TSV"
+	_SPREV="$1"; _ST0=$_n
+	echo "── $1" >&2
+}
 
 # T-0409 刀①：同 checkout 全局互斥锁——锁键=git toplevel 真实路径
 # 哈希（wt 与主树不同锁互不串；锁域=同一 checkout 内并发互斥，
@@ -65,6 +77,30 @@ oe_lock() { # $1=note
     "INSERT INTO ops_event(seat,event,ticket,note) VALUES('跑席','等锁','T-0466','$1')" \
     >/dev/null 2>&1 || true # tolerate: 等锁行写败不阻断跑——审计件非硬闸（同纪元3已退 GC 行式）
 }
+
+# O-70110 件③⑤：验证车间量表——EXIT 全径发射（GAUGE_ARM 后武装：
+# 戳复用/等锁超时/闸前亡不产行；fail() 败跑 rc=1 行照发——烧车道
+# 计吞吐不虚构全绿）。note 键值面：mode/rc/wall/slotwait/hold/test
+# +top3 步耗时（top= 末段含空格——消费侧按 ' top=' 截尾解析）。
+# hold=槽持窗秒=车道占用真值（OFD 释于进程亡，持窗≈wall 尾段）；
+# slotwait=排队龄实测。写败静默退——量表件非硬闸（oe_lock 同律）。
+_checkall_gauge() {
+  local rc=$? # tolerate: EXIT 陷阱首取=$?=script 出口码——须先于一切判词（[ ] 会清 $?）
+  [ "${GAUGE_ARM:-0}" = "1" ] || return 0
+  local dsn now hold test top3
+  now=$(date +%s)
+  hold=0; [ "${SLOT_HELD_T0:-0}" -gt 0 ] 2>/dev/null && hold=$((now - SLOT_HELD_T0))
+  test=0; [ "${TEST_T1:-0}" -gt "${TEST_T0:-0}" ] 2>/dev/null && test=$((TEST_T1 - TEST_T0))
+  [ -n "${_SPREV:-}" ] && printf '%s\t%s\n' "$_SPREV" "$((now - _ST0))" >> "$STEP_TSV"; _SPREV=""
+  top3=$(sort -t"$(printf '\t')" -k2 -nr "$STEP_TSV" 2>/dev/null | head -3 \
+    | awk -F'\t' '{printf "%s%s:%ss", (NR>1?"|":""), $1, $2}' | tr -d "'") # tolerate: 画像件败=空串如实省
+  dsn=$(grep '^FIN_PG_DSN=' /opt/o-research/env 2>/dev/null | cut -d= -f2- | tr -d '"')
+  [ -n "$dsn" ] && psql "$dsn" -qAt -c \
+    "INSERT INTO ops_event(seat,event,ticket,note) VALUES('跑席','量表','check_all_run','mode=${MODE:-?} rc=$rc wall=$((now - CHECKALL_T0))s slotwait=${SLOT_WAIT_S:-0}s hold=${hold}s test=${test}s top=${top3:-none}')" \
+    >/dev/null 2>&1 || true # tolerate: 量表行写败不阻断收口——审计件非硬闸
+  rm -f "$STEP_TSV" 2>/dev/null || true # tolerate: 尸清尽力件
+}
+trap _checkall_gauge EXIT
 
 # O-69600 件②：整机互斥锁退役——#53534 fd6 全脚本串行的保守度超真实
 # 约束（测绘 docs/运维/O-69600-pipeline-throughput.md：非测试段全只读
@@ -159,13 +195,16 @@ step "funnel-census"; bash scripts/check_funnel_census.sh          || fail "家�
 # untracked），与 docs-only 豁免同径收集不复制判据。五档——
 #   docs-only：变更面全中白名单（docs/**、*.md 任意层、skills/**）→
 #     免 go test 段（业主令 2026-10-31 既有语义不动）；
-#   scripts-sh：变更面=docs白名单∪scripts/*.sh∪.github/**（零 .go/
-#     mig/proto/其他码件）→免 go test 段——Go 对 .sh 零耦合实证
-#     （scripts/ 在 Go 侧仅存注释+tsv 数据面引用，无 exec 调用面；
-#     全谱 go test 对本面覆盖恒零），测面=变更 .sh 逐件 bash -n
-#     语法检+同名/前缀 *_test.sh 桩谱（无桩件 INFO 在案不硬闸）；
-#     scripts/ 非 .sh 件（tsv 数据面被 Go 消费——config-write-domain
-#     .tsv 等）不中本档，留原谱；
+#   script-light（O-70110 件②——原 scripts-sh 档推广：业主令「转得太慢
+#     销不及全积压」根修，docs-only 快道推广到全中性面）：变更面=
+#     docs白名单∪Go 测试面零耦合中性件全域（*.sh/*.py 全域、
+#     scripts/**非码件）→
+#     免 go test 段——Go 对该面零耦合实证（scripts/ 在 Go 侧仅存注释+
+#     tsv 数据面引用无 exec/embed 读面；*.py Go 不消费），测面=
+#     变更脚本件逐件语法检+.sh→*_test.sh/.py→*_test.py 同名桩谱
+#     （无桩件 INFO 在案不硬闸）；未知型（go.mod/sum/work、testdata/**、
+#     Dockerfile、yaml/json 等）仍落 full fail-safe——testdata 系
+#     go test 实读面不可豁；
 #   scoped：变更面=.go+docs/infra（无 mig/proto）→「变更包+反向
 #     依赖闭包+恒测册」定向谱（T-0409 语义零回归）；
 #   merge-scoped（T-0433）：变更面=.go+migrations/*.sql+proto/*+
@@ -204,7 +243,7 @@ if [ "${CHECK_ALL_FORCE_FULL:-}" != "1" ]; then
     SCOPE_RES=$(printf '%s\n' "$CHANGED" | bash scripts/check_all_scope.sh) || SCOPE_RES=""
     MODE=$(printf '%s\n' "$SCOPE_RES" | sed -n 's/^MODE=//p' | head -1)
     TEST_PKGS=$(printf '%s\n' "$SCOPE_RES" | sed -n 's/^TEST_PKGS=//p')
-    case "$MODE" in docs-only|scripts-sh|scoped|merge-scoped|full) ;; *) MODE=full; TEST_PKGS="";; esac
+    case "$MODE" in docs-only|script-light|scoped|merge-scoped|full) ;; *) MODE=full; TEST_PKGS="";; esac
   fi
 fi
 
@@ -220,16 +259,24 @@ PG_NAMES=$(docker ps --format '{{.Names}}' 2>/dev/null || true) # tolerate: dock
 # 租约 5 端口池天然 ≥槽数，schema 隔离不变。语义保留：①先拿槽再租
 # 端口防持港等锁+持锁等港循环死锁；②等锁可观测 oe_lock 同形；③上界
 # O_CHECKTEST_GLOBAL_WAIT 缺省 5400s 超时 fail 报 holder 不假绿；
-# ④docs-only/scripts-sh 不占槽；⑤失败隔离=槽独立 OFD 一路崩只放本槽。
+# ④docs-only/script-light 不占槽；⑤失败隔离=槽独立 OFD 一路崩只放本槽。
 # fd6 整机锁已退役（见上段）——非测试段并行面=文件扫/只读 prod 查询。
+# O-70110 件⑤：车间量表武装点=分档判定毕（戳复用/等锁超时/闸前亡
+# 不产行——非验证工消耗不占车间账；fail() 各径仍经 EXIT 发射 rc=1
+# 行——败跑烧车道同样计吞吐/占用，不虚构全绿）。
+GAUGE_ARM=1
 CHECKTEST_SLOT_HELD=""; CHECKTEST_SLOT_FD=""; CHECKTEST_SLOT_WAITED=0
-if [ "$MODE" != "docs-only" ] && [ "$MODE" != "scripts-sh" ]; then
+SLOT_T0=0; SLOT_HELD_T0=0; SLOT_WAIT_S=0
+if [ "$MODE" != "docs-only" ] && [ "$MODE" != "script-light" ]; then
   source "$(pwd -P)/scripts/checktest_slot.sh"
   CHECKTEST_SLOT_WAIT_CB=oe_lock
+  SLOT_T0=$(date +%s)
   if ! checktest_slots_acquire; then
     oe_lock "check_all go test 槽位等锁超时 ${CHECKTEST_SLOT_WAIT:-5400}s holders=[$(checktest_slots_busy_report)]"
     fail "go test 槽位等锁超时 ${CHECKTEST_SLOT_WAIT:-5400}s——holders=[$(checktest_slots_busy_report)]（槽=${CHECKTEST_SLOTS}）；前谱仍在途或锁泄漏，ps 核查后重试"
   fi
+  SLOT_WAIT_S=$(( $(date +%s) - SLOT_T0 ))
+  SLOT_HELD_T0=$(date +%s)
   if [ "${CHECKTEST_SLOT_WAITED:-0}" = "1" ]; then
     oe_lock "check_all go test 槽位到手 $(basename "$CHECKTEST_SLOT_HELD")（前谱已退续跑）"
     echo "✅ [check-all] go test 槽位到手 $(basename "$CHECKTEST_SLOT_HELD")（前谱已退）——续跑" >&2
@@ -239,7 +286,7 @@ fi
 # T-0435 件②：测试库租约——非 docs-only 才占库（字母族池化独占领取，
 # DSN 注入与租约同源禁租A注B；池空不猜不占 skip 径；详见 testdb_lease.sh 头注）。
 # 老双注入块（grep -q herestring 判 5434 直注）在此归并入租约件单点。
-if [ "$MODE" != "docs-only" ] && [ "$MODE" != "scripts-sh" ]; then
+if [ "$MODE" != "docs-only" ] && [ "$MODE" != "script-light" ]; then
   source "$(pwd -P)/scripts/testdb_lease.sh"
   testdb_lease_acquire "$PG_NAMES" || fail "测试库租约败——见上方 holder 行"
 fi
@@ -268,39 +315,69 @@ run_go_test() { # $1=fail-msg $2..=go test 参数（包集/./...）
   rm -f "$out"
 }
 
+TEST_T0=$(date +%s) # O-70110 件⑤：验证段墙钟（分档判定→戳写前）
 if [ "$MODE" = docs-only ]; then
   echo "── go test 全谱：docs-only 豁免跳过——已提交面 ${NCOM} 件+工作树面 ${NWT} 件全中白名单（docs/**、*.md、skills/**），merge-base=$MB；CHECK_ALL_FORCE_FULL=1 压过" >&2
   echo "docs-only" > "$STAMP.mode"
-elif [ "$MODE" = "scripts-sh" ]; then
-  # scripts-sh 档（业主令钦定小件——scripts/*.sh∪.github/* 仅变：Go 面对
-  # .sh 零耦合实证=全谱零覆盖不烧；测面=变更 .sh 逐件 bash -n+同名/
-  # 前缀 *_test.sh 桩谱——桩谱即各件票面钉的机检件,不接=随码腐烂）。
-  echo "scripts-sh" > "$STAMP.mode"
+  step "go test 豁免 docs-only"
+elif [ "$MODE" = "script-light" ]; then
+  # script-light 档（O-70110 件②——Go 测试面零耦合中性件全域：*.sh/
+  # *.py/scripts非码；测面=变更脚本件逐件
+  # 语法检+同名桩谱——.sh→bash -n+*_test.sh，.py→ast.parse+*_test.py；
+  # 无桩件 INFO 在案不硬闸；scripts 非脚本件无本地测面
+  # 如实记 notest 不虚构覆盖）。
+  echo "script-light" > "$STAMP.mode"
+  step "script-light 桩谱"
   SH_FAIL=0; SH_RUN=0; SH_NOTEST=""
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    case "$f" in scripts/*.sh) ;; *) continue ;; esac
-    if ! bash -n "$f" 2>/dev/null; then
-      echo "FAIL bash -n $f——语法破" >&2; SH_FAIL=1; continue
-    fi
-    base=${f%.sh}; stubhit=0
-    for t in "${base}_test.sh" ${base}_*_test.sh; do
-      [ -f "$t" ] || continue
-      stubhit=1
-      if bash "$t" >/dev/null 2>&1; then
-        SH_RUN=$((SH_RUN+1))
-      else
-        echo "FAIL 桩测 $t——$f 配套件红" >&2; SH_FAIL=1
-      fi
-    done
-    [ "$stubhit" = 1 ] || SH_NOTEST="${SH_NOTEST} $f"
+    [ -f "$f" ] || continue # 删除件无语法可检——删脚本不得反被已删文件卡红
+    case "$f" in
+      *.sh)
+        if ! bash -n "$f" 2>/dev/null; then
+          echo "FAIL bash -n $f——语法破" >&2; SH_FAIL=1; continue
+        fi
+        base=${f%.sh}; stubhit=0
+        for t in "${base}_test.sh" ${base}_*_test.sh; do
+          [ -f "$t" ] || continue
+          stubhit=1
+          if bash "$t" >/dev/null 2>&1; then
+            SH_RUN=$((SH_RUN+1))
+          else
+            echo "FAIL 桩测 $t——$f 配套件红" >&2; SH_FAIL=1
+          fi
+        done
+        [ "$stubhit" = 1 ] || SH_NOTEST="${SH_NOTEST} $f"
+        ;;
+      *.py)
+        # ast.parse 语法检——py_compile 会写 __pycache__ 毒化工作树
+        # （戳键=HEAD 面脏树拒盖戳同坑防），纯 parse 零落盘。
+        if ! python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f" 2>/dev/null; then
+          echo "FAIL py ast.parse $f——语法破" >&2; SH_FAIL=1; continue
+        fi
+        base=${f%.py}; stubhit=0
+        for t in "${base}_test.py" ${base}_*_test.py; do
+          [ -f "$t" ] || continue
+          stubhit=1
+          if python3 "$t" >/dev/null 2>&1; then
+            SH_RUN=$((SH_RUN+1))
+          else
+            echo "FAIL 桩测 $t——$f 配套件红" >&2; SH_FAIL=1
+          fi
+        done
+        [ "$stubhit" = 1 ] || SH_NOTEST="${SH_NOTEST} $f"
+        ;;
+      docs/*|skills/*|*.md) continue ;; # docs 桶件混入 light 面——非脚本件不记 notest 噪音
+      *) SH_NOTEST="${SH_NOTEST} $f" ;; # scripts 非脚本件——无本地测面如实记
+    esac
   done <<< "${CHANGED:-}"
-  [ -n "$SH_NOTEST" ] && echo "ℹ️ [check-all] scripts-sh 无桩件:${SH_NOTEST}——bash -n 已过（补 *_test.sh 归各件票面）" >&2
-  [ "$SH_FAIL" = 0 ] || fail "scripts-sh 面红——语法/桩测见上"
-  echo "── go test：scripts-sh 豁免跳过——变更面全中 scripts/*.sh|.github/*（Go 对 .sh 零耦合实证，全谱覆盖恒零不烧）；bash -n 全过+桩测 ${SH_RUN} 件绿；CHECK_ALL_FORCE_FULL=1 压过" >&2
+  [ -n "$SH_NOTEST" ] && echo "ℹ️ [check-all] script-light 无桩件:${SH_NOTEST}——语法检已过（补 *_test.{sh,py} 归各件票面）" >&2
+  [ "$SH_FAIL" = 0 ] || fail "script-light 面红——语法/桩测见上"
+  echo "── go test：script-light 豁免跳过——变更面全中 Go 零耦合中性件（*.sh/*.py/scripts非码）；语法检+桩测 ${SH_RUN} 件绿；CHECK_ALL_FORCE_FULL=1 压过" >&2
 elif [ "$MODE" = scoped ] || [ "$MODE" = merge-scoped ]; then
   echo "── go test：$MODE 定向谱——变更包+反向依赖闭包+恒测册（risk/ledger/trading/guard/lifecycle+cmd/core依赖闭包）$( [ "$MODE" = merge-scoped ] && echo '+迁移pgstore/proto-gen附加种子' )；包集: $TEST_PKGS" >&2
   { echo "$MODE"; printf '%s\n' $TEST_PKGS; } > "$STAMP.mode"
+  step "go test $MODE"
   run_go_test "go test 红（$MODE）" $TEST_PKGS
 else
   echo "full" > "$STAMP.mode"
@@ -310,6 +387,10 @@ else
   # （真实 PG/venue）陈判窗口钦定放行（CI 服务端仍全谱 uncached 兜真伪）。
   run_go_test "go test 红" ./...
 fi
+TEST_T1=$(date +%s)
+# 收口末段步耗时——各分档支 step() 已落位（docs-only/script-light/
+# scoped/merge-scoped/full 皆有名），戳写/脏树检耗时不入画像。
+[ -n "$_SPREV" ] && printf '%s\t%s\n' "$_SPREV" "$((TEST_T1 - _ST0))" >> "$STEP_TSV"; _SPREV=""
 
 # 戳键=HEAD sha 而测面=工作树（已提交面∪porcelain 面）——脏树盖戳=
 # 「未验证的 HEAD commit」获绿戳可推可发（审计 audit_deploy_dirty_stamp

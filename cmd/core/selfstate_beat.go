@@ -180,48 +180,27 @@ func (c coreService) selfStateBeat(ctx context.Context) {
 	//   漂移不构结构变，6h 重报闸不被经济噪声烧穿）。
 	seg["econ"] = c.escEconSeg(ctx)
 
+	// ⑪ 验证车间段（O-70110 件⑤——check_all_run 量表行近24h聚合：
+	//   车道利用率=Σhold/(N槽×窗秒)（hold=槽持窗真值，docs-only/
+	//   script-light hold=0 不占车道账）；排队龄=slotwait 峰/末；
+	//   吞吐=跑数/24h。业主令「转得太慢销不及全积压」——车间逼近
+	//   满槽时屏面先红：利用率粗桶+排队旗入纹（桶变即重报不等
+	//   6h 窗），值面漂移不入纹同 NAV/dep 龄律）。
+	vshopSeg, vshopBucket := c.verifyShopSeg(ctx)
+	seg["vshop"] = vshopSeg
+
 	// 纹=结构态指纹（值随浮点漂者只入帧——纹闸只随结构变重报）。
-	fp := fmt.Sprintf("%s|%s|%s|%s|%s", depSha, seg["esc"], seg["tk"], seg["strat"], seg["gate"])
+	fp := fmt.Sprintf("%s|%s|%s|%s|%s|%s", depSha, seg["esc"], seg["tk"], seg["strat"], seg["gate"], vshopBucket)
 	if !gaugeDue(ctx, c, "self_state", fp, selfStateEvery) {
 		return
 	}
-	note := fmt.Sprintf("v=%s 自态账: 部署=%s 升件未决=%s 升件聚类=%s 升件经济=%s 工单=%s 在场认领=%s NAV=%s %s %s 会话收口=%s——冷启动账页(工单#10358 C件;明细仍自查 ops_event 真源)",
-		fp, seg["dep"], seg["esc"], seg["cluster"], seg["econ"], seg["tk"], seg["claim"], seg["nav"], seg["strat"], seg["gate"], seg["cog"])
+	note := fmt.Sprintf("v=%s 自态账: 部署=%s 升件未决=%s 升件聚类=%s 升件经济=%s 工单=%s 在场认领=%s NAV=%s %s %s 验证车间=%s 会话收口=%s——冷启动账页(工单#10358 C件;明细仍自查 ops_event 真源)",
+		fp, seg["dep"], seg["esc"], seg["cluster"], seg["econ"], seg["tk"], seg["claim"], seg["nav"], seg["strat"], seg["gate"], seg["vshop"], seg["cog"])
 	if _, err := c.pool.Exec(ctx,
 		`INSERT INTO ops_event(seat,event,ticket,note) VALUES('探测席','量表','self_state',$1)`,
 		note); err != nil {
 		return
 	}
-}
-
-// escEconSeg 升件经济闭环段（O-69200 件④）——24h 窗三率：
-// 处置率=(总-未决)/总（未决判据=seg② 同式升件#id 引证）、
-// 复火率=1-distinct(class,scope)/总（同对象复火占比）、
-// 队列深度=ops_esc_pending 行数（spec 队≤20 验收面）。读败=读败
-// 不炸帧（段标 ?）；零升件=如实 0 件档。
-func (c coreService) escEconSeg(ctx context.Context) string {
-	var tot, unres, dist int
-	if err := c.pool.QueryRow(ctx, `SELECT count(*),
-		count(*) FILTER (WHERE NOT EXISTS (
-			SELECT 1 FROM ops_event x WHERE x.ts>e.ts
-			AND (x.note ~ ('升件#'||e.id::text||'([^0-9]|$)')
-			 OR EXISTS (SELECT 1 FROM regexp_matches(x.note,'升件#(\d+)-(\d+)','g') AS m(mm)
-			   WHERE e.id BETWEEN mm[1]::bigint AND mm[2]::bigint)))),
-		count(DISTINCT (esc_class, esc_scope))
-		FROM ops_event e WHERE e.event='升件' AND e.ts>now()-interval '24 hours'`).
-		Scan(&tot, &unres, &dist); err != nil {
-		return "?"
-	}
-	var q int
-	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM ops_esc_pending`).Scan(&q); err != nil {
-		q = -1
-	}
-	if tot == 0 {
-		return fmt.Sprintf("24h:0件 队:%d", q)
-	}
-	disp := 100 * (tot - unres) / tot
-	refire := 100 * (tot - dist) / tot
-	return fmt.Sprintf("24h:%d件 处置:%d%% 复火:%d%% 队:%d", tot, disp, refire, q)
 }
 
 // escClusterRow 聚类行（esc_class×esc_scope 计数——读面纯件）。
