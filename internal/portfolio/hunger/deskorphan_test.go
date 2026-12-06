@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -54,7 +55,7 @@ func seedDeskTicket(t *testing.T, pool *pgxpool.Pool, ageHours float64, note str
 		`INSERT INTO ops_event(ts,seat,event,ticket,note)
 		 VALUES(now()-make_interval(secs=>$1),'唤知机','工单','',$2)
 		 RETURNING id`,
-		int(ageHours*3600), "工单/deskorphan-test: "+note).Scan(&id); err != nil {
+		int(ageHours*3600), "工单/deskorphan-test-"+strconv.FormatInt(time.Now().UnixNano(), 36)+": "+note).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id

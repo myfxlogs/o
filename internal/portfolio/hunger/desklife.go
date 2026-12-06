@@ -55,13 +55,19 @@ func (s *Sensor) ProbeDeskLifecycle(ctx context.Context) error {
 	if err := s.deskDeliveredSweep(ctx); err != nil {
 		return err
 	}
+	if err := s.deskLandingSweep(ctx); err != nil {
+		return err
+	}
 	if err := s.deskPremiseDeath(ctx); err != nil {
 		return err
 	}
 	if err := s.deskDecay(ctx, days); err != nil {
 		return err
 	}
-	return s.deskMechThreeCol(ctx)
+	if err := s.deskMechThreeCol(ctx); err != nil {
+		return err
+	}
+	return s.deskLifespanSweep(ctx)
 }
 
 // deskDeliveredSweep ①交付实据销——谓词与 land_queue.sh CLOSESET 的
@@ -99,7 +105,20 @@ func (s *Sensor) deskDeliveredSweep(ctx context.Context) error {
 		// O-46996 ancestor 闸：契形回执/处置@sha 在案≠已上线——销票行只在
 		// 尖为 master/部署祖先时落（desklife 06:51 连销 #46391/#46780 实证：
 		// 两票尖当时均非部署 sha 祖先，未落地工作出队成孤儿）。
-		if !s.ticketLanded(ctx, id) {
+		// O-70090 非码支：无 sha 指纹票（调研/普查）契形回执+证据=在案
+		// 直接销——ticketLanded 对非码恒 false=非码票永挂僵尸实证根修。
+		landed, sawSha := s.ticketLandState(ctx, id)
+		if !landed {
+			if sawSha || !s.ticketDeliverable(ctx, id) {
+				continue
+			}
+			if _, err := s.pool.Exec(ctx,
+				`INSERT INTO ops_event(seat,event,ticket,note)
+				 VALUES($1,'处置','工单',$2)`,
+				"落地件",
+				fmt.Sprintf("工单#%d 销——非码票收口回执+交付物销（契形回执证据=在案——desklife全域版O-70090）", id)); err != nil {
+				return fmt.Errorf("非码票销行写败 id=%d: %w", id, err)
+			}
 			continue
 		}
 		if _, err := s.pool.Exec(ctx,
@@ -113,11 +132,28 @@ func (s *Sensor) deskDeliveredSweep(ctx context.Context) error {
 	return nil
 }
 
-// ticketLanded O-46996 落地祖先机检（DB 证据径——o-core 无 git 面）：
+// ticketDeliverable O-70090 非码票交付实据机检：契形回执族行在案
+// 且 note 载 证据=（回执契约交付物指针——调研/普查件无 sha 指纹
+// 时以此为「交付物在案」判据；缺证据= fail-closed 不销）。
+func (s *Sensor) ticketDeliverable(ctx context.Context, id int64) bool {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ops_event r
+		WHERE ((r.event ~ '完工|候审|施工收口|工单完工|回执'
+		  OR r.note ~ '^.{0,40}(完工回执|完工推支候审|候审回执|施工收口)'
+		  OR (r.event='处置' AND r.note ~ '^O-[0-9]+[^@]*@[0-9a-f]{9,40}'))
+		  AND r.note ~ '证据='
+		  AND r.note !~ '^复审过[[:space:]]*sha=' AND r.seat NOT IN ('复审席','落地件')
+		  AND (r.note ~ ('O-'||$1||'([^0-9]|$)') OR r.note ~ ('工单#'||$1||'([^0-9]|$)')
+		    OR r.ticket ~ ('^(O-|工单#)?'||$1||'$'))))`, strconv.FormatInt(id, 10)).Scan(&ok)
+	return err == nil && ok
+}
+
+// ticketLandState O-46996 落地祖先机检（DB 证据径——o-core 无 git 面）：
 // ①据行只提显式支尖字段全 sha（sha=/尖=/尖末=/check-green-<40hex>——基线/master 等散文 hex 不作指纹，工单#59415 #59305 误销实证）；
 // ②落地件 event=落地 的尖=/尖末= 须与 40 位全 sha 精确匹配（land_queue 净合账——每支落成行尖=支尖全 sha）；DEPLOY 部署 rc=0 o-core:<前缀12> 仍作 FREE ff 合直部署祖先实锤；
 // 无指纹/无落账=fail-closed 不销（票挂开归唤知验收/巡检——宁留不冤杀）。
-func (s *Sensor) ticketLanded(ctx context.Context, id int64) bool {
+// O-70090 拆 sawSha 返回——无指纹票归非码支判（ticketDeliverable）。
+func (s *Sensor) ticketLandState(ctx context.Context, id int64) (landed, sawSha bool) {
 	rows, err := s.pool.Query(ctx, `SELECT r.note FROM ops_event r
 		WHERE ((r.event ~ '完工|候审|施工收口|工单完工|回执'
 		  OR r.note ~ '^.{0,40}(完工回执|完工推支候审|候审回执|施工收口)'
@@ -126,7 +162,7 @@ func (s *Sensor) ticketLanded(ctx context.Context, id int64) bool {
 		  AND (r.note ~ ('O-'||$1||'([^0-9]|$)') OR r.note ~ ('工单#'||$1||'([^0-9]|$)')
 		    OR r.ticket ~ ('^(O-|工单#)?'||$1||'$')))`, strconv.FormatInt(id, 10))
 	if err != nil {
-		return false // 读败 fail-closed 不销
+		return false, false // 读败 fail-closed 不销
 	}
 	defer rows.Close()
 	tipKeyRe := regexp.MustCompile(`(?:^|[\s@,，;；()（）])(?:sha=|支尖=|尖末=|尖=)([0-9a-f]{40})(?:[^0-9a-f]|$)`)
@@ -157,8 +193,8 @@ func (s *Sensor) ticketLanded(ctx context.Context, id int64) bool {
 			WHERE (l.seat='落地件' AND l.event='落地' AND l.note ~ ('(尖=|尖末=)'||$1||'([^0-9a-f]|$)'))
 			   OR (l.seat='DEPLOY' AND l.event='部署' AND l.note ~ 'rc=0' AND l.note ~ ('o-core:'||$2)))`,
 			sha, sha[:12]).Scan(&ok); err == nil && ok {
-			return true
+			return true, true
 		}
 	}
-	return false
+	return false, len(shas) > 0
 }
