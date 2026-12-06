@@ -1,5 +1,41 @@
 # O 本机服务拓扑（自 nox docker-compose.yml 誊入；契约=架构约束 §7.2）。
 # SG 生产覆写层见 docker-compose.sg.yml（compose -f base -f sg up -d）。
+# O-70280：testdb 族公共形（o-postgres-test + 字母族 b..e，端口 5434..5438）。
+# 测试库 disposable——恢复价值为零，故：
+#   ①持久性三关全关（fsync/synchronous_commit/full_page_writes=off）：
+#     提交不等刷盘，WAL/数据页写只进内存；
+#   ②数据目录挂 tmpfs（RAM 盘）——全谱 go test 的 PG IO 税根修（O-70280
+#     实测：全谱 test 段 1163s→? ，见 docs/运维/O-70280-testdb-io-rootfix.md）。
+# 单库 tmpfs 上限 4g（当前库 <100MB，留 schema churn 余量；五实例上限
+# 20g < 本机 31g RAM，按实占分配不预扣）。字母族 service 带 profile
+# testdb——裸 `docker compose up` 不拉起（5435 在 OCI 与生产 o-postgres-md
+# 冲突，见 scripts/oci_ci_provision.sh 族名闸）；显式服务名/供给件可起。
+x-testdb-common: &testdb-common
+  image: timescale/timescaledb:2.30.2-pg18
+  restart: unless-stopped
+  mem_limit: 4g
+  cpus: 4
+  shm_size: "1gb"
+  # D-165：缺省 max_connections=100 vs go test 并行需求→too many clients flake，抬 500。
+  # O-70280：持久性三关关（测试库 disposable，崩溃即重建；生产 o-postgres 零触）。
+  command: postgres -c max_connections=500 -c shared_preload_libraries=timescaledb,pg_stat_statements -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+  logging:
+    driver: json-file
+    options:
+      max-size: 50m
+      max-file: "3"
+  environment:
+    POSTGRES_USER: o
+    POSTGRES_PASSWORD: o
+    POSTGRES_DB: o_test
+  tmpfs:
+    - /var/lib/postgresql:rw,size=4g
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U o -d o_test"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+
 services:
   o-core:
     build:
@@ -112,38 +148,47 @@ services:
 
   # D-021：测试库独立实例——生产实例零测试库（shm 耗尽事故隔离面）。
   # 测试全部流量（testutil 缺省 DSN/CI/test_db_gc/restore_test）走 5434。
+  # O-70280：公共形见文件头 x-testdb-common（持久性关+tmpfs 数据目录）。
   o-postgres-test:
-    image: timescale/timescaledb:2.30.2-pg18
+    <<: *testdb-common
     container_name: o-postgres-test
-    restart: unless-stopped
-    mem_limit: 4g
-    cpus: 4
-    shm_size: "1gb"
-    # D-165：缺省 max_connections=100 vs go test 并行需求→too many clients flake，抬 500。
-    command: postgres -c max_connections=500 -c shared_preload_libraries=timescaledb,pg_stat_statements
-    logging:
-      driver: json-file
-      options:
-        max-size: 50m
-        max-file: "3"
-    environment:
-      POSTGRES_USER: o
-      POSTGRES_PASSWORD: o
-      POSTGRES_DB: o_test
     ports:
       - "127.0.0.1:5434:5432"
-    volumes:
-      - o-pgdata-test:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U o -d o_test"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+
+  # T-0435 字母族池（testdb_lease.sh 按容器名映射端口）——b..e 供并行验证
+  # 多库独占；profile testdb 使裸 up 不拉起（见文件头注）。
+  o-postgres-test-b:
+    <<: *testdb-common
+    profiles: ["testdb"]
+    container_name: o-postgres-test-b
+    ports:
+      - "127.0.0.1:5435:5432"
+
+  o-postgres-test-c:
+    <<: *testdb-common
+    profiles: ["testdb"]
+    container_name: o-postgres-test-c
+    ports:
+      - "127.0.0.1:5436:5432"
+
+  o-postgres-test-d:
+    <<: *testdb-common
+    profiles: ["testdb"]
+    container_name: o-postgres-test-d
+    ports:
+      - "127.0.0.1:5437:5432"
+
+  o-postgres-test-e:
+    <<: *testdb-common
+    profiles: ["testdb"]
+    container_name: o-postgres-test-e
+    ports:
+      - "127.0.0.1:5438:5432"
 
 volumes:
   o-cmcweb-profile:
     name: o-cmcweb-profile
   o-pgdata:
     name: o-pgdata
-  o-pgdata-test:
-    name: o-pgdata-test
+  # o-pgdata-test（旧磁盘卷）随 O-70280 tmpfs 化退役——compose 不再引用；
+  # 历史数据留卷人工回收（docker volume rm o-pgdata-test），不自动删。
