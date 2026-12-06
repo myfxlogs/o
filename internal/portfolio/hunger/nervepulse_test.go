@@ -239,3 +239,107 @@ func TestNerveFuncVital(t *testing.T) {
 		pool.Exec(ctx, `DELETE FROM ops_event WHERE esc_scope LIKE 'nerve_dead%'`)
 	}()
 }
+
+// TestNerveFreezeHeadlessClamp O-70210 根修锚：①freeze_gate 两态——
+// gate=false→vital=frozen 落注记不判死；gate=true→死判恢复；
+// ②headless:T beat 方言——ops_headless.last_activity=末搏；
+// ③未来搏 silence 负值钳零；④silStr nil→「无搏」非「静默-1s」。
+func TestNerveFreezeHeadlessClamp(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	s := New(pool, nil)
+	reg := `{"nerves":[
+	 {"id":"ut_frozen","kind":"unit","period_s":300,"crit":true,"beat_src":"ops_seat:UTFZ","freeze_gate":"ut.freeze_gate","invariant":"t"},
+	 {"id":"ut_headless","kind":"unit","period_s":300,"crit":true,"beat_src":"headless:UTDS","invariant":"t"}]}`
+	for _, q := range []string{
+		`INSERT INTO app_config(key,value,updated_by) VALUES('ops.nerve_registry',$1,'test')
+		 ON CONFLICT (key) DO UPDATE SET value=$1`,
+		`INSERT INTO app_config(key,value,updated_by) VALUES('ut.freeze_gate','false'::jsonb,'test')
+		 ON CONFLICT (key) DO UPDATE SET value='false'::jsonb`,
+		// UTDS 末搏=未来 2s——负值龄钳零断言面（hasBeat=true 路径）
+		`INSERT INTO ops_headless(ticket,seat,state,last_activity)
+		 VALUES('UTDS','测','alive',now()+interval '2 seconds')
+		 ON CONFLICT (ticket) DO UPDATE SET last_activity=now()+interval '2 seconds'`,
+	} {
+		var err error
+		if q == `INSERT INTO app_config(key,value,updated_by) VALUES('ops.nerve_registry',$1,'test')
+		 ON CONFLICT (key) DO UPDATE SET value=$1` {
+			_, err = pool.Exec(ctx, q, reg)
+		} else {
+			_, err = pool.Exec(ctx, q)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() {
+		pool.Exec(ctx, `DELETE FROM app_config WHERE key IN ('ops.nerve_registry','ut.freeze_gate') AND updated_by='test'`)
+		pool.Exec(ctx, `DELETE FROM ops_headless WHERE ticket='UTDS'`)
+		pool.Exec(ctx, `DELETE FROM fin_nerve_census WHERE nerve_id LIKE 'ut_%'`)
+		pool.Exec(ctx, `DELETE FROM ops_event WHERE esc_scope LIKE 'nerve_dead%'`)
+	}()
+	check := func(id, wantVital, wantCause string) {
+		t.Helper()
+		var vital, cause string
+		if err := pool.QueryRow(ctx, `SELECT vital,cause_class FROM fin_nerve_census
+			WHERE nerve_id=$1 ORDER BY id DESC LIMIT 1`, id).Scan(&vital, &cause); err != nil {
+			t.Fatalf("%s 无 census 行: %v", id, err)
+		}
+		if vital != wantVital || cause != wantCause {
+			t.Fatalf("%s vital=%s/%s want=%s/%s", id, vital, cause, wantVital, wantCause)
+		}
+	}
+	// 冻结态一拍：ut_frozen 被闸压成 frozen（原本 nobeat=B——零行死判被合法化）；
+	// ut_headless 活（未来搏→alive+silence 钳零）。
+	if err := s.ProbeNerveCensus(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check("ut_frozen", "frozen", "G")
+	check("ut_headless", "alive", "")
+	var sil float64
+	if err := pool.QueryRow(ctx, `SELECT silence_s FROM fin_nerve_census
+		WHERE nerve_id='ut_headless' ORDER BY id DESC LIMIT 1`).Scan(&sil); err != nil {
+		t.Fatal(err)
+	}
+	if sil != 0 {
+		t.Fatalf("未来搏 silence_s=%v want=0（负值龄钳零）", sil)
+	}
+	// pulse：frozen/alive 双双不响——零升件零观测。
+	if err := s.ProbeNervePulse(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE esc_scope LIKE 'nerve_dead%' AND note LIKE '%ut_%'`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("冻结/活件不应响=%d", n)
+	}
+	// 解冻一拍：gate=true→死判恢复——ut_frozen 回 nobeat=B→crit 升件真报警。
+	if _, err := pool.Exec(ctx,
+		`UPDATE app_config SET value='true'::jsonb WHERE key='ut.freeze_gate'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ProbeNerveCensus(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check("ut_frozen", "nobeat", "B")
+	if err := s.ProbeNervePulse(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE event='升件' AND esc_class='神经坏死' AND note LIKE '%ut_frozen%'`).Scan(&n)
+	if n != 1 {
+		t.Fatalf("解冻后真死 crit 升件=%d want=1", n)
+	}
+	// silStr 显示面：nil→无搏（旧 orF=-1 印「静默-1s」病案根修）；负值钳零。
+	if got := silStr(nil); got != "无搏" {
+		t.Fatalf("silStr(nil)=%q want=无搏", got)
+	}
+	neg := -1.0
+	if got := silStr(&neg); got != "静默0s" {
+		t.Fatalf("silStr(-1)=%q want=静默0s", got)
+	}
+}

@@ -38,6 +38,12 @@ CHECK_ALL="${O_LAND_CHECK_ALL:-bash scripts/check_all.sh}"
 BOOTSTRAP="${O_LAND_BOOTSTRAP:-bash scripts/bootstrap_worktree.sh}"
 PUSH_CMD="${O_LAND_PUSH:-bash scripts/git_push.sh}"
 WTBASE="${O_LAND_WT:-/tmp}"
+# O-70210 神经判据根修：每拍 headless beat——timer 起跑=单元活证
+# （空转/冻结期照产；ops_headless 有界覆写零增长，unit_watch UNITW 同构）。
+"$PSQL" "$DSN" -qAt -c "INSERT INTO ops_headless(ticket,seat,state,last_activity)
+	VALUES('LANDQ','落地件','alive',now())
+	ON CONFLICT (ticket) DO UPDATE SET seat=EXCLUDED.seat,state=EXCLUDED.state,last_activity=now(),updated_at=now()" \
+	>/dev/null 2>&1 || true # tolerate: beat=尽力径——写败不阻主径，下拍覆写自愈
 LOCK="${O_LAND_LOCK:-/tmp/o-land-queue.lock}"
 TRAIN_MAX=5 # 列车上界写死（工单O-32267 spec——N 封顶防一拍巨列放大爆炸半径）
 WT="" PROV_F=""

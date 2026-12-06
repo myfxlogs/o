@@ -26,9 +26,11 @@ type nerveReg struct {
 	Kind       string `json:"kind"` // unit|organ|producer|feed
 	PeriodS    int    `json:"period_s"`
 	Crit       bool   `json:"crit"`
-	BeatSrc    string `json:"beat_src"`              // roster:X|ops_sig:S:E|ops_seat:S|table:T:C|none
+	BeatSrc    string `json:"beat_src"`              // roster:X|ops_sig:S:E|ops_seat:S|table:T:C|headless:T|none
 	FuncTicket string `json:"func_ticket,omitempty"` // O-69400 件③：功能证据票——
 	// 该神经的 ops_event 量表 digest ticket（经济器官族）；空=纯机械活性判读
+	FreezeGate string `json:"freeze_gate,omitempty"` // O-70210 冻结闸——app_config 键，
+	// 值=false=合法静默非死（cognition.autonomy.enabled 冻结期唤知层不产 beat）
 	Invariant string `json:"invariant"`
 	Desc      string `json:"desc"`
 }
@@ -39,8 +41,10 @@ type nerveRegistryDoc struct {
 
 var identRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
-// resolveBeat 末搏派生——beat_src 方言四型+none;返回 (末搏,可派生)。
+// resolveBeat 末搏派生——beat_src 方言五型+none;返回 (末搏,可派生)。
 // 不可派生/无行=零值,false——watchdog 侧按 nobeat 判不虚构活证。
+// headless:=O-70210 单元拍活证（ops_headless 有界覆写——unit_watch
+// UNITW 与 dispatch/land_queue 每拍 beat 同构，timer 起跑=活）。
 func (s *Sensor) resolveBeat(ctx context.Context, src string) (time.Time, bool) {
 	parts := strings.Split(src, ":")
 	if len(parts) == 0 || src == "none" || src == "" {
@@ -72,6 +76,12 @@ func (s *Sensor) resolveBeat(ctx context.Context, src string) (time.Time, bool) 
 			return time.Time{}, false // 表名/列名白名单——防注入面
 		}
 		q = fmt.Sprintf(`SELECT max(%s) FROM %s`, parts[2], parts[1])
+	case "headless":
+		if len(parts) != 2 {
+			return time.Time{}, false
+		}
+		q = `SELECT last_activity FROM ops_headless WHERE ticket=$1`
+		args = []any{parts[1]}
 	default:
 		return time.Time{}, false
 	}
@@ -153,6 +163,13 @@ func (s *Sensor) ProbeNerveCensus(ctx context.Context) error {
 				vital, cause = "fdead", fv
 			}
 		}
+		// O-70210 冻结闸：freeze_gate 在册且 app_config 值=false——
+		// 唤知层被 budget-gate 合法拦截不产 beat=冻结非死（vital=frozen
+		// 落 census 注记面，pulse 不判死；闸开自动恢复死判——读活配置
+		// 非硬编码永久）。
+		if n.FreezeGate != "" && s.gateFrozen(ctx, n.FreezeGate) {
+			vital, cause = "frozen", "G"
+		}
 		rows = append(rows, row{id: n.ID, kind: n.Kind, desc: n.Desc, beatSrc: n.BeatSrc,
 			inv: n.Invariant, period: n.PeriodS, crit: n.Crit, last: lp,
 			vital: vital, cause: cause})
@@ -228,7 +245,11 @@ func (s *Sensor) ProbeNerveCensus(ctx context.Context) error {
 	for _, r := range rows {
 		var silence any
 		if r.last != nil {
-			silence = now.Sub(*r.last).Seconds()
+			sil := now.Sub(*r.last).Seconds()
+			if sil < 0 {
+				sil = 0 // O-70210 负值龄根修——PG/app 钟差微负钳零（判读本不受影响,账面不病态）
+			}
+			silence = sil
 		}
 		if _, err := s.pool.Exec(ctx, `INSERT INTO fin_nerve_census
 			(census_run,nerve_id,kind,descr,expected_s,last_beat_at,silence_s,
@@ -251,45 +272,18 @@ func nullInt(v int) any {
 	return v
 }
 
-// funcDigestStale 功能证据新鲜窗——digest 契约拍距 1h（earn 侧
-// digestEvery），3h=允许连丢两拍再判功能死（重启/IO 抖动宽限）。
-const funcDigestStale = 3 * time.Hour
-
-// funcAliveVerdicts 功能活性判词集——digest verdict 机读契约
-// （internal/earn/digest.go econDigest；形态一般化=任一经济器官
-// 产出同构 JSON 帧即入判读，census 不 import organ 内部件）。
-var funcAliveVerdicts = map[string]bool{
-	"action": true, "action_fail": true, "warrant": true,
-}
-
-// funcVital 功能证据链判读（O-69400 件③——invariant 列从文本升级
-// 为可求值判据：搏动在∧(行动在∨有据饥饿在)）。返死因类（"F"）
-// 或空串=功能证据链不断。
-// 断链三源全判 fdead：①digest 末行缺席（器官从未产出判词）②末行
-// 陈旧>3h（产线断）③verdict=starved（有条件无行动=功能死）或
-// note 解败（契约破=证据不可读按断链 fail-safe）。
-func (s *Sensor) funcVital(ctx context.Context, ticket string, now time.Time) string {
-	var ts time.Time
-	var note *string
+// gateFrozen 冻结闸判读（O-70210——cognition.autonomy.enabled=false 期
+// 唤知层不产 beat=合法态非死）。app_config 读败/解败/键缺=不冻结
+// （证不了冻结按活判——判据盲区比假死更毒，同令反向：宁可误报不吞真死）。
+// 直读 pool 不经 cfg 快照——冻结态须当拍新鲜（6h 拍内 cfg 热载亦可，
+// 直读更简且 nil-cfg 安全）。
+func (s *Sensor) gateFrozen(ctx context.Context, key string) bool {
+	var v string
+	// value#>>'{}' 出裸文（budget_gate 同口径——bool/串双编码皆稳取,
+	// jsonb "false" 串形不误吞）。读败/键缺/非 false=不冻结。
 	if err := s.pool.QueryRow(ctx,
-		`SELECT ts,note FROM ops_event WHERE event='量表' AND ticket=$1
-		 ORDER BY id DESC LIMIT 1`, ticket).Scan(&ts, &note); err != nil {
-		return "F" // 零行=功能证据链从未建立
+		`SELECT value#>>'{}' FROM app_config WHERE key=$1`, key).Scan(&v); err != nil {
+		return false
 	}
-	if now.Sub(ts) > funcDigestStale {
-		return "F" // digest 断供——器官判词面死
-	}
-	if note == nil {
-		return "F"
-	}
-	var doc struct {
-		Verdict string `json:"verdict"`
-	}
-	if err := json.Unmarshal([]byte(*note), &doc); err != nil {
-		return "F" // 契约破——证据不可读按断链
-	}
-	if !funcAliveVerdicts[doc.Verdict] {
-		return "F" // starved=有条件无行动=功能死；未知判词同断链
-	}
-	return ""
+	return v == "false"
 }

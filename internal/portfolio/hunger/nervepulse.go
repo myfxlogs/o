@@ -72,8 +72,7 @@ func (s *Sensor) ProbeNervePulse(ctx context.Context) error {
 			if i > 0 {
 				b.WriteString("; ")
 			}
-			fmt.Fprintf(&b, "%s(%s 死因%s 静默%.0fs)", d.id, d.vital, d.cause,
-				orF(d.silence))
+			fmt.Fprintf(&b, "%s(%s 死因%s %s)", d.id, d.vital, d.cause, silStr(d.silence))
 		}
 		if _, err := escpost.Insert(ctx, s.pool, "神经坏死",
 			"nerve_dead_crit/"+time.Now().Format("20060102"),
@@ -98,8 +97,8 @@ func (s *Sensor) ProbeNervePulse(ctx context.Context) error {
 		}
 		if _, err := escpost.Observe(ctx, s.pool, "神经衰减",
 			"nerve_dead/"+d.id,
-			fmt.Sprintf("noncrit 神经 %s %s 死因%s 静默%.0fs src=%s——%s",
-				d.id, d.vital, d.cause, orF(d.silence), d.src, d.inv)); err != nil {
+			fmt.Sprintf("noncrit 神经 %s %s 死因%s %s src=%s——%s",
+				d.id, d.vital, d.cause, silStr(d.silence), d.src, d.inv)); err != nil {
 			log.Printf("[hunger] nervepulse 观测写败(%s): %v", d.id, err)
 		}
 	}
@@ -109,9 +108,15 @@ func (s *Sensor) ProbeNervePulse(ctx context.Context) error {
 	return nil
 }
 
-func orF(f *float64) float64 {
+// silStr 静默龄显示（O-70210——nobeat 无末搏行 silence=NULL，旧 orF
+// nil→-1 打印成「静默-1s」=病态数据误导裁定；改「无搏」明示+负值钳零）。
+func silStr(f *float64) string {
 	if f == nil {
-		return -1
+		return "无搏"
 	}
-	return *f
+	v := *f
+	if v < 0 {
+		v = 0 // 旧 census 行负值龄钳零显示（新行 census 已钳）
+	}
+	return fmt.Sprintf("静默%.0fs", v)
 }

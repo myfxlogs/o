@@ -29,6 +29,13 @@ ENVF="${REPORT_ENV_FILE:-/opt/o-research/env}"
 DSN=$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"')
 [ -n "$DSN" ] || { echo "[dispatch-research] FIN_PG_DSN 读不出($ENVF)——fail-closed不猜" >&2; exit 1; }
 
+# O-70210 神经判据根修：每拍 headless beat——timer 起跑=单元活证
+# （autonomy 冻结期 budget_gate 拦的是活非命，beat 照产不误死；有界覆写零增长）。
+psql "$DSN" -qAt -c "INSERT INTO ops_headless(ticket,seat,state,last_activity)
+	VALUES('RESDSP','研究机','alive',now())
+	ON CONFLICT (ticket) DO UPDATE SET seat=EXCLUDED.seat,state=EXCLUDED.state,last_activity=now(),updated_at=now()" \
+	>/dev/null 2>&1 || true # tolerate: beat=尽力径——写败不阻主径，下拍覆写自愈
+
 # 主机钉位（deploy/seat-hosts.tsv——业主令 2026-11-16 职能固定：错机唤起
 # 物理拒唤+唤起败落账；表缺/行缺=放行向后兼容——钉位真源在表）。
 PIN_ALLOW=$(awk -v u=o-research 'BEGIN{FS="[ \t]+"} $1==u{print $2; exit}' \
