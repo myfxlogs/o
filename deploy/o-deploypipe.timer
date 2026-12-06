@@ -1,0 +1,10 @@
+[Unit]
+Description=o-deploypipe.timer 直部署接力拍（5min——戳落即推不陪跑）
+
+[Timer]
+OnCalendar=*-*-* *:0/5:00
+Persistent=true
+Unit=o-deploypipe.service
+
+[Install]
+WantedBy=timers.target
