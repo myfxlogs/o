@@ -267,6 +267,10 @@ var depConfigReaders = map[string]string{
 	"deploy":  "部署管窗",        // 工单#25760 deploy.ocore_window_* 读者=scripts/deploy_watch.sh（fin_0217 种键）
 	"explore": "探索普查细胞",      // O-39480 decomp/oppCensus 阈件读者（fin_0263 种键）
 	"hedge":   "BTC 挖矿对冲覆盖环", // O-41030 hedge.* 阈键读者=cmd/core hedgeBeat（fin_0292 种键——册外登记防 config:hedge→∅ orphan 误报）
+	// ticket_desk.* 读者=ops_ticket_desk 视图内联 app_config 子查询
+	// （capacity/claim_ttl_hours/adj_ttl_days/pool_esc_classes——fin_0346
+	// 种键，SQL 径消费非 Go——册外登记防 config:ticket_desk→∅ orphan 误报）。
+	"ticket_desk": "票桌产销平衡视图面",
 }
 
 // configDomains app_config 键域谱（首段域枚举——④族枚举源；

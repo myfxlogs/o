@@ -71,7 +71,7 @@ is_free_obj() {
 # （级/期限序+自管类 slug 剔除面逐字同步——改一处必改三处）。
 ROWS=$(psql "$DSN" -qAt -F $'\x1f' -c "
 SELECT id, note FROM ops_ticket_desk
-WHERE dispatchable AND tkind='工单'
+WHERE dispatchable AND (tkind='工单' OR promoted)
 AND note !~ '$SELFDOMAIN_SLUG_RE'
 ORDER BY COALESCE(level,2), deadline LIMIT 10" 2>/dev/null)
 

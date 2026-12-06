@@ -67,7 +67,13 @@ func (s *Sensor) ProbeDeskLifecycle(ctx context.Context) error {
 	if err := s.deskMechThreeCol(ctx); err != nil {
 		return err
 	}
-	return s.deskLifespanSweep(ctx)
+	if err := s.deskLifespanSweep(ctx); err != nil {
+		return err
+	}
+	if err := s.deskClaimReclaim(ctx); err != nil {
+		return err
+	}
+	return s.deskAdjOverdue(ctx)
 }
 
 // deskDeliveredSweep ①交付实据销——谓词与 land_queue.sh CLOSESET 的

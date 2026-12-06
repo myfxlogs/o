@@ -70,13 +70,13 @@ SQL
 # (自管类 slug)剔出施工道;剔除集=自观域词缀钦定单(钱/采集/部署域票不受影响,
 # venue/mt5/cmc 接入属采集钱径不剔)。
 TICKET_N=$(psql "$DSN" -qAt -c "
-SELECT count(*) FROM ops_ticket_desk WHERE dispatchable AND tkind='工单'
+SELECT count(*) FROM ops_ticket_desk WHERE dispatchable AND (tkind='工单' OR promoted)
 AND note !~ '$SELFDOMAIN_SLUG_RE'" 2>/dev/null)
 TICKET_N=${TICKET_N:-0}
 # backlog=窗外在账不可拣(fin_0194 WIP窗——施工道只见窗内,窗外淤积计数入每日一行（housekeeping_daily）;backlog只进触发note供账页观测)
 BACKLOG_N=$(psql "$DSN" -qAt -c "
 SELECT count(*) FROM ops_ticket_desk
-WHERE workable AND dispatchable IS NOT TRUE AND tkind='工单'" 2>/dev/null)
+WHERE workable AND dispatchable IS NOT TRUE AND (tkind='工单' OR promoted)" 2>/dev/null)
 BACKLOG_N=${BACKLOG_N:-0}
 [ "$TICKET_N" -ge 1 ] || exit 0 # 零 OPEN 票=静默退(常态)
 

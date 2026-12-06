@@ -22,6 +22,7 @@ func (s *Sensor) deskMechThreeCol(ctx context.Context) error {
 		WHERE filed_ts > now() - interval '7 days'
 		  AND tkind='工单' AND closed IS NOT TRUE
 		  AND claimed IS NOT TRUE AND susp_until IS NULL AND rulable IS NOT TRUE
+		  AND tier='desk'
 		  AND (note LIKE '%修法%' OR note LIKE '%机制%')
 		  AND note NOT LIKE '%修法候选%'
 		  AND note NOT LIKE '%∨%'

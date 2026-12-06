@@ -10,13 +10,16 @@
 #   互斥三序封一令（单 psql 会话内 pg_advisory_lock(hashtext(票号))
 #   会话级串行——查-写-验同窗原子；ops_event append-only 唯一写径，
 #   advisory lock 会话级不落账，禁UPDATE禁新表）：
-#     序1 查：票号24h内有效接票行（接票行∧无其后同wt接票退行）→
-#       already_claimed 即退——票已在手他席在制；
+#     序1 查：票号认领死线窗内有效接票行（接票行∧无其后同wt接票退行）
+#       →already_claimed 即退——票已在手他席在制；
 #     序2 写+验：自写接票行（契形 [接票:O-票] seat=.. wt=..——
-#       claim_ticket机械闸）→re-query 24h内有效接票行存在 id 小
+#       claim_ticket机械闸）→re-query 死线窗内有效接票行存在 id 小
 #       于己行者=撞票败方（advisory lock 旁路裸写手专属径——脚本
 #       用户被序1拦截不会双写）→retreated；先写者胜=单判决据；
 #     序3 胜方 verdict=won 续行 D0 原流程（本脚本只管接票判定）。
+#   死线窗=app_config ticket_desk.claim_ttl_hours（缺省8h——O-70270
+#   件3 视图 claimed 死线同源：窗>死线=票已回桌仍互斥=派而不可领
+#   悬空死循环实证形，窗与死线必须同值）；表缺/键缺=8h fail-soft。
 #   两退径皆落 event='接票退' note=[接票退:O-票] seat=<己> 对手=<对手>
 #   wt=<树>（fin_0339 sem_matrix 入册三席面）。
 #
@@ -51,12 +54,16 @@ printf '%s' "$WT" | grep -qE '^[A-Za-z0-9_-]+$' \
 printf '%s' "$WHO" | grep -qE '^[A-Za-z0-9_.-]+$' || WHO="$SEAT"
 [ -n "$DSN" ] || { say "DSN 缺（O_CLAIM_DSN/FIN_PG_DSN/$ENVF）——fail-closed"; exit 1; }
 
-# 有效接票行谓词（两查同式——接票行∧24h窗∧无其后同wt接票退行；
+# 有效接票行谓词（两查同式——接票行∧死线窗∧无其后同wt接票退行；
 # 退↔票按 note 内 wt= 记号配对——同票异树退不误销、同树重领不误
 # 拦；wt 记号提取带前后界防 swt=/wt=x.y 误中）。advisory lock 会话
 # 级串行使脚本用户间零双写；序2验专捕 lock 旁路裸写手。
+TTL_H=$("$PSQL" "$DSN" -X -qAt -c \
+	"SELECT COALESCE((SELECT (value)::int FROM app_config WHERE key='ticket_desk.claim_ttl_hours'),8)" \
+	2>/dev/null) || TTL_H=""
+[[ "$TTL_H" =~ ^[0-9]+$ ]] && [ "$TTL_H" -gt 0 ] || TTL_H=8
 CLAIM_PRED="e.event='接票' AND e.ticket=:'ticket'
-	AND e.ts>now()-interval '24 hours'
+	AND e.ts>now()-make_interval(hours=>:'ttl_h')
 	AND NOT EXISTS (SELECT 1 FROM ops_event r
 		WHERE r.event='接票退' AND r.ticket=e.ticket AND r.id>e.id
 		  AND (regexp_match(r.note,'(^|[^a-zA-Z0-9_])wt=([A-Za-z0-9_-]+)'))[2]
@@ -66,7 +73,7 @@ MIDLINE="${O_CLAIM_MIDHOOK:-SELECT 1;}"
 case "$MIDLINE" in *\;) ;; *) MIDLINE="$MIDLINE;" ;; esac
 
 OUT=$("$PSQL" "$DSN" -X -qAt -v ON_ERROR_STOP=1 \
-	-v ticket="$TICKET" -v seat="$SEAT" -v wt="$WT" -v who="$WHO" <<SQL
+	-v ticket="$TICKET" -v seat="$SEAT" -v wt="$WT" -v who="$WHO" -v ttl_h="$TTL_H" <<SQL
 SELECT pg_advisory_lock(hashtext(:'ticket'));
 SELECT (count(*)>0)::text AS blocked,
 	COALESCE((array_agg(e.seat ORDER BY e.id))[1],'') AS opp,
@@ -90,7 +97,7 @@ WHERE $CLAIM_PRED
 		COALESCE(string_agg(DISTINCT (regexp_match(e.note,'(^|[^a-zA-Z0-9_])wt=([A-Za-z0-9_-]+)'))[2],','),'') AS wts2
 	FROM ops_event e
 	WHERE e.event='接票' AND e.ticket=:'ticket' AND e.id < :c_id
-	  AND e.ts>now()-interval '24 hours'
+	  AND e.ts>now()-make_interval(hours=>:'ttl_h')
 	  AND NOT EXISTS (SELECT 1 FROM ops_event r
 		WHERE r.event='接票退' AND r.ticket=e.ticket AND r.id>e.id
 		  AND (regexp_match(r.note,'(^|[^a-zA-Z0-9_])wt=([A-Za-z0-9_-]+)'))[2]

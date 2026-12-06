@@ -193,6 +193,20 @@ WHERE workable ORDER BY COALESCE(level,2), deadline"
 # 「退件——缺取舍栏」注缺项)或你自补齐三栏再裁):
 psql "$FIN_DSN" -c "SELECT id,level,susp_since,left(note,200) FROM ops_ticket_desk
 WHERE rulable ORDER BY susp_since"
+# 方向票裁决队列（O-70270 件4——tkind∈{方向,止血}票 tier='adjudication'
+# 归 rulable 面不进施工桌；adj_deadline=last_active+adj_ttl_days(7d)
+# 死线,adj_owner=业主会话|目标发起器官 裁决席明载,逾期 desklife 落
+# adj_overdue 升件 24h 窗催。裁决三径落处置行:
+#   ①转作业票=处置「工单#N 升格作业票——<施工口径>」→promote act
+#     翻 tier='desk'+免证上桌候竞价（dispatchable 须仍胜 rank≤capacity）
+#   ②归档=处置「工单#N 销——<裁决结论>」→closed 终局
+#   ③续龄=处置「工单#N 裁决展期——<理由>」→note act 落账重置
+#     last_active→adj_deadline 自该 act 顺延 adj_ttl_days(7d)
+# 观察池消费（O-70270 件2）：in_pool=true 票=普查/候位池——
+#   tier='pool'（sem.pool∨池/前缀∨普查升件引用自动判）无承诺语义
+#   不产生积压，可大可扫；值得做的升格同上 promote 径（升格=承诺
+#   =竞价上桌）。写新票引「升件#<普查类id>」会被 pool_gate 自动判池
+#   ——确要上桌须 sem 显式 pool=false 或立案后 promote。
 # 每日一行（工单板/未并支/新面三数——原滞留/面压/支无票/新面四探撤编后并此,只述数不升件）:
 psql "$FIN_DSN" -qAt -c "SELECT note FROM ops_event WHERE event='量表' AND ticket='housekeeping_daily' ORDER BY id DESC LIMIT 1"
 ```

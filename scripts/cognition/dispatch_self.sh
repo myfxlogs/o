@@ -73,8 +73,11 @@ SELECT CASE
   -- （dispatch_rank/dispatchable W 谓词钉 tkind='工单'，worker/batchdesk
   -- 消费端同钉——#25524 死锁形实证）。裁词归认知席——本席即认知面，
   -- 新立/有动向的方向止血票=早唤事由；last_active 钉防老票每拍空唤。
+  -- O-70270 件4：方向/止血 归 tier='adjudication' 裁决队列（rulable
+  -- 面——workable 收窄 tier='desk' 后原 workable 谓词结构性失明，
+  -- 改钉 tier 列同语义接续）。
   WHEN EXISTS (SELECT 1 FROM ops_ticket_desk
-    WHERE workable AND tkind IN ('方向','止血')
+    WHERE tier='adjudication'
       AND (filed_ts > '$LAST_WAKE'::timestamptz
         OR last_active > '$LAST_WAKE'::timestamptz))
     THEN 'early:direction_ticket'

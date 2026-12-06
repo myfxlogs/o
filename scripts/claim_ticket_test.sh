@@ -5,8 +5,9 @@
 #   （对手seat载上）+败退方worktree拆除；③midhook注入lock旁路裸写
 #   →retreated+接票退行（序2验专捕径）；④双并发同票→恰一won一退+
 #   接票退行在账；⑤异票并发→双胜不互斥（锁粒度=票号）；⑥同名碰撞
-#   →不拆路径（或为对手树）；⑦>24h旧接票行不拦（窗外票复用）；
-#   ⑧已退claim对不再拦（接票退配对有效性）。
+#   →不拆路径（或为对手树）；⑦>死线窗旧接票行不拦（窗外票复用——
+#   O-70270 窗=ticket_desk.claim_ttl_hours 缺省8h，夹具无 app_config
+#   走缺省，25h 旧行仍窗外）；⑧已退claim对不再拦（接票退配对有效性）。
 # DSN 径：O_CLAIM_TEST_DSN||O_TEST_PG_DSN||本机5434惯例口；不可达=skip。
 set -uo pipefail
 
@@ -108,7 +109,7 @@ git worktree list --porcelain | grep -q "worktree $T/shared-x" \
 	&& ok "同名树保留（collision闸）" || bad "同名树被误拆"
 grep -q 'collision' /tmp/ct-err.out && ok "collision日志" || bad "collision日志缺"
 
-echo "== ⑦>24h旧接票行不拦 =="
+echo "== ⑦死线窗外旧接票行不拦 =="
 q "INSERT INTO ops_event(seat,event,ticket,note,ts) VALUES('施工席','接票','O-990007','[接票:O-990007] seat=old wt=wt-old——manual',now()-interval '25 hours')"
 OUT=$(bash "$SCRIPT" O-990007 施工席 wt-f devin-t 2>/dev/null)
 [ "$(verdict_of "$OUT")" = "won" ] && ok "窗外票复用won" || bad "窗外判=$OUT"

@@ -45,12 +45,13 @@ FIN_DSN=$(grep '^FIN_PG_DSN=' /opt/o-research/env | cut -d= -f2- | tr -d '"')
 # 「销票归唤知」类名词引用不销;级=级P/级降P/级升P 三写法同解):
 psql "$FIN_DSN" -c "
 SELECT id,filed_ts,level,deadline,left(note,200) FROM ops_ticket_desk
-WHERE dispatchable AND tkind='工单' ORDER BY COALESCE(level,2), deadline LIMIT 10"
+WHERE dispatchable AND (tkind='工单' OR promoted) ORDER BY COALESCE(level,2), deadline LIMIT 10"
 ```
 
-桌只露**服务窗**（fin_0194 WIP限界：workable中按级/期限排前N张,
-N=app_config dm.cog.wip_limit)——窗外backlog在账不可拣,不是失踪,
-由唤知统管;窗内没票就收口,别去窗外翻活干。
+桌只露**服务窗**（O-70270 件1 硬容量：workable∧竞价上桌票按级/期限
+排前N张上桌, N=app_config `ticket_desk.capacity` 缺省8——级=1
+P1钱径/安全面豁免竞价恒上桌仍占容量位；窗外=观察池候位 in_pool
+在账非失踪,由唤知统管;窗内没票就收口,别去窗外翻活干）。
 
 **自域票 skip 契**（工单#53878）：窗内 slug 中自域剔除族
 （单一真源=`scripts/cognition/selfdomain_regex.sh` 的
@@ -68,7 +69,7 @@ SELFDOMAIN_SLUG_RE——dispatch_worker/batchdesk 同源消费）的票=
 一次 check_all 盖全批；派发侧零选票权不动——dispatcher 只负责
 唤，批组由会话拾桌时刻现查现组，`bash scripts/cognition/batchdesk.sh`
 出批候选，派发快照会陈故不预制）：
-①批候选=拾桌 top10 中 dispatchable∧tkind='工单' 全集；批量上界=
+①批候选=拾桌 top10 中 dispatchable∧(tkind='工单'∨promoted) 全集；批量上界=
 app_config `dm.worker.batch_max`（缺省 4——缺键/读败/非数字回落
 缺省，同 dm.cog.wip_limit 族热配件，拾桌现读现用）；实际批=
 min（上界, REVIEW 道候选数）。
@@ -97,7 +98,7 @@ sha>（批内commit=<本票短sha>）——唤知验收面对票核销不受批�
 
 ```bash
 psql "$FIN_DSN" -c "INSERT INTO ops_event(seat,event,ticket,note)
-  VALUES('施工席','认领','','工单#<id> 认领:开修——unit=$COG_UNIT')"
+  VALUES('施工席','认领','','工单#<id> 认领:开修——unit=$COG_UNIT 认领期限=8h')"
 # 写后复读:若他者认领行 ts 更新(双唤竞速窗)——你落败,退票拣下一张:
 psql "$FIN_DSN" -qAt -c "SELECT seat,ts FROM ops_event
   WHERE event='认领' AND note ~ '工单#<id>([^0-9]|\$)'
@@ -106,6 +107,11 @@ psql "$FIN_DSN" -qAt -c "SELECT seat,ts FROM ops_event
 
 竞速败则拣下一张，不抢在办票。认领行=占位承诺：认领后**必须**干或写
 「挂起条件=」处置行还票——认领即挂免=死占位。
+**认领死线**（O-70270 件3）：认领绑定死线——note 载 `认领期限=Nh`
+逐票自定义，缺省 `app_config ticket_desk.claim_ttl_hours`（8h）；
+死线=认领行 ts+Nh，超死线未收口票自动回桌/回池（claimed 视图
+语义失效）+desklife 落「认领死线逾期回收」簿记行记你席——悬空占位
+从机制上死绝，别拿别人的时间当自己的。
 
 ### ② 干活——票面即需求
 

@@ -42,7 +42,8 @@ func (s *Sensor) deskPremiseDeath(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `SELECT id, anchor_type, anchor_ref, COALESCE(tkind,''), note
 		FROM ops_ticket_desk
 		WHERE closed IS NOT TRUE AND claimed IS NOT TRUE
-		  AND susp_until IS NULL AND rulable IS NOT TRUE`)
+		  AND susp_until IS NULL AND rulable IS NOT TRUE
+		  AND tier='desk'`)
 	if err != nil {
 		return fmt.Errorf("前提死亡票面读败: %w", err)
 	}
@@ -194,6 +195,7 @@ func (s *Sensor) deskDecay(ctx context.Context, days int64) error {
 	rows, err := s.pool.Query(ctx, `SELECT id, tkind, left(note,80) FROM ops_ticket_desk
 		WHERE closed IS NOT TRUE AND claimed IS NOT TRUE
 		  AND susp_until IS NULL AND rulable IS NOT TRUE
+		  AND tier='desk'
 		  AND deadline IS NOT NULL
 		  AND deadline + make_interval(days=>$1) < now()
 		  AND (last_active IS NULL OR last_active < deadline)`, days)

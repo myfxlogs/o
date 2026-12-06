@@ -277,11 +277,11 @@ SELECT '探测席','量表','housekeeping_daily',
  ||'——只述数不升件;异常自裁归唤知/自我席'
 FROM (SELECT
     count(*) FILTER (WHERE closed IS NOT TRUE) AS open,
-    count(*) FILTER (WHERE dispatchable AND tkind='工单') AS active,
-    count(*) FILTER (WHERE workable AND dispatchable IS NOT TRUE AND tkind='工单') AS backlog,
-    count(*) FILTER (WHERE workable AND tkind='工单' AND note !~ '证=') AS nullcert,
+    count(*) FILTER (WHERE dispatchable AND (tkind='工单' OR promoted)) AS active,
+    count(*) FILTER (WHERE workable AND dispatchable IS NOT TRUE AND (tkind='工单' OR promoted)) AS backlog,
+    count(*) FILTER (WHERE workable AND tkind='工单' AND note !~ '证=' AND promoted IS NOT TRUE) AS nullcert,
     COALESCE(max(EXTRACT(epoch FROM now()-filed_ts)/3600) FILTER (WHERE closed IS NOT TRUE),0)::int AS oldest_h,
-    count(*) FILTER (WHERE closed IS NOT TRUE AND deadline<now()) AS overdue
+    count(*) FILTER (WHERE closed IS NOT TRUE AND deadline<now() AND (workable OR rulable)) AS overdue
   FROM ops_ticket_desk) d,
   (SELECT count(*) AS n, count(*) FILTER (WHERE note NOT LIKE '%基线册=%') AS unreg
    FROM ops_event WHERE event='面清单新面' AND ts>now()-interval '24 hours') f
