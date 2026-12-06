@@ -6,7 +6,8 @@
 # ≤醒着日预算 5%，键缺/读败=fail-closed）。
 # 用法: budget_gate.sh <role> <trigger-note>
 #   rc0=放行且落 budget_admit 量表行（role/sessions/prompt/limits/trigger 机读）；
-#   rc1=阻止——budget_block 量表行 10min 节流（量表非升件=不自喂唤）。
+#   rc1=阻止——budget_block 量表行节流（autonomy_off=episode 单次声明
+#   静默至 admit 翻转/O-70230；他因 10min 全局节流；量表非升件=不自喂唤）。
 # 判据序（全 fail-closed）：
 #   ① cognition.autonomy.enabled=true（owner——缺省 false 冻结位）
 #   ② cognition.budget.tripped=false（dm——系统闸写；O-70020 日界自愈
@@ -47,9 +48,28 @@ while IFS='|' read -r k v; do
 	esac
 done <<< "$KV"
 
-block() { # $1=reason——量表行 10min 节流（量表非升件不自喂唤;写败=本拍仅 stderr）
+block() { # $1=reason——量表行节流（量表非升件不自喂唤;写败=本拍仅 stderr）
 	local r=$1
 	echo "[budget-gate] BLOCK role=$ROLE reason=$r" >&2
+	# O-70230 冻结期降噪：autonomy_off=冻结态 episode——自上次
+	# budget_admit 以来已落过块=态未翻转静默（开闸=admit 行恢复
+	# 自可观测；再冻=新 episode 首块再落，#75194 等刷屏根修）。
+	# episode 探测读败=空=按无在案放行落行（噪音方向非漏报方向）。
+	# 他因维持 10min 全局节流不动。
+	if [ "$r" = "autonomy_off" ]; then
+		local ep
+		ep=$(psql "$DSN" -qAt -c "SELECT 1 FROM ops_event /* bg:episode */
+			WHERE ticket='budget_block' AND note ~ 'reason=autonomy_off'
+			AND ts>COALESCE((SELECT max(ts) FROM ops_event WHERE ticket='budget_admit'),
+				'-infinity'::timestamptz) LIMIT 1" 2>/dev/null)
+		[ -n "$ep" ] && exit 1
+		printf '%s\n' "INSERT INTO ops_event(seat,event,ticket,note)
+			VALUES(:'seat','量表','budget_block',:'note')" \
+			| psql "$DSN" -qAt -v seat="$SEAT" \
+			-v note="role=$ROLE reason=$r trigger=$TRIGGER sessions=${SESS_USED:-?}/$MAX_SESS prompt_delta=${PROMPT_USED:-?}/$MAX_PROMPT episode=first_since_admit" \
+			>/dev/null 2>&1 || true # tolerate: 账行写败=stderr 留迹,阻止语义不受阻
+		exit 1
+	fi
 	printf '%s\n' "INSERT INTO ops_event(seat,event,ticket,note)
 		SELECT :'seat','量表','budget_block',:'note'
 		WHERE NOT EXISTS (SELECT 1 FROM ops_event

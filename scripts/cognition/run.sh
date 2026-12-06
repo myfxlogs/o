@@ -690,10 +690,26 @@ SQL
 fi
 if [ "$USAGE_PARSED" = 0 ] && [ -z "${USAGE_WFAIL:-}" ] && [ -n "$FIN_DSN" ] && { [ $RC -eq 0 ] || [ -f "$CAP_FLAG" ]; }; then
 	touch "$USAGE_MARKER"
-	"$SCRIPT_DIR/escalate.sh" "$SEAT_MACHINE" '' '读败' "usage_unreadable_$COG_ROLE" \
-		"usage_unreadable_$COG_ROLE" \
-		"export 解析败/缺——unit=$COG_UNIT role=$COG_ROLE 本场用量账缺行（不虚构零成本）;下拍禁 resume——恢复需 export 可读" \
-		|| true # tolerate: 升件径败=标文件兜底（禁续语义不依赖升件落账）
+	if [ -s "$TRANSCRIPT_FILE" ]; then
+		# O-70230 降级界：export 在场但解析败=真解析败——升件+禁续标
+		# 照旧（账有迹可究,不虚构零成本）。
+		"$SCRIPT_DIR/escalate.sh" "$SEAT_MACHINE" '' '读败' "usage_unreadable_$COG_ROLE" \
+			"usage_unreadable_$COG_ROLE" \
+			"export 解析败/缺——unit=$COG_UNIT role=$COG_ROLE 本场用量账缺行（不虚构零成本）;下拍禁 resume——恢复需 export 可读" \
+			|| true # tolerate: 升件径败=标文件兜底（禁续语义不依赖升件落账）
+	else
+		# O-70230 行缺降级：export 空档（单元亡/export 未落）+sessions.db
+		# 兜底零行=无可测痕——升件降级为 24h/role 量表行（#63796/#66683
+		# 死单元刷屏根修）；禁续标照落防续烧盲档,开账页留痕不自喂唤。
+		printf '%s\n' "INSERT INTO ops_event(seat,event,ticket,note)
+			SELECT :'seat','量表','usage_degraded',:'note'
+			WHERE NOT EXISTS (SELECT 1 FROM ops_event
+			  WHERE ticket='usage_degraded' AND note ~ 'role=$COG_ROLE'
+			  AND ts>now()-interval '24 hours')" \
+			| psql "$FIN_DSN" -qAt -v seat="$SEAT_MACHINE" \
+			-v note="unit=$COG_UNIT role=$COG_ROLE export空档+db兜底零行——用量不可测如实载（零成本不虚构）;禁续标在案下拍不 resume" \
+			>/dev/null 2>&1 || true # tolerate: 量表行写败=本拍仅 stderr,降级语义不依赖账行
+	fi
 fi
 # O-59241 outcome 量表行（noop率日报读源——usage 解析败场亦有账,
 # sid 不可知如实 '?' 不虚构）。

@@ -4,7 +4,7 @@
 // ①deskLandingSweep 落定事实销——码面票「无回执亦见证」：支名含
 //
 //	票号（desk.id∪note 内 O-/工单#号集）的落成/落地行在账且无更新
-//	落地拒→close。直部署票（deploypipe/人工ff）落成行在账但回执
+//	落地拒→close。直部署票（会话ff/历史deploypipe）落成行在账但回执
 //	族缺席时，旧交付实据扫永不触发=僵尸生成器根修。
 //
 // ②deskDeliveredSweep 非码支——ticketLandState 拆 sawSha：无 sha

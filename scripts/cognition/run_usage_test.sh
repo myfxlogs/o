@@ -112,5 +112,18 @@ fi
 [ ! -f "$T/rt/sessions/cognition/.usage-unreadable" ] \
 	&& ok "解析成→禁续标清" || bad "解析成标未清"
 
+# ⑧ O-70230 行缺降级：export 空档+db兜底零行→升件消隐+禁续标照落+
+# usage_degraded 量表行留痕+零虚构用量行（#63796/#66683 死单元刷屏根修）
+rm -rf "$T/rt"; mkdir -p "$T/rt"
+STUB_EXPORT=none STUB_LIST='[]' run_case nodeg
+[ -f "$T/rt/sessions/cognition/.usage-unreadable" ] \
+	&& ok "行缺→禁续标照落(防续烧盲档)" || bad "行缺禁续标缺"
+! grep -q "usage_unreadable" "$T/psql.log" \
+	&& ok "行缺→usage_unreadable 升件消隐" || bad "行缺仍升件=刷屏未除"
+grep -q "usage_degraded" "$T/psql.log" \
+	&& ok "行缺→usage_degraded 量表行留痕" || bad "行缺降级行缺"
+! grep -q "INSERT INTO fin_llm_usage" "$T/psql.log" \
+	&& ok "行缺→零虚构用量行" || bad "行缺仍落行=虚构零成本"
+
 echo "run_usage_test: PASS=$PASS FAIL=$FAILN"
 [ "$FAILN" -eq 0 ]

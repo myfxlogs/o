@@ -24,6 +24,7 @@ done
 [ -z "$sql" ] && sql=$(cat 2>/dev/null)
 printf '%s\n' "$sql" >> "${PSQL_LOG:-/dev/null}"
 case "$sql" in
+	*bg:episode*) printf '%s' "${STUB_EPISODE:-}";; # O-70230 episode探测桩——1=自上次admit以来已有autonomy_off块在案→静默
 	*FROM\ app_config*) printf '%s\n' "$STUB_CFG" ;;
 	*ops_event*唤起*) echo "${STUB_SESS:-0}" ;;
 	*fin_llm_usage*) echo "${STUB_PROMPT:-0}" ;;
@@ -44,6 +45,7 @@ run_gate() { # $1=role; env: STUB_CFG/STUB_SESS/STUB_PROMPT
 	env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T" REPORT_ENV_FILE="$T/env" \
 		PSQL_LOG="$T/psql.log" STUB_CFG="${STUB_CFG:-$CFG_OK}" \
 		STUB_SESS="${STUB_SESS:-0}" STUB_PROMPT="${STUB_PROMPT:-0}" \
+		STUB_EPISODE="${STUB_EPISODE:-}" \
 		bash "$GATE" "$1" "trig:test" >/dev/null 2>&1
 }
 
@@ -51,13 +53,22 @@ run_gate() { # $1=role; env: STUB_CFG/STUB_SESS/STUB_PROMPT
 STUB_CFG="${CFG_OK/enabled|true/enabled|false}" run_gate cognition
 [ $? -eq 1 ] && ok "autonomy=false→block" || bad "autonomy=false 未拦"
 grep -q "budget_block" "$T/psql.log" && ok "block 落 budget_block 量表行" || bad "budget_block 行缺"
-! grep -q "budget_admit" "$T/psql.log" && ok "block 零 admit" || bad "block 下 admit 行出现"
-grep -q "10 minutes" "$T/psql.log" && ok "block 行携 10min 节流谓词" || bad "节流谓词缺"
+! grep -q "量表','budget_admit" "$T/psql.log" && ok "block 零 admit" || bad "block 下 admit 行出现"
+# （episode 探测 SQL 内嵌 ticket='budget_admit' 子查询——admit 判词锚 INSERT 形 '量表','budget_admit' 非裸词）
+grep -q "bg:episode" "$T/psql.log" && ok "autonomy_off 走 episode 探测(O-70230)" || bad "episode 探测缺"
+grep -q "episode=first_since_admit" "$T/psql.log" && ok "episode 首块载标" || bad "episode 标缺"
 ! grep -qi "升件" "$T/psql.log" && ok "block 走量表非升件(不自喂唤)" || bad "block 升件自喂"
 
-# ② tripped=true → block
+# ② tripped=true → block（他因维持 10min 节流不动）
 STUB_CFG="${CFG_OK/tripped|false/tripped|true}" run_gate worker
 [ $? -eq 1 ] && ok "tripped→block" || bad "tripped 未拦"
+grep -q "10 minutes" "$T/psql.log" && ok "他因 block 行携 10min 节流谓词" || bad "他因节流谓词缺"
+
+# ②b O-70230 episode 降噪：autonomy_off 在案→静默零 INSERT；空→首块落行
+STUB_CFG="${CFG_OK/enabled|true/enabled|false}" STUB_EPISODE=1 run_gate cognition
+[ $? -eq 1 ] && ok "episode 在案→仍 block rc1" || bad "episode 在案放行"
+! grep -q "INSERT INTO ops_event" "$T/psql.log" && ok "episode 在案→零量表行静默" || bad "episode 在案仍落行=刷屏未除"
+grep -q "bg:episode" "$T/psql.log" && ok "episode 在案→探测确发" || bad "episode 探测未发"
 
 # ③ 超 sessions → block+机械置 tripped+参数调整行
 STUB_SESS=12 run_gate self
@@ -104,7 +115,7 @@ for d in cognition/dispatch.sh cognition/dispatch_worker.sh cognition/dispatch_s
 done
 # systemd-run 只许在五 dispatcher+land_queue(部署机械件,非LLM唤起径)——
 # 唤起径全数过闸后无旁路 spawn 点。
-SPAWN=$(grep -rlnE '^[[:space:]]*systemd-run[[:space:]]' "$HERE" "$HERE/../audit" | sort)
+SPAWN=$(grep -rlnE --include='*.sh' '^[[:space:]]*systemd-run[[:space:]]' "$HERE" "$HERE/../audit" | sort)
 EXTRA=$(printf '%s\n' "$SPAWN" | grep -v "dispatch.sh\|dispatch_worker.sh\|dispatch_self.sh\|dispatch_research.sh\|cognition/dream.sh" || true) # tolerate: 白名单全盖时 grep -v 退1 属合法（零逃逸=目标态）——非失败面;dream.sh=O-60770 过闸后 spawn 的第六类 dispatcher
 [ -z "$EXTRA" ] && ok "唤起径 systemd-run 面=五 dispatcher 全数过闸" || bad "旁路 spawn 件: $EXTRA"
 

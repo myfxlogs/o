@@ -13,8 +13,8 @@
 #   inflight_cap_prompt 落账（measure=stream+steps=2 证 request_id
 #   去重——同 rid 双写不双计）②b export-live 桩+无 db→兜底径同触
 #   ③steps帽→inflight_cap_steps ④export/db 双缺→wallclock 帽+
-#   usage_unreadable 径 ④b 量测未解宽限尽→degraded 墙钟当量独守
-#   ⑤SIGINT 不应答→SIGKILL 兜底+残档无 fm→usage_unreadable 如实径
+#   usage_degraded 降级径(O-70230 行缺不升件) ④b 量测未解宽限尽→degraded 墙钟当量独守
+#   ⑤SIGINT 不应答→SIGKILL 兜底+残档无 fm→db流径闭环
 #   ⑤b INT 应答补写终态 export→usage 闭环 ⑥帽停标→下场禁 --continue
 #   ⑦未触帽场 CAP_MARKER 不残留。
 # STUB_CAPCFG=帽键行组 STUB_TURNS/TURN_S/TOK_INC=桩节拍(每 turn 一
@@ -241,15 +241,18 @@ grep -q "steps=3 " "$T/psql.log" \
 	&& ok "steps 帽→steps=3 rid 计数实证" || bad "steps 计数证据缺"
 
 # ④wallclock 帽+export/db 双缺——量测未解宽限内按册墙钟守;
-# 停后 usage_unreadable 径（双缺=量测全盲如实账）
+# 停后行缺降级径（O-70230：双缺=无可测痕→usage_degraded 量表留痕
+# 不升件；禁续标照落）
 rm -f "$CAPDIR/.inflight-capped"
 STUB_NO_DB=1 STUB_MUTE=1 \
 	STUB_CAPCFG=$'cognition.budget.inflight_max_prompt_tokens|999999999\ncognition.budget.inflight_max_steps|999999\ncognition.budget.inflight_max_wallclock_s|2\ncognition.budget.inflight_burn_p90_tok_s|4800' \
 	STUB_TURNS=99 run_case cap_wall
 [ "$(cap_reason)" = "reason=inflight_cap_wallclock" ] \
 	&& ok "双缺→wallclock 帽仍停" || bad "wallclock 帽未停: $(cap_reason)"
-grep -q "usage_unreadable" "$T/psql.log" \
-	&& ok "帽停+export 缺→usage_unreadable 升件径" || bad "usage_unreadable 缺升件"
+grep -q "usage_degraded" "$T/psql.log" \
+	&& ok "帽停+export/db双缺→usage_degraded 量表降级行(O-70230)" || bad "usage_degraded 降级行缺"
+! grep -q "usage_unreadable" "$T/psql.log" \
+	&& ok "行缺→usage_unreadable 升件消隐(不刷屏)" || bad "行缺仍升件=降级未生效"
 [ -f "$CAPDIR/.usage-unreadable" ] \
 	&& ok "export 缺→USAGE_MARKER 落" || bad "USAGE_MARKER 缺"
 
