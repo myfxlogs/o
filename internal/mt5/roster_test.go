@@ -200,6 +200,11 @@ func (s *stubSubs) SubscribeOrderProfit(ctx context.Context, r *mt5pb.SubscribeO
 	return &mt5pb.SubscribeOrderProfitReply{}, nil
 }
 
+func (s *stubSubs) SubscribeOrderUpdate(ctx context.Context, r *mt5pb.SubscribeOrderUpdateRequest,
+	opts ...grpc.CallOption) (*mt5pb.SubscribeOrderUpdateReply, error) {
+	return &mt5pb.SubscribeOrderUpdateReply{}, nil
+}
+
 // stubStrm StreamsClient 桩——OnQuote/OnOrderProfit 返阻塞流（ctx 终解锁——
 // session() 全链走通后流消费驻留面，测试只须会话建立+写键证据）。
 type stubStrm struct{ mt5pb.StreamsClient }
@@ -213,6 +218,28 @@ func (s *stubStrm) OnOrderProfit(ctx context.Context, r *mt5pb.OnOrderProfitRequ
 	opts ...grpc.CallOption) (grpc.ServerStreamingClient[mt5pb.OnOrderProfitReply], error) {
 	return &fakeProfitStream{ctx: ctx}, nil
 }
+
+func (s *stubStrm) OnOrderUpdate(ctx context.Context, r *mt5pb.OnOrderUpdateRequest,
+	opts ...grpc.CallOption) (grpc.ServerStreamingClient[mt5pb.OnOrderUpdateReply], error) {
+	return &fakeOrderUpdateStream{ctx: ctx}, nil
+}
+
+// fakeOrderUpdateStream OnOrderUpdate 阻塞流桩（O-56150——同 fakeProfitStream
+// block 形：Recv 驻留至 sessCtx 取消，测试只须会话建立不消费事件帧）。
+type fakeOrderUpdateStream struct {
+	ctx context.Context
+}
+
+func (f *fakeOrderUpdateStream) Recv() (*mt5pb.OnOrderUpdateReply, error) {
+	<-f.ctx.Done()
+	return nil, f.ctx.Err()
+}
+func (f *fakeOrderUpdateStream) Header() (metadata.MD, error) { return nil, nil }
+func (f *fakeOrderUpdateStream) Trailer() metadata.MD         { return nil }
+func (f *fakeOrderUpdateStream) CloseSend() error             { return nil }
+func (f *fakeOrderUpdateStream) Context() context.Context     { return f.ctx }
+func (f *fakeOrderUpdateStream) SendMsg(any) error            { return nil }
+func (f *fakeOrderUpdateStream) RecvMsg(any) error            { return nil }
 
 // fakeProfitStream OnOrderProfit 阻塞流桩（同 fakeQuoteStream block 形——
 // Recv 驻留至 sessCtx 取消返 ctx err=会话终收尸径）。

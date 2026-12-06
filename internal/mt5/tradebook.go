@@ -22,8 +22,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"strconv"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -136,14 +134,15 @@ func (c *Collector) ownOrder(ctx context.Context, comment string) bool {
 // 非 O 单→fin_venue_position 平仓事实。零额行跳（open-only 形不
 // 入 OrderHistory——防御分支）。
 func (c *Collector) bookTrade(ctx context.Context, a *acctRun, o *mt5pb.Order) {
-	amt := tradeRealized(o)
-	if amt == 0 {
+	total := tradeRealized(o)
+	deals := tradeEmbeddedDeals(o)
+	if total == 0 {
 		log.Printf("[mt5] %s 交易行零额跳票=%d sym=%s comment=%q", a.acct.Venue, o.GetTicket(), o.GetSymbol(), o.GetComment())
 		return
 	}
 	occurred, ok := dealTime(o)
 	if !ok {
-		log.Printf("[mt5] %s 交易行无时刻跳票=%d amt=%.4f", a.acct.Venue, o.GetTicket(), amt)
+		log.Printf("[mt5] %s 交易行无时刻跳票=%d amt=%.4f", a.acct.Venue, o.GetTicket(), total)
 		return
 	}
 	acctID := c.acctIDFor(ctx, a)
@@ -152,56 +151,45 @@ func (c *Collector) bookTrade(ctx context.Context, a *acctRun, o *mt5pb.Order) {
 		log.Printf("[mt5] %s 交易行账户解析空跳票=%d（fin_account 册缺——注册表契约）", a.acct.Venue, o.GetTicket())
 		return
 	}
-	c.bookTradePnl(ctx, a, o, amt, occurred, acctID)
+	if len(deals) == 0 {
+		// 无内嵌 deal 行形（他 broker 退化形）——行级聚合兜底，键=行票
+		// （=仓票，与本票根修前 legacy 键同构，重放被精确闸吞不双记）。
+		c.bookRealizedDeal(ctx, a, realizedDeal{
+			dealTicket: o.GetTicket(), posTicket: o.GetTicket(),
+			symbol: o.GetSymbol(), comment: o.GetComment(),
+			amount: total, occurred: occurred,
+		}, acctID)
+	} else {
+		var dealSum float64
+		for _, d := range deals {
+			amt := dealRealized(d)
+			dealSum += amt
+			if amt == 0 {
+				continue // 零额段无守恒量（零佣开仓/scratch 平仓段）——跳
+			}
+			c.bookRealizedDeal(ctx, a, realizedDeal{
+				dealTicket: d.GetTicketNumber(),
+				posTicket:  dealPosTicket(d, o),
+				symbol:     orFirst(d.GetSymbol(), o.GetSymbol()),
+				comment:    orFirst(d.GetComment(), o.GetComment()),
+				amount:     amt,
+				occurred:   dealOutTime(d, occurred),
+			}, acctID)
+		}
+		// 行级残差守恒兜底——deal 谱外分量（position 级 swap/佣金不嵌
+		// deal 体的 broker 行形）：total-Σdeal 非零=守恒缺口，负行票键
+		// 独名簿记（负键域与 venue 正票号永不互撞；流径不写负键无双
+		// 记径；legacy 桥 source_ref=正仓票同压）。occurred=平仓时刻
+		// （swap/费实现于平仓当拍）。1e-9 阈杀 float 噪声非舍真钱。
+		if residual := total - dealSum; residual > 1e-9 || residual < -1e-9 {
+			c.bookRealizedDeal(ctx, a, realizedDeal{
+				dealTicket: -o.GetTicket(), posTicket: o.GetTicket(),
+				symbol: o.GetSymbol(), comment: o.GetComment(),
+				amount: residual, occurred: occurred,
+			}, acctID)
+		}
+	}
 	if !c.ownOrder(ctx, o.GetComment()) {
-		c.venuePosClose(ctx, a, o, amt, occurred, acctID)
+		c.venuePosClose(ctx, a, o, total, occurred, acctID)
 	}
-}
-
-// bookTradePnl realized→fin_cashflow kind='trade_pnl'——幂等双闸同
-// balance 径（mt5_deal_uk 硬约束+manual_dup 容差窗）。position_ref
-// 仅 O 单归仓（comment→cl_ord_id→leg→position）；手动仓=NULL——
-// 业绩豁免在聚合层（position_ref 缺席天然不入策略统计域）。
-func (c *Collector) bookTradePnl(ctx context.Context, a *acctRun, o *mt5pb.Order,
-	amt float64, occurred time.Time, acctID string) {
-	var posRef *int64
-	if cm := o.GetComment(); cm != "" && c.ownOrder(ctx, cm) {
-		var pid int64
-		if err := c.pool.QueryRow(ctx,
-			`SELECT p.id FROM fin_order_leg l JOIN fin_position p ON p.execution_id=l.execution_id
-			 WHERE l.cl_ord_id=$1 ORDER BY p.id DESC LIMIT 1`, cm).Scan(&pid); err == nil {
-			posRef = &pid
-		}
-	}
-	var id int64
-	err := c.pool.QueryRow(ctx, `INSERT INTO fin_cashflow(kind,venue,ccy,amount,position_ref,source_ref,source_table,occurred_at,account_id)
-		SELECT 'trade_pnl',$5,'USD',$1,$2,$3,'mt5_deal',$4,NULLIF($6,'')
-		WHERE NOT EXISTS (
-			SELECT 1 FROM fin_cashflow f
-			WHERE f.account_id=$6 AND f.source_table='mt5_deal' AND f.source_ref=$3)
-		AND NOT EXISTS (
-			SELECT 1 FROM fin_cashflow f
-			WHERE f.account_id=$6 AND f.source_table<>'mt5_deal'
-			  AND f.amount*$1 > 0
-			  AND abs(abs(f.amount)-abs($1)) <= greatest($7, abs($1)*0.002)
-			  AND abs(extract(epoch from (f.occurred_at - $4))) <= $8)
-		RETURNING id`,
-		amt, posRef, strconv.FormatInt(o.GetTicket(), 10), occurred,
-		a.acct.Venue, acctID, manualAmtAbsTol, manualMatchWindowSec).Scan(&id)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		c.classifySkip(ctx, a, o, amt) // 幂等跳过非写败——不计拒因
-		return
-	case err != nil:
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			c.classifySkip(ctx, a, o, amt) // 唯一索引兜底命中——并发/重放竞态按重放收
-			return
-		}
-		c.rej.Inc("write_err")
-		log.Printf("[mt5] %s 交易盈亏入账写败 票=%d amt=%.4f: %v", a.acct.Venue, o.GetTicket(), amt, err)
-		return
-	}
-	log.Printf("[mt5] %s 交易盈亏入账 id=%d amt=%.4f 票=%d sym=%s occurred=%s comment=%q",
-		a.acct.Venue, id, amt, o.GetTicket(), o.GetSymbol(), occurred.Format(time.RFC3339), o.GetComment())
 }

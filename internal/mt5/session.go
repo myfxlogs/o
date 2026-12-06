@@ -197,12 +197,13 @@ func (c *Collector) session(ctx context.Context, dial func(string) (*Client, err
 	if err != nil {
 		return fmt.Errorf("OnOrderProfit 开流: %w", err)
 	}
-	profitErr := make(chan error, 1)
+	profitErr := make(chan error, 2) // 双生产者（profit+orderupdate 流）——先死者胜，次死者的发送被缓冲吸收不泄
 	go func() {
 		err := c.profitLoop(ctx, pstr, a)
 		profitErr <- err // 先送因后 cancel——主循环 Recv 断时真因可取
 		cancel()
 	}()
+	c.startOrderUpdateStream(ctx, sessCtx, cl, a, profitErr, cancel)
 	stream, err := cl.OnQuote(sessCtx)
 	if err != nil {
 		return err
