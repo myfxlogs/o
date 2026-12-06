@@ -1,0 +1,10 @@
+[Unit]
+Description=o-docker-prune.timer buildkit cache 封顶剪枝拍（1h——--max-used-space LRU 逐出，O-70250）
+
+[Timer]
+OnCalendar=*:0
+Persistent=true
+Unit=o-docker-prune.service
+
+[Install]
+WantedBy=timers.target

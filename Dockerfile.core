@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # O core 镜像（自 nox Dockerfile.core 誊入；钉版规=架构约束 §1.1）。
 # 前置依赖：web/、proto/、cmd/core、go.mod（T-0006 骨架票落位后方可构建）。
 FROM node:24-alpine AS web-build
@@ -7,7 +8,9 @@ WORKDIR /src
 RUN npm config set registry https://registry.npmmirror.com && \
     npm config set replace-registry-host always
 COPY web/package.json web/package-lock.json web/
-RUN cd web && npm ci
+# O-70250：npm 下载缓存挂载——ci 重下面走 buildkit 持久域不背层。
+RUN --mount=type=cache,target=/root/.npm \
+    cd web && npm ci
 # web/src/gen gitignore——镜像内须 buf regen（buf 钉 1.74.0，与 CI/本地三处同号）
 RUN npm i -g @bufbuild/buf@1.74.0
 COPY buf.yaml buf.gen.web.yaml ./
@@ -25,29 +28,41 @@ RUN cd web && mkdir -p dist && if [ ! -s dist/index.html ]; then \
 FROM golang:1.27-alpine AS build
 ENV GOPROXY=https://goproxy.cn,direct
 WORKDIR /src
-COPY . .
-# internal/gen 亦 gitignore 不随 COPY 入镜像——Go 侧同样镜像内 regen（T-0009，与 CI go build 前
-# buf generate 同序）。buf 由源码 go install（npm 全局 buf 是 node 壳，golang 面无 node——
-# 跨阶段挪用不可行）；钉 1.74.0 与 CI/本地三处同号。Go 插件钉版与 CI（ci.yml）/go.mod 同号；
-# buf.gen.core.yaml 只含 Go 插件段。
-COPY --from=web-build /src/web/dist web/dist
-RUN go install github.com/bufbuild/buf/cmd/buf@v1.74.0 && \
+# O-70250 层序根修：工具链安装前置 COPY . .——原序本层键含全量源码指纹，
+# 每次部署源码一变即失效重编（buf+3 插件编译+mod 下载=GB 级层×日构建数
+# =build cache 日增~40G 主灶）；前置后键=基座+命令串，源码漂移不失效。
+# --mount=type=cache：go-build/mod 缓存挪出层入 buildkit 持久域——原每层
+# 各背一份 GOCACHE+/go/pkg/mod 副本=膨胀主灶之二，挂载后跨构建增量复用。
+# buf 由源码 go install 提供（npm 全局 buf 是 node 壳，golang 面无 node——
+# 跨阶段挪用不可行）；钉 1.74.0 与 CI/本地三处同号。Go 插件钉版与 CI
+#（ci.yml）/go.mod 同号。
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/go/pkg/mod \
+    go install github.com/bufbuild/buf/cmd/buf@v1.74.0 && \
     go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12 && \
     go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.1 && \
     go install connectrpc.com/connect/v2/cmd/protoc-gen-connect-go@v2.0.1
+COPY . .
+# internal/gen 亦 gitignore 不随 COPY 入镜像——Go 侧同样镜像内 regen（T-0009，与 CI go build 前
+# buf generate 同序）。buf.gen.core.yaml 只含 Go 插件段。
+COPY --from=web-build /src/web/dist web/dist
 RUN buf generate --template buf.gen.core.yaml
 # T-0054：mtapi 模板补生成——镜像内自洽双模板（core+mtapi），宿主 gen 面零依赖
 #（单模板=mt5 面生成码缺席编译炸——T-0048 起新增面）。
 RUN buf generate --template buf.gen.mtapi.yaml
-RUN go build -o /bin/core ./cmd/core
 # T-0523 演习臂自更新径——simdrill 入镜像：SG cron 跑
 # docker run o-core:latest /bin/simdrill -matrix，二进制永随部署 sha 零漂移
 #（能力债探针「7d 绿凭据」不变量的行使半——无臂=健康族每周误火）。
-RUN go build -o /bin/simdrill ./cmd/simdrill
 # O-60890 凭据入仓工具径——secput 入镜像：docker exec o-core /bin/secput
 # 在 masterkey+DB_DSN 环境内直跑（容器外无钥不可达——入仓径钉死在盒内）。
 # bnverify=同票激活序③只读验收件（okxverify 同族收窄版）。
-RUN go build -o /bin/secput ./tools/secput && \
+# O-70250：四件 go build 合一 RUN——层内只余 /bin/* 产物，GOCACHE/mod
+# cache 走持久挂载不背层（原三分 RUN 各带缓存副本=逐层膨胀）。
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/go/pkg/mod \
+    go build -o /bin/core ./cmd/core && \
+    go build -o /bin/simdrill ./cmd/simdrill && \
+    go build -o /bin/secput ./tools/secput && \
     go build -o /bin/bnverify ./tools/bnverify
 
 FROM alpine:3.20

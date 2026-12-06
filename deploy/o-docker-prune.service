@@ -1,0 +1,13 @@
+[Unit]
+Description=o-docker-prune.service buildkit cache 封顶剪枝（docker builder prune --max-used-space LRU——工单O-70250；纯 cache 面不碰 volumes/镜像本体/容器，在跑构建记录 buildkit 引用保护不逐）
+# ConditionPathExists：脚本未并前单元不跑——零空跑失败噪音（branchclean/deploypipe 同先例）。
+ConditionPathExists=/opt/o/scripts/docker_prune.sh
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/o
+Environment=PATH=/home/mluser/.local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/bin/bash /opt/o/scripts/docker_prune.sh
+NoNewPrivileges=true
+TimeoutStartSec=600
+TimeoutStopSec=30

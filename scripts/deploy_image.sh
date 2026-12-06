@@ -209,10 +209,13 @@ bash scripts/image_tag_gc.sh \
   || tail_fail "local_tag_gc" "image_tag_gc 败（tag 残留下轮 deploy 再收）" # 保洁尽力件——败记尾步升件，部署成败不绑保洁
 
 # ── ⑦ 本机 builder cache 窗（2026-11-14 病灶：build cache 213G 塞满盘
-# 断写 runbook——每部署 Go/npm 构建层堆积，tag_gc 只剪镜像不剪缓存）。
-# until=72h 同窗镜像剪口径——日常部署热层保，陈层摘。保洁件尽力——败记尾步升件。
-docker builder prune -f --filter "until=72h" >/dev/null 2>&1 \
-  || tail_fail "builder_prune" "docker builder prune 败（缓存残留下轮 deploy 再收）" # 保洁尽力件——败记尾步升件，部署成败不绑保洁
+# 断写 runbook——每部署 Go/npm 构建层堆积，tag_gc 只剪镜像不剪缓存；
+# 2026-12-06 病灶再发：until=72h 窗=3天×日增40G≈122G 实证）。
+# O-70250：prune 政策单源归 scripts/docker_prune.sh（--max-used-space
+# 封顶 LRU+o-docker-prune.timer 每小时拍）——本步调同件不重复实现。
+# 保洁件尽力——败记尾步升件。
+bash scripts/docker_prune.sh \
+  || tail_fail "builder_prune" "docker_prune 败（缓存残留下轮 deploy/o-docker-prune 再收）" # 保洁尽力件——败记尾步升件，部署成败不绑保洁
 
 # ── ⑧ 源码树随链同步（2026-11-16 病灶：只换镜像不带 scripts——
 # SG 唤知/施工/自我调度件与 runbook 滞版数小时，两机契约面分叉；
