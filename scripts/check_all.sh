@@ -90,6 +90,7 @@ oe_lock() { # $1=note
 # slotwait=排队龄实测。写败静默退——量表件非硬闸（oe_lock 同律）。
 _checkall_gauge() {
   local rc=$? # tolerate: EXIT 陷阱首取=$?=script 出口码——须先于一切判词（[ ] 会清 $?）
+  [ -n "${BRIDGE_PID:-}" ] && kill "$BRIDGE_PID" 2>/dev/null || true # tolerate: 后台 bridge 已退/未起=kill 空操作（失败径不留孤儿 SSH 树）
   [ "${GAUGE_ARM:-0}" = "1" ] || return 0
   local dsn now hold test top3
   now=$(date +%s)
@@ -100,7 +101,7 @@ _checkall_gauge() {
     | awk -F'\t' '{printf "%s%s:%ss", (NR>1?"|":""), $1, $2}' | tr -d "'") # tolerate: 画像件败=空串如实省
   dsn=$(grep '^FIN_PG_DSN=' /opt/o-research/env 2>/dev/null | cut -d= -f2- | tr -d '"')
   [ -n "$dsn" ] && verify_exec psql "$dsn" -qAt -c \
-    "INSERT INTO ops_event(seat,event,ticket,note) VALUES('跑席','量表','check_all_run','mode=${MODE:-?} rc=$rc wall=$((now - CHECKALL_T0))s slotwait=${SLOT_WAIT_S:-0}s hold=${hold}s test=${test}s top=${top3:-none}')" \
+    "INSERT INTO ops_event(seat,event,ticket,note) VALUES('跑席','量表','check_all_run','mode=${MODE:-?} rc=$rc wall=$((now - CHECKALL_T0))s slotwait=${SLOT_WAIT_S:-0}s hold=${hold}s test=${test}s p=${GO_TEST_PARALLEL:-?} top=${top3:-none}')" \
     >/dev/null 2>&1 || true # tolerate: 量表行写败不阻断收口——审计件非硬闸
   rm -f "$STEP_TSV" 2>/dev/null || true # tolerate: 尸清尽力件
 }
@@ -173,6 +174,26 @@ rm -f "$STAMP" "$STAMP.mode" "$STAMP.deferred"   # 戳域锁内毁旧戳/延后�
 if [ "${CHECK_ALL_DEFER_BRIDGE:-}" = 1 ]; then
   BRIDGE_DEFERRED=1
 fi
+# O-70280 件④：bridge-audit 与测试段并置（墙钟根修）——桥域对账=只读
+# SSH 实查（SG/OCI SELECT/pg_trigger/env 对拍，固定 ~250s），与 testdb/
+# go test 零共享面。旧序串行=全谱墙钟 test+bridge 相加（testdb IO 根修后
+# test≈420s 仍被 250s 固定税压过 8min 线）；本件把 bridge 放后台（fd
+# 6..15 全关，同免疫子壳纪律），测试段跑毕后于盖戳前 wait——审计语义
+# 零变，失败仍 fail-closed，墙钟=max(test,bridge)+恒件。偶发败=测试段
+# 白跑一次（正确性优先于吞吐；bridge 传输层自带退避重试）。
+BRIDGE_PID=""; BRIDGE_LOG=""
+if [ "$BRIDGE_DEFERRED" != 1 ]; then
+  BRIDGE_LOG=$(mktemp /tmp/o-checkall-bridge-XXXXXX.log) || fail "bridge-audit 日志 mktemp 败"
+  (
+    exec 6>&- 7>&- 8>&- 9>&- 10>&- 11>&- 12>&- 13>&- 14>&- 15>&-
+    _bt0=$(date +%s)
+    bash scripts/check_bridge_registry.sh
+    _brc=$?
+    printf 'bridge-audit(并行)\t%s\n' "$(( $(date +%s) - _bt0 ))" >> "$STEP_TSV"
+    exit "$_brc"
+  ) >"$BRIDGE_LOG" 2>&1 &
+  BRIDGE_PID=$!
+fi
 (
   exec 6>&- 7>&- 8>&- 9>&- 10>&- 11>&- 12>&- 13>&- 14>&- 15>&-
   step "go build";    go build ./...                              || fail "go build 红"
@@ -189,10 +210,8 @@ fi
   step "migrations";  bash scripts/check_migrations.sh            || fail "迁移机检红"
   step "trigger-vocab"; bash scripts/check_trigger_vocab.sh       || fail "触发词谱对拍闸红"
   step "surface-lifecycle"; bash scripts/check_surface_lifecycle.sh || fail "积面出生闸红"
-  step "bridge-audit"
-  if [ "$BRIDGE_DEFERRED" != 1 ]; then
-    bash scripts/check_bridge_registry.sh         || fail "桥域对账闸红"
-  else
+  if [ "$BRIDGE_DEFERRED" = 1 ]; then
+    step "bridge-audit"
     echo "⏸ [check-all] bridge-audit 延后（CHECK_ALL_DEFER_BRIDGE=1——本机无 SG 内容面凭据；本盒 accept 补跑后方落戳）" >&2
   fi
   step "tolerate-report"; bash scripts/check_tolerate_report.sh      || fail "容错必报 lint 红"
@@ -313,6 +332,17 @@ fi
 # 审裁读戳面 T-0397 同形；不禁真超时断言——非 pgx 栈的超时不标）。
 # 输出经 tee 全吞落盘（KB pipefail-grep-q 修法②同形：下游不早退上游 rc
 # 真传；标判 grep 走文件输入无管道无 SIGPIPE 雷）。
+# O-70280 件③：go test 包并行度复校——testdb 持久性税+磁盘数据目录 IO
+# 拆除后，-p 按 CPU 核数显式复校（Go 缺省=GOMAXPROCS，GOMAXPROCS env 漂移
+# 会静默改并行度；显式 -p 钉住=同机同谱可比）。槽语义正交：槽管并行谱数
+# （checktest_slot.sh），-p 管单谱内并行测试二进制数。O_CHECKTEST_GO_PARALLEL
+# 应急/基准可覆写，钳 [1,64]。
+_go_cores=$(nproc 2>/dev/null || echo 4) # tolerate: nproc 败=保守 4（并行度属吞吐面非正确性面）
+GO_TEST_PARALLEL="${O_CHECKTEST_GO_PARALLEL:-$_go_cores}"
+case "$GO_TEST_PARALLEL" in ''|*[!0-9]*) GO_TEST_PARALLEL=1 ;; esac
+[ "$GO_TEST_PARALLEL" -lt 1 ] && GO_TEST_PARALLEL=1
+[ "$GO_TEST_PARALLEL" -gt 64 ] && GO_TEST_PARALLEL=64
+
 run_go_test() { # $1=fail-msg $2..=go test 参数（包集/./...）
   local msg="$1" out rc=0
   shift # fail-msg 出参数表——go test 实参从 $2 起（混入=malformed import path 假红）
@@ -320,7 +350,8 @@ run_go_test() { # $1=fail-msg $2..=go test 参数（包集/./...）
   # O-70180：verify_exec 关域 fd6..15 全谱——租约/槽/戳/树/整机锁
   # 子件结构性不持（原显式关域 7/8/11..15 为其子集，6/9/10 同补）；
   # tee 同径——管道右端孤儿不持锁。
-  verify_exec go test "$@" -timeout=1800s 2>&1 | verify_exec tee "$out" >&2 || rc=$?
+  # O-70280：-p 显式钉 CPU 核数并行度（见上段钳位注释）。
+  verify_exec go test "$@" -p "$GO_TEST_PARALLEL" -timeout=1800s 2>&1 | verify_exec tee "$out" >&2 || rc=$?
   if [ "$rc" -ne 0 ]; then
     if grep -q 'panic: test timed out' "$out" && grep -q 'jackc/pgx' "$out"; then
       printf 'env-contention\n' >> "$STAMP.mode"
@@ -420,6 +451,21 @@ TEST_T1=$(date +%s)
 # 收口末段步耗时——各分档支 step() 已落位（docs-only/script-light/
 # scoped/merge-scoped/full 皆有名），戳写/脏树检耗时不入画像。
 [ -n "$_SPREV" ] && printf '%s\t%s\n' "$_SPREV" "$((TEST_T1 - _ST0))" >> "$STEP_TSV"; _SPREV=""
+
+# O-70280 件④：桥域审计收口——后台 bridge 与测试段并置，此处 wait 取真
+# rc 后才许盖戳（fail-closed 与旧串行序等价；整段日志在此再现，败=测试
+# 白跑一次但绝无假绿）。BRIDGE_DEFERRED=1 时无后台件，此段空过。
+if [ -n "$BRIDGE_PID" ]; then
+  echo "── bridge-audit 收口（与测试段并置）" >&2
+  if ! wait "$BRIDGE_PID"; then
+    cat "$BRIDGE_LOG" >&2
+    rm -f "$BRIDGE_LOG"
+    fail "桥域对账闸红（后台 bridge-audit）"
+  fi
+  cat "$BRIDGE_LOG" >&2
+  rm -f "$BRIDGE_LOG"
+  BRIDGE_PID=""
+fi
 
 # 戳键=HEAD sha 而测面=工作树（已提交面∪porcelain 面）——脏树盖戳=
 # 「未验证的 HEAD commit」获绿戳可推可发（审计 audit_deploy_dirty_stamp
