@@ -115,6 +115,10 @@ okxgrid.scale_float_max_frac	dm	判加浮亏界frac×投额（缺省0.05）
 okxgrid.scale_size_usd	dm	判加平行单投入USDT（缺省100）
 okxgrid.agg_invest_max_usd	dm	聚合投入帽USDT（机器线内护栏非业主键,缺省500）
 okxgrid.harvest_cooldown_s	dm	收割冷却秒（防重收,缺省86400）
+okxgrid.band_blown_enabled	dm	破带判官开关（工单O-62131——跌破/涨破区间存货处置闸,缺省false机制先落,启用前须与最新仓位处置裁定对账）
+okxgrid.band_blown_depth	dm	破带界外深度阈frac（相对界价行进幅,缺省0.01=1%）
+okxgrid.band_blown_d1_confirms	dm	破带持续确认=近N根已确认1D收盘全在界外（缺省2,在飞bar不计）
+okxgrid.band_blown_base_frac	dm	破带存货阈=基币市值占估值下限（缺省0.3——现货无存货零动作）
 annualized.*	dm	年化判据参数（deploy_floor_usd=部署本金口径下限——低于回退NAV口径,工单O-34963/裁定#34962）
 margin.collect_ivl_s	dm	margin-short 采集/息腿/健康闸拍距（O-40707）
 margin.exec_enabled	dm	margin-short 执行径总闸——前置三件实证全通仍缺省false待命（O-40707）

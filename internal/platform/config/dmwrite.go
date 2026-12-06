@@ -97,6 +97,10 @@ var dmWritableGlobs = []string{
 	"okxgrid.scale_size_usd",            // 判加平行单投入USDT
 	"okxgrid.agg_invest_max_usd",        // 聚合投入帽USDT（机器线内护栏非业主键）
 	"okxgrid.harvest_cooldown_s",        // 收割冷却秒
+	"okxgrid.band_blown_enabled",        // 破带判官开关（工单O-62131——缺省false机制先落）
+	"okxgrid.band_blown_depth",          // 破带界外深度阈frac
+	"okxgrid.band_blown_d1_confirms",    // 破带持续确认=近N根已确认1D收盘全界外
+	"okxgrid.band_blown_base_frac",      // 破带存货阈=基币市值占估值下限
 	"annualized.*",                      // 年化判据参数（deploy_floor_usd=部署本金口径下限——工单O-34963）
 }
 
