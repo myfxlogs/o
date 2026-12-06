@@ -110,6 +110,10 @@ func TestDcdLiveAutoBaseline(t *testing.T) {
 		t.Fatalf("申购腿失真: n=%d kind=%s ccy=%s amt=%v ref=%d tbl=%s",
 			legN, legKind, legCcy, legAmt, legRef, legTable)
 	}
+	var legAcct string
+	if err := pool.QueryRow(ctx, `SELECT account_id FROM fin_cashflow WHERE kind='dcd_out'`).Scan(&legAcct); err != nil || legAcct != "okx:funding" {
+		t.Fatalf("申购腿账户应 okx:funding got=%q err=%v", legAcct, err)
+	}
 	var legClass string
 	if err := pool.QueryRow(ctx, `SELECT class FROM fin_cashflow WHERE kind='dcd_out'`).Scan(&legClass); err != nil || legClass != "transfer" {
 		t.Fatalf("腿 class 未落册: %q err=%v", legClass, err)
@@ -248,17 +252,20 @@ func TestDcdSettleCashLegs(t *testing.T) {
 		WHERE intent->>'op'='dcd_settle' AND intent->>'ordId'='920006'`).Scan(&credID); err != nil {
 		t.Fatalf("结算凭据缺: %v", err)
 	}
-	rows, err := pool.Query(ctx, `SELECT kind,amount FROM fin_cashflow
+	rows, err := pool.Query(ctx, `SELECT kind,amount,account_id FROM fin_cashflow
 		WHERE source_table='fin_risk_decision' AND source_ref=$1 ORDER BY kind`, credID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := map[string]float64{}
 	for rows.Next() {
-		var k string
+		var k, acct string
 		var a float64
-		if err := rows.Scan(&k, &a); err != nil {
+		if err := rows.Scan(&k, &a, &acct); err != nil {
 			t.Fatal(err)
+		}
+		if acct != "okx:funding" {
+			t.Fatalf("结算腿 %s 账户应 okx:funding got=%s", k, acct)
 		}
 		got[k] = a
 	}

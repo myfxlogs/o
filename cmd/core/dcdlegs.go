@@ -32,18 +32,21 @@ func dcdOccurTS(ms ...string) time.Time {
 
 // dcdCashPost counted 现金腿入账（source_ref=配对凭据行——venue 订单即
 // 归因源，凭据=簿记环书面凭据；禁推断记账律下来源行实存）。
+// 工单#68901：现金腿显式归 okx:funding——申购扣款/结算回款/息的真实落账
+// 户=资金来源户；okx:dcd 户只持 dcd_baseline 锁仓资产分量，不再吃现金腿
+// （asset/bills type160-163 同源留档不重复产腿，防双计）。
 func dcdCashPost(ctx context.Context, tx pgx.Tx, kind, ccy string, amt float64,
 	credID int64, occurred time.Time) error {
 	_, err := tx.Exec(ctx, `INSERT INTO fin_cashflow
-		(kind,venue,ccy,amount,source_ref,source_table,occurred_at)
-		VALUES($1,'okx',$2,$3,$4,'fin_risk_decision',$5)`,
+		(kind,venue,ccy,amount,source_ref,source_table,occurred_at,account_id)
+		VALUES($1,'okx',$2,$3,$4,'fin_risk_decision',$5,'okx:funding')`,
 		kind, ccy, amt, credID, occurred)
 	return err
 }
 
 // dcdBaselineWrite 基线凭据+申购 counted 腿同事务（T-0101 凭据配对模型
 // 机械化——形同 id=165/35358 业主手工凭据：decision=allow/reason=transfer/
-// kind=open；腿 kind=dcd_out 负额=自有资金入结构产品内部移动）。
+// kind=open；腿 kind=dcd_out 负额=资金来源户扣款，dcd 户持基线锁仓资产）。
 func dcdBaselineWrite(ctx context.Context, pool *pgxpool.Pool, od okxexec.DcdOrder) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -69,7 +72,8 @@ func dcdBaselineWrite(ctx context.Context, pool *pgxpool.Pool, od okxexec.DcdOrd
 }
 
 // dcdSettleWrite 结算凭据+counted 回款腿同事务（形同 id=35308 业主凭据
-// +#33341 手工腿机械化）。腿拆分：yieldCcy=settleCcy∧0<yieldSz<settleSz
+// +#33341 手工腿机械化；工单#68901 起现金腿归 okx:funding 真实回账户）。
+// 腿拆分：yieldCcy=settleCcy∧0<yieldSz<settleSz
 // →本金腿 dcd_in(+) +息腿 interest(+)（息=income 真赚域）；不可分拆
 // →全额 dcd_in 实收（本金+息一体合法——现金域实收为准）。
 // settleCcz∉本位闭集=无 counted 腿（杂币回款结构性不入账，凭据照落）。

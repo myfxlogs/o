@@ -15,7 +15,8 @@ func (f fakeAssetSrc) AssetBills(ctx context.Context, after string) ([]AssetBill
 }
 
 // O-46391 锚：type→kind 映射全谱——内部划转腿→acct_transfer@okx:funding、
-// deposit/withdraw 显式排除、未识别→unmapped_bill、bill_id=ab- 前缀、幂等。
+// deposit/withdraw 显式排除、DCD type160-163 源行留档零现金行（工单#68901
+// 双计防闸）、未识别→unmapped_bill、bill_id=ab- 前缀、幂等。
 func TestAssetBillsTypeMapping(t *testing.T) {
 	ctx, pool := setup(t)
 	seedBaseline(t, ctx, pool)
@@ -36,16 +37,16 @@ func TestAssetBillsTypeMapping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Ingest 败: %v", err)
 	}
-	// cashflow 行=75/76/130/131/160 五笔 acct_transfer + 999 一笔 unmapped=6
-	if n != 6 {
-		t.Fatalf("首拉应记 6 现金行 got=%d", n)
+	// cashflow 行=75/76/130/131 四笔 acct_transfer + 999 一笔 unmapped=5
+	if n != 5 {
+		t.Fatalf("首拉应记 5 现金行 got=%d", n)
 	}
 	// 幂等重放零新记
 	n, err = ing.Ingest(ctx)
 	if err != nil || n != 0 {
 		t.Fatalf("重放应 0 新记 got=%d err=%v", n, err)
 	}
-	// 断言：acct_transfer 五行全归 okx:funding+class=transfer+ab- 源行
+	// 断言：acct_transfer 四行全归 okx:funding+class=transfer+ab- 源行
 	var cnt int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow c
 		JOIN fin_venue_bill b ON c.source_ref=b.id
@@ -53,8 +54,8 @@ func TestAssetBillsTypeMapping(t *testing.T) {
 		  AND c.class='transfer' AND b.bill_id LIKE 'ab-%'`).Scan(&cnt); err != nil {
 		t.Fatal(err)
 	}
-	if cnt != 5 {
-		t.Fatalf("acct_transfer@okx:funding 应 5 行 got=%d", cnt)
+	if cnt != 4 {
+		t.Fatalf("acct_transfer@okx:funding 应 4 行 got=%d", cnt)
 	}
 	// 排除面：type1/2 零现金行（bill 源行在）
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow c
@@ -69,6 +70,17 @@ func TestAssetBillsTypeMapping(t *testing.T) {
 	pool.QueryRow(ctx, `SELECT count(*) FROM fin_venue_bill WHERE bill_id IN ('ab-a1','ab-a2')`).Scan(&bills1)
 	if bills1 != 2 {
 		t.Fatalf("type1/2 bill 源行应留档 got=%d", bills1)
+	}
+	// DCD type160：bill 源行留档但零现金行（现金腿归 dcdrecon 订单凭据径）。
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow c
+		JOIN fin_venue_bill b ON c.source_ref=b.id WHERE b.bill_id='ab-a160'`).Scan(&cnt); err != nil {
+		t.Fatal(err)
+	}
+	if cnt != 0 {
+		t.Fatalf("DCD type160 不应产现金行 got=%d", cnt)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_venue_bill WHERE bill_id='ab-a160'`).Scan(&cnt); err != nil || cnt != 1 {
+		t.Fatalf("DCD type160 bill 源行应留档 got=%d err=%v", cnt, err)
 	}
 	// unmapped_bill 归户=触发器 okx:legacy
 	var acct string

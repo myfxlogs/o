@@ -31,7 +31,7 @@ func TestAccountResolveTrigger(t *testing.T) {
 	for _, c := range []struct{ kind, want string }{
 		{"deposit", "okx:funding"}, {"withdraw", "okx:funding"}, {"owner_in", "okx:funding"},
 		{"earn_in", "okx:earn"}, {"interest", "okx:earn"}, {"earn_out", "okx:earn"},
-		{"dcd_out", "okx:dcd"}, {"dcd_in", "okx:dcd"},
+		{"dcd_out", "okx:funding"}, {"dcd_in", "okx:funding"},
 		{"recon_adjust", "okx:legacy"}, {"unmapped_bill", "okx:legacy"},
 		{"fee", "okx:trading"}, {"trade_pnl", "okx:trading"},
 	} {

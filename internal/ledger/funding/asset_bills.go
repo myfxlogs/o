@@ -16,9 +16,9 @@
 //   - 130=Received from trading/131=Transferred to trading → acct_transfer
 //     （trading↔funding 内部划转——/account/bills sub11/12 对腿在 ingest
 //     排外域由 withdraw/deposit 终证径口径，本面补 funding 户侧）；
-//   - 160-163=Dual Investment 产品腿 → acct_transfer（dcdrecon 簿记面在
-//     okx:dcd 户——trigger dcd_%→okx:dcd，本面补 okx:funding 户现金腿
-//     守恒，账户粒度对拍各归各户零双计）；
+//   - 160-163=Dual Investment 产品腿 → bill 源行留档但零现金行
+//     （工单#68901：申购/回款现金腿由 dcdrecon 按订单凭据显式归
+//     okx:funding；本面若同写=同一现金移动双计）；
 //   - 未识别 type → unmapped_bill 留档（残差守恒同律——不吞不猜）。
 //   - earn 利息腿：/asset/bills 无独立 interest type 实测——earn 收益由
 //     md_account_events 高水位径簿 kind='interest'（okx:earn 户），
@@ -66,11 +66,16 @@ const assetBillPrefix = "ab-"
 const acctTransferKind = "acct_transfer"
 
 // acctTransferTypes 映射入账 type 集（实测枚举——1/2 专属径排除、
-// 未识别→unmapped_bill 兜底）。
+// 160-163 DCD 留档排外、未识别→unmapped_bill 兜底）。
 var acctTransferTypes = map[string]bool{
 	"75": true, "76": true, // Simple Earn subscription/redemption
 	"130": true, "131": true, // Received from/Transferred to trading account
-	"160": true, "161": true, "162": true, "163": true, // Dual Investment 产品腿
+}
+
+// dcdBillTypes Dual Investment 产品腿源行留档集——现金入账归 dcdrecon
+// 订单凭据径（本面同写即双计；venue 原始证据仍以 fin_venue_bill 保真）。
+var dcdBillTypes = map[string]bool{
+	"160": true, "161": true, "162": true, "163": true,
 }
 
 // AssetBillIngester funding 户账单记账执事。
@@ -172,6 +177,8 @@ func (i *AssetBillIngester) record(ctx context.Context, b AssetBill, baseline ti
 		return 0, true, nil // deposit/withdraw 专属径已簿——bill 行留档防双计
 	case acctTransferTypes[b.Type]:
 		return 1, true, i.post(ctx, acctTransferKind, b.BalChg, ccy, srcID, occurred, "okx:funding")
+	case dcdBillTypes[b.Type]:
+		return 0, true, nil // DCD 现金腿归 dcdrecon 订单凭据径——bill 源行留档防双计
 	default:
 		return 1, true, i.post(ctx, "unmapped_bill", b.BalChg, ccy, srcID, occurred, "")
 	}
