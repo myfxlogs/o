@@ -1,7 +1,7 @@
 // gridread —— O-68900 网格bot直读件（业主/外席径）：DB_DSN+masterkey
 // 读凭据→okxexec 签名客户端→okxgrid 读面→在跑 bot 全表打印。
 // 列：区间/投资/库存量/库存成本/标记价/浮亏/out_of_range/回本所需涨幅。
-// 口径：mark=Details.RunPx；inv_cost=investment−cur_quote_sz（转基币段
+// 口径：mark=ticker 活价（O-69210 根修——原 runPx 运行参考价冒充市价假阴实证）；inv_cost=investment−cur_quote_sz（转基币段
 // quote 计价成本）；unit_cost=inv_cost/cur_base_sz；回本涨幅=
 // (unit_cost/mark−1)×100——仅下破区间（裸多暴露）有意义，上破=全
 // quote 无敞口、带内=网格自循环，均显 "—"。
@@ -63,7 +63,13 @@ func main() {
 	fmt.Printf("%-22s %-14s %-9s %10s %10s %8s %10s %10s %8s %8s %10s %s\n",
 		"algoId", "instId", "state", "minPx", "maxPx", "gridNum", "invest", "库存量", "库存成本", "标记价", "浮亏", "out_of_range/回本涨幅")
 	for _, d := range pend {
-		minPx, maxPx, mark := pf(d.MinPx), pf(d.MaxPx), pf(d.RunPx)
+		minPx, maxPx := pf(d.MinPx), pf(d.MaxPx)
+		// O-69210 同病面根修：mark=ticker 活价非 runPx（runPx=运行参考价
+		// 曾冒充市价——BTC44.6k 破地板时躺 60.5k 报假阴）；读败=不可判显?
+		mark, terr := ad.TickerPx(ctx, d.InstID)
+		if terr != nil {
+			mark = 0
+		}
 		inv, cb, cq := pf(d.Investment), pf(d.CurBaseSz), pf(d.CurQuoteSz)
 		invCost := inv - cq
 		unitCost := 0.0
