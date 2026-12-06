@@ -49,7 +49,18 @@ def scan():
         if wt=='wt' and 'o-land' in cwd: wt='列车合并点:'+cwd.split('/')[-2].replace('o-land-','')
         try: logp=os.readlink(f'/proc/{pid}/fd/1')
         except Exception: logp=''
-        w['verify'][wt]={'pid':pid,'log':logp,'cwd':cwd}
+        # O-70200:transient unit fd/1=journal socket 非文件——cgroup 叶件
+        # 取 .service 名备 journalctl 数据源（步进盲根修——只补源不动契形）
+        unit=''
+        if not (logp.startswith('/') and os.path.exists(logp)):
+            try:
+                leaf=open(f'/proc/{pid}/cgroup').read().strip().splitlines()[-1].rsplit('/',1)[-1]
+                if re.fullmatch(r'[0-9A-Za-z_.@-]+\.service',leaf): unit=leaf
+            except Exception: unit=''
+        # 同 wt 多 pid（父壳+闸段关域子壳同 cmdline——O-70180 形）——
+        # 取小 pid=最早起壳，etimes 窗最大保 --since 不缺早段头
+        if wt not in w['verify'] or int(pid) < int(w['verify'][wt]['pid']):
+            w['verify'][wt]={'pid':pid,'log':logp,'cwd':cwd,'unit':unit}
     w['worktrees']={}
     for d in sh('ls /opt/o-wt/ 2>/dev/null').splitlines():
         if os.path.isdir(f'/opt/o-wt/{d}'):
@@ -65,6 +76,23 @@ def scan():
     for f in sh("ls /opt/o/.git/ 2>/dev/null").splitlines():
         if f.startswith('check-green-') and '.' not in f[12:]: w['stamps'].add(f[12:])
     return w
+
+def verify_raw(d):
+    """验证单元输出原文——fd/1 落文件走文件径（原语义不动）；
+    transient unit fd/1=journal socket→journalctl --user -u <unit>
+    --since <pid起> 补数据源（O-70200 步进盲根修——unit stdout/stderr
+    皆入 user journal，取证见条目；--since 按 pid 起刻截=只收本跑，
+    长命 unit(o-land-queue)跨激活历史不混入）。"""
+    lp=d.get('log','')
+    if lp.startswith('/') and os.path.exists(lp):
+        try: return open(lp,errors='ignore').read()
+        except Exception: return ''
+    un=d.get('unit',''); pid=str(d.get('pid',''))
+    if not un.endswith('.service') or not pid.isdigit(): return ''
+    et=sh(f"ps -o etimes= -p {pid} 2>/dev/null").strip()
+    if not et.isdigit(): return ''  # pid 已殁取不到起刻——不收全史防旧跑头混入
+    since=time.strftime('%Y-%m-%d %H:%M:%S',time.localtime(time.time()-int(et)-2))
+    return sh(f"journalctl --user -u '{un}' --since '{since}' -o cat --no-pager -q 2>/dev/null")
 
 # ══ 投影核心:权威事件台账→每票最新相 ══
 def ledger():
@@ -635,10 +663,8 @@ def render(st,w):
             started=0
             for wt,d in w['verify'].items():
                 if ticknum(wt)!=r['tn']: continue
-                lp=d.get('log','')
-                if lp.startswith('/') and os.path.exists(lp):
-                    try: started=max(started,len([l for l in open(lp,errors='ignore').read().splitlines() if l.startswith('── ')]))
-                    except Exception: pass
+                try: started=max(started,len([l for l in verify_raw(d).splitlines() if l.startswith('── ')]))
+                except Exception: pass
             if started:
                 vpct=min(int(started*100/totalsteps),99)
                 flow=f"{bar(vpct)} {vpct:3d}% {D}验证{started}/{totalsteps}步{Z} "
@@ -664,12 +690,11 @@ def render(st,w):
     out.append('── 验证车间:')
     if not w['verify']: out.append('   (空)')
     for wt,d in sorted(w['verify'].items()):
-        lp=d.get('log',''); hdrs=[]; raw=''
-        if lp.startswith('/') and os.path.exists(lp):
-            try:
-                raw=open(lp,errors='ignore').read()
-                hdrs=[l for l in raw.splitlines() if l.startswith('── ')]
-            except Exception: pass
+        hdrs=[]; raw=''
+        try:
+            raw=verify_raw(d)
+            hdrs=[l for l in raw.splitlines() if l.startswith('── ')]
+        except Exception: pass
         if hdrs:
             started=len(hdrs); curstep=hdrs[-1][3:].split('——')[0][:26]
             pct=min(95,int(started*100/totalsteps))
