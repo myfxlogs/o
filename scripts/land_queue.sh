@@ -911,11 +911,11 @@ elif [ "$_FAST" = 1 ]; then
 		exit 0
 	fi
 else
-	if ! (cd "$WT/wt" && bash -c "$BOOTSTRAP" >/dev/null 2>&1); then
+	if ! (cd "$WT/wt" && bash -c "$BOOTSTRAP" 9>&- >/dev/null 2>&1); then # 9>&-：O-70180 队列锁 fd 不传长命子件（孤儿持锁根）
 		fact "落地败 列车$LN支 tips=$TTIPS 因=工树bootstrap败(gen面缺)"
 		exit 0
 	fi
-	COUT=$(cd "$WT/wt" && bash -c "$CHECK_ALL" 2>&1) # tolerate: check_all 败=rc非零落下行判据——digest 入账
+	COUT=$(cd "$WT/wt" && bash -c "$CHECK_ALL" 9>&- 2>&1) # tolerate: check_all 败=rc非零落下行判据——digest 入账；9>&- 同上锁 fd 不传
 	CRC=$?
 	if [ "$CRC" -ne 0 ]; then
 		TMEM=$(printf '%s' "$LANDED" | awk '{printf "%s@%s ",$1,substr($2,1,9)}')
@@ -954,7 +954,7 @@ if ! git merge-base --is-ancestor origin/master "$FINAL" 2>/dev/null; then
 	exit 0
 fi
 ORIG_M=$(git rev-parse origin/master 2>/dev/null) # tolerate: 败=空→自动销区间退化跳过(销行写径另有巡检兜)
-if (cd "$REPO" && bash -c "$PUSH_CMD origin $FINAL:master" >/dev/null 2>&1); then
+if (cd "$REPO" && bash -c "$PUSH_CMD origin $FINAL:master" 9>&- >/dev/null 2>&1); then # 9>&-：O-70180 队列锁 fd 不传推送子件
 	say "列车落成 $LN 支 → master $FINAL"
 	# 每支落成行照旧（支名+尖+merge sha 审计粒度不丢，spec③）
 	while read -r br tip msha _bgfl; do

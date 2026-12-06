@@ -37,8 +37,10 @@ _checktest_slots_cfg() {
 	local dsn v
 	dsn=$(grep '^FIN_PG_DSN=' "$CHECKTEST_SLOTS_ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"') # tolerate: env 缺=空→config 跳过回缺省
 	[ -n "$dsn" ] || return 1
+	# O-70180：source 径在 check_all 持锁段内——psql 子件继承 fd6..15
+	# 验证锁=挂死孤儿持锁根；关域同 verify_exec 谱（fd 未开=关无害）。
 	v=$(PGCONNECT_TIMEOUT=2 "$CHECKTEST_SLOTS_PSQL" "$dsn" -qAt -c \
-		"SELECT value #>> '{}' FROM app_config WHERE key='verify.test_slots'" 2>/dev/null | head -1) || true # tolerate: 读败=空→缺省（吞吐面非正确性面不 fail-closed）
+		"SELECT value #>> '{}' FROM app_config WHERE key='verify.test_slots'" 6>&- 7>&- 8>&- 9>&- 10>&- 11>&- 12>&- 13>&- 14>&- 15>&- 2>/dev/null | head -1) || true # tolerate: 读败=空→缺省（吞吐面非正确性面不 fail-closed）
 	v=$(printf '%s' "$v" | tr -d '[:space:]')
 	case "$v" in ''|*[!0-9]*) return 1;; esac
 	printf '%s\n' "$v"

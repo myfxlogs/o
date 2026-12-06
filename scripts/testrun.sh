@@ -17,12 +17,23 @@ LIB="$ROOT/scripts/testdb_lease.sh"
 
 # shellcheck disable=SC1090
 source "$LIB"
-PG_NAMES=$(docker ps --format '{{.Names}}' 2>/dev/null | tr '\n' ' ')
+# O-70180：自卫件同源兜底——TERM 自净子树+子件锁 fd 关域（go test
+# 原径裸持 fd8=孤儿持锁根；verify_exec 关域 fd6..15 全谱）。
+GUARD="$ROOT/scripts/verify_guard.sh"
+[ -f "$GUARD" ] || GUARD="/opt/o/scripts/verify_guard.sh"
+if [ -f "$GUARD" ]; then
+  # shellcheck disable=SC1090
+  source "$GUARD"
+  verify_install_term_trap
+else
+  verify_exec() { "$@"; } # tolerate: 自卫件双径缺席=直通（旧径语义）
+fi
+PG_NAMES=$(verify_exec docker ps --format '{{.Names}}' 2>/dev/null | tr '\n' ' ')
 testdb_lease_acquire "$PG_NAMES" || { echo "❌ 租约领取败（池空/超时）"; exit 1; }
 PORT=$(echo "${O_TEST_PG_DSN:-}" | grep -oE ':[0-9]+/' | tr -dc 0-9)
 echo "── 租约: port=$PORT shards=${O_TEST_SHARDS:-?} ──"
 cd "$ROOT"
-go test "$PKG" "$@"
+verify_exec go test "$PKG" "$@"
 rc=$?
 echo "── testrun rc=$rc（租约随进程退自还）"
 exit $rc

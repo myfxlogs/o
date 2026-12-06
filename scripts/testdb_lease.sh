@@ -15,6 +15,9 @@
 #   不猜不占）+warn；锁面文件开不了（判不准）→落共享库 5434+warn——
 #   争用允许但可观测。
 # 锁生命周期=进程退出自动释（flock fd），check_all 退出即还库。
+# O-70180 不变量：fd8 租约 OFD 被本壳全部子件继承——子件须经
+# verify_exec（check_all.sh）或显式 8>&- 关域唤起，否则孤儿/逃逸件
+# 持锁=租约假泄漏（根修取证见 scripts/verify_guard.sh 头注）。
 # pipefail 纪律（条目 pipefail-grep-q-early-exit-false-negative）：本件
 #   grep 全走 herestring，无「produce|grep -q」管道形。
 # 并发语义注记：租约判锁全部落当前 shell（禁 $() 子壳持锁——子壳退锁即释）。

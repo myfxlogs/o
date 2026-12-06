@@ -8,13 +8,17 @@
 # 读（worktree 盖戳与主树推/镜同域）。
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
+# O-70180：验证链自卫件——TERM/INT/HUP 后代树自净+子件验证锁 fd 关域
+# 唤起口 verify_exec（根修取证/锁谱见 scripts/verify_guard.sh 头注）。
+. "$(pwd -P)/scripts/verify_guard.sh"
+verify_install_term_trap
 GITDIR=$(git rev-parse --git-common-dir)
 STAMP="$GITDIR/check-green-$(git rev-parse HEAD)"
 
 fail() {
   echo "❌ [check-all] $1——绿了才推" >&2
   # 提案-check_all甩OCI 判据③：同 sha OCI(ARM) 绿而本盒红=分歧→升件+档复审禁静默。
-  bash "$(pwd -P)/scripts/oci_ci_divergence.sh" "$(git rev-parse HEAD 2>/dev/null || true)" || true # tolerate: 分歧探针末环（无侧档=静默退）
+  verify_exec bash "$(pwd -P)/scripts/oci_ci_divergence.sh" "$(git rev-parse HEAD 2>/dev/null || true)" || true # tolerate: 分歧探针末环（无侧档=静默退）
   exit 1
 }
 BRIDGE_DEFERRED=0
@@ -73,7 +77,7 @@ LOCK="/tmp/o-check_all-${TOPKEY}.lock"
 oe_lock() { # $1=note
   local dsn
   dsn=$(grep '^FIN_PG_DSN=' /opt/o-research/env 2>/dev/null | cut -d= -f2- | tr -d '"')
-  [ -n "$dsn" ] && psql "$dsn" -qAt -c \
+  [ -n "$dsn" ] && verify_exec psql "$dsn" -qAt -c \
     "INSERT INTO ops_event(seat,event,ticket,note) VALUES('跑席','等锁','T-0466','$1')" \
     >/dev/null 2>&1 || true # tolerate: 等锁行写败不阻断跑——审计件非硬闸（同纪元3已退 GC 行式）
 }
@@ -95,7 +99,7 @@ _checkall_gauge() {
   top3=$(sort -t"$(printf '\t')" -k2 -nr "$STEP_TSV" 2>/dev/null | head -3 \
     | awk -F'\t' '{printf "%s%s:%ss", (NR>1?"|":""), $1, $2}' | tr -d "'") # tolerate: 画像件败=空串如实省
   dsn=$(grep '^FIN_PG_DSN=' /opt/o-research/env 2>/dev/null | cut -d= -f2- | tr -d '"')
-  [ -n "$dsn" ] && psql "$dsn" -qAt -c \
+  [ -n "$dsn" ] && verify_exec psql "$dsn" -qAt -c \
     "INSERT INTO ops_event(seat,event,ticket,note) VALUES('跑席','量表','check_all_run','mode=${MODE:-?} rc=$rc wall=$((now - CHECKALL_T0))s slotwait=${SLOT_WAIT_S:-0}s hold=${hold}s test=${test}s top=${top3:-none}')" \
     >/dev/null 2>&1 || true # tolerate: 量表行写败不阻断收口——审计件非硬闸
   rm -f "$STEP_TSV" 2>/dev/null || true # tolerate: 尸清尽力件
@@ -160,36 +164,49 @@ if [ -f "$STAMP" ] && [ "${CHECK_ALL_FORCE:-0}" != "1" ]; then
 fi
 rm -f "$STAMP" "$STAMP.mode" "$STAMP.deferred"   # 戳域锁内毁旧戳/延后标（含 mode 痕）——中途败不留残戳；并发互抹已随锁根修
 
-step "go build";    go build ./...                              || fail "go build 红"
-step "go vet";      go vet ./...                                || fail "go vet 红"
-step "import 方向"; bash scripts/check_import_direction.sh      || fail "import 门禁红"
-step "gofmt"
-UNFMT=$(gofmt -l . 2>/dev/null || true)
-[ -z "$UNFMT" ] || fail "gofmt 未格式件: $UNFMT"
-step "env-reads";   bash scripts/check-env-reads.sh             || fail "env 门禁红"
-step "immune";      bash scripts/check_immune.sh                || fail "免疫件闸红"
-step "hardcode";    bash scripts/check_hardcode.sh              || fail "硬编码普查闸红"
-step "rejects";     bash scripts/check_rejects_keys.sh          || fail "rejects 键红"
-step "config-write-domain"; bash scripts/check_config_write_domain.sh || fail "config 写域闸红"
-step "migrations";  bash scripts/check_migrations.sh            || fail "迁移机检红"
-step "trigger-vocab"; bash scripts/check_trigger_vocab.sh       || fail "触发词谱对拍闸红"
-step "surface-lifecycle"; bash scripts/check_surface_lifecycle.sh || fail "积面出生闸红"
-step "bridge-audit"
+# 提案-check_all甩OCI：OCI 面 SG 内容凭据窄（隧道键 restrict 仅 15433）——
+# 本闸延后到本盒 accept 补跑同 sha 树（绿才落戳；延后跑本身不落戳，
+# 故本环境不可用于绕闸产戳）。本地部署树正常跑不设此 env=全量。
+# O-70180：闸段整体落 fd 已关子壳——子件及其后代结构性零验证锁 fd
+# （孤儿/逃逸件不持锁=泄漏面根除；取证底座见 verify_guard.sh 头注）。
+# BRIDGE_DEFERRED 为父壳态须壳外交——延后判定前置赋值，壳内只读。
 if [ "${CHECK_ALL_DEFER_BRIDGE:-}" = 1 ]; then
-  # 提案-check_all甩OCI：OCI 面 SG 内容凭据窄（隧道键 restrict 仅 15433）——
-  # 本闸延后到本盒 accept 补跑同 sha 树（绿才落戳；延后跑本身不落戳，
-  # 故本环境不可用于绕闸产戳）。本地部署树正常跑不设此 env=全量。
   BRIDGE_DEFERRED=1
-  echo "⏸ [check-all] bridge-audit 延后（CHECK_ALL_DEFER_BRIDGE=1——本机无 SG 内容面凭据；本盒 accept 补跑后方落戳）" >&2
-else
-  bash scripts/check_bridge_registry.sh         || fail "桥域对账闸红"
 fi
-step "tolerate-report"; bash scripts/check_tolerate_report.sh      || fail "容错必报 lint 红"
-step "ops-chain";   bash scripts/check_ops_chain.sh                || fail "ops 账链闸红"
-step "resident-units"; bash scripts/check_resident_units.sh        || fail "常驻件登记对拍闸红"
-step "ops-writepath"; bash scripts/check_ops_event_writepath.sh   || fail "升件写径白名单闸红"
-step "queue-birth"; bash scripts/check_queue_birth.sh              || fail "消费面出生闸红"
-step "funnel-census"; bash scripts/check_funnel_census.sh          || fail "家族普查闸红"
+(
+  exec 6>&- 7>&- 8>&- 9>&- 10>&- 11>&- 12>&- 13>&- 14>&- 15>&-
+  step "go build";    go build ./...                              || fail "go build 红"
+  step "go vet";      go vet ./...                                || fail "go vet 红"
+  step "import 方向"; bash scripts/check_import_direction.sh      || fail "import 门禁红"
+  step "gofmt"
+  UNFMT=$(gofmt -l . 2>/dev/null || true)
+  [ -z "$UNFMT" ] || fail "gofmt 未格式件: $UNFMT"
+  step "env-reads";   bash scripts/check-env-reads.sh             || fail "env 门禁红"
+  step "immune";      bash scripts/check_immune.sh                || fail "免疫件闸红"
+  step "hardcode";    bash scripts/check_hardcode.sh              || fail "硬编码普查闸红"
+  step "rejects";     bash scripts/check_rejects_keys.sh          || fail "rejects 键红"
+  step "config-write-domain"; bash scripts/check_config_write_domain.sh || fail "config 写域闸红"
+  step "migrations";  bash scripts/check_migrations.sh            || fail "迁移机检红"
+  step "trigger-vocab"; bash scripts/check_trigger_vocab.sh       || fail "触发词谱对拍闸红"
+  step "surface-lifecycle"; bash scripts/check_surface_lifecycle.sh || fail "积面出生闸红"
+  step "bridge-audit"
+  if [ "$BRIDGE_DEFERRED" != 1 ]; then
+    bash scripts/check_bridge_registry.sh         || fail "桥域对账闸红"
+  else
+    echo "⏸ [check-all] bridge-audit 延后（CHECK_ALL_DEFER_BRIDGE=1——本机无 SG 内容面凭据；本盒 accept 补跑后方落戳）" >&2
+  fi
+  step "tolerate-report"; bash scripts/check_tolerate_report.sh      || fail "容错必报 lint 红"
+  step "ops-chain";   bash scripts/check_ops_chain.sh                || fail "ops 账链闸红"
+  step "resident-units"; bash scripts/check_resident_units.sh        || fail "常驻件登记对拍闸红"
+  step "ops-writepath"; bash scripts/check_ops_event_writepath.sh   || fail "升件写径白名单闸红"
+  step "queue-birth"; bash scripts/check_queue_birth.sh              || fail "消费面出生闸红"
+  step "funnel-census"; bash scripts/check_funnel_census.sh          || fail "家族普查闸红"
+  # 子壳收口补末步耗时——_SPREV/_ST0 为壳内态父壳不可见，各 step()
+  # 已把前步落 TSV，本行只结 funnel-census 悬账（原径由测试段首个
+  # step() 顺带结算——子壳化后须显式收；顺带修正原归并口径：
+  # 该行原吸 MODE 判定+等槽+租约时长入 funnel 名下，今归纯闸时）。
+  [ -n "$_SPREV" ] && printf '%s\t%s\n' "$_SPREV" "$(( $(date +%s) - _ST0 ))" >> "$STEP_TSV"
+) || exit $?
 # 测谱分级（T-0409 刀②+④；T-0433 二期插 merge-scoped 档）：变更面=
 # 已提交面（merge-base...HEAD）∪工作树面（status --porcelain 含
 # untracked），与 docs-only 豁免同径收集不复制判据。五档——
@@ -221,12 +238,12 @@ step "funnel-census"; bash scripts/check_funnel_census.sh          || fail "家�
 # 现册∪cmd/core 实算依赖闭包，判据逐字同原内联块）。
 MODE=full; NCOM=0; NWT=0; MB=""; TEST_PKGS=""
 if [ "${CHECK_ALL_FORCE_FULL:-}" != "1" ]; then
-  MB=$(git merge-base HEAD origin/master 2>/dev/null) \
-    || MB=$(git merge-base HEAD master 2>/dev/null) \
-    || MB=$(git rev-parse --verify HEAD~1 2>/dev/null) || MB=""
+  MB=$(verify_exec git merge-base HEAD origin/master 2>/dev/null) \
+    || MB=$(verify_exec git merge-base HEAD master 2>/dev/null) \
+    || MB=$(verify_exec git rev-parse --verify HEAD~1 2>/dev/null) || MB=""
   if [ -n "$MB" ] \
-    && CFILES=$(git diff --name-only "$MB"...HEAD 2>/dev/null) \
-    && WLIST=$(git status --porcelain 2>/dev/null); then
+    && CFILES=$(verify_exec git diff --name-only "$MB"...HEAD 2>/dev/null) \
+    && WLIST=$(verify_exec git status --porcelain 2>/dev/null); then
     # 净路径集=已提交面∪工作树面（porcelain 前 3 列状态剥除；rename 取新名）
     CHANGED=$( { printf '%s\n' "$CFILES"
                 printf '%s\n' "$WLIST" | while IFS= read -r l; do
@@ -240,7 +257,7 @@ if [ "${CHECK_ALL_FORCE_FULL:-}" != "1" ]; then
     # 测谱分档判定抽件 check_all_scope.sh（工单#25798——判据逐字同原
     # 内联块；抽出=变更样本可测，check_all_scope_test.sh 直接喂路径集）。
     # 输出 MODE/TEST_PKGS 两行；判定件缺席/输出异常=MODE 空→case 兜 full。
-    SCOPE_RES=$(printf '%s\n' "$CHANGED" | bash scripts/check_all_scope.sh) || SCOPE_RES=""
+    SCOPE_RES=$(printf '%s\n' "$CHANGED" | verify_exec bash scripts/check_all_scope.sh) || SCOPE_RES=""
     MODE=$(printf '%s\n' "$SCOPE_RES" | sed -n 's/^MODE=//p' | head -1)
     TEST_PKGS=$(printf '%s\n' "$SCOPE_RES" | sed -n 's/^TEST_PKGS=//p')
     case "$MODE" in docs-only|script-light|scoped|merge-scoped|full) ;; *) MODE=full; TEST_PKGS="";; esac
@@ -250,7 +267,7 @@ fi
 # 坑处置（条目 pipefail-grep-q-early-exit-false-negative）：pipefail
 # 下 producer|grep -q 早退收 SIGPIPE=141 假阴——docker ps 先收变量
 # 再 herestring 判，两处消费面同式。
-PG_NAMES=$(docker ps --format '{{.Names}}' 2>/dev/null || true) # tolerate: docker 缺席/查询败=按无 test PG 处理（DSN 不注入）
+PG_NAMES=$(verify_exec docker ps --format '{{.Names}}' 2>/dev/null || true) # tolerate: docker 缺席/查询败=按无 test PG 处理（DSN 不注入）
 
 # O-69600 件②：go test 段单槽互斥→N 槽信号量（/tmp/o-checktest-slot-*.lock，
 # scripts/checktest_slot.sh）——#24623 全局串的资源约束实为「5端口×-p12
@@ -300,10 +317,10 @@ run_go_test() { # $1=fail-msg $2..=go test 参数（包集/./...）
   local msg="$1" out rc=0
   shift # fail-msg 出参数表——go test 实参从 $2 起（混入=malformed import path 假红）
   out=$(mktemp) || fail "mktemp 败——测试输出无处落"
-  # 8>&-：租约 fd 不传子进程（泄漏测试进程不得持库锁）;11>&-..15>&-：
-  # go test 槽位 fd 同防泄（O-69600 N 槽信号量——子进程继承持槽 fd=
-  # 锁泄漏饿死邻槽，同票#24623 全局谱锁防泄律扩域）;7>&-：SHA戳域锁同理。
-  go test "$@" -timeout=1800s 7>&- 8>&- 11>&- 12>&- 13>&- 14>&- 15>&- 2>&1 | tee "$out" >&2 || rc=$?
+  # O-70180：verify_exec 关域 fd6..15 全谱——租约/槽/戳/树/整机锁
+  # 子件结构性不持（原显式关域 7/8/11..15 为其子集，6/9/10 同补）；
+  # tee 同径——管道右端孤儿不持锁。
+  verify_exec go test "$@" -timeout=1800s 2>&1 | verify_exec tee "$out" >&2 || rc=$?
   if [ "$rc" -ne 0 ]; then
     if grep -q 'panic: test timed out' "$out" && grep -q 'jackc/pgx' "$out"; then
       printf 'env-contention\n' >> "$STAMP.mode"
@@ -334,14 +351,14 @@ elif [ "$MODE" = "script-light" ]; then
     [ -f "$f" ] || continue # 删除件无语法可检——删脚本不得反被已删文件卡红
     case "$f" in
       *.sh)
-        if ! bash -n "$f" 2>/dev/null; then
+        if ! verify_exec bash -n "$f" 2>/dev/null; then
           echo "FAIL bash -n $f——语法破" >&2; SH_FAIL=1; continue
         fi
         base=${f%.sh}; stubhit=0
         for t in "${base}_test.sh" ${base}_*_test.sh; do
           [ -f "$t" ] || continue
           stubhit=1
-          if bash "$t" >/dev/null 2>&1; then
+          if verify_exec bash "$t" >/dev/null 2>&1; then
             SH_RUN=$((SH_RUN+1))
           else
             echo "FAIL 桩测 $t——$f 配套件红" >&2; SH_FAIL=1
@@ -352,14 +369,14 @@ elif [ "$MODE" = "script-light" ]; then
       *.py)
         # ast.parse 语法检——py_compile 会写 __pycache__ 毒化工作树
         # （戳键=HEAD 面脏树拒盖戳同坑防），纯 parse 零落盘。
-        if ! python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f" 2>/dev/null; then
+        if ! verify_exec python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f" 2>/dev/null; then
           echo "FAIL py ast.parse $f——语法破" >&2; SH_FAIL=1; continue
         fi
         base=${f%.py}; stubhit=0
         for t in "${base}_test.py" ${base}_*_test.py; do
           [ -f "$t" ] || continue
           stubhit=1
-          if python3 "$t" >/dev/null 2>&1; then
+          if verify_exec python3 "$t" >/dev/null 2>&1; then
             SH_RUN=$((SH_RUN+1))
           else
             echo "FAIL 桩测 $t——$f 配套件红" >&2; SH_FAIL=1
@@ -396,7 +413,7 @@ TEST_T1=$(date +%s)
 # 「未验证的 HEAD commit」获绿戳可推可发（审计 audit_deploy_dirty_stamp
 # RED 锚：pre-push/mirror_push→deploy_at_sha 链直通破件上线）。戳写点前
 # porcelain 非空→拒落；CHECK_ALL_DIRTY_OK=1 显式放行+mode 附记留痕。
-if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+if [ -n "$(verify_exec git status --porcelain 2>/dev/null)" ]; then
   if [ "${CHECK_ALL_DIRTY_OK:-0}" = "1" ]; then
     echo "⚠️ [check-all] 工作树脏（porcelain 非空）——CHECK_ALL_DIRTY_OK=1 显式放行，戳面含未提交件（mode 附记 dirty-ok）" >&2
     printf 'dirty-ok\n' >> "$STAMP.mode"
