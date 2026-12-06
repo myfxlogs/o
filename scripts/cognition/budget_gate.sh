@@ -9,10 +9,13 @@
 #   rc1=阻止——budget_block 量表行 10min 节流（量表非升件=不自喂唤）。
 # 判据序（全 fail-closed）：
 #   ① cognition.autonomy.enabled=true（owner——缺省 false 冻结位）
-#   ② cognition.budget.tripped=false（dm——系统闸写，置位后只停不复）
+#   ② cognition.budget.tripped=false（dm——系统闸写；O-70020 日界自愈
+#     在案：计数器回额内 breaker_heal.sh 机械复位,事故型升件请业主审）
 #   ③ 当日 sessions+1 ≤ cognition.budget.daily_sessions（五座唤起行合计）
 #   ④ 当日 Σ prompt_delta ≤ cognition.budget.daily_prompt_tokens
-#   ③④破=机械置 tripped=true 并落 参数调整 行（证据=破项机读）；
+#   ③④破=机械置 tripped=true 并落 参数调整 行+升件（证据=破项机读；
+#   O-70020 日界自愈在案——计数器回额内 breaker_heal.sh 自动复位,
+#   事故型自愈仍升件请业主审,人工复机权不剥夺）；
 #   DSN/键缺/型坏/计数读败=block（不猜默认不放行）。
 set -u
 ROLE=${1:?usage: budget_gate.sh <role> <trigger-note>}
@@ -76,14 +79,22 @@ PROMPT_USED=$(psql "$DSN" -qAt -c "SELECT COALESCE(sum(prompt_delta),0)::bigint
 	FROM fin_llm_usage WHERE ts>current_date" 2>/dev/null)
 [[ "$PROMPT_USED" =~ ^[0-9]+$ ]] || block "count_unreadable:prompt"
 
-trip() { # $1=破因——机械置位+参数调整行（闸只能停不能复;复位=业主显式写径）
+trip() { # $1=破因——机械置位+参数调整行+跳闸升件（O-70020②：置位同写径
+	# 同步 ops_esc 高valence升件——「跳了闸没人知道」病根拔除：破因/计数/
+	# 复机路径载 note,scope=budget_tripped class=资金闸 valence90档,
+	# prefix 日界=当日去重键;日界自愈细胞 breaker_heal.sh 在案——计数器
+	# 回额内自动复位,事故型自愈仍升件请业主审,人工复机权不剥夺）
 	local r=$1
 	printf '%s\n' "UPDATE app_config SET value='true'::jsonb WHERE key='cognition.budget.tripped';
 		INSERT INTO ops_event(seat,event,ticket,note)
 		VALUES('MECH','参数调整','',:'note')" \
 		| psql "$DSN" -qAt \
-		-v note="key=cognition.budget.tripped 旧=false 新=true 证据=budget_gate 破因=$r sessions=$SESS_USED/$MAX_SESS prompt_delta=$PROMPT_USED/$MAX_PROMPT——复机归业主显式复位(闸不自清)" \
+		-v note="key=cognition.budget.tripped 旧=false 新=true 证据=budget_gate 破因=$r sessions=$SESS_USED/$MAX_SESS prompt_delta=$PROMPT_USED/$MAX_PROMPT——日界自愈在案(O-70020):计数器回额内自动复位;人工复机=app_config cognition.budget.tripped=false" \
 		>/dev/null 2>&1 || true # tolerate: 置位写败=本拍仍 block,下拍重判
+	"$SCRIPT_DIR/escalate.sh" 'MECH' '' '资金闸' 'budget_tripped' \
+		"budget_tripped_$(date +%F)" \
+		"budget_gate 跳闸——破因=$r sessions=$SESS_USED/$MAX_SESS prompt_delta=$PROMPT_USED/$MAX_PROMPT;日界自愈在案(O-70020):当日计数回额内自动复位tripped=false,事故型(单日token>80%额∨单场weighted>5M)自愈仍升件请业主审;人工复机=app_config cognition.budget.tripped=false" \
+		|| true # tolerate: 升件径败=闸停语义不受阻——参数调整行已载破因,末环静默退
 	block "breach:$r"
 }
 
