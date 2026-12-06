@@ -158,6 +158,7 @@ launch_checkall() { # $1=支 $2=sha $3=wt径 → rc0=detached check_all 已起�
 	checkall_running "$sha" && return 0 # 在途即复用——check_all 戳域锁内本就去重
 	systemctl --user reset-failed "$unit.service" >/dev/null 2>&1 || true # tolerate: reset 败=新名不撞即无碍
 	"$SYSTEMD_RUN" --user --unit="$unit" --collect \
+		--setenv=PATH="$PATH" \
 		--property=Description="deploypipe check_all $br@${sha:0:9}" \
 		--property=RuntimeMaxSec=7200 \
 		--property=WorkingDirectory="$w/wt" \

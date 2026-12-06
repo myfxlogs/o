@@ -143,6 +143,7 @@ OUT=$(run_dp)  # 案③支此时 master 已进——预检非ff→重并
 echo "$OUT" | grep -q "重并" && ok "重并发生" || { bad "未重并"; echo "$OUT"; }
 grep -q "直部署续 支=$BR" "$T/inserts.log" && ok "续行载新绑定" || bad "续行缺"
 grep -q "SRUN" "$T/srun.log" && ok "check_all detached 起手" || bad "check_all 未起手"
+grep -q -- "--setenv=PATH=" "$T/srun.log" && ok "systemd-run PATH 传播钉在案" || bad "systemd-run PATH 传播缺"
 NEWB=$(git -C "$T/repo" rev-parse "refs/heads/$BR" 2>/dev/null || true) # tolerate: 支或已清=空串落下行判拒
 [ -n "$NEWB" ] && [ "$NEWB" != "$SHA" ] && ok "本地支尖推进 ${NEWB:0:9}" || bad "支尖未推进"
 
