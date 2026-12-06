@@ -25,7 +25,7 @@ func seedNbTicket(t *testing.T, pool *pgxpool.Pool, noteTail string, ageHours fl
 	if err := pool.QueryRow(context.Background(),
 		`INSERT INTO ops_event(seat,event,ticket,note,ts)
 		 VALUES('自我','工单','', $1, now()-make_interval(hours=>$2)) RETURNING id`,
-		"工单/nb-anchor: 级=P2 时间锁锚测——证=fixture-52386 "+noteTail, ageHours).Scan(&id); err != nil {
+		"工单/nb-anchor-"+strconv.FormatInt(time.Now().UnixNano(), 36)+": 级=P2 时间锁锚测——证=fixture-52386 "+noteTail, ageHours).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id
