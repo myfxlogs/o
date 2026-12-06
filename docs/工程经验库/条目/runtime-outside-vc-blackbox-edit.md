@@ -51,6 +51,8 @@ evidence_refs:
 
 ## 残余面（同坑未收编——后续票候选）
 
-`/opt/o-research/bin/` 余下 pipewatch.sh（v1 bash 旧版）/testrun.sh
-仍版本控制外——同法可收。pipeup.sh/pipewatchdog.sh 已由 O-70160
-收编为仓内正本 shim+reconcile 单向拷贝 artifact，不再是未治黑箱面。
+`/opt/o-research/bin/` pipewatch 族黑箱面已清零：pipeup.sh/
+pipewatchdog.sh 由 O-70160 收编为仓内正本 shim+reconcile 单向拷贝
+artifact；pipewatch.sh（v1 bash 死件,零调用面）已删（2026-12-06
+ops_event #75110）；testrun.sh（testdb租约人工正式件）由 O-70170
+收编 scripts/testrun.sh,运行位删除,调用面=仓内径。

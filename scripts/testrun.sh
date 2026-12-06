@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# testrun.sh —— 测试库租约直跑件（正式件·2026-12-05业主令「按正式件设计」）
+# 用法: testrun.sh <pkg> [go test flags...]
+#   例: testrun.sh ./internal/trading/okxgrid -run TestGridSnapTransitions -v
+# 语义: 同 shell 经 testdb_lease_acquire 持 fd8 租约（子壳持锁禁律在案——
+#   本件全程单 shell）→ O_TEST_PG_DSN 注入 → go test → 进程退租约自还。
+#   租不上=排队（TESTDB_LEASE_WAIT 纪律同 check_all）非互踩。
+# 设计注:lease lib 随调用树走（worktree 自带 scripts/），主仓兜底。
+set -euo pipefail
+[ $# -ge 1 ] || { echo "用法: testrun.sh <pkg> [go test flags...]"; exit 2; }
+PKG="$1"; shift
+
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo /opt/o)
+LIB="$ROOT/scripts/testdb_lease.sh"
+[ -f "$LIB" ] || LIB="/opt/o/scripts/testdb_lease.sh"
+[ -f "$LIB" ] || { echo "❌ testdb_lease.sh 不在——租约件缺席 fail-closed"; exit 1; }
+
+# shellcheck disable=SC1090
+source "$LIB"
+PG_NAMES=$(docker ps --format '{{.Names}}' 2>/dev/null | tr '\n' ' ')
+testdb_lease_acquire "$PG_NAMES" || { echo "❌ 租约领取败（池空/超时）"; exit 1; }
+PORT=$(echo "${O_TEST_PG_DSN:-}" | grep -oE ':[0-9]+/' | tr -dc 0-9)
+echo "── 租约: port=$PORT shards=${O_TEST_SHARDS:-?} ──"
+cd "$ROOT"
+go test "$PKG" "$@"
+rc=$?
+echo "── testrun rc=$rc（租约随进程退自还）"
+exit $rc
