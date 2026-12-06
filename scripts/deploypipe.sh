@@ -193,6 +193,7 @@ cleanup_branch() { # $1=支 $2=sha ——落成后清场：远端支删+本地�
 	git -C "$REPO" push origin ":refs/heads/$br" >/dev/null 2>&1 || true # tolerate: 删支败=残支待下拍/人工——落成事实已立不翻
 	while IFS=' ' read -r wtpath wthead wbr; do
 		[ -n "$wtpath" ] || continue
+		[ "$wtpath" = "$REPO" ] && continue # 主部署树恒豁免——master ff后HEAD==落成sha,不得因候选谓词自伤
 		# 本件工树径前缀恒可清（本件自建自收）
 		if [ "${wtpath#$WTBASE/}" != "$wtpath" ]; then
 			wt_busy "$wtpath" || git -C "$REPO" worktree remove --force "$wtpath" >/dev/null 2>&1 || true # tolerate: 拆败=残件待 prune
