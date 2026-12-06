@@ -299,6 +299,9 @@ func TestConstarveHostGate(t *testing.T) {
 func TestConstarveThresholdFailClosed(t *testing.T) {
 	s, pool := constarveFixture(t)
 	ctx := context.Background()
+	oh := constarveHostFn
+	constarveHostFn = func(context.Context) bool { return true }
+	defer func() { constarveHostFn = oh }()
 	// 阈键坏值→fail-closed 上抛（dispstarve 同族约定）。
 	if _, err := pool.Exec(ctx,
 		`UPDATE app_config SET value='-1' WHERE key='dm.hunger.constarve_hours'`); err != nil {

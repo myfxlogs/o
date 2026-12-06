@@ -28,5 +28,15 @@ def main():
     assert 'compact_key=esccompactTEST' in sql
     small=esccompact.build_plan(rows[:3],total=10,min_rows=4,key='esccompactTEST')
     assert not small['digests'], 'threshold must suppress tiny digest'
+    chgrows=[]
+    for i in range(40,44):
+        chgrows.append(row(i,'market_structure','BBB-USDT-SWAP','mkts vol_spike tier=A vol_spike inst=BBB dir=down chg=-16.62% volx=4.1',200+i))
+    chgplan=esccompact.build_plan(chgrows,total=4,min_rows=4,key='esccompactCHG')
+    assert len(chgplan['digests'])==1, chgplan
+    chgnote=esccompact.digest_note(chgplan,chgplan['digests'][0])
+    assert 'BBB-USDT-SWAP[n=4 max=16.62%' in chgnote, chgnote
+    assert esccompact.mv('x move=-5.25% y') == -5.25
+    assert esccompact.mv('x chg=3.5% y') == 3.5
+    assert esccompact.mv('x drift=9% y') is None
     print('esccompact_test: PASS')
 if __name__=='__main__': main()
