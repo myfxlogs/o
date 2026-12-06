@@ -138,6 +138,7 @@ var ownerKeyGlobs = []string{
 	"ops.cron_manifest",                           // 器官产出账名单（O-38640——宿主 cron/systemd 巡检面）
 	"ops.organ_max_age_h",                         // 器官陈龄阈小时（O-38640——同族阈键）
 	"mining.*",                                    // 矿存敞口外生输入（O-69300——裁定面维护非系统自估）
+	"venue.expansion.paused",                      // venue扩面红线暂停闸（O-70070——新开户/KYC请托全局抑发,业主翻键径）
 	"okxgrid.live_switch",                         // venue原生bot真钱拉起首闸（工单#25840——手动期业主令显式放，fail-closed）
 	"research.binance_dci.exec_templates",         // 币安DCI自动申购授权名单（O-52778——真钱自动花哪类钱=业主裁#51029，非「如何去赚」参数）
 	"cognition.autonomy.enabled",                  // 自主LLM唤起总开关（O-59240——业主复位面;缺省false冻结位）

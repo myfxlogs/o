@@ -40,6 +40,7 @@ o-eventbus|oci单元|常驻|OCI|事件总线OCI用户级单元——%h/o-researc
 o-feishu-bridge|oci单元|常驻|dev(models)|飞书交互端dev用户级单元——go run ./cmd/feishubridge随/opt/o merge自取新码
 o-mech|oci单元|常驻|dev(models)|事件总线订阅唤醒臂——tools/mechwake订阅dm/mech→unit触发，ExecStopPost唤+timer兜底
 o-oci-bus-tunnel|oci单元|常驻|dev(models)|dev→OCI反向隧道——ssh -L 15436→OCI eventbus，restrict+permitopen专钥无壳
+o-pipewatch|oci单元|常驻|dev(models)|工厂层主监控——tools/pipewatch gen帧环（L0器官心跳/L1票本位/L2堵点/L3吞吐投影）；show面=tmux pipe pane经pipeup/watchdog维护（deploy/o-pipewatch.service）
 o-projector|oci单元|常驻|OCI|投影臂OCI用户级单元——/opt/o-projector/o-projector裸二进制+env契约
 o-readcred-tunnel|oci单元|常驻|dev(models)|readcred隧道dev:5545→SG:8095——只读钥boot内存取面，restrict+permitopen
 o-research|oci单元|常驻|OCI|研究域节点OCI用户级单元——/opt/o-research/o-research裸二进制+env契约

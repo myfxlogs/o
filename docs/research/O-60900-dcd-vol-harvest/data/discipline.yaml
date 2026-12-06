@@ -1,0 +1,430 @@
+schema: o.dcd.discipline/v1
+ticket: O-60900
+status: draft_pre_research          # 预研草案；未经业主/法典采纳，不构成生产配置
+family: dual_currency_vol_harvest
+sides: [put, call]
+venue_scope: [okx_sfp_dcd, binance_dci]
+base_ccy: USDT
+generated_at: "2026-12-04T09:30:00Z"
+generated_from:
+  repo_sha: a42439532c276636a4f7acc9a8ca1606faa08bab
+  quote_table: md_dcd_product
+  history: OKX BTC-USDT/ETH-USDT 1D, 2021-12-31..2026-12-03, n=1799 bars
+  evidence_dir: docs/research/O-60900-dcd-vol-harvest/data/
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 0. 定义与单位
+# ─────────────────────────────────────────────────────────────────────────────
+definitions:
+  nav_usd: "最近一次 fin_ledger 快照的权益美元值；缺失/陈旧>1h=fail-closed"
+  earn_apy: "USDT 无风险基准年化（小数）；取 OKX 活期与 Binance 活期二者较高者的保守值，默认 0.035"
+  spot: "标的现货中间价（USD）"
+  ma200: "标的最近 200 根日收盘均值；不足 200 根=fail-closed"
+  ret_30d: "spot / close_30d_ago - 1"
+  rv_30d: "最近 30 根日对数收益的总体标准差 × sqrt(365)（年化）"
+  dd_90d: "spot / max(close, 最近 90 根) - 1（负数）"
+  T_days: "产品到期日 - 报价时刻，按天计；<=0 无效"
+  d: "put: (spot - strike)/spot；call: (strike - spot)/spot；小数"
+  sigma_T: "rv_30d × sqrt(T_days/365)"
+  apr: "产品 annualized_yield（小数）——已用 66k 实案校准：0.078 = 7.8% APR"
+  premium_pct: "apr × T_days / 365 × 100（百分比）"
+  p_exercise: "5y 同标的、同期限桶、同距离桶的历史行权频率；线性插值；样本 n>=100"
+  es_ann_pct: "5y 历史期望损失年化百分比 = E[max(0, 1 - R/(1-d))] × 365/h × 100"
+  assignment: "到期价越过行权价，USDT 按 strike 换成 BTC（put）或 BTC 按 strike 换成 USDT（call）"
+  family_sleeve: "本族占用的 NAV 子账户；独立核算，不与网格/趋势策略混算"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1. 输入契约（缺一即 fail-closed，禁止用默认值猜）
+# ─────────────────────────────────────────────────────────────────────────────
+inputs_required:
+  - nav_usd
+  - earn_apy
+  - spot
+  - ma200
+  - ret_30d
+  - rv_30d
+  - dd_90d
+  - quote_ts
+  - quote_apr
+  - quote_strike
+  - quote_expiry
+  - product_state              # live / suspended / delisted
+  - order_history_reconciled   # bool, 最近 1h 内与 venue 对平
+  - settlement_consumer_ok     # bool, 最近一次到期结算在到期后 24h 内落账
+  - risk_gate_exposure_usd     # 含 dcd 的当前总敞口
+  - kill_switch                # bool
+freshness:
+  quote_max_age_s: 600
+  nav_max_age_s: 3600
+  regime_max_age_s: 86400
+  on_stale: deny
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2. 闸序（ordered；任一 deny 即停止，禁止跳闸/降级放行）
+# ─────────────────────────────────────────────────────────────────────────────
+gates:
+  - id: G0_kill
+    when_any:
+      - "kill_switch == true"
+      - "product_state != 'live'"
+    action: deny
+    reason: kill_switch_or_product_not_live
+
+  - id: G1_freshness
+    when_any:
+      - "now - quote_ts > quote_max_age_s"
+      - "now - nav_ts > nav_max_age_s"
+      - "order_history_reconciled != true"
+      - "settlement_consumer_ok != true"
+    action: deny
+    reason: stale_or_unreconciled
+
+  - id: G2_regime_ban
+    description: "下行趋势/高波动/深回撤禁卖 put；call 侧只受 G2c 约束"
+    applies_to: put
+    when_any:
+      - "spot < ma200"
+      - "ret_30d <= -0.10"
+      - "rv_30d >= 0.80"
+      - "dd_90d <= -0.20"
+    action: deny
+    reason: regime_ban_put
+    reentry:
+      condition: "all four false for 3 consecutive daily closes"
+      max_wait_days: 30
+      note: "复入后首单按 50% 常规上限；连续 4 周无 assignment 才恢复 100%"
+
+  - id: G2c_call_regime
+    description: "call 侧是持币增强，不是独立方向交易；只允许在 spot>=ma200 且 rv_30d<0.60 时卖"
+    applies_to: call
+    when_any:
+      - "spot < ma200"
+      - "rv_30d >= 0.60"
+    action: deny
+    reason: regime_ban_call
+
+  - id: G3_term
+    when_any:
+      - "T_days < 2"
+      - "T_days > 30"
+    action: deny
+    reason: term_out_of_range
+
+  - id: G4_strike_floor
+    description: "距离下限=波动尺度与绝对下限取大；高波动时自动加深"
+    applies_to: put
+    computed:
+      d_min: "max(0.15, 1.75 * rv_30d * sqrt(T_days/365))"
+      d_max: "0.30"
+    when_any:
+      - "d < d_min"
+      - "d > d_max"
+    action: deny
+    reason: strike_too_shallow_or_beyond_cap
+    example:
+      "2026-11-10 66k put: d=0.112, rv_30d=0.369, T=23.8 => d_min=max(0.15,0.166)=0.166 => deny"
+
+  - id: G4c_call_strike
+    applies_to: call
+    computed:
+      d_min: "max(0.10, 1.25 * rv_30d * sqrt(T_days/365))"
+    when_any:
+      - "d < d_min"
+    action: deny
+    reason: call_strike_too_shallow
+
+  - id: G5_exercise_probability
+    applies_to: put
+    when_any:
+      - "p_exercise > 0.10"
+    action: deny
+    reason: historical_exercise_probability_too_high
+    note: "p_exercise 用无条件 5y 频率；regime 条件频率只用于压力测试，不用于放行"
+
+  - id: G6_premium_floor
+    computed:
+      breakeven_apr: "es_ann_pct / 100"
+      required_apr: "max(3 * earn_apy, 1.5 * breakeven_apr)"
+    when_any:
+      - "apr < required_apr"
+      - "premium_pct < 0.30"
+    action: deny
+    reason: premium_below_floor
+    example:
+      "2026-11-10 66k put: apr=0.078, breakeven=0.207 => required=max(0.105,0.311)=0.311 => deny"
+
+  - id: G7_capacity
+    computed:
+      single_cap_usd: "min(0.02 * nav_usd, 500)"
+      total_cap_usd: "0.15 * nav_usd"
+      asset_cap_usd: "0.10 * nav_usd"
+      expiry_cap_usd: "0.08 * nav_usd"
+      assignment_cap_usd: "0.20 * nav_usd"
+    when_any:
+      - "order_notional_usd > single_cap_usd"
+      - "current_put_notional_usd + order_notional_usd > total_cap_usd"
+      - "current_asset_notional_usd + order_notional_usd > asset_cap_usd"
+      - "current_expiry_notional_usd + order_notional_usd > expiry_cap_usd"
+      - "assigned_inventory_usd + order_notional_usd > assignment_cap_usd"
+      - "risk_gate_exposure_usd + order_notional_usd > 0.60 * nav_usd"
+    action: deny
+    reason: capacity_exceeded
+
+  - id: G8_duplicate
+    when_any:
+      - "open_order_same_product == true"
+      - "orders_today >= 2"
+    action: deny
+    reason: duplicate_or_daily_order_cap
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3. 头寸规模（通过全部闸后）
+# ─────────────────────────────────────────────────────────────────────────────
+sizing:
+  formula: "qty_usd = min(G7.single_cap_usd, G7.remaining_total, G7.remaining_asset, G7.remaining_expiry, G7.remaining_assignment)"
+  rounding: "向下取 venue 最小名义的整数倍；不足最小名义=不下单"
+  max_open_puts: 3
+  max_open_per_asset: 2
+  max_open_per_expiry_day: 2
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4. 行权后状态机（防接刀链/防马丁格尔）
+# ─────────────────────────────────────────────────────────────────────────────
+assignment_policy:
+  states: [FLAT, SHORT_PUT, ASSIGNED, COVERED_CALL, COOLDOWN]
+  transitions:
+    - from: SHORT_PUT
+      on: assignment
+      to: ASSIGNED
+      actions:
+        - "记录实际 settlement：settleSz/settlePx/yieldSz，落 dcd_settle 凭据"
+        - "该标的立即停止新 put 30d"
+        - "把 assigned BTC 计入 assignment_cap_usd 与 NAV"
+    - from: ASSIGNED
+      on: "assigned_btc_usd <= 0.20 * nav_usd"
+      to: COVERED_CALL
+      actions:
+        - "只允许卖 covered call：strike >= assignment_strike 且 d >= 0.10 且 T <= 30d"
+        - "call 被行权=卖出 BTC，实现盈亏；不得用新 put 追回"
+    - from: ASSIGNED
+      on: "assigned_btc_usd > 0.20 * nav_usd"
+      to: COOLDOWN
+      actions:
+        - "市价卖出超额 BTC 至 0.20*NAV"
+        - "实现亏损计入 family_sleeve"
+    - from: COOLDOWN
+      on: "30d 冷却期满 AND G2 clear"
+      to: FLAT
+  prohibitions:
+    - "禁止在 assignment 后同一标的加卖更虚值 put 摊平（martingale）"
+    - "禁止用杠杆/借款扩大 assignment 容量"
+    - "禁止把 put 当方向抄底工具：strike 必须是愿意长期持有的价格"
+    - "禁止滚动到更远到期日掩盖当期亏损（roll-to-avoid-recognition）"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5. 止损/停族（硬线，人工不可绕过）
+# ─────────────────────────────────────────────────────────────────────────────
+stops:
+  - id: S1_consecutive_assignments
+    trigger: "consecutive_assignments >= 2"
+    action: "halt_family 30d; 复审 strike/regime 模型"
+  - id: S2_cycle_loss
+    trigger: "family_sleeve_realized_pnl_90d <= -0.02 * nav_usd"
+    action: "halt_family; 出判词"
+  - id: S3_premium_coverage
+    trigger: "sum(premium_90d) / sum(intrinsic_loss_90d) < 0.50 AND sum(intrinsic_loss_90d) > 0"
+    action: "halt_family; 判词=premium 不覆盖尾部"
+  - id: S4_single_loss
+    trigger: "single_assignment_loss_usd >= 0.02 * nav_usd"
+    action: "halt_family; 复审 sizing/strike"
+  - id: S5_drawdown
+    trigger: "family_sleeve_drawdown >= 0.05 * nav_usd"
+    action: "halt_family; 只可减仓/持有，不可加卖"
+  - id: S6_benchmark
+    trigger: "family_sleeve_net_pnl_6m < earn_apy * 0.5 * 6/12 * nav_usd"
+    action: "retire_family; 族不入谱"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6. 运行/簿记闸
+# ─────────────────────────────────────────────────────────────────────────────
+operations:
+  order_path: "proposal -> risk_gate -> execution -> position; 禁止绕过"
+  manual_execution:
+    allowed: true
+    owner_only: true
+    recording_sla_min: 60
+    note: "业主手工执行必须 1h 内落 dcd_baseline/dcd_out，并计入 risk_gate_exposure"
+  settlement:
+    consumer: "dcdSettleReconcile"
+    sla_hours: 24
+    required_fields: [settleSz, settlePx, settleCcy, yieldSz, yieldCcy]
+    on_missing: "block_new_orders + esc"
+  reconciliation:
+    venue_order_history: "每 1h 对平；ghost/void 单必须作废并落凭据"
+    epoch_guard: "入册前已结算单必须走 pre-epoch 作废径，不得补建 live 基线"
+  quote_collection:
+    heartbeat: "md_dcd_product max(ts) 新鲜度 <= 30min；stale 即 esc"
+    coverage: "BTC/ETH, P/C, 7d..90d；单日产品数环比 -50% 即 esc"
+  kill_switch:
+    keys: ["research.dcd.enabled", "dcd_put.enabled", "dcd_call.enabled"]
+    semantics: "任一 false = 全链停止新单；存量仓只可减仓/到期结算"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 7. 纸面毕业（上 live 前）
+# ─────────────────────────────────────────────────────────────────────────────
+graduation:
+  paper:
+    min_settled_trades: 30
+    min_days: 90
+    min_regimes_observed: 2        # calm + down/crash
+    criteria:
+      - "net_pnl > earn_apy * days/365 * nav_usd + 0.02 * nav_usd"
+      - "max_drawdown < 0.03 * nav_usd"
+      - "premium_coverage >= 0.80"
+      - "assignment_count <= 2"
+  live_ramp:
+    stage1: "25% caps, 10 settled trades, no stop hit"
+    stage2: "50% caps, 20 settled trades, no stop hit"
+    stage3: "100% caps, 30 settled trades, no stop hit"
+  live_kill:
+    - "30 live trades or 6 months, whichever first: net < earn benchmark => retire"
+    - "two consecutive quarters net < 0 => retire"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 8. 失败方式全表（每条含触发/机理/实证/防点）
+# ─────────────────────────────────────────────────────────────────────────────
+failure_modes:
+  - id: F1_deep_bear_assignment_chain
+    trigger: "深熊连续下跌，10-15% OTM 周度 put 连续被行权"
+    mechanism: "每周期权费 0.1-0.4%，单次行权亏损 5-20%；premium 覆盖 <0.3x"
+    evidence: "2022 BTC 10% OTM 周度：8 次行权/年；20% cap 净 -6.4% NAV；ETH -12.5% NAV；premium coverage 0.13x/0.26x"
+    mitigation: "G2 regime ban + G4 波动尺度 strike + S1 连续行权停族"
+  - id: F2_gap_risk
+    trigger: "周末/隔夜跳空，结算价远低于 strike"
+    mechanism: "put 卖方在到期前无法止损；损失非线性"
+    evidence: "BTC 1d worst -17.2%(2022-06-11), 7d -33.3%; ETH 1d -20.4%, 7d -38.3%"
+    mitigation: "期限 <=30d；单笔 <=2% NAV；assignment cap 20% NAV；不接受裸卖"
+  - id: F3_vol_regime_flip
+    trigger: "IV 从 39% 跳到 92-107%，报价 APR 从 10% 跳到 75%"
+    mechanism: "低价锁定的 premium 不随 vol 重定价，但 spot 重定价；卖方在低 IV 时收薄租，在高 IV 时被行权"
+    evidence: "pre BTC 30d 10% APR 10.0% -> post 74.9%; IV 39.2% -> 92.4%; RV 36.9% -> 58.3%"
+    mitigation: "G6 premium floor 用 breakeven 而非固定 APR；G2 在高 vol 禁卖"
+  - id: F4_venue_product_risk
+    trigger: "产品下架/提前终止/结算币种改变/自动续期"
+    mechanism: "DCD 是 venue 结构性产品，条款由 venue 定；卖方无二级市场平仓"
+    evidence: "MANAGE-151 以 venue 物理缺退场（后被证伪）；OKX SFP 产品不入标准 positions 端点"
+    mitigation: "product_state=live；结算 consumer SLA；单 venue <=10% NAV；只做短期限"
+  - id: F5_quote_blindness
+    trigger: "行情采集断更，按陈旧报价下单"
+    mechanism: "11-10 采集臂 17 连败自停，md_dcd_product 断到 11-23；臂停期间仍可下单"
+    evidence: "md_dcd_product 11-10 12:56 -> 11-23；O-33377 根因=模板 enabled=f 弄瞎传感器"
+    mitigation: "quote freshness<=10min；采集 heartbeat<=30min；stale=deny+esc"
+  - id: F6_ghost_exposure
+    trigger: "入册前已结算单被补建基线，结算腿永 fail-closed"
+    mechanism: "幽灵仓位进入 exposure，death-gradient 锁死全部开仓"
+    evidence: "Binance 4 张 DCI 史单 $1,799 幽灵敞口；11-30 07:08 起 death_gradient 拒全部 open"
+    mitigation: "pre-epoch 作废径；order-history 对平；ghost=0 才放行"
+  - id: F7_bookkeeping_bypass
+    trigger: "业主手工执行绕过 cashflow/基线"
+    mechanism: "仓位/收益不在账，NAV 与风险闸失真"
+    evidence: "ETH put 11401353 10U 手工单，11-22 才补账；BTC call 0.0207 账外域"
+    mitigation: "manual recording SLA 1h；execution-by-owner 归属域；未入账=deny 新单"
+  - id: F8_model_error
+    trigger: "用 BS 风险中性概率替代历史频率，或反之"
+    mechanism: "BS p_exercise=N(d2) 在 IV>>RV 时低估行权；历史频率在趋势市高估均值回归"
+    evidence: "66k: IV 11.0% vs RV 36.9%，RN_p≈0% 而 hist_p≈20.2%；实际行权"
+    mitigation: "G5 用历史频率；压力测试用 regime 条件频率；两口径都披露"
+  - id: F9_operational_silent_stop
+    trigger: "权限/凭据/迁移失败导致臂静默停"
+    mechanism: "review_rw 缺 ops_headless -> touch_headless 42501 -> 整事务丢 -> 17 连败自停"
+    evidence: "#9519；11-10 12:56 停，11-23 才恢复采集"
+    mitigation: "heartbeat + freshness esc；停臂必须升件；复役条件书"
+  - id: F10_martingale_recovery
+    trigger: "被行权后加卖更虚值 put 追回亏损"
+    mechanism: "亏损后扩大名义，尾部来临时一次爆仓"
+    evidence: "2022 ETH 10% OTM 100% cap：-62.4% MDD；26 次行权"
+    mitigation: "assignment_policy 禁止；S1/S4 硬停"
+  - id: F11_call_upside_forfeit
+    trigger: "卖 covered call 后标的暴涨"
+    mechanism: "BTC 被按 strike 卖飞，机会成本无上限"
+    evidence: "BTC call 10% OTM 30d：p=25.6%，ES=2.29%/term；2022-2026 BTC 5y CAGR 仅 1.4% 但单年可翻倍"
+    mitigation: "call 只做 covered；strike>=assignment_strike；单标的 call 名义<=持仓 BTC"
+  - id: F12_capacity_liquidity
+    trigger: "DCD 产品名义小、报价薄、无法滚动"
+    mechanism: "策略容量远小于 NAV；大单滑点/拒单；到期缺口无法续作"
+    evidence: "真实成交样本 10U/50U；当前 30min 报价行 1,000-1,300 条但单产品深度未知"
+    mitigation: "单笔<=500U；total<=15% NAV；不假设可滚动"
+  - id: F13_stablecoin_counterparty
+    trigger: "USDT 脱锚/venue  insolvency/提现冻结"
+    mechanism: "本金计价单位与托管同时失效"
+    evidence: "历史 USDT 脱锚与 CEX 冻结先例（行业事实，非本仓实证）"
+    mitigation: "venue 分散；单 venue<=10% NAV；不追高收益"
+  - id: F14_tax_regulatory
+    trigger: "期权/结构性产品税务或合规口径变化"
+    mechanism: "结算币种转换产生应税事件；跨境合规"
+    evidence: "无本仓实证；列为外部风险"
+    mitigation: "保持记录完整；单独立项前咨询"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 9. 经验校准（阈值来源；改阈值必须重跑）
+# ─────────────────────────────────────────────────────────────────────────────
+calibration:
+  data:
+    bars: 1799
+    span: "2021-12-31..2026-12-03"
+    quote_rows: "md_dcd_product 43,936 rows, 2026-10-28..2026-12-04"
+    quote_surface_events: 142
+  key_findings:
+    - "pre-crash quotes: 12/13 cells negative EV, median edge -7.5pp"
+    - "post-crash quotes: 15/15 cells positive EV, median edge +37.6pp; but all post-crash weeks are regime-banned"
+    - "66k put: quoted 7.8% APR vs breakeven 20.7% => EV -0.84%/24d; realized -22.31%"
+    - "2022 chain at pre-crash premium, 20% cap: BTC -6.4% NAV (8 assignments), ETH -12.5% NAV (11 assignments)"
+    - "regime filter at pre-crash premium, 2022: BTC -6.4% -> -2.9%; ETH -12.5% -> -0.7%"
+    - "current BTC 30d 10% quote 74.9% APR vs breakeven 23.0%; crash-conditional breakeven 42.4%"
+  threshold_rationale:
+    strike_z: "1.75σ 使 66k 案（0.112 < 0.166）被拦；同时保留 7d 15% 档可交易"
+    p_exercise_cap: "10% 对应 30d 20% OTM (7.4%) 与 7d 10% OTM (6.0%)；10% 以上历史频率不接受"
+    premium_multiple: "1.5x breakeven 留出模型误差/费用；3x Earn 保证机会成本"
+    single_cap: "2% NAV 使单次 20% 行权损失 <=0.4% NAV"
+    total_cap: "15% NAV 使全族极端同时行权损失可控在 3% NAV 量级"
+    assignment_cap: "20% NAV 防止接刀链把整簿变成 BTC 库存"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 10. 机读求值伪码（供未来实现；当前仅研究件）
+# ─────────────────────────────────────────────────────────────────────────────
+evaluator_pseudocode: |
+  def evaluate(order, m, hist):
+      if m.kill_switch or order.product_state != "live": return deny("G0")
+      if stale(m.quote_ts, 600) or not m.reconciled or not m.settlement_ok: return deny("G1")
+      if order.side == "put":
+          if m.spot < m.ma200 or m.ret_30d <= -0.10 or m.rv_30d >= 0.80 or m.dd_90d <= -0.20:
+              return deny("G2")
+          d_min = max(0.15, 1.75 * m.rv_30d * sqrt(order.T_days/365))
+          if not (d_min <= order.d <= 0.30): return deny("G4")
+          p = hist.p_exercise(order.asset, order.T_days, order.d)
+          if p > 0.10: return deny("G5")
+          be = hist.es_ann(order.asset, order.T_days, order.d)
+          if order.apr < max(3*m.earn_apy, 1.5*be): return deny("G6")
+          if order.premium_pct < 0.30: return deny("G6b")
+      else:
+          if m.spot < m.ma200 or m.rv_30d >= 0.60: return deny("G2c")
+          d_min = max(0.10, 1.25 * m.rv_30d * sqrt(order.T_days/365))
+          if order.d < d_min: return deny("G4c")
+      caps = capacity(m.nav_usd, m.family)
+      if order.notional > caps.single: return deny("G7")
+      if caps.total_after(order) > caps.total: return deny("G7")
+      if caps.asset_after(order) > caps.asset: return deny("G7")
+      if caps.expiry_after(order) > caps.expiry: return deny("G7")
+      if caps.assignment_after(order) > caps.assignment: return deny("G7")
+      if m.orders_today >= 2: return deny("G8")
+      return allow(size=min(caps.single, caps.remaining))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 11. 未决问题（研究件不假装已解）
+# ─────────────────────────────────────────────────────────────────────────────
+open_questions:
+  - "DCD 产品单笔深度/最大可成交名义未实测；当前报价行数不等于容量"
+  - "OKX/Binance 的提前终止条款与结算价源未做法律级核对"
+  - "5y 历史只有 2 个独立崩盘事件（2022、2026），crash 条件频率的有效样本 <5"
+  - "call 侧的 BTC 机会成本未做完整 NAV 口径回测"
+  - "税/合规未评估"

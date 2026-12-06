@@ -46,7 +46,7 @@ def tier(note):
     return m.group(1) if m else '?'
 
 def mv(note):
-    m=re.search(r'move=([-0-9.]+)%', note or '')
+    m=re.search(r'\b(?:move|chg)=([-0-9.]+)%', note or '')
     return float(m.group(1)) if m else None
 
 def field(note,name):

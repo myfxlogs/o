@@ -117,10 +117,7 @@ func (s *Sensor) Respond(ctx context.Context, rep *Report) ([]StepResult, error)
 		name string
 		run  func(context.Context, *Report) (StepResult, error)
 	}{
-		{"放行线检校", s.stepGateCheck},
-		{"休眠模板族再评估", s.stepTemplateRevival},
-		{"低产live重组候选", s.stepLiveCandidates},
-		{"venue候选推进", s.stepVenueAdvance},
+		{"放行线检校", s.stepGateCheck}, {"休眠模板族再评估", s.stepTemplateRevival}, {"低产live重组候选", s.stepLiveCandidates}, {"venue候选推进", s.stepVenueAdvance},
 	}
 	var out []StepResult
 	var errs []error
@@ -150,12 +147,7 @@ func (s *Sensor) logStep(ctx context.Context, res StepResult) error {
 // stepGateCheck ①放行线检校（零写——判据键在册可读+取值如实落账；
 // 不可读键=检校异常显形，fail-closed 非假绿）。
 func (s *Sensor) stepGateCheck(ctx context.Context, rep *Report) (StepResult, error) {
-	keys := []string{
-		"invest.lifecycle.live_switch",
-		"invest.lifecycle.paper_min_hours",
-		"invest.lifecycle.paper_min_net_usd",
-		"invest.lifecycle.paper_max_dd_usd",
-	}
+	keys := []string{"invest.lifecycle.live_switch", "invest.lifecycle.paper_min_hours", "invest.lifecycle.paper_min_net_usd", "invest.lifecycle.paper_max_dd_usd"}
 	var parts []string
 	for _, k := range keys {
 		raw, err := s.cfg.Get(k)
@@ -257,8 +249,7 @@ func (s *Sensor) stepLiveCandidates(ctx context.Context, rep *Report) (StepResul
 		return StepResult{Step: "低产live重组候选", Note: "零候选（live 窗内无低产仓）"}, nil
 	}
 	return StepResult{Step: "低产live重组候选", Acted: true,
-		Note: fmt.Sprintf("候选%d个（advisory——重组经退役闸判据径）:%s",
-			len(cands), strings.Join(cands, ","))}, nil
+		Note: fmt.Sprintf("候选%d个（advisory——重组经退役闸判据径）:%s", len(cands), strings.Join(cands, ","))}, nil
 }
 
 // stepVenueAdvance ④venue 候选推进到凭据边界：recommended 候选的条件
@@ -282,11 +273,16 @@ func (s *Sensor) stepVenueAdvance(ctx context.Context, rep *Report) (StepResult,
 	if err := rows.Err(); err != nil {
 		return StepResult{Step: "venue候选推进"}, err
 	}
-	res := StepResult{Step: "venue候选推进",
-		Note: fmt.Sprintf("recommended%d个", len(venues))}
+	res := StepResult{Step: "venue候选推进", Note: fmt.Sprintf("recommended%d个", len(venues))}
+	venues, suppressed, err := condreq.FilterExpansionCredentials(ctx, s.pool, "hunger", venues)
+	if err != nil {
+		return res, err
+	}
+	if suppressed > 0 {
+		res.Note += fmt.Sprintf(" 抑制%d个", suppressed)
+	}
 	for _, v := range venues {
-		payload := fmt.Sprintf(`{"source":"hunger","ticket":"%s","at":"%s"}`,
-			hungerTicket, s.now().Format(time.RFC3339))
+		payload := fmt.Sprintf(`{"source":"hunger","ticket":"%s","at":"%s"}`, hungerTicket, s.now().Format(time.RFC3339))
 		if err := condreq.Request(ctx, s.pool, "credential", v, "", payload); err != nil {
 			return res, fmt.Errorf("条件请求败 venue=%s: %w", v, err)
 		}
@@ -294,7 +290,11 @@ func (s *Sensor) stepVenueAdvance(ctx context.Context, rep *Report) (StepResult,
 		res.Note += fmt.Sprintf(" 请求:credential@%s", v)
 	}
 	if !res.Acted {
-		res.Note += " 零 recommended=零推进"
+		if suppressed > 0 {
+			res.Note += " 全抑制=零推进"
+		} else {
+			res.Note += " 零 recommended=零推进"
+		}
 	}
 	return res, nil
 }

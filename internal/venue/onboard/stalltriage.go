@@ -71,6 +71,13 @@ func (r *Runner) triageStall(ctx context.Context, venue string, fams map[string]
 		return err
 	}
 	if len(keys) == 0 {
+		pass, _, err := condreq.FilterExpansionCredentials(ctx, r.fin, "stalltriage", []string{venue})
+		if err != nil {
+			return err
+		}
+		if len(pass) == 0 {
+			return nil // O-70070: 红线/近拒抑制——说明行已落,幂等零副作用
+		}
 		payload, _ := json.Marshal(map[string]string{
 			"ask": fmt.Sprintf("请注册/供凭据 %s——venue_req 达阈候凭据推进接入链", venue)})
 		if err := condreq.Request(ctx, r.fin, "credential", venue,

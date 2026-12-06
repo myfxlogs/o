@@ -1,0 +1,9 @@
+case_id,venue,ord_id,product,side,notional,opened,settled,settle_px,principal_btc,interest_btc,pnl_usd,pnl_pct,status,source
+OKX-ETH-P-11401353,okx_sfp_dcd,11401353,ETH-USDT-261021-2280-P,put,10 USDT,2026-10-14 21:29,2026-10-21 16:01,,,,+0.0260288,+0.2603,settled,ops_event#33341/#33346
+OKX-BTC-P-11594773,okx_sfp_dcd,11594773,BTC-USDT-261204-66000-P,put,50 USDT,2026-11-09 07:54,2026-12-04 08:00,50946.8944,0.00075758,0.00000491,-11.154,-22.31,settled,fin_position#42/fin_cashflow#13422-13424
+OKX-BTC-C-11448262,okx_sfp_dcd,11448262,BTC-USDT-261225-95000-C,call,0.0207 BTC,2026-10-21,2026-12-25 (scheduled),,,,pending,pending,live,ops_event#33341/#63203
+BINANCE-DCI-1,binance_dci,pre-epoch,BTC DCI 83000,put,358 USDT,2026-10-12,pre-epoch void,,,,0,0,void_refunded,fin_cashflow#3291/#10452
+BINANCE-DCI-2,binance_dci,pre-epoch,BTC DCI 83250,put,542 USDT,2026-10-14,pre-epoch void,,,,0,0,void_refunded,fin_cashflow#3292/#10450
+BINANCE-DCI-3,binance_dci,pre-epoch,BTC DCI 83500,put,358 USDT,2026-10-13,pre-epoch void,,,,0,0,void_refunded,fin_cashflow#3293/#10451
+BINANCE-DCI-4,binance_dci,pre-epoch,BTC DCI 83000,put,541 USDT,2026-10-15,pre-epoch void,,,,0,0,void_refunded,fin_cashflow#3294/#10449
+TOTAL-REAL-PUTS,okx,,2 settled put orders,put,60 USDT,2026-10-14..11-09,2026-10-21..12-04,,,,-11.128,-18.55,settled,sum of above

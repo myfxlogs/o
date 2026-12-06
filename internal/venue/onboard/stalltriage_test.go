@@ -131,3 +131,57 @@ func TestStallTriageRecognizedCred(t *testing.T) {
 		t.Fatalf("已识凭据不应落方言升件 n=%d", n)
 	}
 }
+
+// O-70070 桩①：venue.expansion.paused=true 时凭据缺支零 gap，
+// 抑制说明行在案且重跑 24h 幂等。
+func TestStallTriageExpansionPausedSuppression(t *testing.T) {
+	r, pool, _ := fixture(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `UPDATE app_config SET value='true' WHERE key='venue.expansion.paused'`); err != nil {
+		t.Fatal(err)
+	}
+	seedRecommended(t, ctx, pool, "pausestall", true)
+	fams := famsOf(t, ctx, r)
+	for i := 0; i < 2; i++ {
+		if err := r.stallTriage(ctx, fams); err != nil {
+			t.Fatalf("stallTriage 拍%d: %v", i+1, err)
+		}
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_condition_gap WHERE venue='pausestall'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("扩面暂停应零 gap n=%d err=%v", n, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE event='条件抑制' AND note LIKE 'venue=pausestall %'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("抑制说明行应在案且幂等 n=%d err=%v", n, err)
+	}
+}
+
+// O-70070 桩②：Resolve rejected 的近拒记忆反哺 stalltriage——同 venue
+// 30d 内不再催；抑制说明行携 gap 因。
+func TestStallTriageRejectedSuppression(t *testing.T) {
+	r, pool, _ := fixture(t)
+	ctx := context.Background()
+	seedRecommended(t, ctx, pool, "rejstall", true)
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_condition_gap(kind,venue,surface,state,resolved_at,resolve_note)
+		VALUES('credential','rejstall','venue-credential','rejected',now(),'业主暂不扩')`); err != nil {
+		t.Fatal(err)
+	}
+	fams := famsOf(t, ctx, r)
+	if err := r.stallTriage(ctx, fams); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_condition_gap
+		WHERE venue='rejstall' AND state='pending'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("近拒 venue 不应重发 pending gap n=%d err=%v", n, err)
+	}
+	var note string
+	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
+		WHERE event='条件抑制' AND note LIKE 'venue=rejstall %' ORDER BY id DESC LIMIT 1`).Scan(&note); err != nil {
+		t.Fatalf("近拒抑制说明行缺: %v", err)
+	}
+	if !strings.Contains(note, "rejected<30d") {
+		t.Fatalf("说明行应携近拒因: %s", note)
+	}
+}

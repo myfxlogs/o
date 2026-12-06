@@ -50,8 +50,9 @@ func fixture(t *testing.T) (*Runner, *pgxpool.Pool, *config.Client) {
 	}
 	cfg := config.New(pool)
 	seedCfg(t, ctx, pool, map[string]string{
-		"mt5.gateway_addr": `"mt5grpc3.mtapi.io:443"`,
-		"okx.symbols":      `["BTC-USDT-SWAP","ETH-USDT-SWAP"]`,
+		"mt5.gateway_addr":       `"mt5grpc3.mtapi.io:443"`,
+		"okx.symbols":            `["BTC-USDT-SWAP","ETH-USDT-SWAP"]`,
+		"venue.expansion.paused": `false`, // 存量用例测常规放行径；O-70070 暂停/近拒各有显式桩
 	})
 	if err := cfg.Load(ctx); err != nil {
 		t.Fatal(err)
