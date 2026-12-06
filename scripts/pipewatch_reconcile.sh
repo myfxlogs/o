@@ -16,7 +16,7 @@ UNIT_DIR=${O_PW_SYSTEMD_DIR:-$HOME/.config/systemd/user}
 SYSTEMCTL=${O_PW_SYSTEMCTL:-systemctl --user}
 TMUX=${O_PW_TMUX:-tmux}
 ENVF=${REPORT_ENV_FILE:-/opt/o-research/env}
-DSN=${O_PW_DSN:-$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"' || true)}
+DSN=${O_PW_DSN:-$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"' || true)} # tolerate: env缺席=DSN空,簿记段自跳过不翻物理reconcile
 say(){ echo "[pipewatch] $*"; }
 
 [ -f "$SRC" ] || { say "正本缺席 $SRC"; exit 1; }
@@ -63,7 +63,7 @@ if [ "$unit_changed" = 1 ] && $SYSTEMCTL is-active "$UNIT" >/dev/null 2>&1; then
 elif ! $SYSTEMCTL is-active "$UNIT" >/dev/null 2>&1; then
 	# 旧 ad-hoc gen 迁移：先灭同径散件再交 systemd——双 gen 同写状态文件=帧面竞态。
 	if pgrep -f 'pipewatch[.]py gen' >/dev/null 2>&1; then
-		pkill -f 'pipewatch[.]py gen' 2>/dev/null || true
+		pkill -f 'pipewatch[.]py gen' 2>/dev/null || true # tolerate: 竞态自尽/权限 mismatch=下句pgrep复判,真未清仍fail-closed
 		sleep 1
 		pgrep -f 'pipewatch[.]py gen' >/dev/null 2>&1 && { say "旧 ad-hoc gen 未清——拒起双源"; exit 1; }
 		actions="${actions}migrate-adhoc "
