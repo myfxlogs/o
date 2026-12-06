@@ -1,0 +1,25 @@
+# o-pipewatch.service —— 工厂层主监控（工单O-70100：pipewatch.py 版本控制
+# 归编——码面正本=tools/pipewatch/pipewatch.py，运行位直接读仓单向正本；
+# gen常驻帧环入册 resident_units，L0器官心跳/L1票本位/L2堵点/L3吞吐
+# 投影全在本件。show面=tmux pipe pane 由 /opt/o-research/bin/pipeup.sh+
+# pipewatchdog.sh 维护——tmux 须交互会话非 systemd 管，不入本单元）。
+# 部署径：git ff 落地 tools/pipewatch/pipewatch.py → mtime 变 → gen 自载
+# （os.execv 同律零停机）；黑箱改运行位=/opt/o-research/bin/pipewatch.py
+# symlink 指本件——改它=改部署树工作面，下拍 pull/部署即覆，物理封闭。
+# /usr/bin/python3 径：件 stdlib-only（os/sys/json/subprocess/time/
+# urllib/re/datetime），免 venv——systemd PATH 面零侨胞。
+[Unit]
+Description=o-pipewatch 工厂层主监控（pipewatch gen帧环——L0器官心跳/L1票本位/L2堵点/L3吞吐投影）
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/o
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 /opt/o/tools/pipewatch/pipewatch.py gen
+Restart=always
+RestartSec=5s
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
