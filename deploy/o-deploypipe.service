@@ -1,0 +1,14 @@
+[Unit]
+Description=o-deploypipe.service 直部署接力（lane=direct 回执→戳/复审/ff合master机械链——工单O-70030免陪跑）
+# ConditionPathExists：脚本未并前单元不跑——零空跑失败噪音。
+ConditionPathExists=/opt/o/scripts/deploypipe.sh
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/o
+Environment=PATH=/home/mluser/.local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/bin/bash /opt/o/scripts/deploypipe.sh
+NoNewPrivileges=true
+# 重并+check_all 起手面可达 ~2h——上界给足。
+TimeoutStartSec=7200
+TimeoutStopSec=30
