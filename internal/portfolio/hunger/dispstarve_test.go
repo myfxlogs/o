@@ -2,8 +2,10 @@ package hunger
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -36,7 +38,7 @@ func dispstarveFixture(t *testing.T) (*Sensor, *pgxpool.Pool, *config.Client) {
 // '级=P<d>' 定 level、'证=' 入派发窗；ageHours 回拨 filed_ts。
 func seedDispTicket(t *testing.T, pool *pgxpool.Pool, level int, ageHours float64, withZheng bool) int64 {
 	t.Helper()
-	note := "工单/dispstarve-anchor: 级=P" + string(rune('0'+level)) + " 派发超时锚测"
+	note := "工单/dispstarve-anchor-" + strconv.FormatInt(time.Now().UnixNano(), 36) + ": 级=P" + string(rune('0'+level)) + " 派发超时锚测"
 	if withZheng {
 		note += "——证=fixture-48093"
 	}
