@@ -329,6 +329,16 @@ echo "$TSOUT" | tail -2 | while read -r l; do say "$l"; done
 if [ $TSRC -ne 0 ]; then
 	esc "deploy_tree_sync_fail" "部署/deploy_tree_sync_fail: tree-sync rc=$TSRC（master=$SHORT）尾=$(echo "$TSOUT" | tail -2 | tr '\n' ' ' | cut -c1-160)——谱外件滞 SG synced 树（退避窗内自压重试），不翻部署面判，归唤知会话查 ssh/rsync/水位径"
 fi
+# ── 工单O-70100 pipewatch 运行面 reconcile（与 tree 面同位：master 收敛后、
+# 镜像面各早退判前——黑箱改运行 artifact 任一部署拍即覆回；仓缺件=旧树
+# 兼容空转，落地后正本在仓即生效）──
+if [ -f scripts/pipewatch_reconcile.sh ]; then
+	PWOUT=$(bash scripts/pipewatch_reconcile.sh 2>&1); PWRC=$?
+	echo "$PWOUT" | tail -2 | while read -r l; do say "$l"; done
+	if [ $PWRC -ne 0 ]; then
+		esc "deploy_pipewatch_sync_fail" "部署/deploy_pipewatch_sync_fail: pipewatch reconcile rc=$PWRC（master=$SHORT）尾=$(echo "$PWOUT" | tail -2 | tr '\n' ' ' | cut -c1-160)——监控运行面未按仓内正本收敛，归唤知会话查 systemd/tmux/拷贝径"
+	fi
+fi
 # ── 工单#25903 脏树连拍升件（拒部 esc_row 与滞差探并行不替）：deploy-gate
 # 脏树拒* 行 45min(3拍窗)≥2→deploy_blocked 载 stray——连拍阈防瞬时脏
 # （单拍即升被否）；行计数唤起面无关，每拍必经段置（早退径全覆）。
