@@ -194,6 +194,22 @@ docs_only_diff() { # $1=tip → rc0=差分全中 docs/**|skills/**|*.md（check_
 	done < <(git diff --name-only "$mb" "$1" 2>/dev/null)
 	return 0
 }
+lane_of() { # $1=br名 $2=tip9 → stdout=lane值(train|direct|空)
+	# O-70220 落地通道分区闸（D-70220 裁定）：候审/完工回执行
+	# lane= 字段=机读路由契约——train=本件列车道本职、direct∨未声明
+	# =会话道专属 fail-closed。取最新回执行（返工重报改判）；
+	# DSN/查询败=空=未声明向（机械合 opt-in 非 opt-out）。
+	[ -n "$DSN" ] || return 0
+	local bre
+	bre=$(printf '%s' "$1" | sed 's/[][\\.*^$()+?{}|]/\\&/g') # tolerate: sed 恒 rc0——纯转义器非闸
+	q "SELECT substring(note from 'lane=([a-z]+)') FROM ops_event /* lq:lane */
+		WHERE (event ~ '完工|候审|施工收口|工单完工|回执'
+			OR note ~ '^.{0,40}(完工回执|完工推支候审|候审回执|施工收口)')
+		AND note !~ '^复审过[[:space:]]*sha='
+		AND seat NOT IN ('复审席','落地件')
+		AND (note ~ ('$bre' || '([^0-9A-Za-z/_-]|\$)') OR note ~ '${2}')
+		ORDER BY id DESC LIMIT 1" | head -1
+}
 review_ok() { # $1=br名 $2=tip全sha → rc0=复审过行在且写行席≠完工/候审/施工收口回执席
 	# rc 分因（O-35491⑤/源票#35488——跳支日志三因合并串致唤知直造支
 	# 「回执缺」与「复审缺」不可分诊）：rc2=无DSN rc3=完工回执缺/作者席
@@ -580,6 +596,16 @@ while read -r br tip; do
 		&& bg_gate_exempt 复审 "sha:$tip" >/dev/null 2>&1; then
 		BGFL=1
 		say "$br 急诊破门在案——戳/复审要件豁免（追验挂破门截时限）"
+	fi
+	# O-70220 落地通道分区（D-70220）：lane=direct∨未声明=会话道专属
+	# ——机械合面结构性不入（70150抢跑根修：复审过踹醒本件只触发
+	# 扫描不触发合入）；仅 lane=train 显式声明支入列车评估。出列支
+	# 不入 STRANDED——会话道在途非滞留（否则 landq_starved 对每个
+	# 在途 direct 支假报警）。
+	_laneq=$(lane_of "$br" "${tip:0:9}")
+	if [ "$_laneq" != "train" ]; then
+		say "跳 $br——lane=${_laneq:-未声明} 会话道专属（landq 机械合仅 lane=train 在案，D-70220）"
+		continue
 	fi
 	recent_fail "$tip" && { say "跳 $br——同尖24h败冷却"; continue; }
 	if [ "$BGFL" = 1 ]; then :; else

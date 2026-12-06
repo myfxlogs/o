@@ -69,6 +69,7 @@ if [[ "$sql" == *"SELECT seat FROM ops_event"* && "$sql" == *"seat NOT IN"* ]]; 
   exit 0
 fi
 case "$sql" in
+  *lq:lane*) printf '%s' "${T_LANE:-}";; # O-70220 lane闸桩——T_LANE=train/direct/空(未声明)；须列case首（lane SQL含完工回执/施工收口/复审过词面会误中后位pattern）
   *lr:dedup*) [ "${T_LANDREJ_SEEN:-0}" = 1 ] && echo 1;; # O-69900 落地拒24h节流去重桩——1=同支同尖同因已在案→land_reject 静默返
   *落地件*落地拒*) [ "${T_LANDREJ_FAIL:-0}" = 1 ] && exit 1;; # 落地拒 INSERT 桩——T_LANDREJ_FAIL=1 模拟写败（say断流警断言面）
   *rd:rc3_cnt*) echo "${T_RCPT_CNT:-0}";;   # O-69900 review_diag rc3 回执族计数桩
@@ -213,7 +214,8 @@ run_lq() { # 余参=桩应答覆写（T_AUTHOR_SEAT/T_REVIEW_OK/T_REVIEW_SEAT/T_
   env PATH="$T/bin:$PATH" O_LAND_REPO="$T/o" O_LAND_DSN=stub \
     O_LAND_PSQL="$T/bin/psql" O_LAND_CHECK_ALL="bash $T/stub_check.sh" \
     O_LAND_BOOTSTRAP=true O_LAND_PUSH="git push" O_LAND_WT="$T/wt" \
-    O_LAND_LOCK="$T/lq.lock" PSQL_LOG="$T/psql.log" T_ASEAT_STATE="$T/aseat.state" "$@" \
+    O_LAND_LOCK="$T/lq.lock" PSQL_LOG="$T/psql.log" T_ASEAT_STATE="$T/aseat.state" \
+    T_LANE="${T_LANE:-train}" "$@" \
     bash "$LQ" >"${LQ_OUT:-/dev/null}" 2>&1
 }
 landed() { # $1=repo $2=tip → rc0=tip 已并入 origin/master
@@ -500,7 +502,7 @@ env -i PATH="$T/bin:/usr/bin:/bin" HOME="$HOME" \
   O_LAND_REPO="$T/o" O_LAND_DSN=stub O_LAND_PSQL="$T/bin/psql" \
   O_LAND_CHECK_ALL="bash $T/stub_check.sh" O_LAND_BOOTSTRAP=true \
   O_LAND_PUSH="git push" O_LAND_WT="$T/wt" O_LAND_LOCK="$T/lq.lock" \
-  PSQL_LOG="$T/psql.log" GO_PROBE="$T/go.probe" T_REVIEW_OK=1 \
+  PSQL_LOG="$T/psql.log" GO_PROBE="$T/go.probe" T_REVIEW_OK=1 T_LANE=train \
   bash "$LQ" >/dev/null 2>&1
 if [ -s "$T/go.probe" ] && landed "$T/o" "$TIP"; then
   ok "最小PATH唤起面go自足+支落地"
@@ -1049,6 +1051,40 @@ stamp "$T/o" "$TIP"
 run_lq T_REVIEW_OK=1
 if landed "$T/o" "$TIP"; then bad "冲突支竟落"; else ok "冲突支不落"; fi
 grep -q "因=merge_conflict" "$T/psql.log" && ok "冲突落地拒因=merge_conflict" || bad "冲突无落地拒行"
+
+# ═══ O-70220 落地通道分区（D-70220）：lane 闸三态 ═══
+echo "== lane闸 lane=direct 三件齐→不落（70150抢跑复现面）=="
+new_case
+mk_branch "$T/o" fix/lane-direct feat_ld.txt ld
+TIP=$(tip_of "$T/o" fix/lane-direct); stamp "$T/o" "$TIP"
+LQ_OUT="$T/lq.out" run_lq T_REVIEW_OK=1 T_LANE=direct
+if landed "$T/o" "$TIP"; then bad "lane=direct支竟被机械合"; else ok "lane=direct支不落"; fi
+grep -q '列车入列' "$T/psql.log" && bad "lane=direct支入列车" || ok "lane=direct支无列车入列行"
+grep -q '会话道专属' "$T/lq.out" && ok "lane=direct跳因落say" || bad "lane=direct跳因无say"
+
+echo "== lane闸 未声明 三件齐→不落（fail-closed）=="
+new_case
+mk_branch "$T/o" fix/lane-none feat_ln.txt ln
+TIP=$(tip_of "$T/o" fix/lane-none); stamp "$T/o" "$TIP"
+LQ_OUT="$T/lq.out" run_lq T_REVIEW_OK=1 T_LANE=
+if landed "$T/o" "$TIP"; then bad "未声明lane支竟被机械合"; else ok "未声明lane支不落"; fi
+grep -q '列车入列' "$T/psql.log" && bad "未声明lane支入列车" || ok "未声明lane支无列车入列行"
+
+echo "== lane闸 lane=train 三件齐→落（列车道本职保留）=="
+new_case
+mk_branch "$T/o" fix/lane-train feat_lt.txt lt
+TIP=$(tip_of "$T/o" fix/lane-train); stamp "$T/o" "$TIP"
+run_lq T_REVIEW_OK=1 T_LANE=train
+if landed "$T/o" "$TIP" && grep -q '列车入列' "$T/psql.log"; then ok "lane=train支列车道落成"; else bad "lane=train支未落"; fi
+
+echo "== lane闸 direct支不入滞留集（会话道在途非starved）=="
+new_case
+mk_branch "$T/o" fix/lane-strand feat_ls.txt ls
+TIP=$(tip_of "$T/o" fix/lane-strand); stamp "$T/o" "$TIP"
+run_lq T_REVIEW_OK=1 T_LANE=direct
+# STRANDED=三件缺一候选集——direct支连评估都不进，landq_starved 升件不应含其支名
+grep -q 'landq_starved.*fix/lane-strand\|fix/lane-strand.*landq_starved' "$T/psql.log" \
+  && bad "lane=direct支混入滞留告警" || ok "lane=direct支不入滞留集"
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]
