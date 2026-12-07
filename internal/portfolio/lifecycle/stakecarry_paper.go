@@ -20,7 +20,7 @@ import (
 // stakeCarryAccounting 双腿记账拍（挂 scan 非致命位——记账败不拖开户/晋升拍）。
 func (r *Runner) stakeCarryAccounting(ctx context.Context) error {
 	rows, err := r.pool.Query(ctx, `SELECT s.id, s.inst_id, s.notional_usd
-		FROM fin_strategy s WHERE s.state='paper' AND s.template_ref='stake-carry'`)
+		FROM fin_strategy s WHERE s.state IN ('paper','probe') AND s.template_ref='stake-carry'`)
 	if err != nil {
 		return err
 	}

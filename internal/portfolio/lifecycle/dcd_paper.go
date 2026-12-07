@@ -24,7 +24,7 @@ func (r *Runner) dcdPaperAccounting(ctx context.Context) error {
 	// 「Cprod+Pprod」拆双腿各摊半名义（构型=双边权利金等权名义合并收割）。
 	rows, err := r.pool.Query(ctx, `SELECT s.id, s.inst_id, s.notional_usd,
 		COALESCE((SELECT max(ts) FROM fin_paper_fill f WHERE f.strategy_id=s.id AND f.kind='funding'), s.entered_at)
-		FROM fin_strategy s WHERE s.state='paper' AND s.template_ref IN
+		FROM fin_strategy s WHERE s.state IN ('paper','probe') AND s.template_ref IN
 		('dcd_call','dcd_put','vol_sell_single_call','vol_sell_strangle')`)
 	if err != nil {
 		return err

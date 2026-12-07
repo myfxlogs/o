@@ -19,7 +19,7 @@ func (r *Runner) paperAccounting(ctx context.Context) error {
 	// 每策略记 last_fill_ts 于 detail 简化为：取 md_funding 行 ts > 最近 funding fill ts。
 	rows, err := r.pool.Query(ctx, `SELECT s.id, s.inst_id, s.direction, s.notional_usd,
 		COALESCE((SELECT max(ts) FROM fin_paper_fill f WHERE f.strategy_id=s.id AND f.kind='funding'), s.entered_at)
-		FROM fin_strategy s WHERE s.state='paper'`)
+		FROM fin_strategy s WHERE s.state IN ('paper','probe')`)
 	if err != nil {
 		return err
 	}
