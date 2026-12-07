@@ -358,6 +358,14 @@ landed_closed() { # $1=支名 [$2=tip全sha] → rc0=票已落地结案应跳支
 	[ -n "$cts" ] || return 1
 	case "$cts" in *[!0-9]*) return 1;; esac # tolerate: 非数字=不结案保守向
 	[ "$cts" -le "$dts" ] || return 1
+	# O-70490 结案事实落账：判据在 git 侧不可下沉 SQL——判成即写
+	# 「落地/结案」簿记行，fin_ticket_lifecycle 投影同源消费
+	# （pipe 视窗与 landq 判据永续同源——语义三副本漂移根修的写侧半边；
+	#  14d 窗内同支去重——尸支每拍重估不重复落账）。
+	[ -n "$DSN" ] || return 0
+	q "SELECT 1 FROM ops_event WHERE event='落地' AND note LIKE '结案%'
+		AND note ~ '支=${bre}([^0-9A-Za-z/_-]|\$)' AND ts>now()-interval '14 days' LIMIT 1" \
+		| grep -q . || fact "结案 支=$br 尖=$tip——票已落地结案(祖先∥票号考古,O-70390/O-70460)——投影同源消费面"
 	return 0
 }
 
