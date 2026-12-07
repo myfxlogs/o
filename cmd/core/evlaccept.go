@@ -3,7 +3,7 @@
 //
 //	审计对象=已落 ops_event 的 evidence_ladder 帧：段字段重建
 //	evladder.Input→重走 Level→Suggest→NextTier（滞回史=内存孪生
-//	evlHistOf 同 12 行窗语义）对拍当时发布的 lvl/rsug/sug——
+//	evlHistOf 同墙钟窗语义——O-70500）对拍当时发布的 lvl/rsug/sug——
 //	只读复算零闸接零决策零回写，对 C1 判据语义零改动。
 //	族在场缺口（fam_absent=产源读败跳族/fam_stale=枚举漂移）由
 //	evlSubjects 枚举对拍末帧段面供给。
@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"o/internal/portfolio/evladder"
 )
@@ -35,45 +36,48 @@ type evlAuditFam struct {
 	inFrame bool     // 末帧在场
 }
 
+// evlAuditLookback 滞回复算史窗=hold+拍节+余量（同 evlHistoryRows
+// 窗深推导——O-70500 墙钟裁定：12 行拍数窗≈1h 永远够不到 48h 判据，
+// 复算面必须同窗深才有资格对拍 sug）。
+func evlAuditLookback(cfg evladderCfg) time.Duration {
+	return time.Duration(cfg.th.UpHoldHours)*time.Hour + cfg.beatEvery + 4*time.Hour
+}
+
 // evAcceptBeat 验收审计拍——末 audit_frames 帧逐帧逐族复算对拍，
 // 聚合命中率+反例清单落 evl_accept 量表（同纹抑闸同拍节）。
 func (c coreService) evlAcceptBeat(ctx context.Context) {
 	cfg := c.evlCfg()
-	rows, err := c.pool.Query(ctx, `SELECT note FROM ops_event
-		WHERE event='量表' AND ticket='evidence_ladder'
-		ORDER BY id DESC LIMIT $1`, cfg.auditFrames+12)
-	if err != nil {
+	// 阶段A：末 audit_frames 帧（被审集——id/ts/segs 全载）。
+	audited, err := c.evlFramesSince(ctx, time.Unix(0, 0), cfg.auditFrames)
+	if err != nil || len(audited) == 0 {
 		return
 	}
-	var notes []string
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err == nil {
-			notes = append(notes, n)
-		}
-	}
-	rows.Close()
 	k := cfg.auditFrames
-	if len(notes) < k {
-		k = len(notes)
+	if len(audited) < k {
+		k = len(audited)
 	}
-	if k == 0 {
-		return
+	// 阶段B：被审帧最老者向前 lookback 墙钟窗——滞回判据原料
+	// （每被审帧的史=该帧之前窗内帧；窗锚=最老被审帧保证全帧覆盖）。
+	floor := time.Unix(audited[k-1].ts, 0).Add(-evlAuditLookback(cfg))
+	histAll, err := c.evlFramesSince(ctx, floor, 8000)
+	if err != nil {
+		return // 史读败本拍让位（滞回复算不可虚构——防假 mismatch）
 	}
 	aud := map[string]*evlAuditFam{}
 	for i := 0; i < k; i++ {
-		hist := notes[i+1:]
-		if len(hist) > 12 {
-			hist = hist[:12]
+		af := audited[i]
+		hist := histAll
+		for len(hist) > 0 && hist[0].id >= af.id {
+			hist = hist[1:] // 剥被审帧及更新行——剩=严格早于本帧史
 		}
-		for key, kv := range evlParseSegs(notes[i]) {
+		for key, kv := range af.segs {
 			af := aud[key]
 			if af == nil {
 				af = &evlAuditFam{key: key}
 				aud[key] = af
 			}
 			af.seen++
-			fields, in, ok := evlRecomputeFam(kv, hist, cfg)
+			fields, in, ok := evlRecomputeFam(kv, hist, audited[i].ts, cfg)
 			switch {
 			case !ok:
 				af.mism++

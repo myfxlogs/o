@@ -29,6 +29,16 @@ func accSeg(t *testing.T, note, fam string) map[string]string {
 	return kv
 }
 
+// accHist notes(新→旧)→[]evlFrame——ts=frameTS-(i+1)*stepS（严格早于
+// 被审帧；stepS 调帧距模拟指纹闸任意帧频——墙钟判据原料）。
+func accHist(notes []string, frameTS, stepS int64) []evlFrame {
+	out := make([]evlFrame, 0, len(notes))
+	for i, n := range notes {
+		out = append(out, evlFrame{id: int64(len(notes) - i), ts: frameTS - int64(i+1)*stepS, segs: evlParseSegs(n)})
+	}
+	return out
+}
+
 // ① 样本不足不得建议升档——真簿/纸面双薄时判据链不会产出升档；
 // 伪造升档的段须被 mismatch 反例清单逮住。
 func TestEvlAcceptThinSample(t *testing.T) {
@@ -37,7 +47,7 @@ func TestEvlAcceptThinSample(t *testing.T) {
 	// 伪造安全阳性：n=3/2 双薄却声称 lvl=3/rsug=live_small。
 	fake := accSeg(t, "v=x fam="+fam+" lvl=3 act=paper rsug=live_small sug=live_small "+
 		"n=3/2 w=2 wl=0.7 t=2.5 mr=0.1 nn=-1 reg=3/3 ad=30 surv=70 dead=0 frac=0.33 net=0.5 pd=0 pnet=0", fam)
-	fields, in, ok := evlRecomputeFam(fake, nil, cfg)
+	fields, in, ok := evlRecomputeFam(fake, nil, 1700000000, cfg)
 	if !ok || len(fields) != 3 {
 		t.Fatalf("伪造升档应三字段全异（lvl/rsug/sug）got=%v ok=%v", fields, ok)
 	}
@@ -53,7 +63,7 @@ func TestEvlAcceptThinSample(t *testing.T) {
 	// 诚实面：同薄样本如实 L0/dormant——复算 match 且 mv=dn（永不升档）。
 	honest := accSeg(t, "v=x fam="+fam+" lvl=0 act=paper rsug=dormant sug=dormant "+
 		"n=3/2 w=2 wl=0.7 t=2.5 mr=0.1 nn=-1 reg=3/3 ad=30 surv=70 dead=0 frac=0.33 net=0.5 pd=0 pnet=0", fam)
-	fields, _, ok = evlRecomputeFam(honest, nil, cfg)
+	fields, _, ok = evlRecomputeFam(honest, nil, 1700000000, cfg)
 	if !ok || len(fields) != 0 {
 		t.Fatalf("诚实薄样本应 match got=%v ok=%v", fields, ok)
 	}
@@ -65,15 +75,17 @@ func TestEvlAcceptHystBlock(t *testing.T) {
 	cfg := acceptCfg()
 	fam := "strat:strong"
 	stat := "n=20/15 w=15 wl=0.7 t=3.0 mr=0.5 nn=-1 reg=3/3 ad=60 surv=80 dead=0 frac=0.67 net=0.4 pd=30 pnet=50"
-	// 末帧：四维全过→lvl=4/raw=live_scaled；史=前帧单拍同级（streak=1<2
-	// 余量）→NextTier 拦升 sug=probe——emitted 与之同形即 match+hb。
+	// 末帧：四维全过→lvl=4/raw=live_scaled；史=前帧单拍同级（帧距 10min
+	// 跨度≪48h）→NextTier 拦升 sug=probe——emitted 与之同形即 match+hb。
 	weakH2 := "n=20/15 w=8 wl=0.4 t=1.0 mr=0.1 nn=-1 reg=1/3 ad=20 surv=40 dead=0 frac=0.3 net=0.2 pd=20 pnet=10"
-	hist := []string{
+	histNotes := []string{
 		"v=h1 fam=" + fam + " lvl=4 act=probe rsug=live_scaled sug=probe " + stat,
 		"v=h2 fam=" + fam + " lvl=2 act=probe rsug=probe sug=probe " + weakH2,
 	}
+	frameTS := int64(1700000000)
+	hist := accHist(histNotes, frameTS, 600)
 	kv := accSeg(t, "v=f0 fam="+fam+" lvl=4 act=probe rsug=live_scaled sug=probe "+stat, fam)
-	fields, _, ok := evlRecomputeFam(kv, hist, cfg)
+	fields, _, ok := evlRecomputeFam(kv, hist, frameTS, cfg)
 	if !ok || len(fields) != 0 {
 		t.Fatalf("滞回拦升帧应 match got=%v ok=%v", fields, ok)
 	}
@@ -84,7 +96,7 @@ func TestEvlAcceptHystBlock(t *testing.T) {
 	}
 	// 对照：若 emitted 撒谎 sug=live_scaled（跳档）→sug 字段 mismatch。
 	lied := accSeg(t, "v=f0 fam="+fam+" lvl=4 act=probe rsug=live_scaled sug=live_scaled "+stat, fam)
-	fields, _, _ = evlRecomputeFam(lied, hist, cfg)
+	fields, _, _ = evlRecomputeFam(lied, hist, frameTS, cfg)
 	if len(fields) != 1 || fields[0] != "sug" {
 		t.Fatalf("跳档伪造应仅 sug 异 got=%v", fields)
 	}
@@ -97,7 +109,7 @@ func TestEvlAcceptMissingInput(t *testing.T) {
 	fam := "strat:gaps"
 	stat := "n=15/10 w=10 wl=0.6 t=2.0 mr=0.3 nn=-1 reg=1/3 ad=30 surv=80 dead=0 frac=0.5 net=nan pd=25 pnet=40"
 	honest := accSeg(t, "v=x fam="+fam+" lvl=2 act=paper rsug=probe sug=probe "+stat, fam)
-	fields, in, ok := evlRecomputeFam(honest, nil, cfg)
+	fields, in, ok := evlRecomputeFam(honest, nil, 1700000000, cfg)
 	if !ok || len(fields) != 0 {
 		t.Fatalf("诚实缺输入帧应 match got=%v ok=%v", fields, ok)
 	}
@@ -109,7 +121,7 @@ func TestEvlAcceptMissingInput(t *testing.T) {
 		t.Fatalf("reg=1/3 应产 regime_thin got=%v", eg)
 	}
 	fake := accSeg(t, "v=x fam="+fam+" lvl=4 act=paper rsug=live_scaled sug=live_scaled "+stat, fam)
-	fields, _, _ = evlRecomputeFam(fake, nil, cfg)
+	fields, _, _ = evlRecomputeFam(fake, nil, 1700000000, cfg)
 	if len(fields) == 0 {
 		t.Fatal("缺输入伪造安全阳性未被逮")
 	}
@@ -123,20 +135,21 @@ func TestEvlAcceptDowngradeSensitive(t *testing.T) {
 	stat := "n=12/8 w=4 wl=0.2 t=-1.0 mr=-0.1 nn=-1 reg=2/3 ad=30 surv=80 dead=0 frac=0.5 net=-0.2 pd=30 pnet=20"
 	// 前帧 sug=live_small；末帧证据变坏→raw=paper（L3 但成本封顶）→
 	// 降档直通 sug=paper 单拍生效。
-	hist := []string{
+	frameTS := int64(1700000000)
+	hist := accHist([]string{
 		"v=h1 fam=" + fam + " lvl=4 act=live_small rsug=live_small sug=live_small " + stat,
-	}
+	}, frameTS, 600)
 	kv := accSeg(t, "v=f0 fam="+fam+" lvl=3 act=live_small rsug=paper sug=paper "+stat, fam)
-	fields, _, ok := evlRecomputeFam(kv, hist, cfg)
+	fields, _, ok := evlRecomputeFam(kv, hist, frameTS, cfg)
 	if !ok || len(fields) != 0 {
 		t.Fatalf("降档直通帧应 match got=%v ok=%v", fields, ok)
 	}
 	// 不对称对照：同史上升方向——raw=live_scaled>prev=live_small，
-	// 前帧 rsug=live_small<live_scaled→streak=0→0+1=1<3 滞回拦升
+	// 前帧 rsug=live_small<live_scaled→连断 span=0→滞回拦升
 	// sug=live_small（emitted 同形=match；跳档版另见②）。
 	kvUp := accSeg(t, "v=f0 fam="+fam+" lvl=4 act=live_small rsug=live_scaled sug=live_small "+
 		"n=12/8 w=9 wl=0.7 t=3.0 mr=0.5 nn=-1 reg=3/3 ad=60 surv=80 dead=0 frac=0.67 net=0.9 pd=30 pnet=20", fam)
-	fields, _, ok = evlRecomputeFam(kvUp, hist, cfg)
+	fields, _, ok = evlRecomputeFam(kvUp, hist, frameTS, cfg)
 	if !ok || len(fields) != 0 {
 		t.Fatalf("升档滞回拦帧应 match got=%v ok=%v", fields, ok)
 	}
@@ -156,12 +169,14 @@ func TestEvlAcceptNoJitter(t *testing.T) {
 		"v=f1 fam=" + fam + " lvl=4 act=paper rsug=live_scaled sug=paper " + strong,
 		"v=f2 fam=" + fam + " lvl=1 act=paper rsug=paper sug=paper " + weak,
 	}
-	// f0 复算：raw=4，史 f1 rsug=4→streak=1,f2 rsug=1<4 断→prev=f1.sug=1
-	// →1+1=2<3→sug=paper；f1 同构（f2 断连 streak=0）；f2 无史直通。
+	// f0 复算：raw=4，史 f1 rsug=4 合格（帧距 1h→span=1h<48h 拦）、
+	// f2 rsug=1<4 断→prev=f1.sug=1→sug=paper；f1 同构；f2 无史直通。
+	frameBase := int64(1700000000)
 	for i, note := range notes {
 		kv := accSeg(t, note, fam)
-		hist := notes[i+1:]
-		fields, _, ok := evlRecomputeFam(kv, hist, cfg)
+		frameTS := frameBase - int64(i)*3600
+		hist := accHist(notes[i+1:], frameTS, 600)
+		fields, _, ok := evlRecomputeFam(kv, hist, frameTS, cfg)
 		if !ok || len(fields) != 0 {
 			t.Fatalf("帧%d 滞回稳态应 match got=%v ok=%v", i, fields, ok)
 		}
@@ -170,6 +185,44 @@ func TestEvlAcceptNoJitter(t *testing.T) {
 	kv := accSeg(t, notes[0], fam)
 	if evladder.TierRank(kv["rsug"]) <= evladder.TierRank(kv["sug"]) {
 		t.Fatalf("滞回拦升原料不成立: %s", notes[0])
+	}
+}
+
+// ⑥ O-70500 墙钟裁定验收——同建议连续 3 帧跨 20min 不得升档；
+//
+//	跨 50h 得升。帧距任意（指纹闸驱动非定拍）——判据=首末帧
+//	墙钟跨度非拍数。
+func TestEvlHistOfWallClock(t *testing.T) {
+	cfg := acceptCfg()
+	fam := "strat:wc"
+	stat := "n=20/15 w=15 wl=0.7 t=3.0 mr=0.5 nn=-1 reg=3/3 ad=60 surv=80 dead=0 frac=0.67 net=0.4 pd=30 pnet=50"
+	strong := "v=h fam=" + fam + " lvl=4 act=probe rsug=live_scaled sug=probe " + stat
+	frameTS := int64(1700000000)
+	// 案a：3 连续同级建议帧、帧距 10min（首末跨 20min）→span<48h 拦升。
+	notes20m := []string{strong, strong, strong}
+	prev, hold := evlHistOf(accHist(notes20m, frameTS, 600), fam,
+		evladder.TierLiveScaled, frameTS, cfg.th)
+	if sug := evladder.NextTier(prev, evladder.TierLiveScaled, hold, cfg.th); sug != prev {
+		t.Fatalf("20min span want hold prev=%d got sug=%d hold=%+v", prev, sug, hold)
+	}
+	if hold.Frames < 3 {
+		t.Fatalf("注记位连拍数应≥3 got=%d", hold.Frames)
+	}
+	// 案b：同 3 帧跨 50h（帧距 25h——稀疏帧同样判墙钟）→span≥48h 放行。
+	notes50h := []string{strong, strong, strong}
+	prev, hold = evlHistOf(accHist(notes50h, frameTS, 25*3600), fam,
+		evladder.TierLiveScaled, frameTS, cfg.th)
+	if sug := evladder.NextTier(prev, evladder.TierLiveScaled, hold, cfg.th); sug != evladder.TierLiveScaled {
+		t.Fatalf("50h span want upgrade got sug=%d hold=%+v", sug, hold)
+	}
+	// 案c：连断即断——中帧 rsug 跌破目标档，首末跨度再大也不升。
+	weak := "v=h fam=" + fam + " lvl=2 act=probe rsug=probe sug=probe " +
+		"n=20/15 w=8 wl=0.4 t=1.0 mr=0.1 nn=-1 reg=1/3 ad=20 surv=40 dead=0 frac=0.3 net=0.2 pd=20 pnet=10"
+	notesBreak := []string{strong, weak, strong}
+	prev, hold = evlHistOf(accHist(notesBreak, frameTS, 30*3600), fam,
+		evladder.TierLiveScaled, frameTS, cfg.th)
+	if sug := evladder.NextTier(prev, evladder.TierLiveScaled, hold, cfg.th); sug != prev {
+		t.Fatalf("streak break want hold prev=%d got sug=%d hold=%+v", prev, sug, hold)
 	}
 }
 
