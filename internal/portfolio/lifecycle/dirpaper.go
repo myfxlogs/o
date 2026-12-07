@@ -58,7 +58,7 @@ func (r *Runner) dirPaperAccounting(ctx context.Context) error {
 		(SELECT (f.detail#>>'{px}')::float8 FROM fin_paper_fill f
 			WHERE f.strategy_id=s.id AND f.kind IN ('open','pnl')
 			ORDER BY ts DESC LIMIT 1)
-		FROM fin_strategy s WHERE s.state='paper' AND s.template_ref=ANY($1)
+		FROM fin_strategy s WHERE s.state IN ('paper','probe') AND s.template_ref=ANY($1)
 		AND s.direction IN ('short_perp','long_perp')`, // O-27493：direction 精确单腿族——多腿/对冲构型不记 MTM（腿分解归 grammar 另票）
 		execfam.PaperOnlyList())
 	if err != nil {

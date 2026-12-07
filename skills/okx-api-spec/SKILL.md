@@ -42,6 +42,13 @@ domain: 工程
 
 `ctVal` 面值币量 / `ctValCcy` 面值币种 / `ctType` linear|inverse / `lotSz` 数量步长 / `minSz` 最小量 / `tickSz` 价步长 / `lever` 最大杠杆 / `state` live|suspend|preopen。张数必落 lotSz 网格+≥minSz。
 
+
+## 3a. tradingBot/grid 现货网格参数实证（2026-12-07 公端点实测）
+
+- 初始化（官方 Spot grid FAQ）：quote 投入模式在每个网格**下沿**挂买；理论买档 ≥ 当前市价者初始化即按市价成交（等价于市价 ≤ 买档价越限），买成后在上一档挂卖，之后成交翻转补位。
+- `POST /api/v5/tradingBot/grid/min-investment`（public 免鉴权）返 `singleAmt`：文档响应注称现货单位=quote currency，但实测数值/量纲=**base 数量**。实证：BTC-USDT 100000–110000、10 格、quote 投入 100 → `singleAmt=0.00009569`；50/100/200 投入线性倍化；该值≈`quoteSz/(100000+101000+…+109000)`。故算术网格档量口径=`quoteSz/Σ各格下沿买价`，每格固定 base 数量，不是「每格固定 quote 金额」。
+- 现货费型（`POST /account/set-fee-type` 文档）：`feeType=0` 缺省=按成交实收币种扣费——买费扣 base 致实收量少于成交总量，卖费扣 quote  proceeds；`1`=现货统一 quote 计费。无持仓/单证前不得假设账户已改非缺省。
+
 ## 4. 账户面关键字段
 
 - `GET /account/config`：posMode（net_mode|long_short_mode）、acctLv、level、kycLv、perm、ip、uid——**首单实读禁猜**。
