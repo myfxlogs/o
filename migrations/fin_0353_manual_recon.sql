@@ -1,4 +1,4 @@
--- depends_on: fin_0351_directive_gate.sql
+-- depends_on: fin_0352_dangling_gate.sql
 -- fin_0352_manual_recon.sql —— O-70340 外部手动操作自动 reconcile 环：
 --   病灶=业主 venue 侧手动操作（红线区操作权在业主）是常态一等输入——
 --   venue 流水有一等记录（OKX /account/bills→fin_venue_bill、MT5
