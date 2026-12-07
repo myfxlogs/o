@@ -44,20 +44,41 @@
 
 ## 验收实测（硬指标）
 
-以下「前」=`e95ea7573`（O-60940 后基线）独占全谱；「后」=本票提交，
-同一 check_all 全谱（`CHECK_ALL_FORCE_FULL=1`），ops_event
+以下「前」=`e95ea7573`（O-60940 后基线）独占全谱；「后」=本票代码
+`f0bf5dfb`（含上游 `7da5cd6a` 合流；最终收口 sha 仅多本文件数字，
+代码同树）全谱（`CHECK_ALL_FORCE_FULL=1`），ops_event
 `量表/ticket=check_all_run` 机读行同源。口径：**硬指标按 wall
 （独占，slotwait=0）判**；test=go test 段实测，单列归因。前后两跑
 均同机同 check_all 语义（检查项集合不变，仅件④改并置调度）。
 
-<!-- NUMBER_TABLE -->
+| 跑次 | sha | mode | wall | slotwait | test | top3 步耗时 |
+|---|---|---|---|---|---|---|
+| 前（施工前 12-06 23:42Z） | `e95ea7573` | full | 1439s | 0s | 1163s | go test 全谱:1163s \| bridge-audit:240s \| migrations:11s |
+| 后（本票 12-07 00:33Z） | `f0bf5dfb` | full | **475s** | 0s | **419s** | go test 全谱:419s \| bridge-audit(并行):243s \| go build:25s |
+
+- 硬指标：wall 1439s→**475s ≤ 480s（8min）**，3.0×；test 段
+  1163s→419s，2.8×。`-p=12` 已显式入行（`p=12`）。
+- 逐包对拍（同 `ok` 行）：`o/cmd/core` 1097.7s→399.2s；
+  `o/internal/projector` 753.2s→289.0s。
+- 后跑非真空窗红利：同刻邻谱 O-73678（merge-scoped，test=459s）在跑，
+  wall 仍 475s——IO 税拆除后两谱并存不互毁。
+- 形态实证：`scripts/testdb_provision.sh --check` 五实例全绿
+  （tmpfs 4g + 活体 `off|off|off` + healthy）。
 
 ## 并行双验证（不撞 timeout）
 
-<!-- PARALLEL_TABLE -->
+| 跑次 | sha | 起跑 | wall | slotwait | test | rc/戳 | 重包实跑 |
+|---|---|---|---|---|---|---|---|
+| A | `f0bf5dfb` | 08:38:07 | 335s | 0s | 260s | rc0 ✅ `check-green-f0bf5dfb…` | cmd/core 92.3s |
+| B | `59f458d8` | 08:38:06 | 301s | 141s | 94s | rc0 ✅ `check-green-59f458d8…` | cmd/core 215.6s / projector 160.7s |
+
+两跑同刻发起，A 占槽 1+租约 5435、B 占槽 2+租约 5437（各一槽一库）；
+均 `mode=full`、`.mode` 无 `env-contention` 标、无 `panic: test timed out`。
+B 的 slotwait=141s 系邻谱/残槽候位（非 A/B 互斥）；B 段部分包命中 Go
+测试缓存，重包 `cmd/core` 仍实跑 215.6s——并行双验证无超时。
 
 判据：两条不同 SHA 的全谱 check_all 同刻在跑（各占一槽一库），均绿戳；
-无 `panic: test timed out`、无 `.mode env-contention` 标。
+无 `panic: test timed out`、无 `.mode env-contention` 标。以上满足。
 
 ## 运维径
 

@@ -77,8 +77,10 @@ evidence_refs:
 - check: `bash scripts/testdb_provision.sh --check`
 - result: 五实例全绿——tmpfs + `off|off|off` 活体 GUC + healthy（2026-12-07）
 - check: `CHECK_ALL_FORCE_FULL=1 bash scripts/check_all.sh`（独占全谱）
-- result: 前后对比见 `docs/运维/O-70280-testdb-io-rootfix.md`「验收实测」；
-  ops_event `量表/ticket=check_all_run` 有同源机读行
+- result: 前 wall=1439s/test=1163s → 后 wall=475s/test=419s（≤8min 达标；
+  逐包 cmd/core 1097.7→399.2s）；明细见
+  `docs/运维/O-70280-testdb-io-rootfix.md`「验收实测」；ops_event
+  `量表/ticket=check_all_run` 有同源机读行（12-06 23:42Z / 12-07 00:33Z）
 - ref: docs/运维/O-70280-testdb-io-rootfix.md；前置 a745dc901（O-70260）
 
 ## 反证条件
