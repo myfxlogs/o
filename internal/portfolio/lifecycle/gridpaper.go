@@ -20,11 +20,10 @@ import (
 const gridPaperModel = "okx_spot_grid_arithmetic_conservative_intrabar_v1"
 
 type gridPaperEvidence struct {
-	BandLo  float64 `json:"band_lo"`
-	BandHi  float64 `json:"band_hi"`
-	NLines  int     `json:"n_lines"`
-	Capital float64 `json:"capital"`
-	FeeRT   float64 `json:"fee_rt"`
+	BandLo float64 `json:"band_lo"`
+	BandHi float64 `json:"band_hi"`
+	NLines int     `json:"n_lines"`
+	FeeRT  float64 `json:"fee_rt"`
 }
 
 type gridPaperBar struct {
@@ -55,11 +54,10 @@ type gridPaperSim struct {
 	events                      []gridPaperEvent
 }
 
-func newGridPaperSim(ev gridPaperEvidence, slipBps float64, slipSrc string) (*gridPaperSim, error) {
-	if ev.BandLo <= 0 || ev.BandHi <= ev.BandLo || ev.NLines < 2 || ev.FeeRT < 0 {
+func newGridPaperSim(ev gridPaperEvidence, capital, slipBps float64, slipSrc string) (*gridPaperSim, error) {
+	if ev.BandLo <= 0 || ev.BandHi <= ev.BandLo || ev.NLines < 2 || ev.FeeRT <= 0 {
 		return nil, fmt.Errorf("band/档数/费率参数不合")
 	}
-	capital := ev.Capital
 	if capital <= 0 {
 		return nil, fmt.Errorf("capital 缺")
 	}
@@ -172,8 +170,8 @@ func (g *gridPaperSim) processBar(b gridPaperBar) {
 	})
 }
 
-func simulateGridPaper(ev gridPaperEvidence, slipBps float64, slipSrc string, bars []gridPaperBar) ([]gridPaperEvent, error) {
-	g, err := newGridPaperSim(ev, slipBps, slipSrc)
+func simulateGridPaper(ev gridPaperEvidence, capital, slipBps float64, slipSrc string, bars []gridPaperBar) ([]gridPaperEvent, error) {
+	g, err := newGridPaperSim(ev, capital, slipBps, slipSrc)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +234,6 @@ func (r *Runner) gridPaperOne(ctx context.Context, sid int64, inst string, notio
 		r.rej.Inc("grid_paper_evidence_missing")
 		return nil
 	}
-	ev.Capital = notional // paper 沙盒本金=fin_strategy 配额；evidence.capital 只是研究回放规模
 	bars, err := r.gridPaperBars(ctx, inst, entered)
 	if err != nil {
 		return err
@@ -246,7 +243,7 @@ func (r *Runner) gridPaperOne(ctx context.Context, sid int64, inst string, notio
 		return nil
 	}
 	slipBps, slipSrc := r.gridPaperSlipBps()
-	events, err := simulateGridPaper(ev, slipBps, slipSrc, bars)
+	events, err := simulateGridPaper(ev, notional, slipBps, slipSrc, bars)
 	if err != nil {
 		r.rej.Inc("grid_paper_evidence_missing")
 		return nil
