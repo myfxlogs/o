@@ -39,6 +39,7 @@ fin_account	fin
 fin_cashflow	fin
 fin_ledger_snapshot	fin
 fin_locked_snap	fin
+fin_manual_recon	fin
 fin_recon_component	fin
 fin_review	fin
 fin_cashflow_kind_class	fin
