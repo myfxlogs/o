@@ -106,7 +106,14 @@ func (s *Sensor) MineLessons(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("矿工扫窗: %w", err)
 	}
 	clusters := map[string]*mineCluster{}
+	failureScopes, err := s.minerFailureScopes(ctx, rows)
+	if err != nil {
+		return 0, fmt.Errorf("矿工机制失效证据扫窗: %w", err)
+	}
 	for _, r := range rows {
+		if r.minerNoise(failureScopes) {
+			continue // 业务感知/卫生/动机信号不是工程病灶——无机制失效证据不进矿
+		}
 		c := clusters[r.signature()]
 		if c == nil {
 			c = &mineCluster{sig: r.signature()}
