@@ -78,6 +78,7 @@ case "$sql" in
   *regexp_match*o-core:*) printf '%s\n' "${T_DEPLOYED:-}";;
   *SELECT\ id*o-core:*) : ;;
   *ops_esc*)
+    printf '%s' "$det_v" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 || exit 1
     # 升件函件径（工单#30514）：deploy_watch esc() 主径用分立旗
     # -q -A -t（无整词 -qAt→qat=0）；兜底 escalate.sh 薄壳 -qAt
     # （qat=1）。T_ESC_PRI_FAIL 咬主径写败；T_ESC_FB_FAIL_SCOPE 咬
@@ -223,7 +224,8 @@ EOF
 	cat > "$T/o/scripts/deploy_image.sh" <<'EOF'
 #!/usr/bin/env bash
 echo called >> "${CALL_LOG:-/dev/null}"
-exit 0
+[ -z "${T_DI_OUT:-}" ] || printf '%s\n' "$T_DI_OUT"
+exit "${T_DI_RC:-0}"
 EOF
 	echo base > "$T/o/docs/base.md"
 	git -C "$T/o" add -A
@@ -277,6 +279,7 @@ run_dw() { # $1=now epoch [$2=T_WIN] [$3=T_MAXH] [$4=T_CLEANWM] [$5=T_QUEUED] [$
 		T_WIN="${2:-19:00-21:00}" T_MAXH="${3:-26}" \
 		T_CLEANWM="${4:-}" T_QUEUED="${5:-0}" T_DIRTYN="${T_DIRTYN:-0}" \
 		T_CIV="${6:-completed|success|}" T_CIV_RC="${T_CIV_RC:-0}" \
+		T_DI_OUT="${T_DI_OUT:-}" T_DI_RC="${T_DI_RC:-0}" \
 		T_ESC_PRI_FAIL="${T_ESC_PRI_FAIL:-0}" \
 		T_ESC_FB_FAIL_SCOPE="${T_ESC_FB_FAIL_SCOPE:-}" \
 		T_HB_LAST_STATE="${T_HB_LAST_STATE:-}" T_HB_LAST_AGE="${T_HB_LAST_AGE:-999999}" \
@@ -627,6 +630,13 @@ new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
 run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59 26 "" 0 "null||"
 has 'deploy_ci_pending' "$T/psql.log" \
 	&& ok "缺席+commit龄>90min→兜底升 pending（覆盖不丢）" || bad "缺席面漏升"
+
+echo "== ㉝ deploy败尾串 UTF-8 保界 =="
+new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
+T_DI_RC=1 T_DI_OUT=$'❌ [deploy_image] 工作树脏（git status 非空）——commit/stash 后再部署\n[deploy_image] 完工投件败（回执缺，不影响部署 rc=1）' \
+	run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59
+has 'deploy_blocked' "$T/psql_ok.log" && ok "utf8尾串升件落账" || bad "utf8尾串升件缺/esc写败"
+! has 'esc写败' "$T/psql.log" && ok "utf8尾串零esc写败" || bad "utf8尾串仍esc写败"
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]
