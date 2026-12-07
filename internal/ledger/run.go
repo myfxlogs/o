@@ -40,6 +40,10 @@ type Runner struct {
 	// 键=kind|gkey|acct 值=符号|金额带签名；同形态静默，状态变更落行，
 	// 消解键拍尾清扫）。
 	mirrorSig map[string]string
+	// reconSweepAt/IvlD 手动操作归因环节流面（O-70340——scan 事件
+	// 驱动拍内自持拍距，零值 IvlD=缺省 manualReconIvl）。
+	reconSweepAt   time.Time
+	reconSweepIvlD time.Duration
 }
 
 // WithAlerter 挂告警器（nil=静默降级）。
@@ -70,7 +74,8 @@ func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
 		rej: rejects.New("ledger", "diff_alert", "diff_noise_floor", "missing_param", "bal_missing", "write_err",
 			"recon_probe_failed", "postmortem_anomaly", "diag_task_err",
 			"transit_suppressed", "transit_uncovered", "fee_dust"),
-		settleGrace: settleGraceDef, settleCap: settleCapDef}
+		settleGrace: settleGraceDef, settleCap: settleCapDef,
+		reconSweepIvlD: manualReconIvl}
 }
 
 // WithSettleGrace 结算延迟窗覆写（O-53410——simdrill 腿同拍簿齐无须
@@ -125,8 +130,12 @@ func (r *Runner) scan(ctx context.Context) error {
 		return err
 	}
 	r.rebaseDecree(ctx)
-	if err := r.reconcile(ctx); err != nil {
-		return err
+	rErr := r.reconcile(ctx)
+	// O-70340：外部手动操作归因环独立于对账成败——venue 读败期
+	// bills/仓位证据仍可消化存量对账升件（自带拍距节流）。
+	r.manualReconSweepLogged(ctx)
+	if rErr != nil {
+		return rErr
 	}
 	return r.daySnapshot(ctx)
 }
