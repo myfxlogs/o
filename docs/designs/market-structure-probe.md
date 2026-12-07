@@ -65,6 +65,14 @@ bar 域裁定=**仅 1D**（md_klines 只此一族——域按取证裁定非拍�
 - **幂等冷却**：同 `inst|kind` 升件冷却窗 ≥4h（`escCooldown`），窗内续帧（异 fp 亦然）降观测档如实记——窗外条件仍破=新信息可再升；冷却册内存态（重启失忆由 fp 对账+窗内观测行兜底，不追补升件）。
 - **通则化**：凡探针/检测器产 ops_event 帧，必须先答「此帧配占待决队列吗」——配=升件档（须过分级判据+冷却），不配=观测档。新探针（含新闻探针 O-60840）设计 canonical 时本节为出厂必填段。
 
+## 5b. 非持仓待决 TTL（O-78870——时效命题不得永驻队列）
+
+非持仓 `market_structure` 是战术时效命题不是永久待决事实框：dispatcher 拍前
+`esccompact.py` 对龄 ≥24h 的逐条升件、类级 `*` digest、旧 `digest_tier_*` 压实行
+统一机械归档——汇总落 `event='观测'`/`esc_scope='stale_digest'`（事实保账不占待决），
+原升件以 append-only 处置行销闭环。TTL 优先于 tier 压实：陈件不得先被打包成新的
+待决 digest 续命。`market_structure_pos` 持仓敞口面不进本径——离钱风险语义不降。
+
 ## 6. 容量纪律（余量实拍在案：OCI 盘 29%/138G，PG-md 14G）
 
 - 零新增持久化面：md_klines 增量扫（PK 索引 ts 序）+md_tick_scan 单行态+ops_event fp 对账——**边际零成本**。
