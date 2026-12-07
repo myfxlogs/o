@@ -66,3 +66,33 @@ rebase 后复审」（流程面消灭移位），字面相等可回摆；或 git
 - class: 落地管道拒因
 - query: SELECT count(*) FROM ops_event WHERE event='落地拒' AND note ~ '因=review_sha_drift' AND ts>now()-interval '7 days'
 - threshold: 周计数>0 且复审 sha 实为祖先=判据复发警（修后应趋零——真无关拒除外）
+
+## 合口扩展（O-70300——同判据第二落点：desklife 落地配对）
+
+同一「字面相等误判内容覆盖」病灶在票桌侧复发：`desklife
+ticketLandState` 要求簿记行 `尖=<票面sha>` 精确匹配——直部署
+rebase/merge 移位后落地尖≠施工收口票面 sha（实证：收口 sha 全为
+孤儿提交不在 master 祖先链），配对永久失明，已落地票 desk 不闭合
+靠销票契形绕过。
+
+- 修法同判据：`desklife_landpair.go`——字面未中时簿记面 sha 集
+  （尖/尖末/merge/o-core）逐枚 `git merge-base --is-ancestor
+  <票面sha> <簿记尖>` 证成=落地配对。
+- 宿主分层（constarve 同构）：git+/opt/o 仅宿主在场——o-core
+  容器内嵌径 `desklifeGitFn=false` 退字面匹配零回归；真实拍点=
+  `tools/desklifebeat`（land_queue.sh 每拍唤，同函数
+  `ProbeDeskLandBeat`→`deskDeliveredSweep`）。
+- fail-closed 向不变：git 缺席/sha 不在仓/判败=跳过不配对；
+  无关 sha 非祖先仍不销。
+- 边界诚实声明：手工 `git rebase` 落地使票面 sha 成孤儿（不在
+  任何簿记尖祖先链）——祖先判据结构性不可达，此类票仍归销票
+  契形/会话补簿记；判据覆盖=merge 保留形（deploypipe 重并/
+  landq 列车/支尖续行）全部移位面。
+
+## 证据（O-70300 增补）
+
+- check: `go test ./internal/portfolio/hunger -run TestDesklifeAncestorPairing`
+- result: 案①rebase 移位尖≠票面sha 祖先证成→销行落；案②无关 sha
+  祖先不成→不销；案③git 面缺席→祖先判零调用不销
+- ref: internal/portfolio/hunger/desklife_landpair.go、
+  tools/desklifebeat/main.go、scripts/land_queue.sh desklifebeat 段

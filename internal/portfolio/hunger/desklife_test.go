@@ -573,3 +573,100 @@ func TestDesklifeMechThreeCol(t *testing.T) {
 		t.Fatalf("二拍升件=%d want 1（单次）", n)
 	}
 }
+
+// O-70300 锚桩：落地配对祖先语义——rebase/merge 移位后簿记尖≠票面
+// sha 字面失明根修（实证：直部署 rebase 落地尖与施工收口票面 sha 永不
+// 相等，desk 不闭合靠销票契形绕过）。祖先证成=配对落地销；祖先不成/
+// git 面缺席=不销（fail-closed 退字面径）。
+func TestDesklifeAncestorPairing(t *testing.T) {
+	s, pool := desklifeFixture(t)
+	ctx := context.Background()
+	defer func() {
+		desklifeGitFn = defaultDesklifeGit
+		desklifeAncestorFn = defaultDesklifeAncestor
+	}()
+
+	// 案①rebase 移位：票面 sha=X，簿记尖=Y（X≠Y 且 X 不在落地行 note）——
+	// 祖先证成→销。
+	id1 := seedDesklifeTicket(t, pool, "工单/foo-rebase: 某件交付", 1)
+	tipX := "1111111111111111111111111111111111111111"
+	landY := "2222222222222222222222222222222222222222"
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO ops_event(seat,event,ticket,note)
+		 VALUES('施工','施工收口','O-'||$1, $2)`,
+		itoa(id1),
+		"[施工收口:O-"+itoa(id1)+"] @ sha="+tipX+" 支=fix/x——收口报"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO ops_event(seat,event,ticket,note)
+		 VALUES('落地件','落地','', $1)`,
+		"落成 尖="+landY+" merge=ff实证 直部署——某件交付"); err != nil {
+		t.Fatal(err)
+	}
+	var ancCalls [][2]string
+	desklifeGitFn = func(context.Context) bool { return true }
+	desklifeAncestorFn = func(_ context.Context, anc, desc string) (bool, error) {
+		ancCalls = append(ancCalls, [2]string{anc, desc})
+		return anc == tipX && desc == landY, nil
+	}
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := desklifeCloseRows(t, pool, id1); n != 1 {
+		t.Fatalf("祖先配对销行=%d want 1（rebase 移位尖≠票面sha）", n)
+	}
+	found := false
+	for _, c := range ancCalls {
+		if c[0] == tipX && c[1] == landY {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("祖先判未对 (票面%s,簿记尖%s) 起证——calls=%v", tipX[:9], landY[:9], ancCalls)
+	}
+
+	// 案②祖先不成：同形落地行但祖先判 false→不销（无关 sha 不误放）。
+	id2 := seedDesklifeTicket(t, pool, "工单/foo-unrelated: 某件交付", 1)
+	tipU := "3333333333333333333333333333333333333333"
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO ops_event(seat,event,ticket,note)
+		 VALUES('施工','施工收口','O-'||$1, $2)`,
+		itoa(id2),
+		"[施工收口:O-"+itoa(id2)+"] @ sha="+tipU+" 支=fix/y——收口报"); err != nil {
+		t.Fatal(err)
+	}
+	desklifeAncestorFn = func(context.Context, string, string) (bool, error) { return false, nil }
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := desklifeCloseRows(t, pool, id2); n != 0 {
+		t.Fatalf("祖先不成误销=%d want 0（无关 sha 不配对）", n)
+	}
+
+	// 案③git 面缺席（o-core 容器同态）：祖先径不启→不销。
+	id3 := seedDesklifeTicket(t, pool, "工单/foo-nogit: 某件交付", 1)
+	tipN := "4444444444444444444444444444444444444444"
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO ops_event(seat,event,ticket,note)
+		 VALUES('施工','施工收口','O-'||$1, $2)`,
+		itoa(id3),
+		"[施工收口:O-"+itoa(id3)+"] @ sha="+tipN+" 支=fix/z——收口报"); err != nil {
+		t.Fatal(err)
+	}
+	desklifeGitFn = func(context.Context) bool { return false }
+	called := false
+	desklifeAncestorFn = func(context.Context, string, string) (bool, error) {
+		called = true
+		return true, nil
+	}
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if called {
+		t.Fatal("git 面缺席祖先判仍被调用——容器径应静默退字面")
+	}
+	if n := desklifeCloseRows(t, pool, id3); n != 0 {
+		t.Fatalf("git 缺席误销=%d want 0", n)
+	}
+}

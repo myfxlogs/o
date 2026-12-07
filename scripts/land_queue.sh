@@ -150,6 +150,15 @@ if [ -f "$REPO/tools/constarvebeat/main.go" ]; then
 			|| say "constarvebeat 跑败——在制死亡判官本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
 	fi
 fi
+# O-70300 落地配对祖先语义拍（同 constarve 宿主径）：desklife 交付实据
+# 销的祖先配对面须 git+/opt/o——o-core 容器内嵌径退字面匹配，本壳=同
+# 函数 ProbeDeskLandBeat 真实拍点。每拍唤（扫面=未销票×落地簿记 sha
+# 集小查询+仅失明候选才起 git 祖先判，量小无感）；壳件未落地前 file
+# 闸静默；壳败=say 记不阻落地主径。
+if [ -f "$REPO/tools/desklifebeat/main.go" ]; then
+	( cd "$REPO" && timeout 600 go run ./tools/desklifebeat ) >/dev/null 2>&1 \
+		|| say "desklifebeat 跑败——落地配对祖先拍本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
+fi
 
 recent_fail() { # $1=tip全sha → rc0=24h内有「落地败」行（同尖冷却）
 	[ -n "$DSN" ] || return 1
