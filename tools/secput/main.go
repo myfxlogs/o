@@ -16,8 +16,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"flag"
 	"fmt"
 	"io"
@@ -28,45 +26,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"o/internal/platform/config"
-	"o/internal/platform/cryptoutil"
+	"o/internal/platform/credput"
 )
-
-const maxPlain = 1 << 16 // 秘件体量上限 64KiB（stdin/file 同帽）
-
-// pgxRow/secStore——pgxpool 往可测缝的适配（capalloc 同构窄化）。
-type pgxRow interface{ Scan(dest ...any) error }
-
-type secStore interface {
-	QueryRow(ctx context.Context, sql string, args ...any) pgxRow
-	Exec(ctx context.Context, sql string, args ...any) (int64, error)
-}
-
-type poolStore struct{ p *pgxpool.Pool }
-
-func (s poolStore) QueryRow(ctx context.Context, sql string, args ...any) pgxRow {
-	return s.p.QueryRow(ctx, sql, args...)
-}
-
-func (s poolStore) Exec(ctx context.Context, sql string, args ...any) (int64, error) {
-	tag, err := s.p.Exec(ctx, sql, args...)
-	return tag.RowsAffected(), err
-}
-
-// ingestSpec 单件入仓输入（plain 只在内存——不进 argv/log）。
-type ingestSpec struct {
-	key    string
-	plain  string
-	src    string // "stdin" | "file:<basename>"
-	seat   string
-	ticket string
-}
-
-// ingestResult 成功回执（审计同源三要素——键名+fp+源形）。
-type ingestResult struct {
-	key  string
-	fp   string
-	rows int64
-}
 
 func main() {
 	key := flag.String("key", "", "app_secrets 键名（必填）")
@@ -99,20 +60,20 @@ func main() {
 		if serr != nil {
 			die(serr)
 		}
-		if st.Size() > maxPlain {
-			die(fmt.Errorf("源文件超 %dB 上限", maxPlain))
+		if st.Size() > credput.MaxPlain {
+			die(fmt.Errorf("源文件超 %dB 上限", credput.MaxPlain))
 		}
 		raw, err = os.ReadFile(*file)
 		if err != nil {
 			die(err)
 		}
 	} else {
-		raw, err = io.ReadAll(io.LimitReader(os.Stdin, maxPlain+1))
+		raw, err = io.ReadAll(io.LimitReader(os.Stdin, credput.MaxPlain+1))
 		if err != nil {
 			die(err)
 		}
-		if len(raw) > maxPlain {
-			die(fmt.Errorf("stdin 超 %dB 上限", maxPlain))
+		if len(raw) > credput.MaxPlain {
+			die(fmt.Errorf("stdin 超 %dB 上限", credput.MaxPlain))
 		}
 	}
 	plain := strings.TrimSpace(string(raw))
@@ -137,8 +98,8 @@ func main() {
 	}
 	defer pool.Close()
 
-	res, err := ingest(ctx, poolStore{p: pool}, mk, ingestSpec{
-		key: *key, plain: plain, src: src, seat: *seat, ticket: *ticket,
+	res, err := credput.Ingest(ctx, credput.PoolStore{P: pool}, mk, credput.Spec{
+		Key: *key, Plain: plain, Src: src, Seat: *seat, Ticket: *ticket,
 	})
 	if err != nil {
 		die(err) // 回环自验败/落库败——源文件保留供重试（明文仍在手）
@@ -152,52 +113,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	fmt.Printf("sealed key=%s fp=%s rows=%d\n", res.key, res.fp, res.rows)
-}
-
-// ingest 密文入仓全链：Seal→upsert→回读 Open 自验→ops_event 审计。
-// 任一环节败=error 上浮（upsert 幂等——重跑即覆写修复）。
-func ingest(ctx context.Context, st secStore, mk []byte, spec ingestSpec) (ingestResult, error) {
-	ct, err := cryptoutil.Seal(mk, spec.plain)
-	if err != nil {
-		return ingestResult{}, err
-	}
-	n, err := st.Exec(ctx, `INSERT INTO app_secrets(key,ciphertext) VALUES($1,$2)
-		ON CONFLICT (key) DO UPDATE SET ciphertext=EXCLUDED.ciphertext`, spec.key, ct)
-	if err != nil {
-		return ingestResult{}, fmt.Errorf("upsert: %w", err)
-	}
-
-	// 回环自验——回读密文 Open 须==原文（密文列写坏/截断/key 错配
-	// 在此显形，非下拍消费面才炸）。
-	var back []byte
-	if err := st.QueryRow(ctx, `SELECT ciphertext FROM app_secrets WHERE key=$1`,
-		spec.key).Scan(&back); err != nil {
-		return ingestResult{}, fmt.Errorf("回读: %w", err)
-	}
-	plain2, err := cryptoutil.Open(mk, back)
-	if err != nil {
-		return ingestResult{}, fmt.Errorf("回环自验 Open: %w", err)
-	}
-	if plain2 != spec.plain {
-		return ingestResult{}, fmt.Errorf("回环自验不符——库内密文与入参不一致（key=%s）", spec.key)
-	}
-
-	// 审计行：只载键名+值指纹 fp[:8]+源形——永不载值（note 面=日志面
-	// 同纪律；fp=sha256(plain) 前 8 hex=跨轮换同值可对拍不泄值）。
-	fp := fp8(spec.plain)
-	note := fmt.Sprintf("key=%s fp=%s src=%s", spec.key, fp, spec.src)
-	if _, err := st.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note)
-		VALUES($1,'凭据入仓',$2,$3)`, spec.seat, spec.ticket, note); err != nil {
-		return ingestResult{}, fmt.Errorf("审计行: %w", err)
-	}
-	return ingestResult{key: spec.key, fp: fp, rows: n}, nil
-}
-
-// fp8 值指纹——sha256(明文) 前 8 hex（32bit 指纹：对拍用非鉴别用）。
-func fp8(plain string) string {
-	sum := sha256.Sum256([]byte(plain))
-	return hex.EncodeToString(sum[:])[:8]
+	fmt.Printf("sealed key=%s fp=%s rows=%d\n", res.Key, res.FP, res.Rows)
 }
 
 // shredFile 源文件销毁：整长覆写零→Sync→删（覆写粒度=块 64KiB 逐段

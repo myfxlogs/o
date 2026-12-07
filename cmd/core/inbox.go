@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -71,6 +72,14 @@ func mountInbox(mux *http.ServeMux, pool *pgxpool.Pool) {
 			return
 		}
 		defer f.Close()
+		// O-60950 收窄：凭据类文件名禁走文件道——凭据永不再走文件
+		// （前端凭据入仓表单=唯一径；文件名形闸机械拦，改名绕行=人
+		// 为失误面非机防面——canon 口径在案）。
+		if credFileName(hdr.Filename) {
+			inboxJSON(w, http.StatusBadRequest, map[string]any{"ok": false,
+				"err": "凭据类文件禁走 inbox——用接入页「凭据入仓」表单（POST /cred/ingest，owner token 鉴权）"})
+			return
+		}
 		dir := inboxDir()
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			inboxJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "err": "inbox 目录造败"})
@@ -100,6 +109,13 @@ func mountInbox(mux *http.ServeMux, pool *pgxpool.Pool) {
 		inboxJSON(w, http.StatusOK, map[string]any{"ok": true, "path": dst, "size": n})
 	})
 }
+
+// credFileName 凭据类文件名判据（O-60950 收窄闸——cred/secret/key/
+// passw/.env 词根命中即拒；误伤面=人改名即过，防呆非防奸——机防面
+// 在 /cred/ingest owner token 鉴权）。
+var credFileRE = regexp.MustCompile(`(?i)(cred|secret|api[_-]?key|apikey|passw|\.env|private[_-]?key)`)
+
+func credFileName(name string) bool { return credFileRE.MatchString(name) }
 
 func inboxJSON(w http.ResponseWriter, code int, v map[string]any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

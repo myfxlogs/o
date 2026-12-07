@@ -59,6 +59,9 @@ internal/review -> internal/platform/events
 internal/data/okxpriv -> internal/platform/netmeter
 internal/data/okxws -> internal/platform/netmeter
 internal/platform/config -> internal/platform/cryptoutil
+# O-60950：credput=秘件入仓共享核（secput CLI+/cred/ingest 端点同库）——
+# Seal/Open 消费 cryptoutil 同 config 径合法边。
+internal/platform/credput -> internal/platform/cryptoutil
 internal/data/collect -> internal/data/fact
 internal/data/trx -> internal/data/fact
 internal/data/trx -> internal/platform/safego

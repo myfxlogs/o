@@ -38,7 +38,7 @@ export function InboxPage() {
       <section className="v2-hero">
         <div className="v2-eyebrow"><span className="v2-livedot" />递东西</div>
         <h1 className="v2-title">投件站</h1>
-        <p className="v2-sub">文件落本机 inbox——会话直接读,别再手拷部署树</p>
+        <p className="v2-sub">文件落本机 inbox——会话直接读,别再手拷部署树。凭据类文件禁走此道——用接入页「凭据入仓」表单</p>
       </section>
 
       <div className="v2-cols">
