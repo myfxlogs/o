@@ -89,7 +89,8 @@ case "$COG_ROLE" in
 	self)      SEAT=自我; SEAT_MACHINE=自我机; HB_PREFIX=SELF- ;;
 	research)  SEAT=研究席; SEAT_MACHINE=研究机; HB_PREFIX=RES- ;;
 	dream)     SEAT=做梦席; SEAT_MACHINE=做梦机; HB_PREFIX=DRM- ;;
-	*) echo "[cognition] COG_ROLE 非法: $COG_ROLE（cognition|audit|worker|self|research|dream）" >&2; REASON=cog_role_invalid; RC=2; exit 2 ;;
+	review)    SEAT=复审席; SEAT_MACHINE=复审机; HB_PREFIX=REV- ;;
+	*) echo "[cognition] COG_ROLE 非法: $COG_ROLE（cognition|audit|worker|self|research|dream|review）" >&2; REASON=cog_role_invalid; RC=2; exit 2 ;;
 esac
 
 export O_SEAT=$SEAT
@@ -220,6 +221,13 @@ else
 	# COG_SCOPE 审计域注入（dispatch 塞的域牌——非空即冠 prompt 首）。
 	[ -n "${COG_SCOPE:-}" ] && PROMPT="## 本场审计域（dispatch 注入）
 scope=$COG_SCOPE
+
+"
+	# COG_REVIEW_DEMAND 复审需求集注入（dispatch_review 塞的
+	# br=<支名>@<尖12> 集——非空即冠 prompt 首；会话仍以唤起行
+	# trigger= 为账面真源，本注入=冷启定向省一查）。
+	[ -n "${COG_REVIEW_DEMAND:-}" ] && PROMPT="${PROMPT}## 本场复审需求集（dispatch 注入）
+demand=$COG_REVIEW_DEMAND
 
 "
 	PROMPT="$PROMPT$(cat "$RUNBOOK")"

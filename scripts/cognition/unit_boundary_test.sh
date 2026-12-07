@@ -28,7 +28,7 @@ STALE="x.note LIKE '%'||${SUB}||'%'"
 # ── 案① substring 提取族（5 shell + 3 Go = 8 处）──
 for f in scripts/cognition/dispatch.sh scripts/cognition/dispatch_research.sh \
          scripts/cognition/dispatch_worker.sh scripts/cognition/dispatch_self.sh \
-         scripts/audit/dispatch.sh; do
+         scripts/cognition/dispatch_review.sh scripts/audit/dispatch.sh; do
 	chk "$f" "${SUB}||'([^0-9A-Za-z_-]|" "$STALE"
 done
 for f in cmd/core/selfaware_beat.go cmd/core/panelv2_face.go cmd/core/audit_esc.go; do

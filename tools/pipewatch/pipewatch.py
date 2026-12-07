@@ -146,7 +146,7 @@ def landed_sha_ancestor(br):
     O-70260/O-70300 祖先语义族延展）；支尖 committerdate 新于交付行
     =返修在飞不结案；git/DB/sha/行形败=fail-closed False（保守向）。"""
     m=re.match(r'[a-z]+/(\d+)-',br or '')
-    if not m: return False
+    if not m or not re.fullmatch(r'[A-Za-z0-9._/-]+',br): return False
     tid=m.group(1); bre=re.escape(br)
     row=psql("SELECT extract(epoch from ts)::bigint||'|'||left(regexp_replace(note,E'[\\n\\r]',' ','g'),300) FROM ops_event /* pw:lc */"
         " WHERE ts>now()-interval '14 days' AND ("
