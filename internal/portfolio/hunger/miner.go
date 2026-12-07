@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strings"
 )
 
 // 票面钦定值（T-0385 范围①④——慢拍窗/聚类阈/日额/签名冷却全票面给定，
@@ -24,6 +25,12 @@ const (
 	minerDedupDays   = 7     // 签名冷却——同签名案 7d 内不重挖（pending 恒挡）
 	minerTicket      = ""    // 矿工归属对象（纪元3票面亡——置空）
 	minerSeat        = "探测席" // 矿工行席别（纪元3=探测席同 hungerSeat）
+	// O-70530 订单归因扫描源（业主令复盘消费环②）：fin_position 已平仓
+	// reason_code 同码聚类——判据码簇=「同一死法复发」教训信号（金费翻转
+	// 杀谱系本环落地即该被自觉）。窗=7d 对齐签名冷却（慢拍账面非急诊）；
+	// 阈=3 高于事件簇 2——单发判据是常态，同码三连=系统性病灶面。
+	minerAttrWindowDays = 7
+	minerAttrClusterMin = 3
 )
 
 // minerRedSet 红线类级集（fin_0111 ops_precedent_trg 同款黑名单——class 或
@@ -33,11 +40,14 @@ var minerRedSet = map[string]bool{
 }
 
 // minerRow 事件账行（矿工视野面——esc 列空值归一 ”）。
+// attrCode=订单归因扫描源标记（O-70530——fin_position.reason_code 簇；
+// 非空时 signature 走「订单归因:<code>」独立签名面，与事件账签名零撞）。
 type minerRow struct {
 	id                 int64
 	seat, event        string
 	ticket, note       string
 	escClass, escScope string
+	attrCode           string
 }
 
 // lessonClass 行→签名类（裁决行 note 驳回*=驳回签名类——T-0382 实证双写径；
@@ -61,9 +71,13 @@ func (r *minerRow) lessonClass() string {
 // 聚类成簇;无 slug 退席别键防签名串并）。
 var handSlugRe = regexp.MustCompile(`手感=([\p{L}\p{N}_-]+)`)
 
-// signature 签名级去重键（票面钦维度）：升件带类=esc_class+esc_scope 等值键；
+// signature 签名级去重键（票面钦维度）：订单归因源=「订单归因:<reason_code>」
+// 独立签名面（O-70530——同码聚类簇键）；升件带类=esc_class+esc_scope 等值键；
 // 其余=类+票号维度；无票行退席别键（无票无类行以席聚类防签名串并）。
 func (r *minerRow) signature() string {
+	if r.attrCode != "" {
+		return "订单归因:" + r.attrCode
+	}
 	cls := r.lessonClass()
 	if cls == "升件" && r.escClass != "" {
 		return "升件:" + r.escClass + ":" + r.escScope
@@ -93,9 +107,20 @@ func (r *minerRow) highRisk() bool {
 }
 
 // mineCluster 同签名簇（证据行保序——id 升序落库锚定）。
+// min=簇阈（事件簇=minerClusterMin 票面钉 2；订单归因簇=minerAttrClusterMin
+// 3——O-70530 spec 钦「同码聚类≥3即升件」）。
 type mineCluster struct {
 	sig  string
+	min  int
 	rows []minerRow
+}
+
+// clusterMinOf 簇阈分派（签名面→阈——订单归因签名前缀独立判，事件簇照旧）。
+func clusterMinOf(sig string) int {
+	if strings.HasPrefix(sig, "订单归因:") {
+		return minerAttrClusterMin
+	}
+	return minerClusterMin
 }
 
 // MineLessons 矿工一拍：扫窗聚类→签名去重→达阈/高危起草 pending。
@@ -105,12 +130,20 @@ func (s *Sensor) MineLessons(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("矿工扫窗: %w", err)
 	}
+	// O-70530 订单归因扫描源并入同簇面（签名前缀独立——两源簇零互染；
+	// 扫描读败=矿工拍败上抛不产半成品，同 minerScan 律）。
+	attrRows, err := s.minerAttrScan(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("矿工归因扫窗: %w", err)
+	}
+	rows = append(rows, attrRows...)
 	clusters := map[string]*mineCluster{}
 	for _, r := range rows {
-		c := clusters[r.signature()]
+		sig := r.signature()
+		c := clusters[sig]
 		if c == nil {
-			c = &mineCluster{sig: r.signature()}
-			clusters[r.signature()] = c
+			c = &mineCluster{sig: sig, min: clusterMinOf(sig)}
+			clusters[sig] = c
 		}
 		c.rows = append(c.rows, r)
 	}
@@ -129,7 +162,7 @@ func (s *Sensor) MineLessons(ctx context.Context) (int, error) {
 	produced := 0
 	for _, sig := range sigs {
 		c := clusters[sig]
-		hit := len(c.rows) >= minerClusterMin
+		hit := len(c.rows) >= c.min
 		for _, r := range c.rows {
 			hit = hit || r.highRisk()
 		}
@@ -194,6 +227,43 @@ func (s *Sensor) minerScan(ctx context.Context) ([]minerRow, error) {
 			return nil, err
 		}
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// minerAttrScan 订单归因扫描源（O-70530 复盘消费环②——业主点破「O 只
+// 消费经济经验库静态知识缺订单级实战复盘动态教训」）：fin_position 已平仓
+// reason_code 簇源——同一死法复发=系统性病灶信号（金费翻转杀谱系形）。
+// 簇键=reason_code（判据码规范化词表 posreason 单源）；simdrill 演习仓
+// 排除（演习死法非实战教训——template_ref 前缀同 venue_pos_beat 口径）；
+// 证据锚=fin_position.id（evidence_ids 载荷语义=源表行 id——簇签名
+// 「订单归因:<code>」+Event=订单归因 消费面可判源别）。
+func (s *Sensor) minerAttrScan(ctx context.Context) ([]minerRow, error) {
+	rows, err := s.pool.Query(ctx, `SELECT p.id,p.reason_code,p.inst_id,
+		COALESCE(p.settled_amount,0),COALESCE(p.settled_ccy,''),
+		COALESCE(s.template_ref,'')
+		FROM fin_position p LEFT JOIN fin_strategy s ON s.id=p.strategy_ref
+		WHERE p.state='closed' AND p.reason_code IS NOT NULL
+		  AND p.closed_at>now()-make_interval(days=>$1)
+		  AND COALESCE(s.template_ref,'') NOT LIKE 'simdrill%'
+		ORDER BY p.id`, minerAttrWindowDays)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []minerRow
+	for rows.Next() {
+		var id int64
+		var code, inst, ccy, tmpl string
+		var settled float64
+		if err := rows.Scan(&id, &code, &inst, &settled, &ccy, &tmpl); err != nil {
+			return nil, err
+		}
+		out = append(out, minerRow{
+			id: id, seat: code, event: "订单归因",
+			attrCode: code,
+			note: fmt.Sprintf("fin_position#%d %s 死法=%s 实现=%+.2f%s（族=%s）",
+				id, inst, code, settled, ccy, tmpl)})
 	}
 	return out, rows.Err()
 }

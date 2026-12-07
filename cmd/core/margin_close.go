@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"o/internal/platform/config"
+	"o/internal/platform/posreason"
 	"o/internal/trading/okxexec"
 )
 
@@ -120,8 +122,21 @@ func marginCloseLoan(ctx context.Context, pool *pgxpool.Pool, venue marginVenue,
 		return err
 	}
 	if l.PositionRef != nil {
+		// O-70530 订单归因：margin 平仓序事由→判据码+载荷（repay 序成
+		// 才收口——flatten_retry 重试不知原判据如实归 margin_repay 族，
+		// 原判据词不虚构；loan_id/连击数=复盘口径锚）。
+		mcode := posreason.MarginCode(reason)
+		var mExecID int64
+		if l.ExecutionID != nil {
+			mExecID = *l.ExecutionID
+		}
+		mkv, _ := json.Marshal(posreason.CloseKV(mcode, reason, reason,
+			map[string]any{"loan_id": l.ID, "ccy": l.Ccy, "inst_id": l.InstID,
+				"flatten_fails": l.FlattenFails}, 0, mExecID, "margin_loan"))
 		if _, err := tx.Exec(ctx, `UPDATE fin_position SET state='closed',
-			closed_at=now() WHERE id=$1 AND closed_at IS NULL`, *l.PositionRef); err != nil {
+			closed_at=now(),reason_code=$2,
+			reason_kv=COALESCE(reason_kv,'{}'::jsonb)||$3::jsonb
+			WHERE id=$1 AND closed_at IS NULL`, *l.PositionRef, mcode, string(mkv)); err != nil {
 			return err
 		}
 	}

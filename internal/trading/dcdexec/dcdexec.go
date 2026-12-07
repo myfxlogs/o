@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"o/internal/platform/posreason"
 	"o/internal/portfolio/riskcap"
 	"o/internal/risk"
 	"o/internal/trading/okxexec"
@@ -209,8 +210,19 @@ func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
 		return execID, err
 	}
 	var pid int64
-	if err := tx.QueryRow(ctx, `INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,opened_at)
-		VALUES($1,$2,$3,$4,now()) RETURNING id`, execID, spec.StrategyRef, spec.InstID, spec.NotionalUSD).Scan(&pid); err != nil {
+	// O-70530 订单归因：开仓信号族码+入场判据载荷（读败降级
+	// unattributed——归因面不阻钱径同 decision.Write 律；tx 内读
+	// fin_strategy 与仓行落位同事务视野一致）。
+	acode, akv, aerr := posreason.OpenAttribution(ctx, tx,
+		spec.StrategyRef, dec.DecisionID,
+		map[string]any{"exec_template": spec.Template, "direction": spec.Direction})
+	if aerr != nil {
+		log.Printf("WARN [dcdexec] 仓归因装配读败（降级 unattributed）: %v", aerr)
+	}
+	akvb, _ := json.Marshal(akv)
+	if err := tx.QueryRow(ctx, `INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,opened_at,reason_code,reason_kv)
+		VALUES($1,$2,$3,$4,now(),$5,$6::jsonb) RETURNING id`,
+		execID, spec.StrategyRef, spec.InstID, spec.NotionalUSD, acode, string(akvb)).Scan(&pid); err != nil {
 		_ = tx.Rollback(ctx)
 		// T-0259 顺手根修：state='orphan' 越 0082 CHECK 集——写永静默败、行留
 		// 'open' 幻影敞口；'ambiguous'=同语义合法态（exec 在仓行缺=查证面不吞）。

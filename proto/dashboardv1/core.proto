@@ -369,6 +369,12 @@ message ClosedPosition {
   google.protobuf.Timestamp closed_at = 4;
   double settled_amount = 5;
   string settled_ccy = 6;
+  // O-70530 订单归因（fin_position.reason_code/reason_kv 直通——
+  // closed=平仓判据码规范化词表；reason_kv={"open":{...},"close":{...}}
+  // 双侧机读载荷，open 侧=开仓信号族+入场判据，close 侧=判据+关键数值
+  // +决策拍id）。存量前史行 NULL=归因面前史不追溯如实。
+  string reason_code = 7;
+  google.protobuf.Struct reason_kv = 8;
 }
 message ListClosedPositionsResponse {
   int32 total = 1;
@@ -406,6 +412,10 @@ message OpenPosition {
   double fees_usd = 13;              // 腿 fee 合计 USD（负=付）
   double funding_usd = 14;           // 腿 funding 合计 USD（fin_cashflow kind='funding_settle'）
   double net_pnl_usd = 15;           // upl+fees+funding 净盈亏 USD
+  // O-70530 订单归因（同 ClosedPosition 口径——在持=开仓信号族码
+  // template_ref 原词/unattributed；reason_kv.open=信号源+入场判据）。
+  string reason_code = 16;
+  google.protobuf.Struct reason_kv = 17;
 }
 message ArmedStrategy {
   int64 id = 1;

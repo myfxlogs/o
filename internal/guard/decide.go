@@ -6,6 +6,7 @@ package guard
 import (
 	"context"
 	"fmt"
+	"log"
 	"math"
 	"strconv"
 	"time"
@@ -140,7 +141,17 @@ func (w *Warden) writeCloseDecision(ctx context.Context, p posRow, closeExecID i
 	if exp, ok := payload["expected_net_apr"].(*float64); ok && exp != nil {
 		payload["expected_carry_usd"] = *exp * p.notional * time.Since(p.opened).Hours() / 8760
 	}
-	decision.WriteEsc(ctx, w.pool, decision.Row{
+	decID := decision.WriteEscID(ctx, w.pool, decision.Row{
 		Domain: "fin", Actor: "guard", RefID: refID,
 		Action: "close", Reason: trig.reason, Payload: payload})
+	// O-70530：决策拍id 回补仓位归因载荷（reason_kv.close.decision_id——
+	// markClosed tx 先落码后补拍，记忆写败 decID=0 跳过不虚构）。
+	if decID > 0 {
+		if _, err := w.pool.Exec(ctx, `UPDATE fin_position
+			SET reason_kv=jsonb_set(COALESCE(reason_kv,'{}'::jsonb),'{close,decision_id}',to_jsonb($3::bigint))
+			WHERE (id=$1 OR execution_id=$2)`, p.id, closeExecID, decID); err != nil {
+			w.rej.Inc("write_err")
+			log.Printf("WARN [guard] 仓 %d 归因拍id回补败（decision#%d）: %v", p.id, decID, err)
+		}
+	}
 }

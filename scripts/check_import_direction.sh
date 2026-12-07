@@ -379,6 +379,12 @@ internal/trading/okxgrid -> internal/portfolio/riskcap
 internal/trading/dcdexec -> internal/portfolio/riskcap
 internal/trading/dcdexec -> internal/risk
 internal/trading/dcdexec -> internal/trading/okxexec
+# O-70530：订单归因落账——posreason 归因码词表/载荷装配纯叶包
+# （math/json 零回指；guard 平仓判据码归一+execution/dcdexec 开仓
+# 信号族码装配三面同消费禁第二副本漂移，同 decision 单源先例形）。
+internal/guard -> internal/platform/posreason
+internal/trading/execution -> internal/platform/posreason
+internal/trading/dcdexec -> internal/platform/posreason
 internal/trading/mt5sim -> internal/gen/mtapi/mt5
 internal/trading/simdrill -> internal/platform/excell
 internal/trading/simdrill -> internal/trading/dcdexec

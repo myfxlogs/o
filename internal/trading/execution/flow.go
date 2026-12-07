@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"o/internal/platform/posreason"
 	"o/internal/trading/okxexec"
 )
 
@@ -121,9 +123,17 @@ func (r *Runner) Execute(ctx context.Context, in Intent) (int64, error) {
 	// close 腿 posRef 已按开仓仓现读对，execution_id 回溯会错绑本 exec 壳行）。
 	if in.Kind != "close" {
 		var posID int64
-		if err := r.pool.QueryRow(ctx, `INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd)
-			VALUES($1,$2,$3,$4) RETURNING id`,
-			execID, in.StrategyRef, in.InstID, in.NotionalUSD).Scan(&posID); err != nil {
+		// O-70530 订单归因：开仓信号族码+入场判据载荷（读败降级
+		// unattributed——归因面不阻钱径同 decision.Write 律）。
+		acode, akv, aerr := posreason.OpenAttribution(ctx, r.pool,
+			in.StrategyRef, in.DecisionID, nil)
+		if aerr != nil {
+			log.Printf("WARN [execution] 仓归因装配读败（降级 unattributed）: %v", aerr)
+		}
+		akvb, _ := json.Marshal(akv)
+		if err := r.pool.QueryRow(ctx, `INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,reason_code,reason_kv)
+			VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING id`,
+			execID, in.StrategyRef, in.InstID, in.NotionalUSD, acode, string(akvb)).Scan(&posID); err != nil {
 			r.rej.Inc("write_err")
 			r.sagaMark(ctx, sagaID, "position_row", "failed", err.Error())
 		} else {
