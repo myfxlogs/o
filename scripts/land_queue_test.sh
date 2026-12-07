@@ -70,6 +70,16 @@ if [[ "$sql" == *"SELECT seat FROM ops_event"* && "$sql" == *"seat NOT IN"* ]]; 
 fi
 case "$sql" in
   *lq:lane*) printf '%s' "${T_LANE:-}";; # O-70220 lane闸桩——T_LANE=train/direct/空(未声明)；须列case首（lane SQL含完工回执/施工收口/复审过词面会误中后位pattern）
+  *lc:landed*)
+    # O-70390 结案祖先判桩：SQL 内嵌 O-<tid>/支=<br> 字面——
+    # T_LANDED_DLV_<tid> 分票覆写优先、T_LANDED_DLV 通用兜底，返
+    # 「epoch|note」最新交付行（与真 SQL 行形同构）；缺省空=无交付
+    # 行→不结案。sha 祖先判/支尖龄判走真 git（夹具仓实判——桩面
+    # 只证接线+行形+分流，判据本体不桩）。须列case前位——本 SQL 含
+    # 施工收口/ORDER BY id DESC/完工回执/复审过词面会误中后位pattern。
+    _tk=$(printf '%s' "$sql" | grep -oE 'O-[0-9]+' | head -1 | grep -oE '[0-9]+')
+    _vn="T_LANDED_DLV_$_tk"; _dv="${!_vn:-}"
+    printf '%s' "${_dv:-${T_LANDED_DLV:-}}";;
   *lr:dedup*) [ "${T_LANDREJ_SEEN:-0}" = 1 ] && echo 1;; # O-69900 落地拒24h节流去重桩——1=同支同尖同因已在案→land_reject 静默返
   *落地件*落地拒*) [ "${T_LANDREJ_FAIL:-0}" = 1 ] && exit 1;; # 落地拒 INSERT 桩——T_LANDREJ_FAIL=1 模拟写败（say断流警断言面）
   *rd:rc3_cnt*) echo "${T_RCPT_CNT:-0}";;   # O-69900 review_diag rc3 回执族计数桩
@@ -1134,6 +1144,71 @@ run_lq T_ASEAT_ROWS="$T/aseat_rows.tsv" T_BRANCH=fix/lqbad T_TIP9="${TIP:0:9}" \
   T_DRIFT_CNT=1 T_DRIFT_SHAS="$OTHERTIP"
 if landed "$T/o" "$TIP"; then bad "无关复审sha竟放行——祖先语义过宽"; else ok "无关复审sha仍拒"; fi
 grep -q "因=review_sha_drift" "$T/psql.log" && ok "无关sha分诊因=review_sha_drift" || bad "无关sha未分诊漂移"
+
+# ═══ O-70390：结案祖先判——交付sha系master祖先即跳支不拒不滞留 ═══
+echo "== O-70390 结案祖先判 =="
+
+# 案① 正例：票已落地（交付行尖=master祖先，直部署落地尖≠支尖形）
+#   →跳支：不落地不写落地拒不入滞留，say 载结案因
+new_case
+mk_branch "$T/o" fix/99001-landed feat_lc1.txt lc1
+TIP=$(tip_of "$T/o" fix/99001-landed); stamp "$T/o" "$TIP"
+MTIP=$(git -C "$T/o" rev-parse origin/master)
+LQ_OUT="$T/lq.out" run_lq T_REVIEW_OK=1 T_LANDED_DLV="9999999999|落成 尖=$MTIP merge=ff实证 直部署——测试票已落"
+if landed "$T/o" "$TIP"; then bad "案①已落地支竟入列车"; else ok "案①已落地支跳过不落"; fi
+grep -q '已落地结案' "$T/lq.out" && ok "案①跳因say载结案" || bad "案①跳因无结案say"
+grep -q '落地拒 支=fix/99001-landed' "$T/psql.log" && bad "案①已落地支竟写落地拒" || ok "案①零落地拒行"
+grep -q 'landq_starved.*fix/99001-landed\|fix/99001-landed.*landq_starved' "$T/psql.log" \
+  && bad "案①已落地支混入滞留告警" || ok "案①不入滞留集"
+
+# 案② 反例：交付行sha非祖先（未落地票）→常态要件径照评照拒
+new_case
+mk_branch "$T/o" fix/99002-unlanded feat_lc2.txt lc2
+TIP=$(tip_of "$T/o" fix/99002-unlanded)
+# 交付行尖=另一未并支尖（非master祖先）
+mk_branch "$T/o" fix/99002-other feat_lc2o.txt lc2o
+OTIP=$(tip_of "$T/o" fix/99002-other)
+LQ_OUT="$T/lq.out" run_lq T_REVIEW_OK=0 T_LANDED_DLV="9999999999|[施工收口:O-99002] @ sha=$OTIP lane=train——他支尖非祖先"
+grep -q '落地拒 支=fix/99002-unlanded' "$T/psql.log" && ok "案②非祖先交付sha不结案照拒" || bad "案②非祖先sha竟结案"
+
+# 案③ 反例：最新交付=收口行载非祖先sha（落地后返修新尖在飞）→不结案
+new_case
+mk_branch "$T/o" fix/99003-rework feat_lc3.txt lc3
+TIP=$(tip_of "$T/o" fix/99003-rework)
+mk_branch "$T/o" fix/99003-other feat_lc3o.txt lc3o
+OTIP=$(tip_of "$T/o" fix/99003-other)
+LQ_OUT="$T/lq.out" run_lq T_REVIEW_OK=0 T_LANDED_DLV="9999999999|[施工收口:O-99003] @ sha=$OTIP lane=train——返修新尖未落"
+grep -q '落地拒 支=fix/99003-rework' "$T/psql.log" && ok "案③返修在飞不结案照拒" || bad "案③返修新尖竟结案"
+
+# 案④ 反例：交付行老但支尖新于交付行（落地后同支静默续推）→不结案
+new_case
+mk_branch "$T/o" fix/99004-newpush feat_lc4.txt lc4
+TIP=$(tip_of "$T/o" fix/99004-newpush)
+MTIP=$(git -C "$T/o" rev-parse origin/master)
+# dts=2001——远早于支尖 committerdate（今）→护栏判返修在飞不结案
+LQ_OUT="$T/lq.out" run_lq T_REVIEW_OK=0 T_LANDED_DLV="1000000000|落成 尖=$MTIP merge=ff实证 直部署——老落成行"
+grep -q '落地拒 支=fix/99004-newpush' "$T/psql.log" && ok "案④支尖新于交付行不结案照拒" || bad "案④新推支竟结案"
+
+# 案⑤ 面外补扫面：仅本地支票已落地→剔面外滞留；真滞留支照火对照
+new_case
+mk_branch "$T/o" fix/99006-stranded feat_lc6.txt lc6   # 无戳真滞留对照
+(cd "$T/o" && git checkout -q -b fix/99005-localonly master \
+  && echo x > lc5.txt && git add -A && git commit -qm wip \
+  && git checkout -q master)                            # 仅本地未推=面外候选
+MTIP=$(git -C "$T/o" rev-parse origin/master)
+# 分票覆写：99005=已落地祖先sha剔面外；99006 无覆写=无交付行真滞留照火
+LQ_OUT="$T/lq.out" run_lq T_REVIEW_OK=1 T_LANDED_DLV_99005="9999999999|落成 尖=$MTIP merge=ff实证 直部署——测试票已落"
+grep -q 'landq_starved.*fix/99006-stranded' "$T/psql.log" && ok "案⑤真滞留支照火" || bad "案⑤真滞留支静默"
+grep -q 'landq_starved.*fix/99005-localonly\|fix/99005-localonly.*landq_starved' "$T/psql.log" \
+  && bad "案⑤已落地面外支混入滞留告警" || ok "案⑤已落地面外支剔滞留"
+grep -q '已落地结案' "$T/lq.out" && ok "案⑤面外剔支say载结案" || bad "案⑤面外剔支无结案say"
+
+# 案⑥ 对照：无交付行（T_LANDED_DLV 缺省空）→常态径不破（正例落成照旧）
+new_case
+mk_branch "$T/o" fix/99007-normal feat_lc7.txt lc7
+TIP=$(tip_of "$T/o" fix/99007-normal); stamp "$T/o" "$TIP"
+run_lq T_REVIEW_OK=1
+if landed "$T/o" "$TIP"; then ok "案⑥无交付行常态落成不破"; else bad "案⑥无交付行支未落——结案判误伤"; fi
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]

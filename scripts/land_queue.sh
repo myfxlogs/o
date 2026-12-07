@@ -308,6 +308,59 @@ mergeable() { # $1=tip → rc0=对 origin/master 净合（merge-tree 预检，�
 	git merge-tree --write-tree origin/master "$1" >/dev/null 2>&1
 }
 
+# ── O-70390 结案祖先判：票已落地=配对要件纠察让位祖先实证 ──
+# 直部署/landpipe 落地尖≠支尖≠收口sha（rebase/ff 移位常态）——
+# --no-merged 按支尖判漏网：票已落地支仍入候选→复审要件对旧支名/
+# 旧sha永失明→落地拒+滞留+starve 假阳性连环（实证 70310/60940/
+# 53727 等 direct 道票落地后未配对×6+starve×5 最陈40h）。判据=
+# 票面最新交付行（落成簿记∪完工/候审/施工收口回执，复审过行自排除）
+# 提 sha=|尖=|尖末=|merge= 40hex 集，任一系 origin/master 祖先=已落
+# 地结案（同 O-70260/O-70300 祖先语义族——祖先实证高于配对要件）。
+# 返修护栏：支尖 committerdate 新于交付行 ts=落地后新推未报件——
+# 不结案走常态要件径（防「已落地票同支静默续推」盲区）。
+# fail-closed 向不变：无DSN/无票号/无交付行/无sha/祖先判败/tip不可
+# 解=rc1 常态评（保守向——宁可误评不误销）。
+landed_closed() { # $1=支名 [$2=tip全sha] → rc0=票已落地结案应跳支
+	local br="$1" tip="${2:-}" tid bre row dts note shas s anc cts
+	[ -n "$DSN" ] || return 1
+	tid=$(printf '%s' "$br" | sed -n 's|^[a-z][a-z]*/\([0-9][0-9]*\)-.*|\1|p' | head -1) # tolerate: 无票号前缀=空→不结案（BRE形同review_diag——[a-z]+的+在BRE是字面量）
+	printf '%s' "$tid" | grep -qE '^[0-9]+$' || return 1
+	bre=$(printf '%s' "$br" | sed 's/[][\\.*^$()+?{}|]/\\&/g') # tolerate: sed 恒 rc0——纯转义器非闸
+	row=$(q "SELECT extract(epoch from ts)::bigint||'|'||left(regexp_replace(note,E'[\\n\\r]',' ','g'),300) FROM ops_event /* lc:landed */
+		WHERE ts>now()-interval '14 days' AND (
+		  ((event='落地' OR event='落成') AND note LIKE '落成%')
+		  OR ((event='施工收口' OR event ~ '完工|候审|工单完工|回执'
+		       OR note ~ '^.{0,40}(完工回执|完工推支候审|候审回执|施工收口)')
+		      AND seat NOT IN ('复审席','落地件')
+		      AND note !~ '^复审过[[:space:]]*sha='))
+		AND (ticket ~ '^(O-|工单#)?${tid}\$'
+		     OR note ~ 'O-${tid}([^0-9]|\$)'
+		     OR note ~ '工单#${tid}([^0-9]|\$)'
+		     OR note ~ '${bre}([^0-9A-Za-z/_-]|\$)')
+		ORDER BY id DESC LIMIT 1")
+	[ -n "$row" ] || return 1
+	dts=${row%%|*}; note=${row#*|}
+	[ "$note" != "$row" ] || return 1 # tolerate: 行形不符(epoch|note缺)=不结案保守向
+	case "$dts" in *[!0-9]*) return 1;; esac # tolerate: 龄位非数字=不结案保守向
+	shas=$(printf '%s' "$note" | grep -oE '(尖=|尖末=|sha=|merge=)[0-9a-f]{40}' | grep -oE '[0-9a-f]{40}')
+	[ -n "$shas" ] || return 1
+	anc=0
+	for s in $shas; do
+		git merge-base --is-ancestor "$s" origin/master 2>/dev/null && { anc=1; break; }
+	done
+	[ "$anc" = 1 ] || return 1
+	if [ -z "$tip" ]; then
+		tip=$(git rev-parse --verify -q "origin/$br" 2>/dev/null \
+			|| git rev-parse --verify -q "$br" 2>/dev/null || true) # tolerate: 双缺=空→下行判不结案
+	fi
+	[ -n "$tip" ] || return 1
+	cts=$(git log -1 --format=%ct "$tip" 2>/dev/null) # tolerate: 败=空→判不结案
+	[ -n "$cts" ] || return 1
+	case "$cts" in *[!0-9]*) return 1;; esac # tolerate: 非数字=不结案保守向
+	[ "$cts" -le "$dts" ] || return 1
+	return 0
+}
+
 # ── 落地拒结构化落账+分诊（工单O-69900 件①②）──
 # 五票假待并实证：scan 环逐支拒只进 say/journal——拒因物理存在信息上
 # 不存在（负结果不上行族病，同 earn 梯链默死）。修法=拒支逐支落
@@ -622,6 +675,13 @@ TRAIN=""; STRANDED=""; TN=0; PROV_F=$(mktemp /tmp/lq-prov-XXXXXX 2>/dev/null || 
 : > "$PROV_F" 2>/dev/null || PROV_F="" # tolerate: 建文件败=同上退化
 while read -r br tip; do
 	[ -n "$br" ] && [ -n "$tip" ] || continue
+	# O-70390 结案祖先判先于一切要件：票面最新交付 sha 系 origin/master
+	# 祖先=已落地——直部署/landpipe 落地尖≠支尖字面失明根修，跳支不
+	# 写落地拒不入滞留（假阳性×6+starve×5 实证绝根）。
+	if landed_closed "$br" "$tip"; then
+		say "跳 $br——票已落地结案(交付sha系master祖先,O-70390)"
+		continue
+	fi
 	# O-69090 急诊破门判（spec①）：绕∋戳∧复审 双 token+靶命中支尖=戳/
 	# 复审要件豁免；合并验 token 不入此判（混列不豁——合并点验跳否
 	# 在落成段按全列复核）。依赖/净合两闸不豁（物理前提非验证义务）。
@@ -719,6 +779,13 @@ WTACTIVE=$(git worktree list --porcelain 2>/dev/null \
 while IFS= read -r ob; do
 	case " $SEEN $WTACTIVE " in *" $ob "*) continue;; esac
 	if audit_exempt "$ob"; then audit_park "$ob"; continue; fi
+	# O-70390 结案祖先判同判据延展补扫面：面外支票已落地=剔滞留
+	# （fix/70310-owner-directive-gate 面外假阳性实证——本地陈壳支
+	# 票已落地仍挂滞留）。
+	if landed_closed "$ob"; then
+		say "剔 $ob——票已落地结案(交付sha系master祖先,O-70390)"
+		continue
+	fi
 	STRANDED="$STRANDED $ob(面外)"
 done < <({
 	# 远端先列——落地真态以 origin 为准；同名本地壳只在无远端同名支时
