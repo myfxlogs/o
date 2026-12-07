@@ -144,7 +144,11 @@ def landed_sha_ancestor(br):
     复审过行自排除)提 sha 集→任一系 origin/master 祖先=票已落地结案。
     与 land_queue landed_closed 同判据（祖先实证高于配对要件纠察——
     O-70260/O-70300 祖先语义族延展）；支尖 committerdate 新于交付行
-    =返修在飞不结案；git/DB/sha/行形败=fail-closed False（保守向）。"""
+    =返修在飞不结案；git/DB/sha/行形败=fail-closed False（保守向）。
+    O-70460 第二判径=票号考古（landed_closed 同判据延展）：rebase/
+    手工 ff 落地令交付行 sha 永不入 master——sha 祖先判物理闭不了，
+    origin/master log 票号词命中=内容实落同效（词边界=O-<数字> 后随
+    非数字/行尾；ERE 须 --extended-regexp）。"""
     m=re.match(r'[a-z]+/(\d+)-',br or '')
     if not m or not re.fullmatch(r'[A-Za-z0-9._/-]+',br): return False
     tid=m.group(1); bre=re.escape(br)
@@ -163,14 +167,22 @@ def landed_sha_ancestor(br):
     if '|' not in row: return False
     dts,note=row.split('|',1)
     if not dts.isdigit(): return False
+    landed=False
     for s in re.findall(r'(?:尖=|尖末=|sha=|merge=)([0-9a-f]{40})',note):
         if sh(f"git -C /opt/o merge-base --is-ancestor {s} origin/master 2>/dev/null; echo $?").strip()!='0':
             continue
-        tip=sh(f"git -C /opt/o rev-parse --verify -q origin/{br} 2>/dev/null || git -C /opt/o rev-parse --verify -q {br} 2>/dev/null").strip()
-        if not tip: return False
-        cts=sh(f"git -C /opt/o log -1 --format=%ct {tip} 2>/dev/null").strip()
-        return cts.isdigit() and int(cts)<=int(dts)
-    return False
+        landed=True
+        break
+    # O-70460 票号考古第二判径：sha 祖先判不证即落（无 sha 指纹面
+    # 同走本径）——git log --grep 默认 BRE 不认 (|) 组须
+    # --extended-regexp；零命中/exec 败=fail-closed False 不误放。
+    if not landed and sh(f"git -C /opt/o log --extended-regexp --format=%H -1 --grep='O-{tid}([^0-9]|$)' origin/master 2>/dev/null").strip():
+        landed=True
+    if not landed: return False
+    tip=sh(f"git -C /opt/o rev-parse --verify -q origin/{br} 2>/dev/null || git -C /opt/o rev-parse --verify -q {br} 2>/dev/null").strip()
+    if not tip: return False
+    cts=sh(f"git -C /opt/o log -1 --format=%ct {tip} 2>/dev/null").strip()
+    return cts.isdigit() and int(cts)<=int(dts)
 
 # ══ L2 负状态堵点账(O-70050)——按「在等谁」分账;零负状态整层不显 ══
 def negblock():
