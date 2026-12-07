@@ -44,3 +44,11 @@ domain: 工程
 - **comment=clOrdID=O 单判别键**（双簿防线）：fin_order_leg.cl_ord_id ∨ fin_risk_decision.intent->>'cl_ord_id' 命中=O 自执行→trade_pnl 仍入（守恒不分彼此）但禁入 fin_venue_position（O 仓走 fin_position+mtm 径）。
 - **OpenedOrders=在仓权威快照**：openPollOnce 同拍距随 balanceOpsLoop——非 O 单 upsert state='open'+last_seen；快照消失→'stale' 清出 mtm（OrderHistory 平仓行后续翻 'closed'+realized）。
 - **逐户游标=acctRun.balWM**（venue→run 一户一件天然隔离；重启 7d 回看+mt5_deal_uk(account_id,source_table,source_ref) 幂等兜底）。
+
+## deal 载荷能力账补遗（O-56150 实证——2026-12-07）
+
+- **OrderHistory deal 行实证缺席（XMGLOBAL 票面 120d 全谱）**：仅 Balance 入金行（deal 1716105336）在册，**无 Buy/Sell 交易行**——venue 侧 deal 行真实缺席非读取口径问题（OpenedOrders=0 同证）。后果=轮询径对平仓 realized 结构性失明，canonical 落账必须走 OnOrderUpdate 流径（Deal/OppositeDeal 内嵌 DealInternal 与 OrderHistory 行内嵌同构——流补拉取面之缺）。
+- **DealInternal realized 分量字段**：Profit（价差）+Swap+Commission+Fee=venue balance 增量全分量；DealType∈{DealBuy,DealSell}=平仓向；Direction∈{Out,InOut,OutBy}（In=开仓向跳）；TicketNumber=deal 级原子幂等键（仓票聚合键 partial close 丢段——O-56150 根修）；PositionTicket=归仓索；OppositeDeal=close-by 对销腿独立实现。
+- **OnOrderUpdate 事件分型不必枚举**：UpdateType∈{MarketClose,PartialClose,OnStopLoss,OnTakeProfit,OnStopOut,MarketCloseBy,…}——方向过滤（平仓向 deal 型+Direction）即全覆盖，分型枚举必漏新型。
+- **大票域 int4 溢出实证**：deal/posTicket 可超 2^31（Exness 实拍 2.66e9 同坑）——SQL 参数比对 source_ref(bigint) 域须 `::bigint` 显式锚，pgx 否则按 int4 编码溢出写败。
+- **账面实证**：修前 fin_cashflow source_table='mt5_deal' 全期仅 2 行（trade_pnl×1+withdraw×1）——canonical 径缺席期 realized 全走 recon_adjust 消差，差额沉没调整腿。
