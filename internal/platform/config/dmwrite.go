@@ -74,6 +74,12 @@ var dmWritableGlobs = []string{
 	"earn.sweep_whitelist",              // Earn 扫袋白名单（T-0439 计价币放行线）
 	"earn.residual_clear_min_usd",       // 杂币实存即清粉尘阈（T-0439 闸值族）
 	"earn.residual_clear_halted",        // 残币处置停摆键（工单#22248①——置位即零动钱）
+	"earn.tier2_enabled",                // O-70470 tier2 收益层总闸（缺省播种 true——停部署=显式置 false）
+	"earn.tier1_reserve_usd",            // O-70470 tier1 活期流动性备付保底（T+0 应战硬约束）
+	"earn.tier2_max_usd",                // O-70470 tier2 部署总额上限
+	"earn.tier2_clip_usd",               // O-70470 tier2 单笔截量（分散部署节拍）
+	"earn.tier2_min_apr",                // O-70470 tier2 最低年化分数阈
+	"earn.tier2_min_dist_pct",           // O-70470 tier2 卖 put 安全边际分数阈（接盘风险闸）
 	"trx.floor_pct",                     // Tron 质押保底率（Earn 族）
 	"trx.vote_enabled",                  // Tron 投票开关（Earn 族）
 	"trx.vote_max_rebal_per_day",        // Tron 再平衡频次（Earn 族）

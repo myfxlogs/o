@@ -1,0 +1,218 @@
+// tier.go —— O-70470 分层停泊 tier2 收益增强层（诊断①结构缺口根修：
+// 原扫资单终点=Simple Earn 活期 ~1%，$8356 备付金永不参评更高收益面，
+// 同额泊 DCD 13–72% APR 年差 $585–1000 白捡不捡）。
+//
+// 分层模型（spec 钦定）：
+//
+//	tier0=交易户保证金缓冲——既有 floor(collateral reserve)+positionCover
+//	  量扣截量已冻在交易户，本层不动；
+//	tier1=活期流动性备付——earn.tier1_reserve_usd 保底留活期 T+0，
+//	  晋级放量/开仓赎回 RedeemToTrading 应战硬约束；
+//	tier2=收益增强层——活期超出 tier1∧未部署部分，封顶
+//	  earn.tier2_max_usd，单笔 clip earn.tier2_clip_usd，锁仓≤30d，
+//	  标的=OKX DCD P 向（锁 USDT 卖 put 收益），单 uly 方向不叠。
+//
+// DCD 转换风险量化入账（spec 禁线——不许当无风险息差卖）：卖 put
+// 被接盘=按 strike 价接 BTC——决策行/量表载 strike(接盘成本)/spot/
+// dist 安全边际/worst_loss 本金界；前置闸 dist≥earn.tier2_min_dist_pct
+// ∧apr≥earn.tier2_min_apr∧单 uly 不叠，叠加 dcdexec.Open 内
+// riskcap+Gate.Check 风险环可裁面。strategy_ref=0 哨兵=备付分配非
+// lifecycle 策略仓（lifecycle 按 strategy_ref 驱动不误管）。
+//
+// 执行径=复用 dcdexec.Open 全链（quote→风控闸→fin_execution→摆渡
+// →trade→order-status 定真态→fin_position 同事务）——venue 三步缝/
+// 幂等/歧态势律全继承，结算=dcdSettleReconcile 既有 venue 级对账拍
+// 按 venue_ord_id 确证收敛，回款落 funding→idleFund 扫回活期自愈环。
+package earn
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"math"
+	"time"
+)
+
+const (
+	// Tier2StrategyRef 备付分配哨兵（非 fin_strategy.id——lifecycle 驱动面
+	// 按真策略 id 走，0=显式隔离；committed 统计同键域自洽）。
+	Tier2StrategyRef int64 = 0
+	keyTier2Enabled        = "earn.tier2_enabled"
+	keyTier1Reserve        = "earn.tier1_reserve_usd"
+	keyTier2Max            = "earn.tier2_max_usd"
+	keyTier2Clip           = "earn.tier2_clip_usd"
+	keyTier2MinAPR         = "earn.tier2_min_apr"
+	keyTier2MinDist        = "earn.tier2_min_dist_pct"
+	tier2Dir               = "P" // 锁计价币(USDT)卖 put——备付本位匹配
+	tier2TermMax           = "30 days"
+)
+
+// Tier2Spec tier2 开仓规格（earn 域自持型——cmd 装配层适配为
+// dcdexec.Spec，earn 不反向依赖 trading/dcdexec 防域循环）。
+type Tier2Spec struct {
+	ProductID   string
+	Uly         string
+	Direction   string // 'P'
+	Template    string // dcd_put
+	NotionalUSD float64
+	Strike      float64 // 接盘成本 USDT/BTC
+	Spot        float64 // 决策时现价
+	APR         float64
+	TermDays    float64
+	DistPct     float64 // (spot-strike)/spot 安全边际
+	WorstLoss   float64 // 被接盘全损界=notional（全额抵押买入，BTC→0 上界）
+}
+
+// AttachTier2Open 挂 tier2 开仓缝（产线=dcdexec.Open 装配闭包；nil=
+// 收益层让位只观测不动钱——测试/凭据缺席面）。
+func (w *Worker) AttachTier2Open(fn func(ctx context.Context, s Tier2Spec) (int64, error)) *Worker {
+	w.t2open = fn
+	return w
+}
+
+// tier2Yield scan 末拍：tier2 收益层部署评估（让位不连坐——败=计数+
+// ALERT 下拍重试，同 sweep 退避律防 venue 锤击）。
+func (w *Worker) tier2Yield(ctx context.Context) error {
+	if w.t2open == nil {
+		w.dgSkip("tier2_opener_absent")
+		return nil
+	}
+	on, err := w.cfg.GetBool(keyTier2Enabled)
+	if err != nil || !on {
+		w.rej.Inc("tier2_disabled")
+		w.dgSkip("tier2_disabled")
+		return nil // 缺键/读败=fail-closed 停部署（同 autoPurchaseOn 律）
+	}
+	if !w.autoPurchaseOn() {
+		w.dgSkip("auto_purchase_off")
+		return nil // 自动申购总闸同罩——停用中 tier2 不动钱
+	}
+	// 在途让位同 sweepIdle 律——fin_execution open<1h=钱在途不叠注
+	var inFlight int
+	if err := w.pool.QueryRow(ctx,
+		`SELECT count(*) FROM fin_execution WHERE state='open' AND created_at>now()-interval '1 hour'`).Scan(&inFlight); err != nil {
+		w.rej.Inc("tier2_read_fail")
+		return err
+	}
+	if inFlight > 0 {
+		w.dgSkip("tier2_inflight")
+		return nil
+	}
+	cfg, ok := w.tier2Config(ctx)
+	if !ok {
+		w.rej.Inc("tier2_config_missing")
+		return nil
+	}
+	parked, err := w.tier2Parked(ctx)
+	if err != nil {
+		w.rej.Inc("tier2_balance_read_fail")
+		log.Printf("ALERT [earn] tier2 活期余额读败——本拍让位: %v", err)
+		return nil
+	}
+	committed, busyUly, err := w.tier2Committed(ctx)
+	if err != nil {
+		w.rej.Inc("tier2_read_fail")
+		return err
+	}
+	headroom := tier2Headroom(parked, committed, cfg)
+	if headroom <= 0 {
+		w.dgSkip("tier2_no_headroom")
+		return nil
+	}
+	cands, err := w.tier2Candidates(ctx, cfg.minAPR)
+	if err != nil {
+		w.rej.Inc("tier2_read_fail")
+		return err
+	}
+	pick, ok := pickTier2(cands, busyUly, cfg.minDist, headroom, cfg.clip)
+	if !ok {
+		w.dgSkip("tier2_no_product")
+		return nil
+	}
+	// 同因退避（sweep_backoff 同律——venue 拒后同参 5min 不重锤）
+	key := fmt.Sprintf("%s:%.2f", pick.ProductID, pick.NotionalUSD)
+	if time.Since(w.lastTier2FailAt) < 5*time.Minute && key == w.lastTier2FailKey {
+		w.rej.Inc("tier2_backoff")
+		w.dgSkip("tier2_backoff")
+		return nil
+	}
+	spec := Tier2Spec{ProductID: pick.ProductID, Uly: pick.Uly, Direction: tier2Dir,
+		Template: "dcd_put", NotionalUSD: pick.NotionalUSD, Strike: pick.Strike,
+		Spot: pick.Spot, APR: pick.APR, TermDays: pick.TermDays,
+		DistPct: pick.DistPct, WorstLoss: pick.NotionalUSD}
+	execID, err := w.t2open(ctx, spec)
+	if err != nil {
+		w.rej.Inc("tier2_open_failed")
+		w.lastTier2FailKey, w.lastTier2FailAt = key, time.Now()
+		log.Printf("ALERT [earn] tier2 DCD 开仓败 %s %.2f USDT（%v）——下拍重试", pick.ProductID, pick.NotionalUSD, err)
+		return nil // 让位不连坐——钱留活期
+	}
+	w.lastTier2FailKey, w.lastTier2FailAt = "", time.Time{}
+	w.tier2Book(ctx, spec, execID)
+	return nil
+}
+
+// tier2Config 热读五键（缺一=fail-closed 不部署——半配置臆造参数禁）。
+type tier2Cfg struct {
+	reserve, maxUSD, clip, minAPR, minDist float64
+}
+
+func (w *Worker) tier2Config(ctx context.Context) (tier2Cfg, bool) {
+	var c tier2Cfg
+	var err error
+	if c.reserve, err = w.getF(keyTier1Reserve); err != nil {
+		return c, false
+	}
+	if c.maxUSD, err = w.getF(keyTier2Max); err != nil {
+		return c, false
+	}
+	if c.clip, err = w.getF(keyTier2Clip); err != nil {
+		return c, false
+	}
+	if c.minAPR, err = w.getF(keyTier2MinAPR); err != nil {
+		return c, false
+	}
+	if c.minDist, err = w.getF(keyTier2MinDist); err != nil {
+		return c, false
+	}
+	return c, true
+}
+
+// tier2Headroom 纯函数——tier 预算核算（桩测面）：
+// tier1=reserve 保底活期；tier2 额度=min(maxUSD, parked−reserve−committed)；
+// 单笔 clip 截量。committed=已部署 tier2 名义（含在途 open/ambiguous）。
+func tier2Headroom(parked, committed float64, c tier2Cfg) float64 {
+	tier2Cap := math.Min(c.maxUSD, parked-c.reserve)
+	h := tier2Cap - committed
+	if h < 0 {
+		return 0
+	}
+	return math.Min(h, c.clip)
+}
+
+// tier2Parked 活期停泊 USDT 现读（SavingsBalance raw——amt 口径同
+// refreshParkingSnapshot：amt 已含 pending 不双计）。
+func (w *Worker) tier2Parked(ctx context.Context) (float64, error) {
+	if w.api == nil {
+		return 0, fmt.Errorf("earn venue 未挂接")
+	}
+	raw, err := w.api.SavingsBalance(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var rows []struct {
+		Ccy string `json:"ccy"`
+		Amt string `json:"amt"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return 0, err
+	}
+	var bal float64
+	for _, r := range rows {
+		if r.Ccy == w.ccy {
+			bal += parseAmt(r.Amt)
+		}
+	}
+	return bal, nil
+}

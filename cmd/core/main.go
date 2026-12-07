@@ -155,6 +155,7 @@ func run() error {
 			earnW.AttachIdleFunding(func(ctx context.Context) (float64, error) { return okxFundingAvailUSDT(ctx, okcli) }) // T-0149 ②
 			earnW.AttachCoins(okxCoinsFor(pool, okcli)).AttachLiabCheck(okcli.AccountHasLiability)                         // T-0439 残币判据源+O-40829 意向豁免 venue 负债真值源
 			earnW.AttachClearer(okxClearer{&execution.OkxExecutor{C: okxexec.NewClient(creds, false)}})                    // T-0439 杂币清仓缝
+			wireEarnTier2(earnW, pool, riskGate, okcli)                                                                    // O-70470 tier2 收益层开仓缝（earn_tier2.go）
 			// 交易域首岗：执事（O-37449 xvenueFleet 名册驱动路由——腿 venue=名册路由键，disabled 即拍拒单；名册缺席=静态对兜底）。
 			xfleet.attachOkx(creds) // mutating 凭据件就位覆写（ro=零凭据占位不触网）
 			execR := newExecRunner(pool, cfg, xfleet).WithEarn(earnW).WithAlerter(alerter)
@@ -212,7 +213,6 @@ func run() error {
 			return out, nil
 		})
 		go hs.Run(ctx, errc)
-
 	}
 
 	// MT5 数据面只读接入（员工 汇市巡——T-0031）：凭据缺席 fail-closed WARN 不炸 boot。

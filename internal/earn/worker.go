@@ -94,6 +94,10 @@ type Worker struct {
 	// lastReserveTopup 抵押保底泊资冷却锚（O-41364——15min 窗内不重复
 	// RedeemToTrading：读面滞后/连败防锤 venue）。
 	lastReserveTopup time.Time
+	// O-70470 tier2 收益层：开仓缝注入件+同因退避锚（sweep 退避同律）。
+	t2open           func(ctx context.Context, s Tier2Spec) (int64, error)
+	lastTier2FailKey string
+	lastTier2FailAt  time.Time
 	// dg/dgMu 决策上下文聚合窗（O-69400 件②——拍聚合 digest 落
 	// ops_event 量表；独立锁因 afterMove 走 w.mu 持锁执行径跨径竞）。
 	dgMu sync.Mutex
@@ -112,7 +116,9 @@ func NewWorker(pool *pgxpool.Pool, cfg *config.Client) *Worker {
 			"residual_clear_halted", "sweep_intent_exempt",
 			"sweep_collateral_reserve", "reserve_topup_failed", "reserve_topup_cooldown",
 			"sweep_position_cover", "cover_read_fail",
-			"clearer_absent", "gross_fallback"),
+			"clearer_absent", "gross_fallback",
+			"tier2_disabled", "tier2_config_missing", "tier2_balance_read_fail",
+			"tier2_read_fail", "tier2_backoff", "tier2_open_failed"),
 		rateFn: func(ctx context.Context) (okxexec.RateSummary, error) {
 			return okxexec.LendingRateSummary(ctx, defaultCcy)
 		}}
@@ -161,7 +167,10 @@ func (w *Worker) scan(ctx context.Context) error {
 	if err := w.sweepIdle(ctx); err != nil {
 		return err
 	}
-	return w.sweepResidual(ctx)
+	if err := w.sweepResidual(ctx); err != nil {
+		return err
+	}
+	return w.tier2Yield(ctx) // O-70470：分层停泊 tier2 收益层末拍（让位不连坐）
 }
 
 // pollRate 现率采样→md_earn_rate 事实行（append-only；采不到=计数不入假值）。
