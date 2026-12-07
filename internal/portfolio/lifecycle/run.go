@@ -35,13 +35,12 @@ type Runner struct {
 	cfg           *config.Client
 	op            Opener
 	rej           *rejects.Door
-	sensor        hungerSensor     // 饥饿感知器（hunger.go 缝定义——默认实件，桩测面覆写）
-	chainV        opsChainVerifier // 验链器（hunger.go 缝定义——T-0386 同槽拍，桩测面覆写/置零即跳）
-
-	drillCh chan drillJob       // 工单#45468：probe 演习凭据产线队列（drillfeed.go）
-	drillMu sync.Mutex          // drillAt 节流图互斥（scan 拍/慢拍共踢）
-	drillAt map[int64]time.Time // 策略→最近入队戳（机械败重试节流锚）
-	drillFn DrillFunc           // 演习缝（nil=产线让位——AttachDrillFeed 注入制）
+	sensor        hungerSensor        // 饥饿感知器（hunger.go 缝定义——默认实件，桩测面覆写）
+	chainV        opsChainVerifier    // 验链器（hunger.go 缝定义——T-0386 同槽拍，桩测面覆写/置零即跳）
+	drillCh       chan drillJob       // 工单#45468：probe 演习凭据产线队列（drillfeed.go）
+	drillMu       sync.Mutex          // drillAt 节流图互斥（scan 拍/慢拍共踢）
+	drillAt       map[int64]time.Time // 策略→最近入队戳（机械败重试节流锚）
+	drillFn       DrillFunc           // 演习缝（nil=产线让位——AttachDrillFeed 注入制）
 }
 
 func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
