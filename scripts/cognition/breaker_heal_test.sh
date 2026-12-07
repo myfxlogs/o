@@ -79,6 +79,7 @@ grep -q "breaker_heal" "$T/psql.log" && grep -q "参数调整" "$T/psql.log" \
 	&& ok "自愈落参数调整审计行" || bad "自愈审计行缺"
 grep -q "破因=daily_sessions" "$T/psql.log" && ok "审计行载破因回查" || bad "破因未载"
 grep -q "varg:note=.*sessions=0/36" "$T/psql.log" && ok "审计行载当日计数" || bad "当日计数缺"
+grep -q "做梦机.,.复审机" "$T/psql.log" && ok "自愈sessions口径含复审机(与budget_gate七席同)" || bad "自愈sessions口径漏复审机"
 ! grep -q "varg:scp=budget_tripped" "$T/psql.log" && ok "常规型不升件(不骚扰业主)" || bad "常规型误升件"
 
 # ④ 事故型=单日token破80%额 → 仍自愈但升件请业主审
