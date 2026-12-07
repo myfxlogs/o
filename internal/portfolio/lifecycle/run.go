@@ -76,7 +76,6 @@ func (r *Runner) Run(ctx context.Context, errc chan<- error) {
 	events.ListenLoop(ctx, r.pool, "lifecycle",
 		[]string{"ev_strategy", "ev_eval"}, r.scan)
 }
-
 func (r *Runner) getF(key string) (float64, error) { return r.cfg.GetFloat(key) }
 
 // criteria 全键读（缺任一键=fail-closed 整拍停——判据不虚构）。

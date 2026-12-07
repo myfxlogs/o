@@ -318,8 +318,12 @@ mergeable() { # $1=tip → rc0=对 origin/master 净合（merge-tree 预检，�
 # 地结案（同 O-70260/O-70300 祖先语义族——祖先实证高于配对要件）。
 # 返修护栏：支尖 committerdate 新于交付行 ts=落地后新推未报件——
 # 不结案走常态要件径（防「已落地票同支静默续推」盲区）。
-# fail-closed 向不变：无DSN/无票号/无交付行/无sha/祖先判败/tip不可
-# 解=rc1 常态评（保守向——宁可误评不误销）。
+# O-70460 第二判径=票号考古：rebase/手工 ff 落地令交付行 sha 永不
+# 入 master（原 sha 换新 sha 上 master——sha 祖先判物理闭不了，
+# pipe 尸行 60940/70280 实证）；票号入 commit-msg=落地链钦定形，
+# origin/master log 票号词命中=内容实落同效。
+# fail-closed 向不变：无DSN/无票号/无交付行/祖先判+票号考古两径
+# 皆败/tip不可解=rc1 常态评（保守向——宁可误评不误销）。
 landed_closed() { # $1=支名 [$2=tip全sha] → rc0=票已落地结案应跳支
 	local br="$1" tip="${2:-}" tid bre row dts note shas s anc cts
 	[ -n "$DSN" ] || return 1
@@ -343,11 +347,19 @@ landed_closed() { # $1=支名 [$2=tip全sha] → rc0=票已落地结案应跳支
 	[ "$note" != "$row" ] || return 1 # tolerate: 行形不符(epoch|note缺)=不结案保守向
 	case "$dts" in *[!0-9]*) return 1;; esac # tolerate: 龄位非数字=不结案保守向
 	shas=$(printf '%s' "$note" | grep -oE '(尖=|尖末=|sha=|merge=)[0-9a-f]{40}' | grep -oE '[0-9a-f]{40}')
-	[ -n "$shas" ] || return 1
 	anc=0
 	for s in $shas; do
 		git merge-base --is-ancestor "$s" origin/master 2>/dev/null && { anc=1; break; }
 	done
+	# O-70460 票号考古第二判径（sha 祖先判不证即落——无 sha 指纹
+	# 面同走本径，票号词不依 sha 在场）：git log --grep 默认 BRE
+	# 不认 (|) 组——须 --extended-regexp；词边界=O-<数字> 后随非
+	# 数字/行尾防 O-7035 撞 O-70350。判面=origin/master 真态（本拍
+	# fetch 保鲜）；exec 败/零命中=anc 留 0 fail-closed 不误放。
+	if [ "$anc" != 1 ] && git log --extended-regexp --format=%H -1 \
+		--grep="O-${tid}([^0-9]|\$)" origin/master 2>/dev/null | grep -q .; then
+		anc=1
+	fi
 	[ "$anc" = 1 ] || return 1
 	if [ -z "$tip" ]; then
 		tip=$(git rev-parse --verify -q "origin/$br" 2>/dev/null \
@@ -687,7 +699,7 @@ while read -r br tip; do
 	# 祖先=已落地——直部署/landpipe 落地尖≠支尖字面失明根修，跳支不
 	# 写落地拒不入滞留（假阳性×6+starve×5 实证绝根）。
 	if landed_closed "$br" "$tip"; then
-		say "跳 $br——票已落地结案(交付sha系master祖先,O-70390)"
+		say "跳 $br——票已落地结案(交付sha系master祖先∥票号考古命中,O-70390/O-70460)"
 		continue
 	fi
 	# O-69090 急诊破门判（spec①）：绕∋戳∧复审 双 token+靶命中支尖=戳/
@@ -791,7 +803,7 @@ while IFS= read -r ob; do
 	# （fix/70310-owner-directive-gate 面外假阳性实证——本地陈壳支
 	# 票已落地仍挂滞留）。
 	if landed_closed "$ob"; then
-		say "剔 $ob——票已落地结案(交付sha系master祖先,O-70390)"
+		say "剔 $ob——票已落地结案(交付sha系master祖先∥票号考古命中,O-70390/O-70460)"
 		continue
 	fi
 	STRANDED="$STRANDED $ob(面外)"
