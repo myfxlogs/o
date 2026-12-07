@@ -46,6 +46,11 @@ const (
 	keyTier2MinDist        = "earn.tier2_min_dist_pct"
 	tier2Dir               = "P" // 锁计价币(USDT)卖 put——备付本位匹配
 	tier2TermMax           = "30 days"
+	// tier2FeedMaxAge 产品快照新鲜度界——SG 桥投影断供实证（2026-12-07
+	// md_dcd_product max(ts)=11-10 陈月余）：陈快照的 strike/spot/apr
+	// 是月前值，dist 闸按旧价放行=接盘风险量化失真——feed 陈即整层
+	// 让位（fail-closed：宁泊活期不拿旧价参评）。
+	tier2FeedMaxAge = "72 hours"
 )
 
 // Tier2Spec tier2 开仓规格（earn 域自持型——cmd 装配层适配为
@@ -127,7 +132,11 @@ func (w *Worker) tier2Yield(ctx context.Context) error {
 	}
 	pick, ok := pickTier2(cands, busyUly, cfg.minDist, headroom, cfg.clip)
 	if !ok {
-		w.dgSkip("tier2_no_product")
+		if w.tier2FeedStale(ctx) {
+			w.dgSkip("tier2_stale_feed")
+		} else {
+			w.dgSkip("tier2_no_product")
+		}
 		return nil
 	}
 	// 同因退避（sweep_backoff 同律——venue 拒后同参 5min 不重锤）

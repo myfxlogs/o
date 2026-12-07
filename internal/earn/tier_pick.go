@@ -32,7 +32,7 @@ func (w *Worker) tier2Candidates(ctx context.Context, minAPR float64) ([]tier2Ca
 		EXTRACT(EPOCH FROM (expiry-now()))/86400.0,
 		COALESCE(raw->>'notionalCcy','')
 		FROM md_dcd_product
-		WHERE venue=$1 AND direction=$2
+		WHERE venue=$1 AND direction=$2 AND ts > now()-interval '`+tier2FeedMaxAge+`'
 		  AND expiry > now() AND expiry <= now()+interval '`+tier2TermMax+`'
 		  AND annualized_yield >= $3::numeric
 		ORDER BY product_id, ts DESC`, w.venue, tier2Dir, minAPR)
@@ -71,6 +71,18 @@ func (w *Worker) tier2Candidates(ctx context.Context, minAPR float64) ([]tier2Ca
 	// 语义锁 product_id,ts DESC 序，收益序 Go 侧补）。
 	sort.Slice(out, func(i, j int) bool { return out[i].APR > out[j].APR })
 	return out, nil
+}
+
+// tier2FeedStale 产品快照新鲜度判（让位原因分流原料——陈 feed 与
+// 真无货分键：前者=桥投影断供须修数据面，后者=市道无货正常让位）。
+// 读败=false 按不陈处理（fail-open 于观测面——候选闸本身已 fail-closed）。
+func (w *Worker) tier2FeedStale(ctx context.Context) bool {
+	var ageH float64
+	if err := w.pool.QueryRow(ctx, `SELECT COALESCE(EXTRACT(EPOCH FROM (now()-max(ts)))/3600.0, 1e9)
+		FROM md_dcd_product WHERE venue=$1`, w.venue).Scan(&ageH); err != nil {
+		return false
+	}
+	return ageH > 72
 }
 
 // pickTier2 纯函数——候选挑选（桩测面）：APR 降序输入，逐个过
