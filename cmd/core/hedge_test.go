@@ -319,3 +319,32 @@ func TestHedgeMarginFedSufficientNoRedeem(t *testing.T) {
 		t.Fatalf("充裕未下单 orders=%d", len(v.orders))
 	}
 }
+
+// 锚⑫ O-70310 业主指令闸：hedge.paused=true=调仓腿跳过（零下单），
+// 覆盖缺口告警同抑（指令收紧=缺口本意非失灵），成本行照走。
+func TestHedgePausedSkipsAdjust(t *testing.T) {
+	pool, cfg := hedgeFixture(t)
+	ctx := context.Background()
+	seedInventory(t, pool, 0.05, 0)
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO app_config(key,value,updated_by) VALUES('hedge.paused','true','test')
+		 ON CONFLICT (key) DO UPDATE SET value='true'::jsonb`); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Load(ctx); err != nil { // 快照重载见 paused=true
+		t.Fatal(err)
+	}
+	v := &hedgeStubVenue{}
+	if err := hedgeOnce(ctx, pool, cfg, v, "BTC-USDT-SWAP", hedgeTestMeta, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.orders) != 0 {
+		t.Fatalf("paused 仍下单 %d 单——指令闸失效", len(v.orders))
+	}
+	if n := hedgeRows(t, pool, "hedge_gap"); n != 0 {
+		t.Fatalf("paused 误报 gap 告警 %d 行（指令收紧非失灵）", n)
+	}
+	if n := hedgeRows(t, pool, "hedge_exec"); n != 0 {
+		t.Fatalf("paused 误写 exec 行 %d", n)
+	}
+}

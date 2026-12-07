@@ -171,10 +171,18 @@ func hedgeOnce(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client,
 	}
 	diff := target - shortBTC
 	adjusted := false
-	if diff > minDiff || diff < -minDiff {
+	// O-70310 业主指令闸：hedge.paused=true=指令收紧态——调仓腿跳过
+	// （覆盖缺口告警/日摊成本报表照走 hedgeBeatTail；键缺=非paused
+	// fail-open 同 fin_0342 先例——闸收紧态由 directiveGateBeat 机嫁
+	// 写径维护，人工翻键径同权）。
+	paused, perr := cfg.GetBool("hedge.paused")
+	isPaused := perr == nil && paused
+	if isPaused {
+		log.Printf("[hedge] hedge.paused=true——业主指令闸收紧中，本拍不调仓（报表照走）")
+	} else if diff > minDiff || diff < -minDiff {
 		adjusted = hedgeAdjust(ctx, pool, venue, instID, meta, diff, inv, ratio, shortBTC, dual, redeem)
 	}
-	return hedgeBeatTail(ctx, pool, cfg, instID, inv, ratio, shortBTC, adjusted)
+	return hedgeBeatTail(ctx, pool, cfg, instID, inv, ratio, shortBTC, adjusted, isPaused)
 }
 
 // hedgeBeat 环主件（marginBeat 同款——okcli=nil 凭据缺席整环让位；

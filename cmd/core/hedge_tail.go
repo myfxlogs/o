@@ -31,8 +31,10 @@ func hedgeExecRow(ctx context.Context, pool *pgxpool.Pool, instID, side string,
 // 手续费真账本在 bills 管道守恒，本行=inst 域显式口径，O 同 inst
 // 混入已在 note 标注非仓级归因）。
 func hedgeBeatTail(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client,
-	instID string, inv, ratio, shortBTC float64, adjusted bool) error {
-	if inv > 0 && shortBTC <= 0 && !adjusted {
+	instID string, inv, ratio, shortBTC float64, adjusted, paused bool) error {
+	// paused=业主指令收紧态（O-70310）——覆盖缺口是指令本意非失灵，
+	// gap 告警抑制防假警报刷屏；日摊成本行照走（持仓事实不受指令闸影响）。
+	if !paused && inv > 0 && shortBTC <= 0 && !adjusted {
 		ivl, err := cfg.GetFloat("hedge.gap_alert_ivl_s")
 		if err != nil {
 			return fmt.Errorf("hedge.gap_alert_ivl_s 键不可读: %w", err)

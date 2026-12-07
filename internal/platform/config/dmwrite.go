@@ -52,7 +52,8 @@ var dmWritableGlobs = []string{
 	"margin.flatten_max_fails",          // margin-short flatten 序连击封顶升件闸（O-41350）
 	"margin.flatten_retry_ivl_s",        // margin-short flatten_failed 重试防抖间隔（O-41350）
 	"margin.collateral_reserve_usd",     // margin 抵押保底 USD——exec_enabled∧低于此=泊资+停扫（O-41364）
-	"hedge.*",                           // BTC挖矿对冲覆盖件自参数（O-41030——inst_id/ratio/拍距/死区/陈旧阈/告警间隔）
+	"hedge.*",                           // BTC挖矿对冲覆盖件自参数（O-41030——inst_id/ratio/拍距/死区/陈旧阈/告警间隔/paused指令闸）
+	"directive.*",                       // 业主指令机嫁面键域（O-70310——gate.*闸自身参数/游标；指令嫁闸目标键归各自域）
 	"riskunit.*",                        // 风险单位 shadow 旁路参数（O-54602——度量层键域：shadow 拍参/ref_f 网格/族-inst R_unit 种子）
 	"grid.inventory.*",                  // 网格库存 skew 代理 observe 参数（O-54607——target/band/action 三键观察档影子件）
 	"evidence.ladder.*",                 // 证据→规模阶梯 shadow 判据键域（O-54608 C1——四维阈值/regime带/滞回拍数/档封顶；shadow 旁路零闸接）

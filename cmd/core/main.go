@@ -247,6 +247,7 @@ func run() error {
 	go venuePosBeat(ctx, pool, okcli)                          // O-33207：OKX 手动仓在仓快照环（fin_venue_position——upl 直给 mtm 偏移）
 	go marginBeat(ctx, pool, cfg, okcli)                       // O-40707：margin-short 采集+息腿+负债健康闸（okcli=nil 整环让位）
 	go hedgeBeat(ctx, pool, cfg, okcli, earnW.RedeemToTrading) // O-41030：BTC 挖矿库存对冲覆盖环（库存→目标空仓差驱动，okcli=nil 整环让位;开仓腿按需赎回同 margin_open JIT 缝）
+	go directiveGateBeat(ctx, pool, cfg)                       // O-70310：业主指令→机械闸机嫁面（指令账逐条嫁闸+闸态对拍探——收紧自动嫁/放松须确认行）
 
 	// 风控域首岗：门官——唯一交易前闸，只认放行令牌。
 	go risk.Run(ctx, errc, riskGate)
@@ -254,8 +255,7 @@ func run() error {
 	// 看护域首岗：仓巡（G8）——三触发+联动，close 免拦径，双腿平走 G7
 	//（凭据缺席=缝降级 stub 拒执 fail-closed）。
 	wd := guard.NewWarden(pool, cfg, riskGate, closer)
-	// 平仓量 venue 现读面（T-0046 ②——availBal/positions 实读，禁抄腿行委托量；
-	// 凭据缺席=不挂=平仓 fail-closed 不假量）。
+	// 平仓量 venue 现读面（T-0046 ②——availBal/positions 实读禁抄腿行委托量；凭据缺席=不挂=平仓 fail-closed 不假量）。
 	if closeSizer != nil {
 		wd.AttachSizer(closeSizer) // T-0046②：平仓量现读件
 	}

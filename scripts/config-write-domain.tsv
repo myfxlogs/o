@@ -132,7 +132,8 @@ margin.max_open_usd	dm	margin-short 单仓借币名义上限（O-40707）
 margin.flatten_max_fails	dm	margin-short flatten 序连击封顶——达顶升件 margin_flatten_fail 后停自动重试（O-41350）
 margin.flatten_retry_ivl_s	dm	margin-short flatten_failed 重试防抖间隔秒（O-41350）
 margin.collateral_reserve_usd	dm	margin 抵押保底 USD——exec_enabled∧trading 可用低于此=泊资+停扫（O-41364）
-hedge.*	dm	BTC挖矿对冲覆盖件自参数（inst_id/ratio/beat_ivl_s/min_diff_btc/inv_stale_h/gap_alert_ivl_s——O-41030）
+hedge.*	dm	BTC挖矿对冲覆盖件自参数（inst_id/ratio/beat_ivl_s/min_diff_btc/inv_stale_h/gap_alert_ivl_s/paused指令闸——O-41030/O-70310）
+directive.*	dm	业主指令机嫁面键域（O-70310——gate.*闸自身参数/scan_id游标；指令嫁闸目标键归各自域）
 riskunit.*	dm	风险单位 canonical shadow 旁路参数（O-54602 B1——度量层键域：shadow 拍参+族/inst R_unit 种子+单位名义）
 grid.inventory.*	dm	网格库存 skew 代理 observe 参数（O-54607——target_base_pct/band_pct/action 三键；观察档影子件非判据）
 evidence.ladder.*	dm	证据→规模阶梯 shadow 判据键域（O-54608 C1——四维阈值/regime带/滞回拍数/档封顶；shadow 旁路零闸接）

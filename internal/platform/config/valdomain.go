@@ -44,6 +44,7 @@ var valueDomainRules = []valRule{
 	{"*.enabled", valBool},
 	{"*_enabled", valBool},
 	{"*.halted", valBool},
+	{"*.paused", valBool}, // 暂停闸类（O-70310 hedge.paused/venue.expansion.paused 同族——错形=指令闸静默失效）
 	{"*.kill_switch", valBool},
 	{"risk.kill_switch", valBool},
 	{"exec.xvenue_open", valBool},
