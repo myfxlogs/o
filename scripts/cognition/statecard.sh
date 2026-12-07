@@ -54,8 +54,9 @@ DREAM=$(q "SELECT 'card:'||substring(note from 'scope=([^ ]+)')||' rev'
 		ORDER BY substring(note from 'scope=([^ ]+)'), id DESC) c
 	ORDER BY id DESC LIMIT 8")
 
-# 在飞支=未并 master 远端支@tip（落地队列机械在飞面——会话见名即知
-# 「机械队已认，不靠 LLM 反复确认」;fetch 败=不可知如实显）。
+# 在飞支=未并 master 远端支@tip（落地在飞面——lane 分区双径：
+# direct 会话当场合∥train landq 机械合；会话见名即知「队已认，
+# 不靠 LLM 反复确认」;fetch 败=不可知如实显）。
 OREPO=/opt/o
 git -C "$OREPO" rev-parse --git-dir >/dev/null 2>&1 || OREPO=/root/o
 git -C "$OREPO" rev-parse --git-dir >/dev/null 2>&1 || OREPO=""

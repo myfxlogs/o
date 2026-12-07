@@ -15,17 +15,20 @@
   不自开题（开题=唤知/业主件）。
 - **钱径直改须过闸**：动 `internal/{risk,execution,ledger,trading}`
   /cmd/core 面=全谱+戳+merge 惯例链，无快道。
-- **落地分流（业主裁面 2026-11-16 钦定）**：完工支先跑
-  `bash scripts/land_scope.sh <支>`——FREE 面（纯 docs/skills/tools
-  文档件）才可 `bash scripts/worker_land.sh <支>` 自合自运
+- **落地分流（业主裁面 2026-11-16 钦定+D-70220 lane 分区）**：完工支
+  先跑 `bash scripts/land_scope.sh <支>`——FREE 面（纯 docs/skills/
+  tools 文档件）才可 `bash scripts/worker_land.sh <支>` 自合自运
   （戳≤24h+ff-merge，上船归管道）；REVIEW 面（含任何码/脚本/
-  迁移/部署/契约件）=只 `git push origin <支>` 留候审——
-  落地归落地队列机械步（复审过 sha=<尖全sha> 行+戳≤6h+净合→
-  land_queue 自合 master，工单#22577/D-0048③）——
+  迁移/部署/契约件）=只 `git push origin <支>` 留候审——候审回执
+  带 `lane=`（工单规约 lane_sem：direct=会话当场合、train=landq
+  机械步复审过 sha=<尖全sha>+戳≤6h+净合、未声明=会话道
+  fail-closed，工单#22577/D-0048③/D-70220）——
   **钱径件你不自合自运**。
-- **部署树戒律**：/opt/o 只 pull --ff-only/deploy（merge 簿记归
-  land_queue 单写者，禁本地 merge——工单#22949），码面改动一律
-  `git worktree add /opt/o-wt/<名>` + `scripts/bootstrap_worktree.sh`。
+- **部署树戒律**：/opt/o 只 pull --ff-only/deploy（master 合入归
+  lane 分区双径——direct 会话当场合∥train landq 机械合；合入要件
+  =绿戳+复审过 sha 绑定，禁无证合/手工推 master——工单#22949/
+  #53727），码面改动一律 `git worktree add /opt/o-wt/<名>` +
+  `scripts/bootstrap_worktree.sh`。
 
 ## 工作序（按序）
 
