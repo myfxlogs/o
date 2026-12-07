@@ -1,5 +1,5 @@
--- depends_on: fin_0346_ticketdesk_balance.sql
--- fin_0347_mech_threecol_gate.sql —— 工单#53450 机制票三栏契立案闸机检：
+-- depends_on: fin_0348_dcd_account_cashleg.sql
+-- fin_0349_mech_threecol_gate.sql —— 工单#53450 机制票三栏契立案闸机检：
 --   runbook 契「修法/机制类票票面必填 修法候选≥2/被否方案/取舍理由」
 --   长期靠软径，近7d八票破口实证（40291/40601/42130/43860/43862/
 --   43890/47356/49322）。本迁移把破口票挡出施工派发池：
