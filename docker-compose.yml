@@ -5,7 +5,7 @@
 #   ①持久性三关全关（fsync/synchronous_commit/full_page_writes=off）：
 #     提交不等刷盘，WAL/数据页写只进内存；
 #   ②数据目录挂 tmpfs（RAM 盘）——全谱 go test 的 PG IO 税根修（O-70280
-#     实测：全谱 test 段 1163s→? ，见 docs/运维/O-70280-testdb-io-rootfix.md）。
+#     实测：全谱 test 段 1163s→419s，见 docs/运维/O-70280-testdb-io-rootfix.md）。
 # 单库 tmpfs 上限 4g（当前库 <100MB，留 schema churn 余量；五实例上限
 # 20g < 本机 31g RAM，按实占分配不预扣）。字母族 service 带 profile
 # testdb——裸 `docker compose up` 不拉起（5435 在 OCI 与生产 o-postgres-md
