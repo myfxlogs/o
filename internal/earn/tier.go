@@ -16,8 +16,10 @@
 // 被接盘=按 strike 价接 BTC——决策行/量表载 strike(接盘成本)/spot/
 // dist 安全边际/worst_loss 本金界；前置闸 dist≥earn.tier2_min_dist_pct
 // ∧apr≥earn.tier2_min_apr∧单 uly 不叠，叠加 dcdexec.Open 内
-// riskcap+Gate.Check 风险环可裁面。strategy_ref=0 哨兵=备付分配非
-// lifecycle 策略仓（lifecycle 按 strategy_ref 驱动不误管）。
+// riskcap+Gate.Check 风险环可裁面。strategy_ref=fin_strategy 伞行
+// （template_ref='earn_tier2'，state=retired——lifecycle 环天然跳过；
+// Gate.Check 要 StrategyRef!=0∧敞口 JOIN fin_strategy 方计入，复审
+// 驳回实证哨兵 0=恒 intent_incomplete 拒+敞口隐身双伤）。
 //
 // 执行径=复用 dcdexec.Open 全链（quote→风控闸→fin_execution→摆渡
 // →trade→order-status 定真态→fin_position 同事务）——venue 三步缝/
@@ -35,17 +37,18 @@ import (
 )
 
 const (
-	// Tier2StrategyRef 备付分配哨兵（非 fin_strategy.id——lifecycle 驱动面
-	// 按真策略 id 走，0=显式隔离；committed 统计同键域自洽）。
-	Tier2StrategyRef int64 = 0
-	keyTier2Enabled        = "earn.tier2_enabled"
-	keyTier1Reserve        = "earn.tier1_reserve_usd"
-	keyTier2Max            = "earn.tier2_max_usd"
-	keyTier2Clip           = "earn.tier2_clip_usd"
-	keyTier2MinAPR         = "earn.tier2_min_apr"
-	keyTier2MinDist        = "earn.tier2_min_dist_pct"
-	tier2Dir               = "P" // 锁计价币(USDT)卖 put——备付本位匹配
-	tier2TermMax           = "30 days"
+	// tier2StrategyTemplate 备付分配伞策略 template_ref（fin_0357 种子行；
+	// 运行期按 template_ref 解析真 id——bigserial 不钉死值，种子缺席=
+	// tier2_config_missing fail-closed 不部署）。
+	tier2StrategyTemplate = "earn_tier2"
+	keyTier2Enabled       = "earn.tier2_enabled"
+	keyTier1Reserve       = "earn.tier1_reserve_usd"
+	keyTier2Max           = "earn.tier2_max_usd"
+	keyTier2Clip          = "earn.tier2_clip_usd"
+	keyTier2MinAPR        = "earn.tier2_min_apr"
+	keyTier2MinDist       = "earn.tier2_min_dist_pct"
+	tier2Dir              = "P" // 锁计价币(USDT)卖 put——备付本位匹配
+	tier2TermMax          = "30 days"
 	// tier2FeedMaxAge 产品快照新鲜度界——SG 桥投影断供实证（2026-12-07
 	// md_dcd_product max(ts)=11-10 陈月余）：陈快照的 strike/spot/apr
 	// 是月前值，dist 闸按旧价放行=接盘风险量化失真——feed 陈即整层
@@ -56,6 +59,7 @@ const (
 // Tier2Spec tier2 开仓规格（earn 域自持型——cmd 装配层适配为
 // dcdexec.Spec，earn 不反向依赖 trading/dcdexec 防域循环）。
 type Tier2Spec struct {
+	StrategyRef int64 // fin_strategy 伞行 id（tier2StrategyRef 解析——闸/exposure JOIN 键）
 	ProductID   string
 	Uly         string
 	Direction   string // 'P'
@@ -75,6 +79,10 @@ func (w *Worker) AttachTier2Open(fn func(ctx context.Context, s Tier2Spec) (int6
 	w.t2open = fn
 	return w
 }
+
+// Tier2Yield tier2 收益层单拍（scan 末拍同件导出——装配层桩测直触面；
+// 生产径=Run→scan 内嵌调用零漂移）。
+func (w *Worker) Tier2Yield(ctx context.Context) error { return w.tier2Yield(ctx) }
 
 // tier2Yield scan 末拍：tier2 收益层部署评估（让位不连坐——败=计数+
 // ALERT 下拍重试，同 sweep 退避律防 venue 锤击）。
@@ -146,7 +154,15 @@ func (w *Worker) tier2Yield(ctx context.Context) error {
 		w.dgSkip("tier2_backoff")
 		return nil
 	}
-	spec := Tier2Spec{ProductID: pick.ProductID, Uly: pick.Uly, Direction: tier2Dir,
+	// 伞策略行解析（闸 StrategyRef!=0 硬要件+敞口 JOIN 键——缺席=
+	// config_missing fail-closed 不部署，哨兵 0 径已被复审驳回实证）
+	sref, ok := w.tier2StrategyRef(ctx)
+	if !ok {
+		w.rej.Inc("tier2_config_missing")
+		w.dgSkip("tier2_config_missing")
+		return nil
+	}
+	spec := Tier2Spec{StrategyRef: sref, ProductID: pick.ProductID, Uly: pick.Uly, Direction: tier2Dir,
 		Template: "dcd_put", NotionalUSD: pick.NotionalUSD, Strike: pick.Strike,
 		Spot: pick.Spot, APR: pick.APR, TermDays: pick.TermDays,
 		DistPct: pick.DistPct, WorstLoss: pick.NotionalUSD}
@@ -184,6 +200,16 @@ func (w *Worker) tier2Config(ctx context.Context) (tier2Cfg, bool) {
 	}
 	if c.minDist, err = w.getF(keyTier2MinDist); err != nil {
 		return c, false
+	}
+	// 闸帽夹（复审实证补面：risk.max_notional_usd 种子=500——clip>闸帽
+	// 单笔必遭 notional_cap 拒白转；clip 有效值=min(配置,闸帽)，读败=
+	// fail-closed 同其他键律）。
+	gateCap, err := w.getF("risk.max_notional_usd")
+	if err != nil {
+		return c, false
+	}
+	if gateCap > 0 && gateCap < c.clip {
+		c.clip = gateCap
 	}
 	return c, true
 }

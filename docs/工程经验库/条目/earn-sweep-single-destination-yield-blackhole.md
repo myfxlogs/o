@@ -30,8 +30,12 @@ avail≈26.9 vs 泊资 $8356）。
 收益层（DCD-P 锁 USDT 卖 put，锁仓≤30d、cap/clip 上限、单 uly
 方向不叠、dist/apr 前置闸）。执行径**复用既有开仓全链**
 （dcdexec.Open：quote→riskcap+Gate→摆渡→trade→order-status→
-position 同事务）不自造下单码；`strategy_ref=0` 哨兵隔离
-lifecycle 策略仓域；结算靠既有 venue 级对账拍自愈。
+position 同事务）不自造下单码；`strategy_ref`=fin_strategy 伞行
+（template_ref='earn_tier2' state='retired'——lifecycle 环天然
+跳过；**复审驳回实证：哨兵 0=Gate.Check intent_incomplete 恒拒
++敞口 JOIN 隐身，身份键必须落真实体行**，详见
+strategy-ref-sentinel-gate-incomplete 条目）；结算靠既有 venue
+级对账拍自愈。
 
 **推广**：凡「钱进一个产品就再也不出来参评」的停泊/归集环，必须
 问一句——**超出保底的部分有没有向上迁移径**？收益面枚举再全，

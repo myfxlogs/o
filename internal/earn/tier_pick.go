@@ -73,6 +73,19 @@ func (w *Worker) tier2Candidates(ctx context.Context, minAPR float64) ([]tier2Ca
 	return out, nil
 }
 
+// tier2StrategyRef 伞策略行 id 解析（fin_0357 种子 template_ref='earn_tier2'；
+// 缺席=false→tier2_config_missing fail-closed——闸要 StrategyRef!=0 且
+// 敞口统计 JOIN fin_strategy，哨兵/幻影 ref=恒拒或隐身双伤已驳回实证）。
+func (w *Worker) tier2StrategyRef(ctx context.Context) (int64, bool) {
+	var id int64
+	if err := w.pool.QueryRow(ctx,
+		`SELECT id FROM fin_strategy WHERE template_ref=$1 ORDER BY id LIMIT 1`,
+		tier2StrategyTemplate).Scan(&id); err != nil {
+		return 0, false
+	}
+	return id, true
+}
+
 // tier2FeedStale 产品快照新鲜度判（让位原因分流原料——陈 feed 与
 // 真无货分键：前者=桥投影断供须修数据面，后者=市道无货正常让位）。
 // 读败=false 按不陈处理（fail-open 于观测面——候选闸本身已 fail-closed）。

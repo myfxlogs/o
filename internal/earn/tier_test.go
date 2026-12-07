@@ -102,12 +102,28 @@ func tier2Keys() map[string]string {
 		"earn.tier2_clip_usd":        "1000",
 		"earn.tier2_min_apr":         "0.05",
 		"earn.tier2_min_dist_pct":    "0.08",
+		// 闸帽夹原料放宽——clip=1000 有效值不被 risk.max_notional_usd=500
+		// 种子值截（夹行为另案专测）。
+		"risk.max_notional_usd": "10000",
 	}
+}
+
+// tier2StrategyID 伞策略行 id（fin_0357 迁移种子——template_ref 键域解析
+// 同产线径；缺席=t.Fatal 因部署面依赖它）。
+func tier2StrategyID(t *testing.T, ctx context.Context, w *Worker) int64 {
+	t.Helper()
+	var id int64
+	if err := w.pool.QueryRow(ctx,
+		`SELECT id FROM fin_strategy WHERE template_ref='earn_tier2' ORDER BY id LIMIT 1`).Scan(&id); err != nil {
+		t.Fatalf("伞策略行缺席（fin_0357 种子未落）: %v", err)
+	}
+	return id
 }
 
 func TestTier2YieldDeploy(t *testing.T) {
 	ctx, w, _ := setupW(t, &fakeAPI{balance: 8000}, tier2Keys())
 	seedDCDProduct(t, ctx, w, "BTC-USDT-T1-P", "BTC-USDT", 90000, 100000, 0.5)
+	sref := tier2StrategyID(t, ctx, w)
 	var got []Tier2Spec
 	w.AttachTier2Open(func(ctx context.Context, s Tier2Spec) (int64, error) {
 		got = append(got, s)
@@ -122,6 +138,9 @@ func TestTier2YieldDeploy(t *testing.T) {
 	s := got[0]
 	if s.ProductID != "BTC-USDT-T1-P" || s.Template != "dcd_put" || s.Direction != "P" {
 		t.Fatalf("spec=%+v", s)
+	}
+	if s.StrategyRef != sref {
+		t.Fatalf("strategy_ref=%d want 伞行 id=%d（闸 intent_incomplete 硬要件）", s.StrategyRef, sref)
 	}
 	if s.NotionalUSD != 1000 { // headroom=min(4000,8000-2000)=4000→clip 1000
 		t.Fatalf("notional=%.2f want 1000", s.NotionalUSD)
@@ -160,13 +179,15 @@ func TestTier2YieldDeploy(t *testing.T) {
 func TestTier2ReserveLiquidityAcceptance(t *testing.T) {
 	ctx, w, _ := setupW(t, &fakeAPI{balance: 8356}, tier2Keys())
 	seedDCDProduct(t, ctx, w, "BTC-USDT-T2-P", "BTC-USDT", 90000, 100000, 0.5)
+	sref := tier2StrategyID(t, ctx, w)
 	var calls int
 	w.AttachTier2Open(func(ctx context.Context, s Tier2Spec) (int64, error) {
 		calls++
 		// 模拟 dcdexec 已建 fin_execution 非终态行（committed 计入原料；
-		// 'legged'=成交后非终态——'open' 会撞在途让位闸非本案标的）
+		// 'legged'=成交后非终态——'open' 会撞在途让位闸非本案标的；
+		// strategy_ref=伞行 id——committed JOIN template_ref 键域）
 		if _, err := w.pool.Exec(ctx, `INSERT INTO fin_execution(strategy_ref,decision_id,inst_id,notional_usd,state)
-			VALUES($1,NULL,$2,$3,'legged')`, Tier2StrategyRef, s.ProductID, s.NotionalUSD); err != nil {
+			VALUES($1,NULL,$2,$3,'legged')`, sref, s.ProductID, s.NotionalUSD); err != nil {
 			t.Error(err)
 		}
 		return 778, nil
@@ -237,5 +258,56 @@ func TestTier2DisabledAndGuards(t *testing.T) {
 	}
 	if called3 {
 		t.Fatal("在途执行在案不应部署")
+	}
+}
+
+// TestTier2StrategyRefMissing 伞策略行缺席=fail-closed 不部署
+// （复审驳回根修验收面：strategy_ref 非零是 Gate.Check 硬要件——
+// 行缺席时宁可让位不臆造 ref 开仓）。
+func TestTier2StrategyRefMissing(t *testing.T) {
+	ctx, w, _ := setupW(t, &fakeAPI{balance: 8000}, tier2Keys())
+	seedDCDProduct(t, ctx, w, "BTC-USDT-T5-P", "BTC-USDT", 90000, 100000, 0.5)
+	if _, err := w.pool.Exec(ctx,
+		`DELETE FROM fin_strategy WHERE template_ref='earn_tier2'`); err != nil {
+		t.Fatal(err)
+	}
+	// 包共享 schema——测尾复原种子行（后续 tier2 测依赖迁移种子在案）。
+	t.Cleanup(func() {
+		_, _ = w.pool.Exec(context.Background(), `INSERT INTO fin_strategy
+			(inst_id,template_ref,state,notional_usd,venue,direction,criteria)
+			SELECT 'EARN-TIER2','earn_tier2','retired',0,'okx','dcd_put','{}'::jsonb
+			WHERE NOT EXISTS (SELECT 1 FROM fin_strategy WHERE template_ref='earn_tier2')`)
+	})
+	called := false
+	w.AttachTier2Open(func(ctx context.Context, s Tier2Spec) (int64, error) {
+		called = true
+		return 1, nil
+	})
+	if err := w.tier2Yield(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if called {
+		t.Fatal("伞策略行缺席不应部署（strategy_ref 无合法身份=闸恒拒）")
+	}
+}
+
+// TestTier2ClipGateCapClamp 闸帽夹：clip 配置>risk.max_notional_usd
+// 时有效 clip 截到闸帽——单笔不超闸帽不遭 notional_cap 白拒。
+func TestTier2ClipGateCapClamp(t *testing.T) {
+	keys := tier2Keys()
+	keys["risk.max_notional_usd"] = "500" // 种子真值——clip=1000→有效 500
+	ctx, w, _ := setupW(t, &fakeAPI{balance: 8000}, keys)
+	seedDCDProduct(t, ctx, w, "BTC-USDT-T6-P", "BTC-USDT", 90000, 100000, 0.5)
+	tier2StrategyID(t, ctx, w)
+	var got []Tier2Spec
+	w.AttachTier2Open(func(ctx context.Context, s Tier2Spec) (int64, error) {
+		got = append(got, s)
+		return 779, nil
+	})
+	if err := w.tier2Yield(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].NotionalUSD != 500 {
+		t.Fatalf("opens=%+v want notional=500（闸帽夹）", got)
 	}
 }

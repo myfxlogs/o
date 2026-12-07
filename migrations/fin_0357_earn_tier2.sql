@@ -9,7 +9,7 @@ INSERT INTO app_config(key,value) VALUES
   ('earn.tier2_enabled',      'true'),
   ('earn.tier1_reserve_usd',  '"2000"'),
   ('earn.tier2_max_usd',      '"4000"'),
-  ('earn.tier2_clip_usd',     '"1000"'),
+  ('earn.tier2_clip_usd',     '"450"'),
   ('earn.tier2_min_apr',      '"0.05"'),
   ('earn.tier2_min_dist_pct', '"0.08"')
 ON CONFLICT (key) DO NOTHING;

@@ -692,7 +692,9 @@ func TestReverseBridge(t *testing.T) {
 	if err := r.reverseUntradeable(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, md, "SELECT count(*) FROM fin_strategy"); n != 2 {
+	// 计数域=夹具两行（迁移种子行如 fin_0358 earn_tier2 伞件同桥复制——
+	// 绝对行数断言对种子面脆，按 inst_id 域钉夹具语义）。
+	if n := count(t, md, "SELECT count(*) FROM fin_strategy WHERE inst_id IN ('BTC-USDT-SWAP','ETH-USDT-SWAP')"); n != 2 {
 		t.Fatalf("策略副本应 2 行: %d", n)
 	}
 	if n := count(t, md, "SELECT count(*) FROM fin_venue_untradeable WHERE inst_id='FAKE-USDT-SWAP'"); n != 1 {
@@ -716,7 +718,7 @@ func TestReverseBridge(t *testing.T) {
 	if err := r.reverseStrategies(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, md, "SELECT count(*) FROM fin_strategy"); n != 2 {
+	if n := count(t, md, "SELECT count(*) FROM fin_strategy WHERE inst_id IN ('BTC-USDT-SWAP','ETH-USDT-SWAP')"); n != 2 {
 		t.Fatalf("幂等再 diff 应仍 2 行: %d", n)
 	}
 }
