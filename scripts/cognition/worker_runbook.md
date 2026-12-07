@@ -19,10 +19,10 @@
   先跑 `bash scripts/land_scope.sh <支>`——FREE 面（纯 docs/skills/
   tools 文档件）才可 `bash scripts/worker_land.sh <支>` 自合自运
   （戳≤24h+ff-merge，上船归管道）；REVIEW 面（含任何码/脚本/
-  迁移/部署/契约件）=只 `git push origin <支>` 留候审——候审回执
+  迁移/部署/契约件）=只 `bash scripts/worker_push.sh <支>` 留候审——候审回执
   带 `lane=`（工单规约 lane_sem：direct=会话当场合、train=landq
   机械步复审过 sha=<尖全sha>+戳≤6h+净合、未声明=会话道
-  fail-closed，工单#22577/D-0048③/D-70220）——
+  fail-closed，工单#22577/D-0048③/D-70220/O-55342唯一径）——
   **钱径件你不自合自运**。
 - **部署树戒律**：/opt/o 只 pull --ff-only/deploy（master 合入归
   lane 分区双径——direct 会话当场合∥train landq 机械合；合入要件
@@ -164,7 +164,8 @@ psql "$FIN_DSN" -c "INSERT INTO ops_event(seat,event,ticket,note)
 仅历史参照，勿再指望机器代合）。
 
 三件清单（缺一=接力断）：
-1. `git push origin <支>`——支尖上远端（复审面须见新尖，先推省一拍）；
+1. `bash scripts/worker_push.sh <支>`——支尖上远端（面外支自动
+   feat/ 别名入面，O-55342 唯一径；复审面须见新尖，先推省一拍）；
 2. 完工回执带 `lane=direct 支=<支> 尖=<sha>`——会话道路由契约键；
 3. detached check_all 起手（戳产线——会话件亡值守席自有补验径）：
 

@@ -550,13 +550,13 @@ func TestDesklifeUnanchoredVenueEscalatesOnly(t *testing.T) {
 	}
 }
 
-// O-51607 机制票三栏契机检：近7d未销机制票缺修法候选枚举标记→
-// mech_three_col 升件一次；带栏对照零升；二拍不刷屏。
+// O-51607/#53450 机制票三栏契机检：近7d未销机制票缺三词任一→
+// mech_three_col 升件一次；三词齐对照零升；二拍不刷屏。
 func TestDesklifeMechThreeCol(t *testing.T) {
 	s, pool := desklifeFixture(t)
 	ctx := context.Background()
 	bad := seedDesklifeTicket(t, pool, "工单/foo-mech: 某机制件单修法直装无对抗", 1)
-	good := seedDesklifeTicket(t, pool, "工单/foo-mech2: 某机制件——修法候选=甲/乙 取舍=丙", 1)
+	good := seedDesklifeTicket(t, pool, "工单/foo-mech2: 某机制件——修法候选=甲/乙 被否方案=乙 取舍=丙", 1)
 	if err := s.ProbeDeskLifecycle(ctx); err != nil {
 		t.Fatal(err)
 	}
