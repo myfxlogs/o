@@ -163,6 +163,10 @@ func (s *stubSensor) ProbeIntakeCap(context.Context) error {
 	return nil
 }
 
+func (s *stubSensor) ProbeBtcResumeWatch(context.Context) error {
+	return nil
+}
+
 func (s *stubSensor) ProbeReflexArc(context.Context) error {
 	return nil
 }

@@ -734,3 +734,17 @@
   信息档非待裁件:唤知会话需语境时直查 probe_info（SELECT skey,note
   WHERE src=… AND ts>…——事件窗临近→仓位/网格面将来消费,本票只产
   事实帧）;无处置义务。升件面只有「新闻黑天鹅」一档。
+- **业主裁决**（seat=探测席 esc_class=业主裁决 scope=hedge.resume_watch
+  ——BTC决策点阈值升件探针产物（O-70350）:hedge.paused 冻结态下 BTC
+  触及 hedge.resume_watch_btc_usd（=60000,config 写非码改）→升件;
+  note 载方向（上行触价/下行破价）+inst+px+阈实数;首触豁免+带外
+  重装防抖,贴线 chop 单次响）→ **裁决归业主,探针只报不裁**:
+  ①核冻结态仍在（hedge.paused=true∧阈键未被改）+px 实数对拍
+  md_ticks 末行——价源陈旧/键被改=探针失真形要码修径;
+  ②呈报业主裁对冲恢复（业主令 2026-12-07:60K=决策点非自动开仓点
+  ——恢复=hedge.paused 翻 false 归 directiveGate 机嫁径,维持=
+  销件引裁决,调阈=app_config 写 hedge.resume_watch_btc_usd）;
+  ③处置行落账载裁决结论。**销件判据**=业主裁决落账（处置行在案）
+  ∨ hedge.paused 翻回 false（对冲已复——watch 失义探针自闭静默,
+  升件随裁决自然终局）。**禁裸销**——阈值触价=决策点事件,
+  销=认定无需裁决须业主面明载。

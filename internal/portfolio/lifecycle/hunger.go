@@ -50,6 +50,7 @@ type hungerSensor interface {
 	ProbeConstructionStarve(ctx context.Context) error // O-69700：在制死亡判官（worktree五连判→construction_starved升件+全景量表）
 	ProbeReflexArc(ctx context.Context) error          // O-69090：反射弧枚举表驱动停件（失血型急症破门——枚举外零火力）
 	ProbeIntakeCap(ctx context.Context) error          // O-68300：WIP帽背压探针（在飞支>3→intake_freeze信号行——15min独立槽非本拍）
+	ProbeBtcResumeWatch(ctx context.Context) error     // O-70350：BTC决策点阈值升件探针（hedge.paused∧触价→升件——5min独立槽非本拍）
 	MineLessons(ctx context.Context) (int, error)
 }
 
