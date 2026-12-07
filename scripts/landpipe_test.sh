@@ -114,6 +114,17 @@ esac
 cd "${LP_REPO_DIR}" && git fetch origin -q --prune
 EOF
 chmod +x "$T/bin/fetch_stub.sh"
+# 桩 ls-remote：LP_LSREMOTE_MODE=empty1(首返空次返正)/emptyall(恒返空)
+# ——O-70450 瞬断对拍重试面（70380 实证 push 成验证器返空=僵尸票）
+cat > "$T/bin/lsremote_stub.sh" <<'EOF'
+#!/usr/bin/env bash
+case "${LP_LSREMOTE_MODE:-ok}" in
+  empty1)    [ -f "${LSREMOTE_MARKER:-/tmp/lrmark-x}" ] || { touch "${LSREMOTE_MARKER:-/tmp/lrmark-x}"; exit 0; };;
+  emptyall)  exit 0;;
+esac
+cd "${LP_REPO_DIR}" && git ls-remote origin master
+EOF
+chmod +x "$T/bin/lsremote_stub.sh"
 
 run_lp() { # → 全链 env 注入跑 landpipe（参数=$1票 $2sha 余参直通）
 	LP_BIND="${LP_BIND:-}" LP_REVIEW="${LP_REVIEW:-}" \
@@ -134,8 +145,10 @@ run_lp() { # → 全链 env 注入跑 landpipe（参数=$1票 $2sha 余参直通
 	O_LP_DEPLOY="bash scripts/lp_deploy_stub.sh" \
 	O_LP_SG="stub@sg" O_LP_SSH="$T/bin/ssh_stub.sh" \
 	O_LP_FETCH="${LP_FETCH_CMD:-}" \
+	O_LP_LSREMOTE="${LP_LSREMOTE_CMD:-}" O_LP_LSREMOTE_SLEEP="${LP_LSREMOTE_SLEEP:-10}" \
 	LP_PSQL_INSERT_RC="${LP_PSQL_INSERT_RC:-0}" LP_FETCH_MODE="${LP_FETCH_MODE:-ok}" \
 	FETCH_MARKER="$T/fetch.mark" \
+	LP_LSREMOTE_MODE="${LP_LSREMOTE_MODE:-ok}" LSREMOTE_MARKER="$T/lsremote.mark" \
 	bash "$LP" "$@" 2>&1
 }
 res() { cat "$T/res/landpipe-$LP_TICKET.result" 2>/dev/null; }
@@ -360,6 +373,35 @@ OUT=$(run_lp "$LP_TICKET" "$SHA" --no-deploy); RC=$?
 [ "$(grep -c CHECKALL "$T/ca.log")" = "4" ] && ok "持续漂移验跑=初验+3重验=4" || { bad "验跑数≠4"; cat "$T/ca.log"; }
 [ ! -s "$T/push.log" ] && ok "持续漂移零推送发起" || bad "持续漂移有推送"
 ! grep -q '落成 支=' "$T/inserts.log" && ok "持续漂移零簿记" || bad "持续漂移有簿记"
+
+# ══ 案⑰ O-70450 ls-remote 首返空次返正→重试放行 verdict=landed ══
+# 70380 实证面：push 成而验证器瞬断返空（remote=?）单拍 die=僵尸票——
+# 返空/未含重试 3 拍，首拍空不杀链，次拍对拍实证续走簿记/部署。
+LP_TICKET=O-90057; BR=fix/90057-lrtrans; SHA=$(mk_branch "$BR" w57.txt branch57)
+LP_LSREMOTE_MODE=empty1 LP_LSREMOTE_CMD="bash $T/bin/lsremote_stub.sh" LP_LSREMOTE_SLEEP=0
+LP_CA_MODE=stamp; LP_PUSH_MODE=real; LP_REVIEW="$SHA"; LP_CA_DRIFT=; LP_CA_DRIFT_FILE=
+printf 'o-core:%s|healthy\n' "${SHA:0:12}" > "$T/ssh.resp"
+LP_BIND="$BR|$SHA|direct"
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA" --no-deploy); RC=$?
+[ "$RC" = 0 ] && res | grep -q 'verdict=landed' && ok "ls-remote 首空次正重试放行 landed" || { bad "ls-remote 瞬断仍杀链 rc=$RC"; echo "$OUT"; res; }
+grep -q "落成 支=$BR 尖=$SHA" "$T/inserts.log" && ok "瞬断重试后簿记在案" || bad "瞬断簿记缺"
+M57=$(res | sed -n 's/.*verdict=landed sha=[0-9a-f]* merge=\([0-9a-f]*\).*/\1/p')
+[ -n "$M57" ] && [ "$(master_of)" = "$M57" ] && ok "瞬断案远端 master==M" || bad "瞬断案 master 未至 M=$M57 实=$(master_of)"
+
+# ══ 案⑱ O-70450 ls-remote 恒返空→3 拍重试毕显式 die 零簿记 ══
+# 重试不改 WOUND③ 语义——真未含（推报成功但远端永不含）重试耗尽
+# 仍拒簿记，detail 载重试拍数。
+LP_TICKET=O-90058; BR=fix/90058-lrvoid; SHA=$(mk_branch "$BR" w58.txt branch58)
+LP_LSREMOTE_MODE=emptyall LP_LSREMOTE_CMD="bash $T/bin/lsremote_stub.sh" LP_LSREMOTE_SLEEP=0
+LP_CA_MODE=stamp; LP_PUSH_MODE=real; LP_REVIEW="$SHA"; LP_CA_DRIFT=; LP_CA_DRIFT_FILE=
+LP_BIND="$BR|$SHA|direct"
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" != 0 ] && res | grep -q 'verdict=failed step=push' && res | grep -q '重试毕' && ok "ls-remote 恒空重试毕显式败" || { bad "恒空未显式败"; echo "$OUT"; res; }
+! grep -q '落成 支=' "$T/inserts.log" && ok "恒空零簿记(WOUND③不破)" || bad "恒空有簿记"
+[ ! -s "$T/deploy.log" ] && ok "恒空零部署" || bad "恒空有部署"
+LP_LSREMOTE_MODE=ok; LP_LSREMOTE_CMD=""; LP_LSREMOTE_SLEEP=10
 
 echo "════ landpipe_test: $PASS ok / $FAILN fail ════"
 [ "$FAILN" = 0 ]
