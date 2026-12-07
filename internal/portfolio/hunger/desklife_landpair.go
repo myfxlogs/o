@@ -16,10 +16,12 @@ import (
 // O-70300 祖先配对注入缝（constarve 同形——包级覆写锚；生产=宿主
 // 实读 git+/opt/o，o-core 容器无 git 无 /opt/o 时 desklifeGitFn
 // false→祖先径静默退字面匹配零回归，真实拍点=tools/desklifebeat
-// 宿主壳 land_queue 拍内唤）。
+// 宿主壳 land_queue 拍内唤）。desklifeRepo=git 证据域仓径（O-70330
+// dangling 闸同锚——单测覆写指临时仓验真机件）。
 var (
 	desklifeGitFn      func(ctx context.Context) bool                            = defaultDesklifeGit
 	desklifeAncestorFn func(ctx context.Context, anc, desc string) (bool, error) = defaultDesklifeAncestor
+	desklifeRepo                                                                 = constarveRepo
 )
 
 // defaultDesklifeGit 宿主能力闸：git 在场∧/opt/o 仓可解才算数
@@ -28,7 +30,7 @@ func defaultDesklifeGit(ctx context.Context) bool {
 	if _, err := exec.LookPath("git"); err != nil {
 		return false
 	}
-	return exec.CommandContext(ctx, "git", "-C", constarveRepo,
+	return exec.CommandContext(ctx, "git", "-C", desklifeRepo,
 		"rev-parse", "--git-dir").Run() == nil
 }
 
@@ -37,7 +39,7 @@ func defaultDesklifeGit(ctx context.Context) bool {
 // 跳过不配对——merge-base 读本地对象库 fetch 竞态缺席不误放，
 // review-sha-drift-ancestor-semantics 反证条件同口径）。
 func defaultDesklifeAncestor(ctx context.Context, anc, desc string) (bool, error) {
-	err := exec.CommandContext(ctx, "git", "-C", constarveRepo,
+	err := exec.CommandContext(ctx, "git", "-C", desklifeRepo,
 		"merge-base", "--is-ancestor", anc, desc).Run()
 	if err == nil {
 		return true, nil
@@ -78,9 +80,14 @@ func (s *Sensor) deskLandShas(ctx context.Context) (map[string]bool, error) {
 // ProbeDeskLandBeat O-70300 祖先配对宿主拍壳入口：交付实据销同扫——
 // git+/opt/o 在场时 ticketLandState 祖先径生效（o-core 容器内嵌径
 // desklifeGitFn=false 退字面匹配，双跑幂等——closed 闸+销行 append
-// -only 语义不变）。真实拍点=tools/desklifebeat land_queue 拍内唤。
+// -only 语义不变）。O-70330 追加 dangling 销票免疫闸+在飞探同拍
+// （宿主 git 面同闸——容器径整扫秒回零回归）。真实拍点=tools/
+// desklifebeat land_queue 拍内唤。
 func (s *Sensor) ProbeDeskLandBeat(ctx context.Context) error {
-	return s.deskDeliveredSweep(ctx)
+	if err := s.deskDeliveredSweep(ctx); err != nil {
+		return err
+	}
+	return s.deskDanglingSweep(ctx)
 }
 
 // ticketLandState O-46996 落地祖先机检（DB 证据径——o-core 无 git 面）：
@@ -106,8 +113,6 @@ func (s *Sensor) ticketLandState(ctx context.Context, id int64, landShas map[str
 		return false, false // 读败 fail-closed 不销
 	}
 	defer rows.Close()
-	tipKeyRe := regexp.MustCompile(`(?:^|[\s@,，;；()（）])(?:sha=|支尖=|尖末=|尖=)([0-9a-f]{40})(?:[^0-9a-f]|$)`)
-	stampRe := regexp.MustCompile(`check-green-([0-9a-f]{40})(?:[^0-9a-f]|$)`)
 	seen := map[string]bool{}
 	var shas []string
 	for rows.Next() {
@@ -115,15 +120,10 @@ func (s *Sensor) ticketLandState(ctx context.Context, id int64, landShas map[str
 		if rows.Scan(&note) != nil {
 			continue
 		}
-		for _, ms := range [][][]string{
-			tipKeyRe.FindAllStringSubmatch(note, -1),
-			stampRe.FindAllStringSubmatch(note, -1),
-		} {
-			for _, m := range ms {
-				if !seen[m[1]] {
-					seen[m[1]] = true
-					shas = append(shas, m[1])
-				}
+		for _, sha := range deskNoteShas(note) {
+			if !seen[sha] {
+				seen[sha] = true
+				shas = append(shas, sha)
 			}
 		}
 	}
