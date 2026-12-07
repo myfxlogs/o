@@ -58,14 +58,16 @@ o-ops-relay-urgent|oci单元|1min|dev(models)|RSI急件摆渡拍壳——→scri
 o-overwatch|oci单元|6h|dev(models)|外监工哨拍壳——→tools/overwatch监账扫+飞书活卡原刷（部署前工具未落=静默退）
 o-pipewatchdog|oci单元|1min|dev(models)|pipewatch运行面reconcile拍壳——→scripts/pipewatch_reconcile.sh runtime/unit/gen/show/stale五面收敛（O-70160，旧黑箱pipeup/watchdog退役）
 o-research-dispatch|oci单元|15min|dev(models)|研究机触发拍壳——→scripts/cognition/dispatch_research.sh五触发唤研究席会话
+o-review-dispatch|oci单元|15min|dev(models)|复审机触发拍壳——→scripts/cognition/dispatch_review.sh候审集（landq候选域∩有回执∧无独立复审过∧未落地）唤复审席会话（工单O-70370）
 o-unit-watch|oci单元|5min|dev(models)|建制单元本机查件拍壳——→scripts/unit_watch.sh systemctl实查差分落账
 o-worker-dispatch|oci单元|15min|dev(models)|施工机触发拍壳——→scripts/cognition/dispatch_worker.sh OPEN工单唤施工席会话
 o-wakebus|oci单元|常驻(事件驱ev_work+漏唤timer兜底)|dev(models)|工作面唤醒总线——LISTEN ev_work攒批窗→按行(event,note)路由踹o-*-dispatch/o-land-queue单元，派发器幂等自闸（工单O-32300，tools/wakebus+deploy/o-wakebus.service）
 #
-# ── 定时脚本 payload（10 件——deploy oneshot ExecStart scripts/*.sh）──
+# ── 定时脚本 payload（11 件——deploy oneshot ExecStart scripts/*.sh）──
 scripts/audit/dispatch.sh|定时脚本|6h|dev(models)|审计机触发拍本体——域册轮换唤审计会话（o-audit-dispatch.service ExecStart）
 scripts/cognition/dispatch.sh|定时脚本|15min|dev(models)|唤知机触发拍本体——扫信号面达阈→systemd-run单飞唤知会话（o-cognition-dispatch.service ExecStart）
 scripts/cognition/dispatch_research.sh|定时脚本|15min|dev(models)|研究机触发拍本体——五触发（intake_dry/breed_dry/求知票/venue推荐/venue新品新类vcenclass日闸）唤研究席（o-research-dispatch.service ExecStart）
+scripts/cognition/dispatch_review.sh|定时脚本|15min|dev(models)|复审机触发拍本体——landq候选域候审集判（needs_review镜像review_ok+landed_closed剔已落地）→systemd-run单飞唤复审席会话（o-review-dispatch.service ExecStart，工单O-70370）
 scripts/cognition/dispatch_worker.sh|定时脚本|15min|dev(models)|施工机触发拍本体——OPEN工单在案唤施工席会话+亡unit收口壳兜底（o-worker-dispatch.service ExecStart）
 scripts/deploy_watch.sh|定时脚本|15min|dev(models)|部署自醒守望本体——master HEAD vs产线镜像滞差→自动部署/升件+o-core-clean水位（o-deploy-watch.service ExecStart）
 scripts/land_queue.sh|定时脚本|15min|dev(models)|落地队列本体——复审过支→master机械合+merge簿记+D-0048分席闸+在制死亡判官拍（O-69700 constarvebeat自闸~6h）+落地配对祖先拍（O-70300 desklifebeat每拍，同函数hunger探针族）（o-land-queue.service ExecStart）

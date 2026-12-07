@@ -32,12 +32,11 @@ type Runner struct {
 	denyAt        map[int64]time.Time // T-0136 ③拒放冷窗（策略→最近拒放戳）
 	frictionAt    time.Time           // T-0521 摩擦回灌 6h 节拍闸
 	lessonStatsAt time.Time           // O-38942 族尸统计面刷新节流戳
-
-	cfg    *config.Client
-	op     Opener
-	rej    *rejects.Door
-	sensor hungerSensor     // 饥饿感知器（hunger.go 缝定义——默认实件，桩测面覆写）
-	chainV opsChainVerifier // 验链器（hunger.go 缝定义——T-0386 同槽拍，桩测面覆写/置零即跳）
+	cfg           *config.Client
+	op            Opener
+	rej           *rejects.Door
+	sensor        hungerSensor     // 饥饿感知器（hunger.go 缝定义——默认实件，桩测面覆写）
+	chainV        opsChainVerifier // 验链器（hunger.go 缝定义——T-0386 同槽拍，桩测面覆写/置零即跳）
 
 	drillCh chan drillJob       // 工单#45468：probe 演习凭据产线队列（drillfeed.go）
 	drillMu sync.Mutex          // drillAt 节流图互斥（scan 拍/慢拍共踢）
@@ -55,7 +54,7 @@ func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
 			"exec_drill_unshaped", "exec_drill_err",
 			"conf_lb_fail", "entry_cond_defer", "dir_mark_stale", "inst_form_mismatch",
 			"grid_bot_owned", "xvenue_cfd_venue_missing",
-			"stake_yield_stale", "cmc_swap_stale", "paper_control_only"), // O-41370：grid_bot_owned=grid_spot 开仓消费面归 okxgrid.Runner——openLive 跳过计数；xvenue_cfd_venue_missing=O-41383 名册零活 CFD 户 pair skip 计数 // 工单#21612：stake-carry 双腿率缺/陈让位拦词 // T-0521 毕业闸判词拒因；exec_drill_unshaped=#15291 消费域收窄拦词、exec_drill_err=#15292 断库上抛拒因；dir_mark_stale=方向面 MTM 价缺/陈让位（棒1）；inst_form_mismatch=#15943 inst 构型不配族拦词
+			"stake_yield_stale", "cmc_swap_stale", "paper_control_only", "grid_paper_evidence_missing", "grid_paper_bars_missing"), // O-41370：grid_bot_owned=grid_spot 开仓消费面归 okxgrid.Runner——openLive 跳过计数；xvenue_cfd_venue_missing=O-41383 名册零活 CFD 户 pair skip 计数 // 工单#21612：stake-carry 双腿率缺/陈让位拦词 // T-0521 毕业闸判词拒因；exec_drill_unshaped=#15291 消费域收窄拦词、exec_drill_err=#15292 断库上抛拒因；dir_mark_stale=方向面 MTM 价缺/陈让位（棒1）；inst_form_mismatch=#15943 inst 构型不配族拦词
 		sensor: hunger.New(pool, cfg),
 		chainV: opschain.New(pool)}
 }
@@ -135,6 +134,9 @@ func (r *Runner) scan(ctx context.Context) error {
 	}
 	if err := r.basisPaperAccounting(ctx); err != nil {
 		log.Printf("[lifecycle] basis paper 记账败: %v", err) // T-0216 返修①：basis 族记账面补装（非致命——记账败不拖开户/晋升拍）
+	}
+	if err := r.gridPaperAccounting(ctx); err != nil { // O-70410：非致命位同族惯例
+		log.Printf("[lifecycle] grid paper 撮合记账败: %v", err)
 	}
 	if err := r.paperAccounting(ctx); err != nil {
 		return err
