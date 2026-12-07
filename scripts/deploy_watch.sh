@@ -19,6 +19,12 @@ DSN="${FIN_PG_DSN:-$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr
 NOW_EPOCH=${O_DEPLOY_NOW_EPOCH:-$(date +%s)}
 say() { echo "[deploy_watch] $*"; }
 sqlq() { printf '%s' "$1" | sed "s/'/''/g"; } # tolerate: sed 恒 rc0——纯转义器非闸（同 land_queue.sh 件）
+utf8_clip() {
+	python3 -c 'import sys
+n=int(sys.argv[1])
+s=sys.stdin.buffer.read().decode("utf-8","ignore")
+sys.stdout.buffer.write(s[:n].encode("utf-8"))' "$1"
+}
 # ── 工单#25803 心跳面：每拍写 ops_event（seat=DEPLOY event=心跳）──
 # 看门狗=hunger ProbeDeployWatch 读末行龄>45min（3×15min拍距）升
 # deploy_watch_silent——timer死/服务崩/锁卡死=心跳停三因同覆。
@@ -227,7 +233,7 @@ gorun_ff_restart() { # $1=ff 前 sha $2=ff 后 sha ——变更集命中单元�
 		if systemctl --user restart "$unit.service" 2>/dev/null; then
 			if [ -n "$DSN" ]; then
 				psql "$DSN" -c "INSERT INTO ops_event(seat,event,ticket,note)
-					VALUES('DEPLOY','部署','','gorun-restart unit=$unit rc=0 paths=$(sqlq "$paths" | cut -c1-400) base=${prev:0:12} head=${new:0:12}')" >/dev/null 2>&1 \
+					VALUES('DEPLOY','部署','','gorun-restart unit=$unit rc=0 paths=$(sqlq "$paths" | utf8_clip 400) base=${prev:0:12} head=${new:0:12}')" >/dev/null 2>&1 \
 					|| say "gorun-restart 事实行写败（不阻断）"
 			fi
 			say "gorun ff 重启 $unit（paths=$paths）"
@@ -327,7 +333,7 @@ SHORT=${HEAD:0:12}
 TSOUT=$(bash scripts/deploy_tree_sync.sh 2>&1); TSRC=$?
 echo "$TSOUT" | tail -2 | while read -r l; do say "$l"; done
 if [ $TSRC -ne 0 ]; then
-	esc "deploy_tree_sync_fail" "部署/deploy_tree_sync_fail: tree-sync rc=$TSRC（master=$SHORT）尾=$(echo "$TSOUT" | tail -2 | tr '\n' ' ' | cut -c1-160)——谱外件滞 SG synced 树（退避窗内自压重试），不翻部署面判，归唤知会话查 ssh/rsync/水位径"
+	esc "deploy_tree_sync_fail" "部署/deploy_tree_sync_fail: tree-sync rc=$TSRC（master=$SHORT）尾=$(echo "$TSOUT" | tail -2 | tr '\n' ' ' | utf8_clip 160)——谱外件滞 SG synced 树（退避窗内自压重试），不翻部署面判，归唤知会话查 ssh/rsync/水位径"
 fi
 # ── 工单O-70100 pipewatch 运行面 reconcile（与 tree 面同位：master 收敛后、
 # 镜像面各早退判前——黑箱改运行 artifact 任一部署拍即覆回；仓缺件=旧树
@@ -336,7 +342,7 @@ if [ -f scripts/pipewatch_reconcile.sh ]; then
 	PWOUT=$(bash scripts/pipewatch_reconcile.sh 2>&1); PWRC=$?
 	echo "$PWOUT" | tail -2 | while read -r l; do say "$l"; done
 	if [ $PWRC -ne 0 ]; then
-		esc "deploy_pipewatch_sync_fail" "部署/deploy_pipewatch_sync_fail: pipewatch reconcile rc=$PWRC（master=$SHORT）尾=$(echo "$PWOUT" | tail -2 | tr '\n' ' ' | cut -c1-160)——监控运行面未按仓内正本收敛，归唤知会话查 systemd/tmux/拷贝径"
+		esc "deploy_pipewatch_sync_fail" "部署/deploy_pipewatch_sync_fail: pipewatch reconcile rc=$PWRC（master=$SHORT）尾=$(echo "$PWOUT" | tail -2 | tr '\n' ' ' | utf8_clip 160)——监控运行面未按仓内正本收敛，归唤知会话查 systemd/tmux/拷贝径"
 	fi
 fi
 # ── 工单#25903 脏树连拍升件（拒部 esc_row 与滞差探并行不替）：deploy-gate
@@ -345,7 +351,7 @@ fi
 if [ -n "$DSN" ]; then
 	DIRTYN=$(psql "$DSN" -qAt -c "SELECT count(*) FROM ops_event WHERE seat='DEPLOY' AND event='部署' AND note LIKE 'deploy-gate 脏树拒%' AND ts>now()-interval '45 minutes'" 2>/dev/null)
 	case "$DIRTYN" in ''|*[!0-9]*) DIRTYN=0;; esac
-	[ "$DIRTYN" -ge 2 ] && { HB_STATE=脏树连拍; esc "deploy_blocked" "部署/deploy_blocked: 脏树连拍拒部 ${DIRTYN} 次/45min stray=$(git status --porcelain 2>/dev/null | head -8 | tr '\n' ';' | cut -c1-240)——deploy_image 出处闸连拒,归唤知会话清障"; }
+	[ "$DIRTYN" -ge 2 ] && { HB_STATE=脏树连拍; esc "deploy_blocked" "部署/deploy_blocked: 脏树连拍拒部 ${DIRTYN} 次/45min stray=$(git status --porcelain 2>/dev/null | head -8 | tr '\n' ';' | utf8_clip 240)——deploy_image 出处闸连拒,归唤知会话清障"; }
 fi
 if [ -z "$DEPLOYED" ] || [ "${HEAD:0:${#DEPLOYED}}" != "$DEPLOYED" ]; then
 	# 工单#deploy-pipe-tax③镜像面谱系证空（对拍 deploy_oci arm_provably_clean
@@ -478,9 +484,9 @@ if [ -z "$DEPLOYED" ] || [ "${HEAD:0:${#DEPLOYED}}" != "$DEPLOYED" ]; then
 			# 脏树写者归因不再靠事后猜（历史两窗 1dfaa8fcd/67ae07f90f41 写者
 			# 未锁定实证）；截 8 行/240 字防爆 note 面，树径同载（多树并发归因键）。
 			TOP=$(git rev-parse --show-toplevel 2>/dev/null)
-			DIRTY=$(git status --porcelain 2>/dev/null | head -8 | tr '\n' ';' | cut -c1-240)
+			DIRTY=$(git status --porcelain 2>/dev/null | head -8 | tr '\n' ';' | utf8_clip 240)
 			HB_STATE=部署败
-			esc "deploy_blocked" "部署/deploy_blocked: deploy_image rc=$rc（master=$SHORT 待部署）尾=$(echo "$out" | tail -2 | tr '\n' ' ' | cut -c1-120) 树=${TOP:-?} 脏=${DIRTY:-空}——归唤知会话清障（脏树/锁/网）"
+			esc "deploy_blocked" "部署/deploy_blocked: deploy_image rc=$rc（master=$SHORT 待部署）尾=$(echo "$out" | tail -2 | tr '\n' ' ' | utf8_clip 120) 树=${TOP:-?} 脏=${DIRTY:-空}——归唤知会话清障（脏树/锁/网）"
 			exit 1
 		fi
 		HB_STATE=部署成
@@ -527,7 +533,7 @@ if [ -n "$DSN" ]; then
 				# 自伤信号源实证。
 				case "$out" in
 					*部署锁占用*|*抢锁败*) say "臂$arm 撞部署锁（他席在途）——退避让位下拍";;
-					*) esc "oci_arm_deploy_$arm" "部署/oci_arm_deploy: 自动换臂$arm rc=$rc（master=$SHORT 待换）尾=$(echo "$out" | tail -2 | tr '\n' ' ' | cut -c1-120)——归唤知会话清障（锁/ssh路由/环约缺键/健康闸）";;
+					*) esc "oci_arm_deploy_$arm" "部署/oci_arm_deploy: 自动换臂$arm rc=$rc（master=$SHORT 待换）尾=$(echo "$out" | tail -2 | tr '\n' ' ' | utf8_clip 120)——归唤知会话清障（锁/ssh路由/环约缺键/健康闸）";;
 				esac
 				continue
 			fi

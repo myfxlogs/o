@@ -1,0 +1,7 @@
+[Unit]
+Description=o-review-dispatch 复审机触发拍（工单O-70370——候审集在案→单飞复审席会话）
+
+[Service]
+Type=oneshot
+ExecStart=/opt/o/scripts/cognition/dispatch_review.sh
+NoNewPrivileges=true

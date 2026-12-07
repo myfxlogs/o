@@ -15,6 +15,26 @@
 #     inspect 镜像 tag+健康态对拍（SG 白跑 15h 旧件实证面）；
 #   ⑤手工接力——链式单入口，worktree/bootstrap/同步/簿记/部署全机械。
 #
+# 七坑硬化（O-70370——实证伤谱：70340/70360 worktree add 败×4/
+#   check_all红零证据/push拒因不可分诊/簿记写败静默/deploy_verify
+#   假绿/result截断灭迹/bind fetch单发毙/孤儿壳堆积）：
+#   ⑥残壳自清理——die/终态统一 lp_cleanup（worktree remove+prune
+#     +父目录 rmdir），起跑孤儿扫 $WTBASE/*>24h 残壳+prune 注册表；
+#   ⑦失败证据链——易败步输出落 $RDIR/landpipe-<票>-logs/*.log
+#     （check_all/push/deploy/bootstrap/merge），die detail 载 log=
+#     径；result 截断前归档 .prev——上跑败因不灭迹；
+#   ⑧免疫闸静默拒防呆——push rc≠0 按 push.log 拒因分类
+#     （戳拒/形闸/远端拒/网阻/未分诊）入 detail 非「闸拒/网阻」笼统；
+#   ⑨bind fetch 单发毙——首败 sleep3 重试一次再 die（瞬时网络
+#     抖动不再整链死于 step0）；
+#   ⑩簿记写败静默——落成 INSERT 败 escalate 升件（master 已合而
+#     无落成行=§4.5 僵尸票/拒配对断病灶面，say 断流警不够）；
+#   ⑪deploy_verify 假绿——DEP_STATE 改显式变量追踪（原 tail-1
+#     grep 'step=deploy' 会被后写的 deploy_verify 行覆盖/掩蔽
+#     deploy fail——账实分叉面）；
+#   ⑫孤儿壳扫描——会话死/超时杀留下的 $WTBASE/* wt 注册表+目录
+#     双尸，>24h 且无活进程才清（并发在跑件不碰）。
+#
 # 边界：本件=会话道（lane=direct 显式声明）专属机械链——lane=train
 # 归 land_queue 列车、lane 未声明 fail-closed 拒；复审过要件沿用
 # O-70260 祖先语义（尖本体或其祖先证成 sha 在案）。同步段取
@@ -27,7 +47,9 @@
 #   rc1=链断于落成前（步态见 result 文件+ops_event 分步行）。
 # 桩测缝：O_LP_REPO/O_LP_PSQL/O_LP_DSN/O_LP_ENVF/O_LP_CHECK_ALL/
 #   O_LP_PUSH/O_LP_WT/O_LP_LOCK/O_LP_DEPLOY/O_LP_SG/O_LP_SSH/
-#   O_LP_RESULT_DIR/O_LP_SKIP_REVIEW=1（桩测旁路复审闸）。
+#   O_LP_RESULT_DIR/O_LP_SKIP_REVIEW=1（桩测旁路复审闸）/
+#   O_LP_LOGDIR（证据链日志根，缺省 $RDIR/landpipe-<票>-logs）/
+#   O_LP_FETCH（bind fetch 命令串，缺省 git fetch origin -q --prune）。
 set -uo pipefail
 
 TICKET=${1:-}
@@ -35,12 +57,28 @@ SHA_IN=${2:-}
 NODEPLOY=0
 for a in "$@"; do [ "$a" = "--no-deploy" ] && NODEPLOY=1; done
 say() { echo "[landpipe] $*"; }
+wt_busy() { local p c; for p in /proc/[0-9]*/cwd; do c=$(readlink "$p" 2>/dev/null) || continue; case "$c" in "$1"|"$1"/*) return 0;; esac; done; return 1; }
+# 残壳自清理（O-70370⑥）：die/终态统一收工树——wt 拆+注册表
+# prune+父目录 rmdir；WT 空（die 早于建树）即跳。证据链日志在
+# $LOGDIR（$RDIR 域）不随工树灭。
+lp_cleanup() {
+	[ -n "$WT" ] || return 0
+	if wt_busy "$WT"; then
+		say "⚠️ 工树 $WT 有活进程——清理让位（/tmp 代谢兜底）"
+	else
+		git -C "$REPO" worktree remove --force "$WT" >/dev/null 2>&1 || true # tolerate: 拆败=prune/rm 兜底
+		rm -rf "$WT" 2>/dev/null || true # tolerate: rm 败=/tmp 代谢兜底
+	fi
+	git -C "$REPO" worktree prune >/dev/null 2>&1 || true # tolerate: prune 败=注册表残留下拍再清
+	rmdir "$WTBASE/$TICKET" 2>/dev/null || true # tolerate: 非空=logs等留存不强删
+}
 die() { # $1=步名 $2=因由——终态物化三件套（result+ops_event+stderr）后退
 	local step="$1" why="$2"
 	res_line "$step" fail "$why"
 	printf 'verdict=failed step=%s ts=%s\n' "$step" "$(date -Is)" >> "$RES" 2>/dev/null || true # tolerate: verdict 写败=step fail 行已在案
 	ops_row "step=$step state=fail detail=$why"
 	say "❌ $step 败——$why（result=$(res_path)）"
+	lp_cleanup
 	exit "${3:-1}"
 }
 
@@ -62,10 +100,13 @@ BOOTSTRAP="${O_LP_BOOTSTRAP:-bash scripts/bootstrap_worktree.sh}"
 DEPLOY="${O_LP_DEPLOY:-bash scripts/deploy_at_sha.sh}"
 SG="${O_LP_SG:-root@192.229.85.35}"
 SSH="${O_LP_SSH:-ssh}"
+FETCH="${O_LP_FETCH:-git fetch origin -q --prune}"
 WTBASE="${O_LP_WT:-/tmp/o-landpipe}"
 LOCK="${O_LP_LOCK:-/tmp/o-landpipe-$TICKET.lock}"
 RDIR="${O_LP_RESULT_DIR:-/tmp}"
-mkdir -p "$RDIR" 2>/dev/null || true # tolerate: 建败=/tmp 恒在案或 res 写败降级 stdout
+LOGDIR="${O_LP_LOGDIR:-$RDIR/landpipe-$TICKET-logs}"
+WT="" # tolerate: die 早于 §2 建树——lp_cleanup 空值即跳
+mkdir -p "$RDIR" "$LOGDIR" 2>/dev/null || true # tolerate: 建败=/tmp 恒在案或 res/log 写败降级 stdout
 res_path() { echo "$RDIR/landpipe-$TICKET.result"; }
 RES="$(res_path)"
 BR_SAFE_RE='^[A-Za-z0-9][A-Za-z0-9._/-]*$'
@@ -87,11 +128,27 @@ bre_esc() { printf '%s' "$1" | sed 's/[][\\.*^$()+?{}|]/\\&/g'; }
 
 exec 9>"$LOCK"
 flock -n 9 || { echo "❌ [landpipe] 他实例在途——让位（锁=$LOCK）" >&2; exit 1; }
+# 上跑 result 归档（O-70370⑦——:> 截断灭迹：败跑证据链不断）
+[ -s "$RES" ] && mv "$RES" "$RES.prev" 2>/dev/null || true # tolerate: mv 败=旧档仍在原位被截断，下拍再归
 : > "$RES" # tolerate: 截断败=append 续写，旧行仍在案
 res_line "start" ok "sha=$SHA_IN nodeploy=$NODEPLOY"
 
 cd "$REPO" || die bind "仓径不可达 $REPO"
-git fetch origin -q --prune 2>/dev/null || die bind "fetch 败——远端真态不可知"
+# 孤儿壳起跑扫（O-70370⑫）：会话死/超时杀留 $WTBASE/* wt 双尸——
+# >24h 且目录内无活进程才清（并发在跑件不碰；git worktree prune
+# 清「目录已无注册表尚存」反向尸）。
+find "$WTBASE" -mindepth 1 -maxdepth 1 -type d -mmin +1440 2>/dev/null \
+	| while IFS= read -r _od; do
+		wt_busy "$_od" && continue # tolerate: 活进程占用=让位不碰
+		[ -d "$_od/wt" ] && git worktree remove --force "$_od/wt" >/dev/null 2>&1 || true # tolerate: 拆败=rm 兜底+下拍再扫
+		git worktree remove --force "$_od" >/dev/null 2>&1 || true # tolerate: _od 本体即 wt 形兼容
+		rm -rf "$_od" 2>/dev/null || true # tolerate: rm 败=孤儿留存下拍再扫（非失败面=清扫尽力径）
+	done
+git worktree prune >/dev/null 2>&1 || true # tolerate: prune 败=注册表残留下拍再清
+# bind fetch 单发毙根修（O-70370⑨）：瞬时网络抖动 sleep3 重试一次
+bash -c "$FETCH" 2>/dev/null \
+	|| { sleep 3; bash -c "$FETCH" 2>/dev/null; } \
+	|| die bind "fetch 败——远端真态不可知（重试一次仍败）"
 GD=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) # tolerate: 败=空→戳判恒缺 fail-closed
 
 # go 工具径自足（同 land_queue/deploypipe#25880 径）。
@@ -140,16 +197,18 @@ ops_row "step=bind state=ok br=$BR lane=$BLANE"
 # ── 2 工树：本件专属 detached wt（不碰会话在制树——支不双 checkout）─
 WT="$WTBASE/$TICKET/wt"
 if [ -d "$WT" ]; then
-	wt_busy() { local p c; for p in /proc/[0-9]*/cwd; do c=$(readlink "$p" 2>/dev/null) || continue; case "$c" in "$1"|"$1"/*) return 0;; esac; done; return 1; }
 	wt_busy "$WT" && die sync "工树 $WT 有活进程——让位人工"
 	git worktree remove --force "$WT" >/dev/null 2>&1 || true # tolerate: 拆旧树败=下行 add 撞径显报
 	rm -rf "$WTBASE/$TICKET" 2>/dev/null || true # tolerate: rm 败=tmp 代谢兜底
 fi
+# 「目录亡注册表在」反向尸——prune 后 add 不再撞 already registered
+# （O-70370⑥：70340/70360 worktree add 败×4 实证面）。
+git worktree prune >/dev/null 2>&1 || true # tolerate: prune 败=add 自显报
 mkdir -p "$WTBASE/$TICKET" 2>/dev/null || die sync "wt 基目录建败 $WTBASE/$TICKET"
-git worktree add --detach "$WT" "$SHA_IN" >/dev/null 2>&1 \
-	|| die sync "worktree add 败 $WT @ ${SHA_IN:0:12}"
-( cd "$WT" && bash "$REPO/scripts/bootstrap_worktree.sh" >/dev/null 2>&1 ) \
-	|| die sync "bootstrap_worktree 败——gen/dist 缺则 check_all 必炸"
+git worktree add --detach "$WT" "$SHA_IN" >"$LOGDIR/wt.log" 2>&1 \
+	|| die sync "worktree add 败 $WT @ ${SHA_IN:0:12} log=$LOGDIR/wt.log"
+( cd "$WT" && bash "$REPO/scripts/bootstrap_worktree.sh" >"$LOGDIR/bootstrap.log" 2>&1 ) \
+	|| die sync "bootstrap_worktree 败——gen/dist 缺则 check_all 必炸 log=$LOGDIR/bootstrap.log"
 res_line wt ok "$WT"
 
 # ── 3 同步：origin/master 非 TIP 祖先→merge --no-ff（冲突即停报）───
@@ -161,17 +220,18 @@ if ! git merge-base --is-ancestor origin/master "$SHA_IN" 2>/dev/null; then
 冲突即停报不自动瞎合。
 
 坑处置:合流机械步——判词承支尖commit体，无新坑"
-	if ( cd "$WT" && git merge --no-ff -m "$SMSG" origin/master >/dev/null 2>&1 ); then
+	if ( cd "$WT" && git merge --no-ff -m "$SMSG" origin/master >"$LOGDIR/sync-merge.log" 2>&1 ); then
 		M=$(git -C "$WT" rev-parse HEAD 2>/dev/null) # tolerate: 败=空串落下行判拒
 		[ -n "$M" ] && [ "$M" != "$SHA_IN" ] \
 			|| die sync "重并后 HEAD 不可解/未变(Already-up-to-date 竞动)"
 	else
 		( cd "$WT" && git merge --abort >/dev/null 2>&1 ) || true # tolerate: abort 败=本不在 merge 态
+		CONFL=$(cd "$WT" && git diff --name-only --diff-filter=U 2>/dev/null | paste -sd, -) # tolerate: 败=空串不阻
 		bash "$REPO/scripts/cognition/escalate.sh" '探测席' '' '部署' \
 			"landpipe_conflict_${TICKET}" "部署/landpipe_conflict/$TICKET" \
-			"landpipe $TICKET 支=$BR 尖=${SHA_IN:0:12} 对 origin/master 机械合冲突——语义裁决归会话/唤知" \
+			"landpipe $TICKET 支=$BR 尖=${SHA_IN:0:12} 对 origin/master 机械合冲突 files=${CONFL:-?}——语义裁决归会话/唤知" \
 			>/dev/null 2>&1 || true # tolerate: 升件末环——写败无二级径
-		die sync "对 origin/master 合冲突已 abort+升件——语义裁决归会话"
+		die sync "对 origin/master 合冲突已 abort+升件 files=${CONFL:-?} log=$LOGDIR/sync-merge.log——语义裁决归会话"
 	fi
 fi
 res_line sync ok "M=$M"
@@ -186,8 +246,8 @@ if [ -f "$STAMP" ]; then
 fi
 if [ "$_sage" -gt "$STAMP_FRESH_S" ]; then
 	[ -n "$GD" ] && rm -f "$STAMP" 2>/dev/null || true # tolerate: 删败=check_all 戳域锁内复用旧戳下拍重估
-	( cd "$WT" && bash -c "$CHECK_ALL" ) >/dev/null 2>&1 \
-		|| die verify "check_all 红（wt=$WT M=${M:0:12}）——闸不过不落地"
+	( cd "$WT" && bash -c "$CHECK_ALL" >"$LOGDIR/check_all.log" 2>&1 ) \
+		|| { CFL=$(grep -E 'FAIL|✗|❌' "$LOGDIR/check_all.log" 2>/dev/null | tail -3 | paste -sd'|' -); die verify "check_all 红（wt=$WT M=${M:0:12}）log=$LOGDIR/check_all.log fail=${CFL:-?}——闸不过不落地"; }
 fi
 [ -n "$GD" ] && [ -f "$STAMP" ] \
 	|| die verify "裸戳缺席 $STAMP——check-green-<全sha> 精确路径判据（禁 glob：.mode 中途件不算戳）"
@@ -212,8 +272,17 @@ ops_row "step=review state=ok"
 # ── 6 落地：ff 预检→push→ls-remote 对拍（WOUND③——簿记在对拍后）───
 git merge-base --is-ancestor origin/master "$M" 2>/dev/null \
 	|| die push "M=$M 非 ff 形（origin/master 非其祖先）——同步段未竟"
-( cd "$REPO" && bash -c "$PUSH_CMD origin $M:master" ) >/dev/null 2>&1 \
-	|| die push "git_push rc≠0（M=${M:0:12}→master）——闸拒/网阻，未簿记"
+( cd "$REPO" && bash -c "$PUSH_CMD origin $M:master" ) >"$LOGDIR/push.log" 2>&1 \
+	|| { # 免疫闸静默拒防呆（O-70370⑧）：按 push.log 拒因分类入 detail
+		PWHY="未分诊"
+		if grep -qE '无绿戳|绿戳已陈|check-green' "$LOGDIR/push.log" 2>/dev/null; then PWHY="戳拒(无/陈绿戳)"
+		elif grep -qE '形闸|票号|支名字符' "$LOGDIR/push.log" 2>/dev/null; then PWHY="形闸拒"
+		elif grep -qE 'non-fast-forward|fetch first|stale|behind' "$LOGDIR/push.log" 2>/dev/null; then PWHY="远端拒(非ff/竞动)"
+		elif grep -qE 'Could not resolve|timed out|Connection refused|Network is unreachable|Temporary failure' "$LOGDIR/push.log" 2>/dev/null; then PWHY="网阻"
+		fi
+		PLAST=$(tail -2 "$LOGDIR/push.log" 2>/dev/null | paste -sd'|' -)
+		die push "git_push rc≠0 拒因=$PWHY（M=${M:0:12}→master）last=${PLAST:-?} log=$LOGDIR/push.log——未簿记"
+	}
 REMOTE_M=$(git ls-remote origin master 2>/dev/null | awk '{print $1}')
 [ "$REMOTE_M" = "$M" ] \
 	|| die push "ls-remote 对拍不符 remote=${REMOTE_M:-?}≠M=${M:0:12}——推报成功但远端未含，簿记拒落（WOUND③实证面）"
@@ -223,39 +292,55 @@ ops_row "step=push state=ok remote_master=${M:0:12}"
 
 # ── 7 簿记：落成行——只在 ls-remote 实证后（物理不可能假账）───────
 N=$(printf '%s' "落成 支=$BR 尖=$SHA_IN merge=$M 径=landpipe(O-70320链式固化)——ff合master+ls-remote对拍实证,会话零陪跑" | sed "s/'/''/g")
-[ -n "$DSN" ] && "$PSQL" "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
-	VALUES('落地件','落地','$TICKET','$N')" >/dev/null 2>&1 \
-	|| say "落成行写败（断流警——远端已合,簿记欠账下拍补）"
+if [ -n "$DSN" ] && ! "$PSQL" "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
+	VALUES('落地件','落地','$TICKET','$N')" >/dev/null 2>&1; then
+	# 簿记写败静默根修（O-70370⑩）：远端已合而落成行缺=§4.5 僵尸票/
+	# landq 拒配对断病灶——say 断流警不够，escalate 升件逼会话补账。
+	bash "$REPO/scripts/cognition/escalate.sh" '探测席' '' '部署' \
+		"landpipe_bookfail_${TICKET}" "部署/landpipe_bookfail/$TICKET" \
+		"landpipe $TICKET merge=${M:0:12} 已上 master 但落成行 INSERT 败——簿记欠账须补落成支=$BR 尖=$SHA_IN merge=$M" \
+		>/dev/null 2>&1 || true # tolerate: 升件末环——写败无二级径
+	say "⚠️ 落成行写败已升件——远端已合,簿记欠账"
+fi
 res_line book ok "merge=$M"
 ops_row "step=book state=ok merge=$M"
 
 # ── 8 部署：deploy_at_sha 显式 sha+SG 镜像/健康对拍（WOUND④）───────
+DEP_STATE="skip"
 if [ "$NODEPLOY" = 1 ]; then
 	res_line deploy skip "--no-deploy"
 	ops_row "step=deploy state=skip"
 else
-	O_DEPLOY_AT_REPO="$REPO" bash -c "$DEPLOY $M" >/dev/null 2>&1 \
-		|| { res_line deploy fail "deploy_at_sha rc≠0（sha=$M 显式实参）"; ops_row "step=deploy state=fail sha=$M"; say "⚠️ 落成已立但部署败——追 deploy_at_sha 输出"; }
-	# 部署后 SG 对拍：镜像 tag==o-core:<M12> ∧ 健康态∈{healthy,none}
-	INS=$($SSH "$SG" "docker inspect o-core --format '{{.Config.Image}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}'" 2>/dev/null || true) # tolerate: ssh 败=空串落下行判拒
-	EXP="o-core:${M:0:12}"
-	case "$INS" in
-		"$EXP|healthy"|"$EXP|none")
-			res_line deploy ok "image=$EXP health=${INS##*|}"
-			ops_row "step=deploy state=ok image=$EXP";;
-		"")
-			res_line deploy_verify fail "ssh 对拍无回包"
-			ops_row "step=deploy_verify state=fail";;
-		*)
-			res_line deploy_verify fail "SG 实况=$INS 期望=$EXP|healthy——白跑旧件实证面"
-			ops_row "step=deploy_verify state=fail actual=$INS";;
-	esac
+	# deploy_verify 假绿根修（O-70370⑪）：DEP_STATE 显式变量追踪——
+	# 原 tail-1 grep 'step=deploy' 会被后写 deploy_verify 行覆盖/掩蔽
+	# deploy fail（deploy_at_sha 败后对拍 ok 反写 deploy ok=账实分叉）。
+	O_DEPLOY_AT_REPO="$REPO" bash -c "$DEPLOY $M" >"$LOGDIR/deploy.log" 2>&1 \
+		|| { DEP_STATE="fail"; res_line deploy fail "deploy_at_sha rc≠0（sha=$M 显式实参）log=$LOGDIR/deploy.log"; ops_row "step=deploy state=fail sha=$M"; say "⚠️ 落成已立但部署败——追 deploy_at_sha 输出 log=$LOGDIR/deploy.log"; }
+	if [ "$DEP_STATE" != "fail" ]; then
+		DEP_STATE="ok"
+		# 部署后 SG 对拍：镜像 tag==o-core:<M12> ∧ 健康态∈{healthy,none}
+		INS=$($SSH "$SG" "docker inspect o-core --format '{{.Config.Image}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}'" 2>/dev/null || true) # tolerate: ssh 败=空串落下行判拒
+		EXP="o-core:${M:0:12}"
+		case "$INS" in
+			"$EXP|healthy"|"$EXP|none")
+				res_line deploy ok "image=$EXP health=${INS##*|}"
+				ops_row "step=deploy state=ok image=$EXP";;
+			"")
+				DEP_STATE="verify_fail"
+				res_line deploy_verify fail "ssh 对拍无回包"
+				ops_row "step=deploy_verify state=fail";;
+			*)
+				DEP_STATE="verify_fail"
+				res_line deploy_verify fail "SG 实况=$INS 期望=$EXP|healthy——白跑旧件实证面"
+				ops_row "step=deploy_verify state=fail actual=$INS";;
+		esac
+	fi
 fi
 
 # ── 终态 ────────────────────────────────────────────────────────
-DEP_STATE=$(tail -20 "$RES" 2>/dev/null | grep 'step=deploy' | tail -1 | sed 's/.*state=\([a-z]*\).*/\1/') # tolerate: res 读败=空串落下行判拒
 printf 'verdict=landed sha=%s merge=%s deploy=%s ts=%s\n' "$SHA_IN" "$M" "${DEP_STATE:-?}" "$(date -Is)" >> "$RES"
 ops_row "verdict=landed merge=$M deploy=${DEP_STATE:-?}"
 say "✅ 落成 $BR 尖=${SHA_IN:0:12} merge=${M:0:12} deploy=${DEP_STATE:-?}（result=$RES）"
-[ "$DEP_STATE" = "fail" ] && exit 2
+lp_cleanup
+case "$DEP_STATE" in fail|verify_fail) exit 2;; esac
 exit 0

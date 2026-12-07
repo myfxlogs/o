@@ -119,16 +119,16 @@ run_gate cognition
 grep -q "budget_admit" "$T/psql.log" && grep -q "sessions=1/12" "$T/psql.log" \
 	&& ok "admit 行载 sessions=1/12 机读" || bad "admit 行缺/计数错"
 
-# ⑦ 六类 dispatcher 旁路普查——唯一入口+零第二套判径
+# ⑦ 七类 dispatcher 旁路普查——唯一入口+零第二套判径
 for d in cognition/dispatch.sh cognition/dispatch_worker.sh cognition/dispatch_self.sh \
-         cognition/dispatch_research.sh cognition/dream.sh audit/dispatch.sh; do
+         cognition/dispatch_research.sh cognition/dispatch_review.sh cognition/dream.sh audit/dispatch.sh; do
 	n=$(grep -c "budget_gate.sh" "$HERE/../$d")
 	[ "$n" -ge 1 ] && ok "$d 挂统一闸" || bad "$d 缺 budget_gate 调用"
 done
-# systemd-run 只许在五 dispatcher+land_queue(部署机械件,非LLM唤起径)——
+# systemd-run 只许在六 dispatcher+land_queue(部署机械件,非LLM唤起径)——
 # 唤起径全数过闸后无旁路 spawn 点。
 SPAWN=$(grep -rlnE --include='*.sh' '^[[:space:]]*systemd-run[[:space:]]' "$HERE" "$HERE/../audit" | sort)
-EXTRA=$(printf '%s\n' "$SPAWN" | grep -v "dispatch.sh\|dispatch_worker.sh\|dispatch_self.sh\|dispatch_research.sh\|cognition/dream.sh" || true) # tolerate: 白名单全盖时 grep -v 退1 属合法（零逃逸=目标态）——非失败面;dream.sh=O-60770 过闸后 spawn 的第六类 dispatcher
+EXTRA=$(printf '%s\n' "$SPAWN" | grep -v "dispatch.sh\|dispatch_worker.sh\|dispatch_self.sh\|dispatch_research.sh\|dispatch_review.sh\|cognition/dream.sh" || true) # tolerate: 白名单全盖时 grep -v 退1 属合法（零逃逸=目标态）——非失败面;dream.sh=O-60770 过闸后 spawn 的第六类 dispatcher;dispatch_review.sh=O-70370 复审机第七类
 [ -z "$EXTRA" ] && ok "唤起径 systemd-run 面=五 dispatcher 全数过闸" || bad "旁路 spawn 件: $EXTRA"
 
 # ⑧ dispatcher 级桩跑:autonomy=false→零 systemd-run 零唤起行
