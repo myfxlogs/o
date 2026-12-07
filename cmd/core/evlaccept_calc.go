@@ -11,30 +11,47 @@ import (
 	"o/internal/portfolio/evladder"
 )
 
-// evlHistOf 滞回史复算——evlHistory 内存孪生（notes=严格早于被审帧的
-// 历史行，新→旧，≤12 行窗；prev=首个命中段 sug，streak=连续 rsug≥
-// target 拍数，族缺席=史断）。
-func evlHistOf(notes []string, key string, target, upHold int) (int, int) {
-	prev, streak := -1, 0
-	for _, note := range notes {
-		seg, ok := evlParseSegs(note)[key]
+// evlFrame 量表帧史行（新→旧）——id=行序（严格早于判据同旧 id 序）、
+// ts=unix 秒（墙钟判据原料），segs=族键→k=v 图（evlParseSegs 产物——
+// 帧频由指纹闸驱动非定拍）。
+type evlFrame struct {
+	id   int64
+	ts   int64
+	segs map[string]map[string]string
+}
+
+// evlHistOf 滞回史复算——evlHistory 的内存孪生（O-70500 墙钟裁定：
+// 判据=连续 rsug≥target 帧首末跨度≥th.UpHoldHours，Frames 连拍数
+// 退为注记非判据；族缺席/异形=断连保守向）。frames=严格早于被审帧
+// 的历史行新→旧；nowTS=被审帧自身 ts（当前帧=滞回窗末帧）。
+// 返回 prev=首个命中段 sug、hold=滞回窗证据供 NextTier。
+func evlHistOf(frames []evlFrame, key string, target int, nowTS int64, th evladder.Thresh) (int, evladder.HoldWin) {
+	prev, hold := -1, evladder.HoldWin{}
+	firstTS := nowTS // 零连拍=当前帧自成首末（span=0 恒拦升）
+	need := int64(th.UpHoldHours) * 3600
+	for _, f := range frames {
+		seg, ok := f.segs[key]
 		if !ok {
-			break // 族缺席=史断
+			break // 族缺席=连断
 		}
-		rsug := evladder.TierRank(seg["rsug"])
+		rSug := evladder.TierRank(seg["rsug"])
 		if prev < 0 {
 			prev = evladder.TierRank(seg["sug"])
 		}
-		if streak >= upHold {
-			break
+		if rSug < target {
+			break // 非≥target=连断
 		}
-		if rsug >= target {
-			streak++
-		} else {
-			break
+		hold.Frames++
+		firstTS = f.ts // 本帧合格——首帧候选向老推进
+		if nowTS-firstTS >= need {
+			hold.SpanS = nowTS - firstTS
+			hold.Frames++ // +当前帧（注记位）
+			return prev, hold
 		}
 	}
-	return prev, streak
+	hold.SpanS = nowTS - firstTS
+	hold.Frames++ // +当前帧（注记位）
+	return prev, hold
 }
 
 // evlSegIn 段字段→Input 重建——NaN 原样不虚构；WindowDays=cfg 同源值；
@@ -81,13 +98,14 @@ func atofOr(s string, def float64) float64 {
 
 // evlRecomputeFam 单族单帧复算对拍——重建 Input→Level/Suggest/NextTier
 // 重走，对拍 emitted lvl/rsug/sug；ok=false=段解析异常（对拍目标异形）。
+// hist=严格早于本帧的历史帧（新→旧），frameTS=被审帧自身 ts。
 // 返回：fields=异字段 csv（空=match）, in=重建输入（旗标原料）。
-func evlRecomputeFam(kv map[string]string, hist []string, cfg evladderCfg) (fields []string, in evladder.Input, ok bool) {
+func evlRecomputeFam(kv map[string]string, hist []evlFrame, frameTS int64, cfg evladderCfg) (fields []string, in evladder.Input, ok bool) {
 	in = evlSegIn(kv, cfg)
 	lvl, _ := evladder.Level(in, cfg.th)
 	raw := evladder.Suggest(lvl, in, cfg.th)
-	prev, streak := evlHistOf(hist, kv["fam"], raw, cfg.th.UpHoldBeats)
-	sug := evladder.NextTier(prev, raw, streak, cfg.th)
+	prev, hold := evlHistOf(hist, kv["fam"], raw, frameTS, cfg.th)
+	sug := evladder.NextTier(prev, raw, hold, cfg.th)
 	lv, err := strconv.Atoi(kv["lvl"])
 	rs, su := evladder.TierRank(kv["rsug"]), evladder.TierRank(kv["sug"])
 	if err != nil || rs < 0 || su < 0 {
