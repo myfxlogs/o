@@ -215,3 +215,35 @@ func TestFasttrackProbeArmedNoOpen(t *testing.T) {
 		t.Fatalf("entry_cond_defer 应计延评: delta=%d", got)
 	}
 }
+
+// O-79253 验收锚：fasttrack dir_perp_mom probe 即使 latest funding 已翻面，
+// openProbe 也不套收租族 lifetimeOK——dir 排除在 funding_flip 域外，信号续存+
+// 执行侧闸过即开；翻面成本归入账/dirTrig/复盘裁生死。
+func TestFasttrackDirFundingFlipDoesNotBlockOpen(t *testing.T) {
+	ctx, pool, cfg := setup(t)
+	inst := "FT6-USDT-SWAP"
+	ftClean(t, ctx, pool, inst)
+	ftCfg(t, ctx, pool, cfg, true)
+	fo := &fakeOpener{}
+	r := NewRunner(pool, cfg).AttachOpener(fo)
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,criteria,direction,venue,entered_at)
+		VALUES($1,'dir_perp_mom','probe',50,'{"fasttrack":true,"min_hours":0,"min_net":0,"max_dd":5}'::jsonb,'long_perp','okx',now())`, inst); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_opp_eval(inst_id,template,direction,net_apr,verdict,legs,evidence)
+		VALUES($1,'dir_perp_mom','long_perp',10,'proposed','{}','{}')`, inst); err != nil {
+		t.Fatal(err)
+	}
+	// long_perp 遇正 funding=付租翻面形；若误套 lifetimeOK 会拒开。
+	if _, err := pool.Exec(ctx, `INSERT INTO md_funding(ts,inst_id,funding_rate,next_funding_rate)
+		VALUES(now(),$1,0.0008,0.0008)`, inst); err != nil {
+		t.Fatal(err)
+	}
+	seedAllCellsGreen(t, ctx, r)
+	if err := r.scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(fo.calls) != 1 {
+		t.Fatalf("dir fasttrack 翻面不应被 funding 闸拦截: calls=%d", len(fo.calls))
+	}
+}

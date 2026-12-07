@@ -116,11 +116,11 @@ func (r *Runner) openLive(ctx context.Context) {
 			continue
 		}
 		// T-0202：funding 闸按模板域生效——lifetimeOK/breakevenOK 钦定语义
-		// =funding-hedge 系（perp 空+现货多家族）专属；dcd_call 等无 funding
-		// 腿模板跳闸（模板域错配=全谱 live 零开仓病灶根治）。
-		// T-0392：族属判据归并 execfam.FundingHedge 唯一真源（行情腿派生臂
-		// /覆盖探针同册——本地清单删除防双源漂移）。
-		if execfam.FundingHedge(c.spec.Template) {
+		// =funding_flip 适用族（纯收租命题）专属；dcd_call/dir 等无收租命题
+		// 模板跳闸（模板域错配=全谱 live 零开仓/开即秒平病灶根治）。
+		// T-0392/O-79253：族属判据归并 execfam.FundingFlip 唯一真源（openLive/
+		// openProbe/guard 三口同读——本地清单删除防双源漂移）。
+		if execfam.FundingFlip(c.spec.Template) {
 			// T-0103 ①开平判据对偶化：开仓评估含「预测持仓寿命 ≥ 最短窗」——
 			// 平闸 funding 翻面判据（latest+next 双口径）开时同测：开即翻=
 			// 寿命低于一个结算窗=开闸拒，fin_opp_eval 落 rejected/lifetime_below_min。

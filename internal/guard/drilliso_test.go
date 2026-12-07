@@ -47,12 +47,12 @@ func mkPositionTpl(t *testing.T, ctx context.Context, w *Warden, tpl, stratState
 	return posID, stratID
 }
 
-// 锚①：生产域 warden 不见演习仓——同款 funding_flip 触发件下 simdrill
+// 锚①：生产域 warden 不见演习仓——同款 max_hold 触发件下 simdrill
 // 仓行零照护（零平仓执行、零 guard_close 行、仓态原样）。
 func TestDrillPosExcludedFromProd(t *testing.T) {
 	ctx, w, fx := setup(t)
 	seedFacts(t, ctx, w, -0.001)
-	posID, _ := mkPositionTpl(t, ctx, w, "simdrill_dir", "live", 1, time.Now())
+	posID, _ := mkPositionTpl(t, ctx, w, "simdrill_dir", "live", 1, time.Now().Add(-100*time.Hour))
 	if err := w.scanOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -71,12 +71,12 @@ func TestDrillPosExcludedFromProd(t *testing.T) {
 	}
 }
 
-// 锚②：scoped warden 只照护己 strategy——己仓照平（funding_flip），
+// 锚②：scoped warden 只照护己 strategy——己仓照平（max_hold），
 // 他 strategy 生产仓零触（双向隔离另一向）。
 func TestDrillScopedWardenOnlyOwn(t *testing.T) {
 	ctx, w, fx := setup(t)
 	seedFacts(t, ctx, w, -0.001)
-	drillPos, drillStrat := mkPositionTpl(t, ctx, w, "simdrill_dir", "live", 1, time.Now())
+	drillPos, drillStrat := mkPositionTpl(t, ctx, w, "simdrill_dir", "live", 1, time.Now().Add(-100*time.Hour))
 	prodPos, _ := mkPositionTpl(t, ctx, w, "guard-test", "live", 1, time.Now())
 	w.OnlyStrategy(drillStrat)
 	if err := w.scanOnce(ctx); err != nil {

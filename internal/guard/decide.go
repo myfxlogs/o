@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"o/internal/platform/decision"
+	"o/internal/platform/execfam"
 )
 
 // closeTrig 平仓触发件（kind=触发词留痕沿用；reason=触发判据+实况人读串；
@@ -24,8 +25,14 @@ type closeTrig struct {
 // evaluate 触发判序（单仓单触发，先到先平）：funding 翻面→delta 漂移→持仓超龄
 // →策略降级/退役联动。判据键缺=fail-closed 跳过+计数；事实行缺=计数不误判。
 func (w *Warden) evaluate(ctx context.Context, p posRow, legs legSet) closeTrig {
-	// ① funding 翻面：最新 funding 与开仓方向异号且超 guard.flip_bps。
-	if flipBps, err := w.getF("guard.flip_bps"); err != nil {
+	// ① funding 翻面：只对 funding_flip 适用族（execfam 单源——纯收租命题）
+	// 生效。dir 方向族 funding 是持仓成本非命题本体，翻面不单独硬平。
+	if p.stratTmpl == "" {
+		w.rej.Inc("facts_missing")
+		w.note("facts_missing:funding_flip_domain", fmt.Sprintf("仓 %d 策略模板缺——funding_flip 域不可证跳过", p.id))
+	} else if !execfam.FundingFlip(p.stratTmpl) {
+		// 域外族跳判（方向/basis/DCD 等）——费用归记账与族自带出场判据。
+	} else if flipBps, err := w.getF("guard.flip_bps"); err != nil {
 		w.rej.Inc("missing_param")
 		w.note("missing_param:flip", fmt.Sprintf("仓 %d guard.flip_bps 读败——判据链跳过: %v", p.id, err))
 	} else if rate, ok := w.latestFunding(ctx, p.inst); !ok {

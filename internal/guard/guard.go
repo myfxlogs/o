@@ -153,6 +153,7 @@ type posRow struct {
 	opened               time.Time
 	attempts             int64
 	stratState           string
+	stratTmpl            string
 }
 
 // scanOnce 一轮哨戒：回撤硬线先判（账本级——触线即落闸全平，优先于单仓触发），
@@ -170,7 +171,7 @@ func (w *Warden) scanOnce(ctx context.Context) error {
 	}
 	rows, err := w.pool.Query(ctx, `
 		SELECT p.id, p.execution_id, p.strategy_ref, p.inst_id, p.notional_usd, p.opened_at,
-		       COALESCE(g.attempts,0), COALESCE(s.state,'')
+		       COALESCE(g.attempts,0), COALESCE(s.state,''), COALESCE(s.template_ref,'')
 		FROM fin_position p
 		LEFT JOIN fin_guard_close g ON g.position_id = p.id
 		LEFT JOIN fin_strategy s ON s.id = p.strategy_ref
@@ -186,7 +187,7 @@ func (w *Warden) scanOnce(ctx context.Context) error {
 	for rows.Next() {
 		var p posRow
 		if err := rows.Scan(&p.id, &p.execID, &p.stratRef, &p.inst, &p.notional, &p.opened,
-			&p.attempts, &p.stratState); err != nil {
+			&p.attempts, &p.stratState, &p.stratTmpl); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan row: %w", err)
 		}

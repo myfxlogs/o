@@ -113,6 +113,9 @@ internal/risk -> internal/platform/roster
 internal/risk -> internal/platform/legset
 internal/guard -> internal/platform/config
 internal/guard -> internal/platform/legset
+# O-79253：execfam=platform 层执行族册唯一真源；guard 读 FundingFlip
+# 平闸适用族与 lifecycle 两口同源（非 portfolio 反向依赖）。
+internal/guard -> internal/platform/execfam
 internal/guard -> internal/platform/rejects
 internal/guard -> internal/platform/roster
 internal/guard -> internal/risk
