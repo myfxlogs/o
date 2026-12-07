@@ -220,6 +220,7 @@ fi
   step "ops-writepath"; bash scripts/check_ops_event_writepath.sh   || fail "升件写径白名单闸红"
   step "queue-birth"; bash scripts/check_queue_birth.sh              || fail "消费面出生闸红"
   step "funnel-census"; bash scripts/check_funnel_census.sh          || fail "家族普查闸红"
+  step "claim-sync"; bash scripts/check_claim_sync.sh                || fail "claim面同步对拍闸红（O-53498）"
   # 子壳收口补末步耗时——_SPREV/_ST0 为壳内态父壳不可见，各 step()
   # 已把前步落 TSV，本行只结 funnel-census 悬账（原径由测试段首个
   # step() 顺带结算——子壳化后须显式收；顺带修正原归并口径：
