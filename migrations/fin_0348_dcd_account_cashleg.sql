@@ -1,5 +1,5 @@
--- depends_on: fin_0346_ticketdesk_balance.sql
--- fin_0347_dcd_account_cashleg.sql —— 工单#68901 DCD 账户级簿记语义根修：
+-- depends_on: fin_0347_self_budget_floor.sql
+-- fin_0348_dcd_account_cashleg.sql —— 工单#68901 DCD 账户级簿记语义根修：
 --
 -- ①写入归户根修：okx dcd_out/dcd_in=申购扣款/结算回款本金现金腿，真实
 --   落账户=资金来源/回款户 okx:funding；okx:dcd 户只持 dcd_baseline
