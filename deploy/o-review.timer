@@ -1,0 +1,10 @@
+[Unit]
+Description=o-review.timer 复审机拍（候审集驱动——15min 扫 landq 候选域唤复审席会话）
+
+[Timer]
+OnBootSec=6min
+OnUnitActiveSec=15min
+Unit=o-review-dispatch.service
+
+[Install]
+WantedBy=timers.target

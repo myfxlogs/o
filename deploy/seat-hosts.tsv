@@ -8,6 +8,7 @@ o-self	models,sg
 o-cognition	models,sg
 o-audit	models
 o-research	models
+o-review	models
 # 注(D批②2026-11-17落地): 本机主/SG备援——
 #   o-self=models主/sg冷备: sg侧 o-self.timer 常态 disabled,
 #     备援径=scp models:/opt/o/docs/态势.md→SG同径 + enable timer

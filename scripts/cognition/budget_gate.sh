@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # budget_gate.sh —— 自主 LLM 唤起统一预算闸（O-59240/cognition-economics.md §2.3 钦定）。
-# 六类 dispatcher（cognition/worker/self/research/audit/dream）在跨机锁/systemd-run
+# 七类 dispatcher（cognition/worker/self/research/audit/dream/review）在跨机锁/systemd-run
 # 前的唯一调用面——判径单点禁各写一份；机械件（探测/采集/部署/账）不经此闸。
 # dream 角色附加专帽 cognition.budget.dream_daily_tokens（O-60770——做梦日耗
 # ≤醒着日预算 5%，键缺/读败=fail-closed）。
@@ -30,7 +30,7 @@ DSN=$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"')
 case "$ROLE" in
 	cognition) SEAT=唤知机 ;; worker) SEAT=施工机 ;; self) SEAT=自我机 ;;
 	research) SEAT=研究机 ;; audit) SEAT=审计机 ;;
-	dream) SEAT=做梦机 ;;
+	dream) SEAT=做梦机 ;; review) SEAT=复审机 ;;
 	*) echo "[budget-gate] role 非法: $ROLE" >&2; exit 1 ;;
 esac
 
@@ -119,7 +119,7 @@ fi
 # ③④日用量计数（读败=block——计数不可知不放行）。
 SESS_USED=$(psql "$DSN" -qAt -c "SELECT count(*) FROM ops_event
 	WHERE event='唤起' AND ts>current_date
-	AND seat IN ('唤知机','施工机','自我机','研究机','审计机','做梦机')" 2>/dev/null)
+	AND seat IN ('唤知机','施工机','自我机','研究机','审计机','做梦机','复审机')" 2>/dev/null)
 [[ "$SESS_USED" =~ ^[0-9]+$ ]] || block "count_unreadable:sessions"
 PROMPT_USED=$(psql "$DSN" -qAt -c "SELECT COALESCE(sum(prompt_delta),0)::bigint
 	FROM fin_llm_usage WHERE ts>current_date" 2>/dev/null)
