@@ -85,6 +85,14 @@ func TestGridPaperAccountingFillsAndIdempotent(t *testing.T) {
 	if qtyKinds != 1 {
 		t.Fatalf("OKX singleAmt 语义破：买档量应恒定 qtyKinds=%d", qtyKinds)
 	}
+	var sellSlip float64
+	if err := r.pool.QueryRow(ctx, `SELECT COALESCE(max((detail#>>'{slippage_bps}')::float8),0)
+		FROM fin_paper_fill WHERE strategy_id=$1 AND kind='trade' AND detail->>'side'='sell'`, sid).Scan(&sellSlip); err != nil {
+		t.Fatal(err)
+	}
+	if sellSlip != 0 {
+		t.Fatalf("限价卖单虚构滑点 slip=%v（网格挂单不越限）", sellSlip)
+	}
 	var pnlN int
 	var net float64
 	if err := r.pool.QueryRow(ctx, `SELECT count(*),COALESCE(sum(amount_usd),0) FROM fin_paper_fill

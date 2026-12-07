@@ -93,7 +93,11 @@ func (g *gridPaperSim) buy(level int, refPx float64, ts time.Time, barTs time.Ti
 	if _, ok := g.lots[level]; ok {
 		return
 	}
-	fillPx := refPx * (1 + g.slipBps/1e4)
+	slip := 0.0 // 网格挂单=限价单不越限滑价；滑点只入初始化市价腿（真实口径）
+	if initial {
+		slip = g.slipBps
+	}
+	fillPx := refPx * (1 + slip/1e4)
 	qty := g.gridQty
 	cost := qty * fillPx
 	feeBase := qty * g.feeRT // OKX 缺省 feeType=0：买费扣 base 实收量
@@ -107,13 +111,13 @@ func (g *gridPaperSim) buy(level int, refPx float64, ts time.Time, barTs time.Ti
 		"side": "buy", "level": level, "limit_px": g.levels[level], "ref_px": refPx,
 		"fill_px": fillPx, "qty": qty, "net_qty": netQty, "notional_usd": cost,
 		"fee_base": feeBase, "fee_usd": feeBase * fillPx, "fee_type": "received_base_default",
-		"slippage_bps": g.slipBps, "slippage_src": g.slipSrc, "sell_level": sellPx,
+		"slippage_bps": slip, "slippage_src": g.slipSrc, "sell_level": sellPx,
 		"initial": initial, "bar_open_ts": barTs.Format(time.RFC3339),
 	})
 }
 
 func (g *gridPaperSim) sell(lot *gridPaperLot, ts time.Time, barTs time.Time) {
-	fillPx := lot.sellPx * (1 - g.slipBps/1e4)
+	fillPx := lot.sellPx // 卖腿同为挂限价单——成交价不越限下滑
 	proceeds := lot.qty * fillPx
 	fee := proceeds * g.feeRT
 	g.cash += proceeds - fee
@@ -126,7 +130,7 @@ func (g *gridPaperSim) sell(lot *gridPaperLot, ts time.Time, barTs time.Time) {
 	g.emit("trade", 0, ts, map[string]any{
 		"side": "sell", "level": lot.level, "limit_px": lot.sellPx, "fill_px": fillPx,
 		"qty": lot.qty, "proceeds_usd": proceeds, "fee_usd": fee,
-		"slippage_bps": g.slipBps, "slippage_src": g.slipSrc, "buy_px": lot.buyPx,
+		"slippage_bps": 0.0, "slippage_src": g.slipSrc, "buy_px": lot.buyPx,
 		"bar_open_ts": barTs.Format(time.RFC3339),
 	})
 }
