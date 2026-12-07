@@ -71,36 +71,10 @@ func evlNote(fp string, rows []evlRow) string {
 	return "v=" + fp + " " + strings.Join(segs, " | ")
 }
 
-// evlParseSegs note→族键→k=v 字段图（跳过 v= 前缀与异形段）。
+// evlParseSegs note→族键→k=v 字段图——正本=evladder.ParseSegs
+// （O-70510 契约单源化：okxgrid 判决环同消费，禁第二副本漂移）。
 func evlParseSegs(note string) map[string]map[string]string {
-	out := map[string]map[string]string{}
-	for _, seg := range strings.Split(note, " | ") {
-		seg = strings.TrimSpace(seg)
-		if seg == "" {
-			continue
-		}
-		if strings.HasPrefix(seg, "v=") { // 首段=v=指纹+fam 同段——剥前缀留字段
-			i := strings.IndexByte(seg, ' ')
-			if i < 0 {
-				continue
-			}
-			seg = seg[i+1:]
-		}
-		fields := strings.Fields(seg)
-		if len(fields) == 0 {
-			continue
-		}
-		kv := map[string]string{}
-		for _, f := range fields {
-			if i := strings.IndexByte(f, '='); i > 0 {
-				kv[f[:i]] = f[i+1:]
-			}
-		}
-		if fam, ok := kv["fam"]; ok {
-			out[fam] = kv
-		}
-	}
-	return out
+	return evladder.ParseSegs(note)
 }
 
 // evlFramesSince 量表帧史读取——id,ts,note→evlFrame 新→旧（since=墙钟

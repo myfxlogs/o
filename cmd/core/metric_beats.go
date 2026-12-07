@@ -30,5 +30,6 @@ func (c coreService) metricBeats(ctx context.Context, deadSince map[string]time.
 	c.hypothesisRecallBeat(ctx)         // adopted 卡回访闸（O-54617——未消费降回 parked+血缘覆盖率账）
 	c.riskAuditBeat(ctx)                // 仓位风险审计量表帧（O-54618 B5——五源原子+族帽+质量标量表；零闸接）
 	c.allocShadowBeat(ctx)              // shadow 组合分配建议帧（O-60750 D2——应配vs实配差分量表,零执行零闸接）
+	c.ladderExecBeat(ctx)               // 规模阶梯 active（O-70510 C2——七档状态机→ladder.cap 写径;active 闸=c2.active 缺省 shadow-validate 对照拍）
 	c.instcensusEscCheck(ctx)           // venue 新品普查（O-60810——instrument集×名册对拍升件;feed_esc棘轮线满迁本群,同拍同序）
 }

@@ -57,6 +57,8 @@ var dmWritableGlobs = []string{
 	"riskunit.*",                        // 风险单位 shadow 旁路参数（O-54602——度量层键域：shadow 拍参/ref_f 网格/族-inst R_unit 种子）
 	"grid.inventory.*",                  // 网格库存 skew 代理 observe 参数（O-54607——target/band/action 三键观察档影子件）
 	"evidence.ladder.*",                 // 证据→规模阶梯 shadow 判据键域（O-54608 C1——四维阈值/regime带/滞回拍数/档封顶；shadow 旁路零闸接）
+	"ladder.*",                          // 规模阶梯 active 执行面键域（O-70510 C2——ladder.cap.<fam>.usd 族级仓位帽/ladder.st.<fam> 执档/ladder.stt.<fam> 入档时戳；机器自裁写径唯一 DMSet）
+	"c2.*",                              // C2 激活闸+执行参数键域（O-70510——c2.active 总闸/c2.cooldown_hours/c2.retire_days/c2.shadow_days/c2.min_frames；机器自裁域）
 	"riskcap.*",                         // 组合风险帽 shadow 度量键域（O-54610 B3——四维帽值/锁仓溢价/U上限/相关阈/簇名单/拍距/stale阈；shadow 旁路零闸接）
 	"allocin.*",                         // 引擎输入卡 shadow 度量键域（O-54616 D1——六维估算参数：容量参与率/量窗/stale阈+流动性类常量+拍距；shadow 旁路零闸接）
 	"allocator.*",                       // shadow 组合分配器键域（O-60750 D2——weight.l0-l4 证据权重/风险/簇帽/拍距/stale阈；shadow 旁路零闸接）
@@ -94,6 +96,7 @@ var dmWritableGlobs = []string{
 	"okxgrid.stop_patience_h",           // 亏穿持续窗小时
 	"okxgrid.stop_warmup_h",             // 判官热身期小时
 	"okxgrid.scale_min_age_h",           // 判加最小单龄小时
+	"okxgrid.scale_min_tier",            // 判加规模阶梯档下限（O-70510——档名词表归 evladder 单源）
 	"okxgrid.scale_apr_min",             // 判加网格APR阈
 	"okxgrid.scale_float_max_frac",      // 判加浮亏界frac×投额
 	"okxgrid.scale_size_usd",            // 判加平行单投入USDT

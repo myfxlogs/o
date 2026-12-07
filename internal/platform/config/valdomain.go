@@ -104,6 +104,12 @@ var valueDomainRules = []valRule{
 	{"guard.*_pct", numRange(0, 100)},
 	{"research.*_pct", numRange(0, 100)},
 	{"deploy.*_pct", numRange(0, 100)},
+	// —— C2 阶梯 active 执行面（O-70510）——
+	{"c2.active", valBool},          // 激活总闸（错形=激活闸静默失效/误激活）
+	{"ladder.cap.*.usd", valNonNeg}, // 族级仓位帽 USD（负=帽语义反置；0=合法停开仓档）
+	{"ladder.stt.*", valNonNeg},     // 入档时戳 epoch 秒（负=时序判据失真）
+	{"c2.*_hours", valPos},          // C2 拍距/冷却窗小时（0=拍环失控/冷却失效）
+	{"c2.*_days", valPos},           // C2 退役窗/对照窗天数（0=窗空判据失真）
 }
 
 // numRange 数值域规则构造（闭界 [lo,hi]；kind 串内嵌界值免扩类型面）。

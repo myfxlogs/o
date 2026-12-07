@@ -106,6 +106,10 @@ internal/trading/okxgrid -> internal/platform/config
 internal/trading/okxgrid -> internal/platform/escpost
 internal/trading/okxgrid -> internal/platform/roster
 internal/trading/okxgrid -> internal/trading/okxexec
+# O-70510：判决环收编规模阶梯——tier 词表/ParseSegs 契约正本消费
+# （evladder 纯叶包 math+strings 零回指，trading→portfolio 证据词表
+# 单源边——禁第二副本漂移同 allocin→evstat 先例形）。
+internal/trading/okxgrid -> internal/portfolio/evladder
 internal/risk -> internal/platform/rejects
 internal/risk -> internal/platform/roster
 # 升件#52170+#52171：合约类谓词/simdrill产线滤单源件消费——legset 为叶包
