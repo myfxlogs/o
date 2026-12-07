@@ -35,6 +35,7 @@ migrations/
 # ── 落地闸（业主裁面 2026-11-16：钱径件只交支候审，分流判据本体）──
 scripts/land_scope.sh
 scripts/worker_land.sh
+scripts/landpipe.sh
 
 # ── 席位钉位（业主令 2026-11-16：唤起单元×主机钉死判据本体）──
 deploy/seat-hosts.tsv

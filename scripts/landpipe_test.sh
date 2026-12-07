@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# landpipe_test.sh —— O-70320 链式固化桩测（验收硬指标：五坑逐坑消灭实证）：
+# 真 git 夹具（bare origin+clone）+桩 psql（PATH 注入按词面应答——
+# landpipe 绑定/复审/分步行同走桩，零真账写）+桩 check_all（按
+# LP_CA_MODE 产真戳/.mode-only/败/无戳四态）+桩 push（lie 模式=报成功
+# 不真推——WOUND③对拍面）+桩 deploy/ssh（WOUND④镜像对拍面）。
+# 验：缺参显式红/三要件齐全链零人工/ .mode-only 假戳拒合零推送零簿记/
+# lie-push 拒簿记/合冲突停报升件/净合 M2 落成/部署对拍败 rc2/lane≠direct
+# 拒/复审缺拒/分步行+result 物化。
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+LP="$HERE/landpipe.sh"
+T=$(mktemp -d /tmp/lp-test-XXXXXX)
+trap 'rm -rf "$T"' EXIT
+PASS=0; FAILN=0
+ok()  { PASS=$((PASS+1)); echo "  ok   $1"; }
+bad() { FAILN=$((FAILN+1)); echo "  FAIL $1"; }
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+
+# ── git 夹具 ──
+mkdir -p "$T/origin.git" "$T/repo" "$T/bin"
+git init -q --bare "$T/origin.git"
+git init -q "$T/repo" && cd "$T/repo"
+git remote add origin "$T/origin.git"
+mkdir -p scripts/cognition
+echo 'exit 0' > scripts/bootstrap_worktree.sh
+echo '#!/usr/bin/env bash
+echo "ESC $*" >> "${ESC_LOG:-/dev/null}"; exit 0' > scripts/cognition/escalate.sh
+echo '#!/usr/bin/env bash
+echo "PUSH $2" >> "${PUSH_LOG:-/dev/null}"
+[ "${LP_PUSH_MODE:-real}" = "lie" ] && exit 0
+cd "$LP_REPO_DIR" && git push origin "$2"' > scripts/lp_push_stub.sh
+echo '#!/usr/bin/env bash
+echo "DEPLOY $1" >> "${DEPLOY_LOG:-/dev/null}"
+exit ${LP_DEPLOY_RC:-0}' > scripts/lp_deploy_stub.sh
+echo base > f.txt && git add -A && git commit -qm base
+git push -q origin HEAD:master && git fetch -q origin
+BASE=$(git rev-parse origin/master)
+cd / # 测试壳驻 /——wt_busy /proc cwd 实证才不把本树判活
+
+mk_branch() { # $1=支名 $2=文件名 $3=内容 → 支尖 sha
+	git -C "$T/repo" checkout -qb "$1" "$BASE" 2>/dev/null || { git -C "$T/repo" checkout -q "$1" && git -C "$T/repo" reset -q --hard "$BASE"; }
+	echo "$3" > "$T/repo/$2" && git -C "$T/repo" add "$2" && git -C "$T/repo" commit -qm "work $1"
+	git -C "$T/repo" rev-parse HEAD
+}
+
+# ── 桩 psql（PATH 注入——landpipe 绑定/复审/分步行/escalate 同走）──
+cat > "$T/bin/psql" <<'EOF'
+#!/usr/bin/env bash
+sql=""; prev=""
+for a in "$@"; do [ "$prev" = "-c" ] && sql="$a"; prev="$a"; done
+printf '%s\n' "$sql" >> "${PSQL_LOG:-/dev/null}"
+[[ "$sql" == INSERT* ]] && { echo "INSERT $sql" >> "${PSQL_INSERTS:-/dev/null}"; echo 1; exit 0; }
+[[ "$sql" == *ops_esc* ]] && { echo "ESC $sql" >> "${PSQL_INSERTS:-/dev/null}"; echo 1; exit 0; }
+[[ "$sql" == *"lp:rok"* ]] && { printf '%s' "${LP_REVIEW:-}"; exit 0; }
+[[ "$sql" == *"substring(note from '支="* ]] && { printf '%s' "${LP_BIND:-}"; exit 0; }
+exit 0
+EOF
+chmod +x "$T/bin/psql"
+# 桩 check_all：LP_CA_MODE=stamp|modeonly|nostamp|fail 四态
+cat > "$T/bin/checkall_stub.sh" <<'EOF'
+#!/usr/bin/env bash
+sha=$(git rev-parse HEAD); gd=$(git rev-parse --path-format=absolute --git-common-dir)
+echo "CHECKALL $sha mode=${LP_CA_MODE:-stamp}" >> "${CA_LOG:-/dev/null}"
+case "${LP_CA_MODE:-stamp}" in
+  stamp)    date -Is > "$gd/check-green-$sha"; printf 'merge-scoped\n' > "$gd/check-green-$sha.mode";;
+  modeonly) printf 'merge-scoped\n' > "$gd/check-green-$sha.mode";; # 只产 .mode——WOUND①假戳面
+  nostamp)  : ;;
+  fail)     exit 1;;
+esac
+exit 0
+EOF
+chmod +x "$T/bin/checkall_stub.sh"
+# 桩 ssh：deploy 对拍应答=SSH_STUB_RESP 文件内容
+echo '#!/usr/bin/env bash
+cat "${SSH_STUB_RESP:-/dev/null}" 2>/dev/null || true # tolerate: 桩应答面——resp 缺席=空回包由 landpipe 对拍判 fail，桩自身不吞主径' > "$T/bin/ssh_stub.sh"
+chmod +x "$T/bin/ssh_stub.sh"
+printf 'FIN_PG_DSN=postgres://stub.invalid/db\n' > "$T/env"
+
+run_lp() { # → 全链 env 注入跑 landpipe（参数=$1票 $2sha 余参直通）
+	LP_BIND="${LP_BIND:-}" LP_REVIEW="${LP_REVIEW:-}" \
+	LP_CA_MODE="${LP_CA_MODE:-stamp}" LP_PUSH_MODE="${LP_PUSH_MODE:-real}" \
+	LP_DEPLOY_RC="${LP_DEPLOY_RC:-0}" LP_REPO_DIR="$T/repo" \
+	PSQL_LOG="$T/psql.log" PSQL_INSERTS="$T/inserts.log" \
+	PUSH_LOG="$T/push.log" DEPLOY_LOG="$T/deploy.log" CA_LOG="$T/ca.log" \
+	ESC_LOG="$T/esc.log" SSH_STUB_RESP="$T/ssh.resp" \
+	REPORT_ENV_FILE="$T/env" OPS_ESC_ENV_FILE="$T/env" \
+	PATH="$T/bin:$PATH" \
+	O_LP_REPO="$T/repo" O_LP_PSQL="$T/bin/psql" O_LP_DSN="postgres://stub" \
+	O_LP_CHECK_ALL="bash $T/bin/checkall_stub.sh" \
+	O_LP_PUSH="bash scripts/lp_push_stub.sh" O_LP_WT="$T/lpwt" \
+	O_LP_LOCK="$T/lp-$LP_TICKET.lock" O_LP_RESULT_DIR="$T/res" \
+	O_LP_DEPLOY="bash scripts/lp_deploy_stub.sh" \
+	O_LP_SG="stub@sg" O_LP_SSH="$T/bin/ssh_stub.sh" \
+	bash "$LP" "$@" 2>&1
+}
+res() { cat "$T/res/landpipe-$LP_TICKET.result" 2>/dev/null; }
+master_of() { git -C "$T/repo" ls-remote origin master | awk '{print $1}'; }
+
+# ══ 案① 缺参/形坏→立即显式红（WOUND④静默死根修面）══
+OUT=$(bash "$LP" 2>&1); RC=$?
+[ "$RC" = 2 ] && echo "$OUT" | grep -q '用法' && ok "缺参 rc2+用法显式" || { bad "缺参未显式红 rc=$RC"; echo "$OUT"; }
+OUT=$(bash "$LP" O-1 notasha40 2>&1); RC=$?
+[ "$RC" = 2 ] && ok "sha形坏 rc2" || { bad "sha形坏 rc=$RC"; echo "$OUT"; }
+
+# ══ 案② 三要件齐快径→全链零人工（WOUND②⑤消灭实证）══
+LP_TICKET=O-90041; BR=fix/90041-land; SHA=$(mk_branch "$BR" w41.txt branch41)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"
+printf 'o-core:%s|healthy\n' "${SHA:0:12}" > "$T/ssh.resp"
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA")
+RC=$?
+[ "$RC" = 0 ] && ok "快径全链 rc0" || { bad "快径 rc=$RC"; echo "$OUT"; }
+res | grep -q 'verdict=landed.*deploy=ok' && ok "result 终态 landed+deploy ok" || { bad "result 终态缺"; res; }
+[ "$(master_of)" = "$SHA" ] && ok "origin/master==收口sha(ff实证)" || bad "master 未至 $SHA 实=$(master_of)"
+grep -q "PUSH $SHA:master" "$T/push.log" && ok "master 推送实证" || { bad "push 缺"; cat "$T/push.log"; }
+grep -q "落成 支=$BR 尖=$SHA merge=$SHA" "$T/inserts.log" && ok "落成行在账(尖=merge=收口sha)" || { bad "落成行缺"; cat "$T/inserts.log"; }
+grep -q "DEPLOY $SHA" "$T/deploy.log" && ok "deploy_at_sha 显式 sha 实参" || { bad "deploy 实参缺"; cat "$T/deploy.log"; }
+for s in bind sync verify review push book deploy; do res | grep -q "step=$s state=ok" && ok "分步行 $s" || bad "分步行 $s 缺"; done
+res | grep -q 'step=start' && ok "result 起手行在案(状态物化)" || bad "result 起手缺"
+
+# ══ 案③ WOUND① .mode-only 假戳→拒合零推送零簿记 ══
+LP_TICKET=O-90042; BR=fix/90042-fakestamp; SHA=$(mk_branch "$BR" w42.txt branch42)
+gd=$(git -C "$T/repo" rev-parse --path-format=absolute --git-common-dir)
+printf 'merge-scoped\n' > "$gd/check-green-$SHA.mode" # 只产 .mode 无真戳——glob 会误中
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_CA_MODE=nostamp
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" != 0 ] && res | grep -q 'verdict=failed step=verify' && ok ".mode-only 拒合 rc=$RC" || { bad ".mode 放行"; echo "$OUT"; res; }
+[ ! -s "$T/push.log" ] && ok "假戳零推送" || bad "假戳有推送"
+! grep -q '落成 支=' "$T/inserts.log" && ok "假戳零簿记" || bad "假戳有簿记"
+grep -q 'step=verify state=fail' "$T/inserts.log" && ok "verify 败分步行在账" || bad "verify 败行缺"
+
+# ══ 案④ WOUND③ lie-push 报成功不推→ls-remote 对拍拒簿记 ══
+LP_TICKET=O-90043; BR=fix/90043-liepush; SHA=$(mk_branch "$BR" w43.txt branch43)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_CA_MODE=stamp; LP_PUSH_MODE=lie
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" != 0 ] && res | grep -q 'verdict=failed step=push' && ok "lie-push 对拍拒 rc=$RC" || { bad "lie-push 放行"; echo "$OUT"; res; }
+! grep -q '落成 支=' "$T/inserts.log" && ok "未验先簿记零发生" || { bad "假簿记发生"; cat "$T/inserts.log"; }
+[ "$(master_of)" != "$SHA" ] && ok "远端 master 未被假推" || bad "远端被假推"
+
+# ══ 案⑤a master 前进+冲突→停报升件不瞎合 ══
+LP_TICKET=O-90044; BR=fix/90044-conflict; SHA=$(mk_branch "$BR" shared.txt branchside)
+LP_CA_MODE=stamp; LP_PUSH_MODE=real
+# master 前进改同文件冲突面
+git -C "$T/repo" checkout -q master && git -C "$T/repo" fetch -q origin && git -C "$T/repo" reset -q --hard origin/master && echo masterver > "$T/repo/shared.txt" && git -C "$T/repo" add shared.txt && git -C "$T/repo" commit -qm adv-conflict && git -C "$T/repo" push -q origin HEAD:master && git -C "$T/repo" fetch -q origin
+ADV=$(git -C "$T/repo" rev-parse origin/master)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"; : > "$T/esc.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" != 0 ] && res | grep -q 'verdict=failed step=sync' && ok "冲突停报 rc=$RC" || { bad "冲突被瞎合"; echo "$OUT"; res; }
+grep -q 'landpipe_conflict' "$T/esc.log" && ok "冲突升件在案" || bad "冲突未升件"
+[ "$(master_of)" = "$ADV" ] && ok "冲突远端 master 未动" || bad "冲突远端被改"
+! grep -q '落成 支=' "$T/inserts.log" && ok "冲突零簿记" || bad "冲突有簿记"
+git -C "$T/repo" checkout -q --detach "$BASE" 2>/dev/null || true # tolerate: 测试壳归位尽力件——夹具 teardown 兜底
+
+# ══ 案⑤b master 前进+净合→M2 落成（merge 非 rebase——复审祖先存活）══
+LP_TICKET=O-90045; BR=fix/90045-cleanadv; SHA=$(mk_branch "$BR" w45.txt branch45)
+LP_CA_MODE=stamp; LP_PUSH_MODE=real
+git -C "$T/repo" checkout -q master && git -C "$T/repo" fetch -q origin && git -C "$T/repo" reset -q --hard origin/master && echo adv2 > "$T/repo/adv2.txt" && git -C "$T/repo" add adv2.txt && git -C "$T/repo" commit -qm adv-clean && git -C "$T/repo" push -q origin HEAD:master && git -C "$T/repo" fetch -q origin
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA" --no-deploy); RC=$?
+M2=$(res | sed -n 's/.*step=sync state=ok detail=M=\([0-9a-f]*\).*/\1/p' | head -1)
+[ "$RC" = 0 ] && [ -n "$M2" ] && [ "$M2" != "$SHA" ] && ok "净合产 M2=${M2:0:9}" || { bad "净合败 rc=$RC M2=$M2"; echo "$OUT"; res; }
+[ "$(master_of)" = "$M2" ] && ok "origin/master==M2" || bad "master≠M2 实=$(master_of)"
+git -C "$T/repo" fetch -q origin && git -C "$T/repo" merge-base --is-ancestor "$SHA" "$M2" && ok "原尖为 M2 祖先(复审绑定存活)" || bad "原尖非祖先"
+grep -q "落成 支=$BR 尖=$SHA merge=$M2" "$T/inserts.log" && ok "落成行尖=原尖 merge=M2" || { bad "落成行形坏"; cat "$T/inserts.log"; }
+git -C "$T/repo" checkout -q --detach "$BASE" 2>/dev/null || true # tolerate: 测试壳归位尽力件——夹具 teardown 兜底
+
+# ══ 案⑥ WOUND④ 部署后 SG 对拍败→rc2（落成仍立——簿记在先部署在后）══
+LP_TICKET=O-90046; BR=fix/90046-badimg; SHA=$(mk_branch "$BR" w46.txt branch46)
+LP_CA_MODE=stamp; LP_PUSH_MODE=real; LP_REVIEW="$SHA"
+printf 'o-core:%s|healthy\n' "000000000000" > "$T/ssh.resp"
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" = 2 ] && res | grep -q 'verdict=landed.*deploy=fail\|step=deploy_verify state=fail' && ok "部署对拍败 rc2" || { bad "部署对拍放行 rc=$RC"; echo "$OUT"; res; }
+grep -q '落成 支=' "$T/inserts.log" && ok "落成已立(部署败不翻簿记)" || bad "簿记缺"
+
+# ══ 案⑦ lane≠direct→拒（D-70220 分区——train 归列车/未声明 fail-closed）══
+LP_TICKET=O-90047; BR=fix/90047-train; SHA=$(mk_branch "$BR" w47.txt branch47)
+LP_BIND="$BR|$SHA|train"; LP_REVIEW="$SHA"; LP_CA_MODE=stamp; LP_PUSH_MODE=real
+: > "$T/inserts.log"; : > "$T/push.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" != 0 ] && res | grep -q 'verdict=failed step=bind' && ok "lane=train 拒 rc=$RC" || { bad "lane=train 放行"; echo "$OUT"; }
+[ ! -s "$T/push.log" ] && ok "lane 拒零推送" || bad "lane 拒有推送"
+
+# ══ 案⑧ 复审缺→拒（分席闸不归本件裁）══
+LP_TICKET=O-90048; BR=fix/90048-norev; SHA=$(mk_branch "$BR" w48.txt branch48)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW=""; LP_CA_MODE=stamp; LP_PUSH_MODE=real
+: > "$T/inserts.log"; : > "$T/push.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" != 0 ] && res | grep -q 'verdict=failed step=review' && ok "复审缺拒 rc=$RC" || { bad "复审缺放行"; echo "$OUT"; res; }
+[ ! -s "$T/push.log" ] && ok "复审缺零推送" || bad "复审缺有推送"
+
+echo "════ landpipe_test: $PASS ok / $FAILN fail ════"
+[ "$FAILN" = 0 ]
