@@ -139,6 +139,39 @@ def ledger():
         if ms: d['sha']=ms.group(1)
     return per
 
+def landed_sha_ancestor(br):
+    """O-70390：支名票号→票面最新交付行(落成∪完工/候审/施工收口回执,
+    复审过行自排除)提 sha 集→任一系 origin/master 祖先=票已落地结案。
+    与 land_queue landed_closed 同判据（祖先实证高于配对要件纠察——
+    O-70260/O-70300 祖先语义族延展）；支尖 committerdate 新于交付行
+    =返修在飞不结案；git/DB/sha/行形败=fail-closed False（保守向）。"""
+    m=re.match(r'[a-z]+/(\d+)-',br or '')
+    if not m or not re.fullmatch(r'[A-Za-z0-9._/-]+',br): return False
+    tid=m.group(1); bre=re.escape(br)
+    row=psql("SELECT extract(epoch from ts)::bigint||'|'||left(regexp_replace(note,E'[\\n\\r]',' ','g'),300) FROM ops_event /* pw:lc */"
+        " WHERE ts>now()-interval '14 days' AND ("
+        " ((event IN ('落地','落成') AND note LIKE '落成%')"
+        " OR ((event='施工收口' OR event ~ '完工|候审|工单完工|回执'"
+        " OR note ~ '^.{0,40}(完工回执|完工推支候审|候审回执|施工收口)')"
+        " AND seat NOT IN ('复审席','落地件')"
+        " AND note !~ '^复审过[[:space:]]*sha='))"
+        f" AND (ticket ~ '^(O-|工单#)?{tid}$'"
+        f" OR note ~ 'O-{tid}([^0-9]|$)'"
+        f" OR note ~ '工单#{tid}([^0-9]|$)'"
+        f" OR note ~ '{bre}([^0-9A-Za-z/_-]|$)')"
+        " ORDER BY id DESC LIMIT 1")
+    if '|' not in row: return False
+    dts,note=row.split('|',1)
+    if not dts.isdigit(): return False
+    for s in re.findall(r'(?:尖=|尖末=|sha=|merge=)([0-9a-f]{40})',note):
+        if sh(f"git -C /opt/o merge-base --is-ancestor {s} origin/master 2>/dev/null; echo $?").strip()!='0':
+            continue
+        tip=sh(f"git -C /opt/o rev-parse --verify -q origin/{br} 2>/dev/null || git -C /opt/o rev-parse --verify -q {br} 2>/dev/null").strip()
+        if not tip: return False
+        cts=sh(f"git -C /opt/o log -1 --format=%ct {tip} 2>/dev/null").strip()
+        return cts.isdigit() and int(cts)<=int(dts)
+    return False
+
 # ══ L2 负状态堵点账(O-70050)——按「在等谁」分账;零负状态整层不显 ══
 def negblock():
     """返回[(行级,是否置顶红)]——tripped闸态置顶永显;各源0不占行。"""
@@ -195,9 +228,17 @@ def negblock():
                 m=re.match(r'(?:feat|fix)/(\d+)',br or '')
                 if m and tts.get('O-'+m.group(1),0)>ts: return True  # 票终结案晚于拒=已处置非弃置
                 return False
-            unpaired=sum(1 for br,(ts,age) in per.items() if not closed(br,ts))
-            maxage=max((age for br,(ts,age) in per.items() if not closed(br,ts)),default=0)
-            if unpaired: mac.append(f"落地拒未配对×{unpaired} 最陈{maxage//3600}h")
+            # O-70390 祖先结案配对（land_queue landed_closed 同判据同族
+            # 延展）：直部署/landpipe 落地尖≠支尖≠票面sha——配对要件
+            # （支=/票号字面）对移位落地永久失明=未配对假阳性（实证
+            # 70310/60940/53727 等×6+starve×5）。票面最新交付行提
+            # sha=|尖=|尖末=|merge= 40hex，任一系 origin/master 祖先
+            # =已落地结案销账；git/DB/sha败=fail-closed不配对保守向。
+            unpaired=[br for br,(ts,age) in per.items() if not closed(br,ts)]
+            unpaired=[br for br in unpaired if not landed_sha_ancestor(br)]
+            unpaired_n=len(unpaired)
+            maxage=max((per[br][1] for br in unpaired),default=0)
+            if unpaired_n: mac.append(f"落地拒未配对×{unpaired_n} 最陈{maxage//3600}h")
         except Exception: pass # tolerate: 拒配对解析败=本项缺席下拍重试,不炸整帧
     sv=psql("SELECT string_agg(esc_scope||'×'||c,' '),COALESCE(max(m),0) FROM (SELECT esc_scope,count(*) c,max(age_s) m FROM ops_esc_pending WHERE esc_scope ~ 'starved' GROUP BY 1) t")
     if '|' in sv:

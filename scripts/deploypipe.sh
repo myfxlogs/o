@@ -263,6 +263,15 @@ while IFS='|' read -r br sha rid; do
 		cleanup_branch "$br" "$sha"
 		continue
 	fi
+	# O-70390 祖先结案（land_queue landed_closed 同判据——docstring
+	# 「master 已含绑定 sha→按落成结本支生命周期」前置兑现比）：
+	# 绑定 sha 已系 origin/master 祖先=他径先落——落成结本支生命周期，
+	# 不进要件闸不写落地拒（已落地绑定空转要件/重并径自伤根修）。
+	if git merge-base --is-ancestor "$sha" origin/master 2>/dev/null; then
+		fact "落成 支=$br 尖=$sha merge=$(git rev-parse origin/master 2>/dev/null || echo '?') 径=直部署(他径并入先落 sha系master祖先 O-70390)——按落成结本支生命周期"
+		cleanup_branch "$br" "$sha"
+		continue
+	fi
 
 	# ── 要件三查 ──
 	# c) 支尖==绑定sha（本地 refs/heads——会话/本件合并写面；缺席
