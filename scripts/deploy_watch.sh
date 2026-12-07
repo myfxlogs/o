@@ -23,7 +23,7 @@ utf8_clip() {
 	python3 -c 'import sys
 n=int(sys.argv[1])
 s=sys.stdin.buffer.read().decode("utf-8","ignore")
-sys.stdout.write(s[:n])' "$1"
+sys.stdout.buffer.write(s[:n].encode("utf-8"))' "$1"
 }
 # ── 工单#25803 心跳面：每拍写 ops_event（seat=DEPLOY event=心跳）──
 # 看门狗=hunger ProbeDeployWatch 读末行龄>45min（3×15min拍距）升

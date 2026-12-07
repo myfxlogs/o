@@ -635,7 +635,7 @@ echo "== ㉝ deploy败尾串 UTF-8 保界 =="
 new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
 T_DI_RC=1 T_DI_OUT=$'❌ [deploy_image] 工作树脏（git status 非空）——commit/stash 后再部署\n[deploy_image] 完工投件败（回执缺，不影响部署 rc=1）' \
 	run_dw "$(now_of '2026-11-20 19:30:00')" 00:00-23:59
-has 'deploy_blocked' "$T/psql_ok.log" && ok "utf8尾串升件落账" || bad "utf8尾串升件缺/esc写败"
+has ",'deploy_blocked')" "$T/psql_ok.log" && ok "utf8尾串升件落账" || bad "utf8尾串升件缺/esc写败"
 ! has 'esc写败' "$T/psql.log" && ok "utf8尾串零esc写败" || bad "utf8尾串仍esc写败"
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
