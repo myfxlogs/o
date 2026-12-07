@@ -15,6 +15,18 @@
 #     inspect 镜像 tag+健康态对拍（SG 白跑 15h 旧件实证面）；
 #   ⑤手工接力——链式单入口，worktree/bootstrap/同步/簿记/部署全机械。
 #
+# 窗内漂移根修（O-70380——70360实证push步非ff形败）：
+#   cognition解冻后每拍推master尖（自我席态势页簿记commit），
+#   verify窗内尖必漂移=ff形必坏——落地段取末刻resync：推前fetch
+#   +祖先判，漂移则工树末刻再合origin/master（merge --no-ff同
+#   sync段径保祖先链）；漂移面全中docs/态势.md（自我席簿记页
+#   =check_all零消费面——全谱闸/go测试/桥审计均不读本件实证）
+#   →戳随树迁（码面逐比特同=绿判定不变，land_queue快径同判据）；
+#   含他件→原地重跑check_all再验（窗缩到推前秒级——不赌窗不裸迁）。
+#   末刻合冲突=abort+升件停报同sync径；resync上界3拍仍漂移=显式
+#   败让位人工。推败分辨：fetch后远端仍非M祖先=窗内再漂移回环，
+#   是祖先=真闸拒/网阻die——簿记仍只在ls-remote对拍后落。
+#
 # 边界：本件=会话道（lane=direct 显式声明）专属机械链——lane=train
 # 归 land_queue 列车、lane 未声明 fail-closed 拒；复审过要件沿用
 # O-70260 祖先语义（尖本体或其祖先证成 sha 在案）。同步段取
@@ -209,11 +221,59 @@ fi
 res_line review ok "rok=${ROK:-stubbed}"
 ops_row "step=review state=ok"
 
-# ── 6 落地：ff 预检→push→ls-remote 对拍（WOUND③——簿记在对拍后）───
-git merge-base --is-ancestor origin/master "$M" 2>/dev/null \
-	|| die push "M=$M 非 ff 形（origin/master 非其祖先）——同步段未竟"
-( cd "$REPO" && bash -c "$PUSH_CMD origin $M:master" ) >/dev/null 2>&1 \
-	|| die push "git_push rc≠0（M=${M:0:12}→master）——闸拒/网阻，未簿记"
+# ── 6 落地：末刻resync→ff推→ls-remote对拍（WOUND③——簿记在对拍后；
+#    O-70380窗内漂移根修——推前fetch+祖先判，漂移工树末刻再合，
+#    docs/态势.md单件漂移戳随树迁、他件漂移原地重验，上界3拍）─────
+LP_RESYNC=0
+while :; do
+	git fetch origin master -q 2>/dev/null || true # tolerate: fetch败=沿用旧ref——push远端自拒兜底
+	if ! git merge-base --is-ancestor origin/master "$M" 2>/dev/null; then
+		LP_RESYNC=$((LP_RESYNC+1))
+		[ "$LP_RESYNC" -le 3 ] \
+			|| die push "末刻resync第${LP_RESYNC}拍窗内master持续漂移——让位人工"
+		OLD_M=$M
+		if ( cd "$WT" && git merge --no-ff -m "merge: landpipe $TICKET——末刻resync origin/master（O-70380窗内漂移共存根修）
+前尖=$OLD_M；verify窗内master前进致ff断——merge --no-ff保原尖为祖先
+（复审绑定经O-70260祖先语义存活）。漂移面见分步行；戳处置=态势页
+单件漂移戳随树迁/他件漂移原地重验。冲突即停报不自动瞎合。
+
+坑处置:合流机械步——判词承支尖commit体，无新坑" origin/master >/dev/null 2>&1 ); then
+			M=$(git -C "$WT" rev-parse HEAD 2>/dev/null) # tolerate: 败=空串落下行判拒
+			[ -n "$M" ] && [ "$M" != "$OLD_M" ] \
+				|| die push "末刻resync后HEAD不可解/未变(Already-up-to-date竞动)"
+		else
+			( cd "$WT" && git merge --abort >/dev/null 2>&1 ) || true # tolerate: abort败=本不在merge态
+			bash "$REPO/scripts/cognition/escalate.sh" '探测席' '' '部署' \
+				"landpipe_resync_conflict_${TICKET}" "部署/landpipe_resync_conflict/$TICKET" \
+				"landpipe $TICKET 支=$BR 尖=${SHA_IN:0:12} 末刻resync对origin/master合冲突——语义裁决归会话/唤知" \
+				>/dev/null 2>&1 || true # tolerate: 升件末环——写败无二级径
+			die push "末刻resync合origin/master冲突已abort+升件——语义裁决归会话"
+		fi
+		DRIFT=$(git -c core.quotepath=false -C "$WT" diff --name-only "$OLD_M" "$M" 2>/dev/null | sort -u) # tolerate: diff败=空串→落重验保守向（quotepath=false——CJK径裸文对态势页判据，quotepath 转义形永不等=假重验）
+		if [ "$DRIFT" = "docs/态势.md" ]; then
+			cp "$GD/check-green-$OLD_M" "$GD/check-green-$M" 2>/dev/null \
+				|| die resync "态势页漂移戳迁写败（$GD/check-green-${OLD_M:0:12}…→${M:0:12}…）"
+			res_line resync ok "态势页漂移戳随树迁 old=${OLD_M:0:12} M=${M:0:12}"
+			ops_row "step=resync state=ok kind=statepage old=${OLD_M:0:12} M=${M:0:12}"
+		else
+			( cd "$WT" && bash -c "$CHECK_ALL" ) >/dev/null 2>&1 \
+				|| die resync "末刻resync码面漂移后check_all红（M=${M:0:12} drift=$(printf '%s' "$DRIFT" | head -1)）——闸不过不落地"
+			[ -n "$GD" ] && [ -f "$GD/check-green-$M" ] \
+				|| die resync "码面漂移重验后裸戳缺席 $GD/check-green-$M"
+			res_line resync ok "码面漂移原地重验 old=${OLD_M:0:12} M=${M:0:12} drift=$(printf '%s' "$DRIFT" | head -1)"
+			ops_row "step=resync state=ok kind=reverify old=${OLD_M:0:12} M=${M:0:12}"
+		fi
+		continue
+	fi
+	if ( cd "$REPO" && bash -c "$PUSH_CMD origin $M:master" ) >/dev/null 2>&1; then
+		break
+	fi
+	git fetch origin master -q 2>/dev/null || true # tolerate: 同上——败按旧ref判
+	if git merge-base --is-ancestor origin/master "$M" 2>/dev/null; then
+		die push "git_push rc≠0（M=${M:0:12}→master）且远端未漂移——闸拒/网阻，未簿记"
+	fi
+	# 推败且窗内再漂移——回环顶走漂移分支（LP_RESYNC 上界兜死循环）
+done
 REMOTE_M=$(git ls-remote origin master 2>/dev/null | awk '{print $1}')
 [ "$REMOTE_M" = "$M" ] \
 	|| die push "ls-remote 对拍不符 remote=${REMOTE_M:-?}≠M=${M:0:12}——推报成功但远端未含，簿记拒落（WOUND③实证面）"
