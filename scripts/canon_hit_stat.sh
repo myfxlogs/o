@@ -81,11 +81,22 @@ done < "$WORK/receipts.txt"
 awk -F'\t' '$1 ~ /^[a-z0-9][a-z0-9-]*$/ {print $1}' "$WORK/entries.tsv" \
 	| sort -u > "$WORK/ids.txt"
 ids_n=$(wc -l < "$WORK/ids.txt" | tr -d ' ')
+# 读败面自报不吞：git 败/grep rc>1（2+=真错，1=零命中正常）→
+# implicit_ok=0 载入量表行+抑升件闸（命中面不全零命中虚高禁吵）。
+implicit_ok=1
 if [ "$ids_n" -gt 0 ]; then
-	pat="$(paste -sd'|' "$WORK/ids.txt")"
-	git -C "$ROOT" log --since="${WINDOW_D} days ago" --format=%B 2>/dev/null \
-		| grep -oP "(?<![A-Za-z0-9_-])(${pat})(?![A-Za-z0-9_-])" 2>/dev/null \
-		| sort | uniq -c > "$WORK/implicit.txt" || true
+	git -C "$ROOT" log --since="${WINDOW_D} days ago" --format=%B \
+		> "$WORK/log.txt" 2>/dev/null || implicit_ok=0
+	if [ "$implicit_ok" -eq 1 ]; then
+		pat="$(paste -sd'|' "$WORK/ids.txt")"
+		grc=0
+		grep -oP "(?<![A-Za-z0-9_-])(${pat})(?![A-Za-z0-9_-])" "$WORK/log.txt" \
+			> "$WORK/implicit_raw.txt" 2>/dev/null || grc=$?
+		[ "$grc" -gt 1 ] && implicit_ok=0
+		sort "$WORK/implicit_raw.txt" | uniq -c > "$WORK/implicit.txt"
+	else
+		: > "$WORK/implicit.txt"
+	fi
 else
 	: > "$WORK/implicit.txt"
 fi
@@ -137,18 +148,19 @@ zero_file="$SHARE_DIR/canon_hit_zero.json"
 	printf '\n],"note":"scenes=条目场景键csv；grace=1=first_seen<%dd新条宽限"}\n' "$GRACE_D"
 } > "$zero_file"
 
-# ── ⑤ 环比基线先取（须在本拍量表行落账前——否则自读自比恒等）─────
-prev_zero=$($PSQL 2>/dev/null <<'SQL' || true
+# ── ⑤ 环比基线先取（须在本拍量表行落账前——否则自读自比恒等；
+#    读败=prev_ok=0 载旗标，升件闸同抑——无基线不称「环比升」）─────
+prev_ok=1
+$PSQL 2>/dev/null > "$WORK/prev.txt" <<'SQL' || prev_ok=0
 SELECT substring(note from 'zero_hit=([0-9]+)')
 FROM ops_event WHERE event='量表' AND ticket='canon_hit'
 ORDER BY id DESC LIMIT 1;
 SQL
-)
-prev_zero="${prev_zero:-0}"
+prev_zero="$(cat "$WORK/prev.txt")"
 [[ "$prev_zero" =~ ^[0-9]+$ ]] || prev_zero=0
 
 # ── ⑥ 量表行恒落（kv 摘要）────────────────────────────────────
-note="window_d=${WINDOW_D} entries=${entries_n} receipts_ok=${receipts_ok} receipts=${receipts_n} scene_veto=${scene_veto_n} implicit_ids=${implicit_ids} zero_hit=${zero_n} zero_exposed=${zero_exposed} zero_new=${zero_new} top_zero=[${top_zero}] list=${zero_file}"
+note="window_d=${WINDOW_D} entries=${entries_n} receipts_ok=${receipts_ok} receipts=${receipts_n} implicit_ok=${implicit_ok} implicit_ids=${implicit_ids} prev_ok=${prev_ok} scene_veto=${scene_veto_n} zero_hit=${zero_n} zero_exposed=${zero_exposed} zero_new=${zero_new} top_zero=[${top_zero}] list=${zero_file}"
 sql_note="${note//\'/\'\'}"
 $PSQL 2>/dev/null <<SQL
 INSERT INTO ops_event(seat,event,ticket,note)
@@ -156,12 +168,16 @@ VALUES('canonstat','量表','canon_hit','${sql_note}');
 SQL
 
 # ── ⑦ 环比升件（zero_hit 较上期升=新死知识面增，才吵；
-#    receipts_ok=0 时命中面不全不升——虚高零命中禁吵）─────────────
-if [ "$receipts_ok" -eq 1 ] && [ "$zero_n" -gt "$prev_zero" ]; then
-	$PSQL 2>/dev/null <<SQL || true
+#    三读面任一败=命中数不可信不升——虚高零命中禁吵；
+#    升件写败=esc_state=fail 载尾行自报不炸本体——量表已落）───────
+esc_state=skip
+if [ "$receipts_ok" -eq 1 ] && [ "$prev_ok" -eq 1 ] && [ "$implicit_ok" -eq 1 ] \
+	&& [ "$zero_n" -gt "$prev_zero" ]; then
+	esc_state=sent
+	$PSQL 2>/dev/null <<SQL || esc_state=fail
 SELECT ops_esc('canonstat','canon_hit','canon','hit_zero','canon_hit_zero:',
  '零命中canon环比升='||'${zero_n}'||'（上期='||'${prev_zero}'||' exposed='||'${zero_exposed}'||' new='||'${zero_new}'||'）清单='||'${zero_file}');
 SQL
 fi
 
-echo "canon_hit_stat: entries=${entries_n} receipts=${receipts_n} implicit=${implicit_ids} zero=${zero_n}(exposed=${zero_exposed} new=${zero_new}) prev=${prev_zero} list=${zero_file}"
+echo "canon_hit_stat: entries=${entries_n} receipts=${receipts_n} implicit=${implicit_ids} zero=${zero_n}(exposed=${zero_exposed} new=${zero_new}) prev=${prev_zero} esc=${esc_state} list=${zero_file}"

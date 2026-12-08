@@ -101,6 +101,7 @@ chk "zero.json grace 标记正确" "grep -q '\"grace\":1.*zero-new-entry\|zero-n
 chk "量表行落账" "[ -s '$CANON_FIX_SQLLOG' ]"
 grep -q "ticket','canon_hit'" "$CANON_FIX_SQLLOG" 2>/dev/null || grep -q "canon_hit" "$CANON_FIX_SQLLOG"
 chk "量表行 receipts_ok=1" "grep -q 'receipts_ok=1' '$CANON_FIX_SQLLOG'"
+chk "量表行 implicit_ok=1 prev_ok=1" "grep -q 'implicit_ok=1' '$CANON_FIX_SQLLOG' && grep -q 'prev_ok=1' '$CANON_FIX_SQLLOG'"
 chk "量表行 receipts=2" "grep -q 'receipts=2' '$CANON_FIX_SQLLOG'"
 chk "量表行 scene_veto=1" "grep -q 'scene_veto=1' '$CANON_FIX_SQLLOG'"
 chk "量表行 implicit_ids>=1" "grep -qE 'implicit_ids=[1-9]' '$CANON_FIX_SQLLOG'"
