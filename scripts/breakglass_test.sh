@@ -199,6 +199,10 @@ bg_watchdog >/dev/null 2>&1
 grep -q "breakglass_freq" "$T/esc.log" && grep -q "breakglass_reflex_freq" "$T/esc.log" \
   && ok "频率双探针升件" || bad "频率探针缺"
 grep -q "breakglass_gauge" "$T/inserts.log" && ok "频率量表行落账" || bad "量表行缺"
+# O-84363 口径锚：频率探针=案数合并非 raw 行数——n30 查询须含
+# GROUP BY(靶,小时桶)（raw count 回退=同靶写放大误报滥用复发）
+grep -q "GROUP BY substring(note from '靶=" "$HERE/breakglass_lib.sh" \
+  && ok "频率案数口径锚" || bad "频率探针回退 raw count"
 
 echo "== ⑤ push 授权链 =="
 door 401 待审席 "$NOW" "sha:bbbb" "直推,戳" "$DUR"
