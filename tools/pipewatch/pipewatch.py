@@ -499,7 +499,7 @@ def organblock():
             unk.append(nm)
     # ── 渲染:全绿压缩一行;红展开;?计数+短名 ──
     T=len(green)+len(red); nex=len(unk)
-    head=f"── 器官心跳: {G}{len(green)}/{T} 心跳齐{Z}"
+    head=f"── 器官在岗: {G}{len(green)}/{T} 心跳齐{Z}"
     if nex: head+=f" {D}?×{nex}({','.join(u.split('/')[-1] for u in unk[:4])}{'…' if nex>4 else ''}){Z}"
     exm=sum(1 for it in items if it['exempt'])
     if exm: head+=f" {D}豁免×{exm}(事件驱/按需){Z}"
@@ -509,13 +509,13 @@ def organblock():
     return lines
 
 def render(st,w):
-    out=[f"═══ 票本位进度账 {time.strftime('%m-%d %H:%M:%S')} ═══"]
+    out=[f"═══ 工程票流转实况 {time.strftime('%m-%d %H:%M:%S')} ═══"]
     sync='同步' if w['master']==w['local'] else '≠尖!'
-    out.append(f"── master尖: {w['master'][:10]} 生产树{sync}")
+    out.append(f"── 仓库最新: {w['master'][:10]} {'生产已同步' if sync=='同步' else R+'生产未同步!'+Z}")
     # ══ L0 器官心跳(O-70040)——与L2/L3渲染块物理隔离
     try: out.extend(organblock())
     except Exception as _e:
-        out.append(f"── 器官心跳: {R}?（探测败 {_e}{Z}）") # tolerate: L0探测败不拖垮整帧,下拍重试
+        out.append(f"── 器官在岗: {R}?（探测败 {_e}{Z}）") # tolerate: L0探测败不拖垮整帧,下拍重试
     life=lifecycle()  # 投影唯一消费面——阶段/终态/可派/死因全在SQL侧裁定
     # ══ L2 诚实失效(O-70560)——投影失联/陈旧即大字布告,永不静默裸奔
     mvage=psql("SELECT extract(epoch from now()-refreshed_at)::int FROM fin_pipe_mv_state WHERE id=1")
@@ -606,49 +606,53 @@ def render(st,w):
     for k in list(firsts):
         if k not in livekeys and k in universe and len(firsts)>200: del firsts[k]
     # ══ 渲染
-    out.append(f"── 票桌可拣: {Y}{nwork} 张{Z} 待领"+(f" {R}挂起{nstalled}{Z}" if nstalled else ''))
+    out.append(f"── 待领票(旧账参考): {Y}{nwork} 张{Z} 待领"+(f" {R}挂起{nstalled}{Z}" if nstalled else ''))
     if dead:
         top=sorted(dead.items(),key=lambda x:-x[1])[:4]
-        out.append(f"── 死票账: {R}{sum(dead.values())} 张{Z} {D}不可派"+Z+' '.join(f"{k}×{v}" for k,v in top))
-    out.append('── 进度账:')
+        out.append(f"── 派不出的票: {R}{sum(dead.values())} 张{Z} {D}不可派"+Z+' '.join(f"{k}×{v}" for k,v in top))
     try: totalsteps=len([l for l in open('/opt/o/scripts/check_all.sh') if 'step "' in l]) or 20
     except Exception: totalsteps=20
-    # 序数冒充基数根修(业主令2026-12-06「这个进度条和%,不是流?」):
-    # 阶段是序数非定量——施工25%/收口45%类硬编码映射=伪精密,杀。
-    # 条只在有真流处出现:验证段step X/Y可实测(日志步进/总步数);
-    # 其余阶段=状态非进度,只呈「阶段+耗时」——无数据不编数。
-    STGORD={'✗落地拒':0,'列车中':1,'待并':2,'复审过':3,'验证中':4,'收口':5,'施工':6}
-    for r in sorted(rows,key=lambda x:(STGORD.get(x['stage'],9),x['tn'])):
-        flow=''
-        if r['stage']=='验证中':
-            started=0
-            for wt,d in w['verify'].items():
-                if ticknum(wt)!=r['tn']: continue
-                try: started=max(started,len([l for l in verify_raw(d).splitlines() if l.startswith('── ')]))
-                except Exception: pass
-            if started:
-                vpct=min(int(started*100/totalsteps),99)
-                flow=f"{bar(vpct)} {vpct:3d}% {D}验证{started}/{totalsteps}步{Z} "
-            else:
-                flow=f"{D}验证(步进未出){Z} "
-        icon='✗' if r['stage'].startswith('✗') else '🔄️'
-        stg=(R if r['stage'].startswith('✗') else Y)+r['stage']+Z
-        fs=firsts.get(r['tn'],'')
+    out.append('── 票在哪一站:')
+    try:
+        import sqlite3 as _s
+        cx=_s.connect('file:'+os.environ.get('O_TICKETS_DB','/opt/o-research/share/tickets.db')+'?mode=ro',uri=True,timeout=3)
+        lrows=cx.execute("""SELECT t.ticket,t.state,COALESCE(t.title,''),
+          COALESCE((SELECT seat FROM transitions tr WHERE tr.ticket=t.ticket ORDER BY tr.id DESC LIMIT 1),'?'),
+          COALESCE((SELECT tr2.ts FROM transitions tr2 WHERE tr2.ticket=t.ticket ORDER BY tr2.id DESC LIMIT 1),0)
+          FROM tickets t WHERE t.state NOT IN ('deployed','dropped') ORDER BY t.prio,t.ticket""").fetchall()
+        nlnd=cx.execute("SELECT count(*) FROM tickets WHERE state IN ('deployed','dropped')").fetchone()[0]
+        sigs=cx.execute("""SELECT ticket,seat,(ts-2440587.5)*86400,state FROM transitions ORDER BY id DESC LIMIT 4""").fetchall()
+        cx.close()
+    except Exception as _e:
+        lrows=[]; nlnd=0; sigs=[]; out.append(f"   {R}台账库读不了 {_e}{Z}")
+    LSTG={'dispatched':'已派未接','accepted':'已接待开工','building':'施工中','closed':'施工完待审','reviewing':'复审中','rejected':'✗被驳回','landed':'已合并待部署'}
+    LORD={'✗被驳回':0,'已合并待部署':1,'复审中':3,'验证中':4,'施工完待审':5,'施工中':6,'已接待开工':7,'已派未接':8}
+    for tk,stt,ti,seat,ts2 in sorted(lrows,key=lambda x:(LORD.get(LSTG.get(x[1],x[1]),9),x[0])):
+        stg=LSTG.get(stt,stt)
+        tn5=re.sub(r'[^0-9]','',tk)[-5:]
+        if tn5 and any(ticknum(wt)==tn5 for wt in w['verify']): stg='验证中'
+        col=R if stg.startswith('✗') else (C if stg in('复审中','已合并待部署') else Y)
         try:
-            ft=time.strptime(fs,'%m-%d %H:%M'); el=int(time.time()-time.mktime((time.localtime().tm_year,)+ft[1:]))//60
-            dur=f"{el//60}h{el%60:02d}m" if el>=60 else f"{el}m"
+            mins=int(time.time()-((ts2-2440587.5)*86400))//60 if ts2 else 0
+            dur=f"{mins//60}小时{mins%60}分" if mins>=60 else f"{mins}分钟"
         except Exception: dur='?'
-        nt=(' '+r['note'][:22]) if r['note'] else ''
-        out.append(f"   {icon} {flow}#{r['tn']} — {stg} {D}耗时{dur}{Z}{nt}")
-    if nterm: out.append(f"   {G}✓{Z} {D}已结案/落地 {nterm} 件(终态即销不占屏){Z}")
+        tis=(' · '+ti[:18]) if ti else ''
+        out.append(f"   🔄️ {tk} — {col}{stg}{Z} 在{seat}手上 {D}停留{dur}{Z}{D}{tis}{Z}")
+    if nlnd: out.append(f"   {G}✓{Z} {D}已上线/废案 {nlnd} 件(办结不占屏){Z}")
+    if sigs:
+        sf=[]
+        for tk,seat,ep,stt in sigs:
+            hh=time.strftime('%H:%M',time.localtime(ep))
+            sf.append(f"{D}{hh} {tk} {LSTG.get(stt,stt)}({seat}){Z}")
+        out.append("   最近动向: "+"  ".join(sf))
     # ══ L2/L3(O-70050)——负状态堵点账+吞吐速率;与L0心跳块物理隔离
     neg=negblock()
     if neg:
-        out.append('── 堵点账(负状态):')
+        out.append('── 卡在哪:')
         out.extend(t for t,_ in neg)
     out.append(throughput())
     # ══ 车间实态
-    out.append('── 验证车间:')
+    out.append('── 正在验证:')
     if not w['verify']: out.append('   (空)')
     for wt,d in sorted(w['verify'].items()):
         hdrs=[]; raw=''
@@ -665,7 +669,7 @@ def render(st,w):
         else:
             et=sh(f"ps -o etimes= -p {d.get('pid','')} 2>/dev/null").strip()
             mins=int(et)//60 if et.isdigit() else 0
-            out.append(f"   🔄️ {wt} — {Y}在跑{mins}min(步进未出){Z}")
+            out.append(f"   🔄️ {wt} — {Y}在跑{mins}min(还没出进度){Z}")
     open(STATUS,'w').write('\n'.join(out)+'\n')
     open(STATUS+'.ts','w').write(str(time.time()))
 
