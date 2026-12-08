@@ -75,7 +75,23 @@ func TestAuditDdEquityCaliberParity(t *testing.T) {
 			break
 		}
 	}
-	if !strings.Contains(def, "fundSaveBalances") {
-		t.Fatalf("AttachEquity 挂 %s=交易户单口径（无 fundSaveBalances 三分量）——dd 硬线与 riskGate 权益口径漂移（停泊态假回撤/假死基线）", name)
+	if !strings.Contains(def, "okxStableQtyNAV") {
+		t.Fatalf("AttachEquity 挂 %s=非币量本位判据闭包（无 okxStableQtyNAV 委托）——dd 硬线与 riskGate 权益口径漂移", name)
+	}
+	// O-70660 币量本位：判据实体=venue_qty.go okxStableQtyNAV——须含
+	// 三分量聚合（fundSaveBalances 原币量）+在途挂账回加（fin_transit_hold）。
+	qtySrc, err := os.ReadFile(filepath.Join(root, "cmd/core/venue_qty.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	qs := string(qtySrc)
+	for _, want := range []string{"fundSaveBalances", "fin_transit_hold", "stableCcyNAV"} {
+		if !strings.Contains(qs, want) {
+			t.Fatalf("okxStableQtyNAV 缺 %s——币量本位判据面不完整", want)
+		}
+	}
+	// 两挂点同闭包：WithEquity okx 支须引用同名闭包（#9802④ 纪律沿用）。
+	if n := strings.Count(s, name); n < 3 { // 定义+WithEquity 支+AttachEquity 挂点
+		t.Fatalf("权益闭包 %s 出现=%d<3——dd 硬线与 riskGate 未共享同口径", name, n)
 	}
 }

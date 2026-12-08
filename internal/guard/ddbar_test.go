@@ -56,7 +56,7 @@ func (r *ddRig) close(v float64) {
 func ddBarRows(t *testing.T, ctx context.Context, w *Warden) []float64 {
 	t.Helper()
 	rows, err := w.pool.Query(ctx, `SELECT equity FROM md_equity_curve
-		WHERE src='guard_dd_bar' ORDER BY ts`)
+		WHERE src='guard_dd_qty' ORDER BY ts`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestDDTransientSpikeNoPeakPoison(t *testing.T) {
 		}
 	}
 	var mx float64
-	if err := w.pool.QueryRow(ctx, `SELECT COALESCE(max(equity),0) FROM md_equity_curve WHERE src='guard_dd_bar'`).Scan(&mx); err != nil || mx != 100 {
+	if err := w.pool.QueryRow(ctx, `SELECT COALESCE(max(equity),0) FROM md_equity_curve WHERE src='guard_dd_qty'`).Scan(&mx); err != nil || mx != 100 {
 		t.Fatalf("柱行 max=%v（应 100，无 200 行）", mx)
 	}
 }

@@ -1,12 +1,15 @@
 // ddline.go —— 回撤硬线执行件 v2（工单#20799；T-0025 段一军令机械化不变：
 // -3%/30d 净权益回撤触线=全平+kill_switch 落闸+告警，无自动复位）。
 // v2 判撤形态（O-DD1）：采样只进内存→5 分钟柱（risk.dd_bar_seconds）中位数
-// 落 md_equity_curve 柱行（src='guard_dd_bar'）→收柱才判撤→峰值只读柱行。
+// 落 md_equity_curve 柱行（src='guard_dd_qty'）→收柱才判撤→峰值只读柱行。
 // 根修点：kill_switch 走 GetBool 宽容读（产线值是 fin_0008 种的 jsonb 布尔——
 // 旧 killSwitchOn 单型 string 解每拍解析败=硬线失明三周，canon
 // config-json-type-fragility 复发实证）；判据/开关/权益读不出=dd_line_blind
-// 告警不静默。权益三分量非原子读的单采点毛刺（划转/演习瞬间低 11%~81% 实证）
-// 由柱中位数+稀柱门槛（ddBarMinSamples）吸收。
+// 告警不静默。O-70660 币量本位根修（业主令 2026-12-08）：权益读面=
+// 稳定币数量合计（USD 折算价噪结构性出局——BTC±5% dd 不动）；在途
+// 划转瞬盲由 fin_transit_hold 挂账回加归零（2026-12-08 摆渡 $450
+// 假柱处决 5 仓实证——中位数+稀柱门槛未吃住长窗在途）。柱中位数+
+// 稀柱门槛（ddBarMinSamples）仍兜单点毛刺。
 // 触线动作序：kill_switch 先落（封新开——close 径 T-0021 免检不回退）→逐仓 dd_30d
 // 全平（复用仓巡 tend 径：过闸/反向原子平/节拍重试）→告警计数+log 升级。
 // 复位语义：本件永不写 kill_switch=false——翻闸只认显式热改（重启不复位，测试锚）。
@@ -80,7 +83,7 @@ func (w *Warden) ddScan(ctx context.Context) {
 	}
 	// src 必须以字面量出现——偏索引谓词匹配（md_equity_curve_ddbar_idx）。
 	if _, err := w.pool.Exec(ctx,
-		`INSERT INTO md_equity_curve(ts,venue,ccy,equity,src) VALUES($1,'okx','USDT',$2,'guard_dd_bar')`, end, med); err != nil {
+		`INSERT INTO md_equity_curve(ts,venue,ccy,equity,src) VALUES($1,'okx','USDT',$2,'guard_dd_qty')`, end, med); err != nil {
 		w.rej.Inc("write_err")
 		return
 	}
@@ -126,17 +129,17 @@ func (w *Warden) ddScan(ctx context.Context) {
 func (w *Warden) windowPeak(ctx context.Context, days float64) (peak float64, full bool, err error) {
 	var earliest *time.Time
 	if err = w.pool.QueryRow(ctx, `SELECT min(ts) FROM md_equity_curve
-		WHERE venue='okx' AND ccy='USDT' AND src='guard_dd_bar'`).Scan(&earliest); err != nil {
+		WHERE venue='okx' AND ccy='USDT' AND src='guard_dd_qty'`).Scan(&earliest); err != nil {
 		return 0, false, err
 	}
 	full = earliest != nil && time.Since(*earliest) >= time.Duration(days*float64(24*time.Hour))
 	if full {
 		err = w.pool.QueryRow(ctx, `SELECT max(equity) FROM md_equity_curve
-			WHERE venue='okx' AND ccy='USDT' AND src='guard_dd_bar'
+			WHERE venue='okx' AND ccy='USDT' AND src='guard_dd_qty'
 			  AND ts >= now()-make_interval(days => $1::int)`, int(days)).Scan(&peak)
 	} else {
 		err = w.pool.QueryRow(ctx, `SELECT max(equity) FROM md_equity_curve
-			WHERE venue='okx' AND ccy='USDT' AND src='guard_dd_bar'`).Scan(&peak)
+			WHERE venue='okx' AND ccy='USDT' AND src='guard_dd_qty'`).Scan(&peak)
 	}
 	return peak, full, err
 }
