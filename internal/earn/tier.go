@@ -54,6 +54,10 @@ const (
 	// 是月前值，dist 闸按旧价放行=接盘风险量化失真——feed 陈即整层
 	// 让位（fail-closed：宁泊活期不拿旧价参评）。
 	tier2FeedMaxAge = "72 hours"
+	// tier2OpenFailCooldown 单产品开仓败冷却窗——venue 侧恒拒
+	// （quote 无报价/产品停挂）按产品粒度冷却让位次优候选；窗内
+	// 到期重试（瞬时拒自愈径不误杀），窗外复位防永久拉黑。
+	tier2OpenFailCooldown = 30 * time.Minute
 )
 
 // Tier2Spec tier2 开仓规格（earn 域自持型——cmd 装配层适配为
@@ -138,7 +142,27 @@ func (w *Worker) tier2Yield(ctx context.Context) error {
 		w.rej.Inc("tier2_read_fail")
 		return err
 	}
-	pick, ok := pickTier2(cands, busyUly, cfg.minDist, headroom, cfg.clip)
+	// O-70570 开仓败产品冷却轮换：venue 恒拒产品占位首候选会空转
+	// 饿死次优（实证 52927 同产 5min 周期锤 quote 至到期）——冷却
+	// 窗内滤出让位次优；全员冷却=整层让位如实记名（非「无货」）。
+	now := time.Now()
+	for pid, t := range w.tier2FailAt {
+		if now.Sub(t) >= tier2OpenFailCooldown {
+			delete(w.tier2FailAt, pid)
+		}
+	}
+	live := cands[:0]
+	for _, c := range cands {
+		if t, ok := w.tier2FailAt[c.ProductID]; ok && now.Sub(t) < tier2OpenFailCooldown {
+			continue
+		}
+		live = append(live, c)
+	}
+	if len(cands) > 0 && len(live) == 0 {
+		w.dgSkip("tier2_open_backoff")
+		return nil
+	}
+	pick, ok := pickTier2(live, busyUly, cfg.minDist, headroom, cfg.clip)
 	if !ok {
 		if w.tier2FeedStale(ctx) {
 			w.dgSkip("tier2_stale_feed")
@@ -170,10 +194,15 @@ func (w *Worker) tier2Yield(ctx context.Context) error {
 	if err != nil {
 		w.rej.Inc("tier2_open_failed")
 		w.lastTier2FailKey, w.lastTier2FailAt = key, time.Now()
-		log.Printf("ALERT [earn] tier2 DCD 开仓败 %s %.2f USDT（%v）——下拍重试", pick.ProductID, pick.NotionalUSD, err)
+		if w.tier2FailAt == nil {
+			w.tier2FailAt = map[string]time.Time{}
+		}
+		w.tier2FailAt[pick.ProductID] = time.Now()
+		log.Printf("ALERT [earn] tier2 DCD 开仓败 %s %.2f USDT（%v）——冷却 %s 让位次优", pick.ProductID, pick.NotionalUSD, err, tier2OpenFailCooldown)
 		return nil // 让位不连坐——钱留活期
 	}
 	w.lastTier2FailKey, w.lastTier2FailAt = "", time.Time{}
+	delete(w.tier2FailAt, pick.ProductID) // 成交复位冷却——下次败重新计窗
 	w.tier2Book(ctx, spec, execID)
 	return nil
 }

@@ -98,6 +98,10 @@ type Worker struct {
 	t2open           func(ctx context.Context, s Tier2Spec) (int64, error)
 	lastTier2FailKey string
 	lastTier2FailAt  time.Time
+	// O-70570 tier2 开仓败产品冷却表（productID→败时点）——确定性挑选
+	// 首个可行者语义下，venue 恒拒产品（52927 无报价等）占位首候选
+	// 空转饿死其余可报价候选；败后冷却窗内滤出候选让位次优。
+	tier2FailAt map[string]time.Time
 	// dg/dgMu 决策上下文聚合窗（O-69400 件②——拍聚合 digest 落
 	// ops_event 量表；独立锁因 afterMove 走 w.mu 持锁执行径跨径竞）。
 	dgMu sync.Mutex

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 )
 
 // O-70470 tier2 分层停泊桩测：tier 预算核算/候选挑选/部署全径/备付保底
@@ -170,6 +171,44 @@ func TestTier2YieldDeploy(t *testing.T) {
 		if _, ok := m[k]; !ok {
 			t.Fatalf("intent 缺风险量化字段 %s: %s", k, intent)
 		}
+	}
+}
+
+// TestTier2OpenFailCooldownRotate O-70570：开仓败产品冷却轮换——venue
+// 恒拒产品（52927 无报价）占位首候选会确定性空转饿死次优（生产实证
+// 同产 5min 周期锤 quote 至到期）；败后冷却窗内滤出让位次优，窗外
+// 复位重试（瞬时拒自愈径不误杀），全员冷却=整层让位不空转。
+func TestTier2OpenFailCooldownRotate(t *testing.T) {
+	ctx, w, _ := setupW(t, &fakeAPI{balance: 8000}, tier2Keys())
+	w.venue = "tstearnrot" // venue 键域再隔离——全局 APR 序挑选防同件残留夹具互踩
+	seedDCDProduct(t, ctx, w, "BTC-USDT-TOP-P", "BTC-USDT", 90000, 100000, 0.9)
+	seedDCDProduct(t, ctx, w, "ETH-USDT-NXT-P", "ETH-USDT", 3000, 3500, 0.5)
+	// 高 APR 夹具会污染同 venue 后续测试的全局挑选——测毕清场。
+	t.Cleanup(func() {
+		_, _ = w.pool.Exec(context.Background(),
+			`DELETE FROM md_dcd_product WHERE venue=$1 AND product_id IN ('BTC-USDT-TOP-P','ETH-USDT-NXT-P')`, w.venue)
+	})
+	var tried []string
+	w.AttachTier2Open(func(ctx context.Context, s Tier2Spec) (int64, error) {
+		tried = append(tried, s.ProductID)
+		return 0, fmt.Errorf("okx code=52927 quote provider returned no quote")
+	})
+	for i := 0; i < 3; i++ {
+		if err := w.tier2Yield(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 拍1=TOP 败冷却→拍2=次优 NXT 败冷却→拍3 全员冷却让位零调用
+	if got, want := fmt.Sprint(tried), "[BTC-USDT-TOP-P ETH-USDT-NXT-P]"; got != want {
+		t.Fatalf("tried=%s want %s（败冷却轮换+全冷却让位）", got, want)
+	}
+	// 冷却窗外复位：老化 TOP 败时点→下拍重试 TOP（瞬时拒自愈径）
+	w.tier2FailAt["BTC-USDT-TOP-P"] = time.Now().Add(-tier2OpenFailCooldown - time.Minute)
+	if err := w.tier2Yield(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := tried[len(tried)-1], "BTC-USDT-TOP-P"; got != want {
+		t.Fatalf("窗外复位后末试=%s want %s", got, want)
 	}
 }
 
