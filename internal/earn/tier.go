@@ -137,6 +137,16 @@ func (w *Worker) tier2Yield(ctx context.Context) error {
 		w.dgSkip("tier2_no_headroom")
 		return nil
 	}
+	// O-70570 败后全局节流（原同因键退避改造——轮换后键必异同退避
+	// 失效，实证 scan 拍频~2s/拍连珠 quote 触 venue 429 风暴）：任何
+	// t2open 败后 5min 内整层不再发起——venue 负载上限与轮换正交，
+	// 产品粒度裁让位归 tier2FailAt 冷却表；置候选查询前省连珠窗
+	// 内重复 DISTINCT ON 读。
+	if time.Since(w.lastTier2FailAt) < 5*time.Minute {
+		w.rej.Inc("tier2_backoff")
+		w.dgSkip("tier2_backoff")
+		return nil
+	}
 	cands, err := w.tier2Candidates(ctx, cfg.minAPR)
 	if err != nil {
 		w.rej.Inc("tier2_read_fail")
@@ -171,13 +181,6 @@ func (w *Worker) tier2Yield(ctx context.Context) error {
 		}
 		return nil
 	}
-	// 同因退避（sweep_backoff 同律——venue 拒后同参 5min 不重锤）
-	key := fmt.Sprintf("%s:%.2f", pick.ProductID, pick.NotionalUSD)
-	if time.Since(w.lastTier2FailAt) < 5*time.Minute && key == w.lastTier2FailKey {
-		w.rej.Inc("tier2_backoff")
-		w.dgSkip("tier2_backoff")
-		return nil
-	}
 	// 伞策略行解析（闸 StrategyRef!=0 硬要件+敞口 JOIN 键——缺席=
 	// config_missing fail-closed 不部署，哨兵 0 径已被复审驳回实证）
 	sref, ok := w.tier2StrategyRef(ctx)
@@ -193,15 +196,15 @@ func (w *Worker) tier2Yield(ctx context.Context) error {
 	execID, err := w.t2open(ctx, spec)
 	if err != nil {
 		w.rej.Inc("tier2_open_failed")
-		w.lastTier2FailKey, w.lastTier2FailAt = key, time.Now()
+		w.lastTier2FailAt = time.Now()
 		if w.tier2FailAt == nil {
 			w.tier2FailAt = map[string]time.Time{}
 		}
 		w.tier2FailAt[pick.ProductID] = time.Now()
-		log.Printf("ALERT [earn] tier2 DCD 开仓败 %s %.2f USDT（%v）——冷却 %s 让位次优", pick.ProductID, pick.NotionalUSD, err, tier2OpenFailCooldown)
+		log.Printf("ALERT [earn] tier2 DCD 开仓败 %s %.2f USDT（%v）——产品冷却 %s+全局节流 5min", pick.ProductID, pick.NotionalUSD, err, tier2OpenFailCooldown)
 		return nil // 让位不连坐——钱留活期
 	}
-	w.lastTier2FailKey, w.lastTier2FailAt = "", time.Time{}
+	w.lastTier2FailAt = time.Time{}
 	delete(w.tier2FailAt, pick.ProductID) // 成交复位冷却——下次败重新计窗
 	w.tier2Book(ctx, spec, execID)
 	return nil

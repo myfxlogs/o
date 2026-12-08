@@ -193,10 +193,17 @@ func TestTier2OpenFailCooldownRotate(t *testing.T) {
 		tried = append(tried, s.ProductID)
 		return 0, fmt.Errorf("okx code=52927 quote provider returned no quote")
 	})
-	for i := 0; i < 3; i++ {
-		if err := w.tier2Yield(ctx); err != nil {
-			t.Fatal(err)
-		}
+	throttle := func() { w.lastTier2FailAt = time.Time{} } // 模拟全局 5min 节流窗已过
+	if err := w.tier2Yield(ctx); err != nil {
+		t.Fatal(err)
+	}
+	throttle()
+	if err := w.tier2Yield(ctx); err != nil {
+		t.Fatal(err)
+	}
+	throttle()
+	if err := w.tier2Yield(ctx); err != nil {
+		t.Fatal(err)
 	}
 	// 拍1=TOP 败冷却→拍2=次优 NXT 败冷却→拍3 全员冷却让位零调用
 	if got, want := fmt.Sprint(tried), "[BTC-USDT-TOP-P ETH-USDT-NXT-P]"; got != want {
@@ -204,6 +211,7 @@ func TestTier2OpenFailCooldownRotate(t *testing.T) {
 	}
 	// 冷却窗外复位：老化 TOP 败时点→下拍重试 TOP（瞬时拒自愈径）
 	w.tier2FailAt["BTC-USDT-TOP-P"] = time.Now().Add(-tier2OpenFailCooldown - time.Minute)
+	throttle()
 	if err := w.tier2Yield(ctx); err != nil {
 		t.Fatal(err)
 	}

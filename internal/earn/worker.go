@@ -94,10 +94,10 @@ type Worker struct {
 	// lastReserveTopup 抵押保底泊资冷却锚（O-41364——15min 窗内不重复
 	// RedeemToTrading：读面滞后/连败防锤 venue）。
 	lastReserveTopup time.Time
-	// O-70470 tier2 收益层：开仓缝注入件+同因退避锚（sweep 退避同律）。
-	t2open           func(ctx context.Context, s Tier2Spec) (int64, error)
-	lastTier2FailKey string
-	lastTier2FailAt  time.Time
+	// O-70470 tier2 收益层：开仓缝注入件+败后全局节流锚（O-70570 改
+	// 全局时点制——轮换后同因键退避失效，venue 负载上限独立成立）。
+	t2open          func(ctx context.Context, s Tier2Spec) (int64, error)
+	lastTier2FailAt time.Time
 	// O-70570 tier2 开仓败产品冷却表（productID→败时点）——确定性挑选
 	// 首个可行者语义下，venue 恒拒产品（52927 无报价等）占位首候选
 	// 空转饿死其余可报价候选；败后冷却窗内滤出候选让位次优。
