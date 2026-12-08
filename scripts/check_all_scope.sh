@@ -15,11 +15,17 @@ cd "$(git rev-parse --show-toplevel)"
 CHANGED=$(cat)
 MODE=full; TEST_PKGS=""
 ALWAYS_PKGS="o/internal/risk/... o/internal/ledger/... o/internal/trading/... o/internal/guard o/internal/portfolio/lifecycle/..."
-ALL_DOCS=1; HAS_GO=0; HAS_MIG=0; HAS_PROTO=0; HAS_OTHER=0
+ALL_DOCS=1; HAS_GO=0; HAS_MIG=0; HAS_PROTO=0; HAS_OTHER=0; HAS_MONEY=0
 CODE_SEEN=0; SH_ONLY=1; SH_SEEN=0
 while IFS= read -r p; do
   [ -n "$p" ] || continue
   case "$p" in
+    # O-70680 钱径域分层（业主令——闸按域分级验随域分级）：
+    #   internal/{risk,execution,ledger,trading}/+cmd/core 路径面
+    #   =全谱钉死（钱径红线不破——域判=路径前缀与钱径全谱闸同套，
+    #   非文件型；internal/execution 现库缺席前瞻留位）。判定优先
+    #   于 docs 桶——钱径目录内 *.md 保守归钱径域（fail-safe 向）。
+    internal/risk/*|internal/execution/*|internal/ledger/*|internal/trading/*|cmd/core/*) HAS_MONEY=1; HAS_GO=1; CODE_SEEN=1; ALL_DOCS=0; SH_ONLY=0 ;;
     # go test 实读面 carve-out（O-70110 件②判据钉——须先于 *.md/docs
     # 档：runbook*.md 尾缀 .md 会被 docs 桶先捕，但 cmd/core 桩
     # esc_runbook_align/audit_1110_probe os.ReadFile 实读 runbook.md
@@ -130,6 +136,14 @@ PY
     fi
   fi
   [ "$SCOPE_OK" = 1 ] || MODE=full
+fi
+# O-70680 钱径域钉死：变更面触钱径路径前缀=MODE=full 无条件（验随
+# 域分级——钱径票全谱绿戳红线不破；TEST_PKGS 让位 ./... 全谱径）。
+# docs-only/script-light 与 HAS_MONEY 互斥已由判定序保证（钱径
+# 路径先捕 ALL_DOCS/SH_ONLY=0），此处只对 scoped/merge-scoped/full
+# 态收口——full 态本就同值，覆写=幂等。
+if [ "$HAS_MONEY" = 1 ]; then
+  MODE=full; TEST_PKGS=""
 fi
 
 echo "MODE=$MODE"

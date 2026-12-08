@@ -84,14 +84,41 @@ func seedReview(t *testing.T, pool *pgxpool.Pool, sha string) {
 	}
 }
 
+func TestIntakeCapHostGate(t *testing.T) {
+	// O-79897 回归：o-core 容器面无 git/仓面=fail-closed 静默让位，
+	// 不进入 probe 枚举，不写 intakecap_probe 败账/观测行。
+	s, pool := intakecapFixture(t)
+	ctx := context.Background()
+	oldHost, oldInf := intakeHostFn, intakeInflightFn
+	intakeHostFn = func(context.Context) bool { return false }
+	intakeInflightFn = func(context.Context) ([]InflightBranch, error) {
+		return nil, fmt.Errorf("git for-each-ref 败: host gate 未拦")
+	}
+	defer func() { intakeHostFn, intakeInflightFn = oldHost, oldInf }()
+
+	if err := s.ProbeIntakeCap(ctx); err != nil {
+		t.Fatalf("宿主缺席应静默让位非上抛: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE esc_scope IN ($1,$2,$3,$4)`,
+		intakeFreezeScope, intakeResumeScope, intakeAuxLandq, intakeAuxStamp).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("宿主缺席不应落 probe 行: %d", n)
+	}
+}
+
 func TestIntakeCapFreezeResume(t *testing.T) {
 	s, pool := intakecapFixture(t)
 	ctx := context.Background()
 	branches := intakeBranches(4)
-	oldInf, oldStamp := intakeInflightFn, intakeStampAgeFn
+	oldHost, oldInf, oldStamp := intakeHostFn, intakeInflightFn, intakeStampAgeFn
+	intakeHostFn = func(context.Context) bool { return true }
 	intakeInflightFn = func(context.Context) ([]InflightBranch, error) { return branches, nil }
 	intakeStampAgeFn = func(string) (time.Duration, bool) { return 0, false }
-	defer func() { intakeInflightFn, intakeStampAgeFn = oldInf, oldStamp }()
+	defer func() { intakeHostFn, intakeInflightFn, intakeStampAgeFn = oldHost, oldInf, oldStamp }()
 
 	// ①4支在飞>3→freeze行
 	if err := s.ProbeIntakeCap(ctx); err != nil {
@@ -131,7 +158,8 @@ func TestIntakeCapFreezeResume(t *testing.T) {
 func TestIntakeCapAuxSignals(t *testing.T) {
 	s, pool := intakecapFixture(t)
 	ctx := context.Background()
-	oldInf, oldStamp := intakeInflightFn, intakeStampAgeFn
+	oldHost, oldInf, oldStamp := intakeHostFn, intakeInflightFn, intakeStampAgeFn
+	intakeHostFn = func(context.Context) bool { return true }
 	intakeInflightFn = func(context.Context) ([]InflightBranch, error) { return intakeBranches(1), nil }
 	// 戳龄注入：tip 全 40hex——%040x 产 '000...001' 非纯 hex 前缀序——
 	// stampAge 按 tip 命中与否分戳龄（锚测两支：一超龄一鲜）。
@@ -141,7 +169,7 @@ func TestIntakeCapAuxSignals(t *testing.T) {
 		}
 		return 2 * time.Hour, false // 无戳不入集
 	}
-	defer func() { intakeInflightFn, intakeStampAgeFn = oldInf, oldStamp }()
+	defer func() { intakeHostFn, intakeInflightFn, intakeStampAgeFn = oldHost, oldInf, oldStamp }()
 
 	// 拍1：无落地行=landq 陈；无收口=review 无缺口（gap=0 非 open——
 	// 辅数语义=缺口存在与否非收口总数）；戳龄 1 支超龄→stamp open。

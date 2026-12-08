@@ -3,9 +3,9 @@
 // ledger_diff 升件→读 venue 流水 diff 窗→置信分级归因：
 //
 //	高置信（未属 O 执行的外部流和≈符号差，单账户单候选）→
-//	  fin_manual_recon attributed 行+ops_event 记事行引「升件#id」
-//	  自销（deskOrphanResolve 先例形——处置为 sem_matrix 闸事件，
-//	  记事=探测席自账合法形）；
+//	  fin_manual_recon attributed 行+ops_event 恢复行引「升件#id」
+//	  自销（ops_esc_pending 销判闭集=处置/恢复；探测席机器恢复行
+//	  为 sem_matrix 白名单合法形）；
 //	低置信（歧义/多候选/额不配/非本位键/超时）→escalated 留审，
 //	  禁强行归因（假账比不补更糟=fail-safe 方向钉死）；
 //	证据未至（bills ingest 滞后域）→pending 候下拍。
@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 	"time"
 )
@@ -69,6 +70,7 @@ func (r *Runner) manualReconSweep(ctx context.Context) error {
 		WHERE e.event='升件' AND e.esc_class='对账' AND e.esc_scope LIKE 'ledger_diff_%'
 		  AND e.ts > now() - $1::interval
 		  AND NOT EXISTS (SELECT 1 FROM ops_event x WHERE x.ts>e.ts
+			AND x.event IN ('处置','恢复')
 			AND x.note ~ ('升件#'||e.id::text||'([^0-9]|$)'))
 		ORDER BY e.id`, fmt.Sprintf("%d seconds", int64(manualReconAncient/time.Second)))
 	if err != nil {
@@ -131,10 +133,16 @@ func (r *Runner) manualReconEval(ctx context.Context, e manualEsc) error {
 		unbooked, dUSD, dQty, signed, diffOK)
 	sig := manualReconSig(flows, positions, unbooked)
 	// 同签判定不重复落行（pending 候证据——新证据=新 sig 自然进评）。
+	var lastReconID int64
 	var lastSig, lastVerdict, lastKind string
-	_ = r.pool.QueryRow(ctx, `SELECT sig,verdict,kind FROM fin_manual_recon
-		WHERE esc_id=$1 ORDER BY id DESC LIMIT 1`, e.ID).Scan(&lastSig, &lastVerdict, &lastKind)
+	_ = r.pool.QueryRow(ctx, `SELECT id,sig,verdict,kind FROM fin_manual_recon
+		WHERE esc_id=$1 ORDER BY id DESC LIMIT 1`, e.ID).Scan(&lastReconID, &lastSig, &lastVerdict, &lastKind)
 	if lastSig == sig && lastVerdict == verdict && lastKind == kind {
+		// 同证据集不重复落判定行；但 attributed 的闭案行是独立事实——
+		// 旧版曾写矩阵外「记事」而非销判闭集事件，重访时必须补有效恢复行。
+		if verdict == "attributed" {
+			r.manualReconResolve(ctx, e, kind, acct, lastReconID, flows)
+		}
 		return nil
 	}
 	ev, _ := json.Marshal(map[string]any{
@@ -157,13 +165,15 @@ func (r *Runner) manualReconEval(ctx context.Context, e manualEsc) error {
 	return nil
 }
 
-// manualReconResolve attributed 销案——记事行引「升件#id」同
-// deskOrphanResolve 先例形；引证闸=已引不重复销（append-only 双保险）。
+// manualReconResolve attributed 销案——恢复行引「升件#id」入
+// ops_esc_pending 销判闭集；引证闸只认有效闭案事件（处置/恢复），
+// 旧版「记事」行不算已闭（append-only 双保险）。
 func (r *Runner) manualReconResolve(ctx context.Context, e manualEsc,
 	kind, acct string, reconID int64, flows []mrFlow) {
 	var cited int
 	_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event x
-		WHERE x.ts>$1 AND x.note ~ ('升件#'||$2||'([^0-9]|$)')`,
+		WHERE x.ts>$1 AND x.event IN ('处置','恢复')
+		  AND x.note ~ ('升件#'||$2||'([^0-9]|$)')`,
 		e.Ts, fmt.Sprintf("%d", e.ID)).Scan(&cited)
 	if cited > 0 {
 		return // 已有引证销案行——不重复销
@@ -178,10 +188,14 @@ func (r *Runner) manualReconResolve(ctx context.Context, e manualEsc,
 	if len(bills) > 0 {
 		ev = " 证据bills=" + strings.Join(bills[:min(6, len(bills))], ",")
 	}
-	note := fmt.Sprintf("升件#%d 销——外部手动操作自动归因 kind=%s acct=%s recon#%d flows=%d%s——账本recon判定行在案——探针自销",
-		e.ID, kind, acct, reconID, len(flows), ev)
+	reconRef := fmt.Sprintf("recon#%d", reconID)
+	if reconID == 0 {
+		reconRef = "recon=在案"
+	}
+	note := fmt.Sprintf("升件#%d 复绿——外部手动操作自动归因 kind=%s acct=%s %s flows=%d%s——账本recon判定行在案——探针自销",
+		e.ID, kind, acct, reconRef, len(flows), ev)
 	if _, err := r.pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note)
-		VALUES('探测席','记事','',$1)`, note); err != nil {
+		VALUES('探测席','恢复','',$1)`, note); err != nil {
 		log.Printf("WARN [ledger] 归因销案行写败 esc#%d: %v", e.ID, err)
 	}
 }
@@ -199,6 +213,7 @@ func manualReconSig(flows []mrFlow, positions []mrPos, unbooked []mrFlow) string
 	for _, f := range unbooked {
 		ids = append(ids, fmt.Sprintf("u%d", f.ID))
 	}
+	sort.Strings(ids)
 	return strings.Join(ids, ",")
 }
 

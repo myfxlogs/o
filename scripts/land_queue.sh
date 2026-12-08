@@ -167,9 +167,15 @@ recent_fail() { # $1=tip全sha → rc0=24h内有「落地败」行（同尖冷�
 		AND ts>now()-interval '24 hours' LIMIT 1" | grep -q .
 }
 stamp_age_s() { # $1=tip全sha → stdout=绿戳秒龄；戳缺席=rc1
+	# O-70680 merge-queue：check-fast 戳同认——工树快检证码安全即
+	# 入列资格（合并点 check_all 全谱判据不变照旧）；绿戳优先取
+	# （同 sha 两戳并存时绿戳=更强证据面）。
 	local gd; gd=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-	[ -f "$gd/check-green-$1" ] || return 1
-	echo $(( $(date +%s) - $(stat -c %Y "$gd/check-green-$1" 2>/dev/null || echo 0) )) # tolerate: stat 败=0→age 巨大判陈 fail-closed
+	local sf=""
+	[ -f "$gd/check-green-$1" ] && sf="$gd/check-green-$1"
+	[ -z "$sf" ] && [ -f "$gd/check-fast-$1" ] && sf="$gd/check-fast-$1"
+	[ -n "$sf" ] || return 1
+	echo $(( $(date +%s) - $(stat -c %Y "$sf" 2>/dev/null || echo 0) )) # tolerate: stat 败=0→age 巨大判陈 fail-closed
 }
 stamp_ok() { # $1=tip全sha → rc0=绿戳有效：戳龄≤48h 或入列快照在候选窗
 	# （工单O-54606 戳龄冻结语义+O-60820 落地吞吐根修）：支尖戳=入队

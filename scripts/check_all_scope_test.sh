@@ -82,8 +82,30 @@ PKGS=$(printf '%s\n' "$OUT" | sed -n 's/^TEST_PKGS=//p')
 has_pkg "o/internal/store/pgstore" "$PKGS" \
   || { echo "FAIL 样本④ 迁移附加种子 pgstore 缺席"; FAIL=1; }
 
+# ── ⑤ O-70680 钱径域分层：钱径路径前缀→full 钉死；域外 .go 仍 scoped ──
+for mp in "internal/trading/dcdexec/x.go" "internal/risk/check.go" \
+          "internal/ledger/report/run.go" "cmd/core/main.go" \
+          "internal/trading/sub/dir/x.go"; do
+  OUT=$(run_scope "$mp")
+  MODE=$(printf '%s\n' "$OUT" | sed -n 's/^MODE=//p')
+  [ "$MODE" = "full" ] || { echo "FAIL 钱径域样本 $mp MODE=$MODE want=full"; FAIL=1; }
+done
+# 域界负锚：guard/lifecycle/earn/portfolio/research 非钱径前缀——
+#   .go 变更仍走 scoped 定向谱不升 full（分层语义=域判非一刀切）。
+for np in "internal/guard/ddline.go" "internal/portfolio/lifecycle/open.go" \
+          "internal/earn/worker.go" "internal/research/gridfit/eval.go"; do
+  OUT=$(run_scope "$np")
+  MODE=$(printf '%s\n' "$OUT" | sed -n 's/^MODE=//p')
+  [ "$MODE" = "scoped" ] || { echo "FAIL 非钱径域样本 $np MODE=$MODE want=scoped"; FAIL=1; }
+done
+# 钱径+迁移伴：钱径优先于 merge-scoped——.go+mig 混合面仍 full。
+OUT=$(run_scope "internal/trading/dcdexec/x.go
+migrations/fin_9999_test.sql")
+MODE=$(printf '%s\n' "$OUT" | sed -n 's/^MODE=//p')
+[ "$MODE" = "full" ] || { echo "FAIL 钱径+mig 混合 MODE=$MODE want=full（钱径优先）"; FAIL=1; }
+
 if [ "$FAIL" = 0 ]; then
-  echo "PASS check_all_scope_test 全锚过（恒测册=cmd/core 实算闭包并现册；册外不动；四档语义不动）"
+  echo "PASS check_all_scope_test 全锚过（恒测册=cmd/core 实算闭包并现册；册外不动；四档语义不动；钱径域=full 钉死域界=scoped）"
 else
   echo "FAIL check_all_scope_test 有锚红" >&2
   exit 1
