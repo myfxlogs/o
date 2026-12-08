@@ -131,10 +131,12 @@ func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
 	if !dec.Allow {
 		return 0, fmt.Errorf("闸拒: %s", dec.Reason)
 	}
+	ecode, ekv, _ := posreason.OpenAttribution(ctx, d.Pool, spec.StrategyRef, dec.DecisionID,
+		map[string]any{"op": "exec_open", "venue": spec.Venue, "inst_id": spec.InstID})
 	var execID int64
-	if err := d.Pool.QueryRow(ctx, `INSERT INTO fin_execution(strategy_ref,decision_id,inst_id,notional_usd,state)
-		VALUES($1,$2,$3,$4,'open') RETURNING id`,
-		spec.StrategyRef, dec.DecisionID, spec.InstID, spec.NotionalUSD).Scan(&execID); err != nil {
+	if err := d.Pool.QueryRow(ctx, `INSERT INTO fin_execution(strategy_ref,decision_id,inst_id,notional_usd,state,reason_code,reason_kv)
+		VALUES($1,$2,$3,$4,'open',$5,$6) RETURNING id`,
+		spec.StrategyRef, dec.DecisionID, spec.InstID, spec.NotionalUSD, ecode, ekv).Scan(&execID); err != nil {
 		return 0, err
 	}
 	// 钱径摆渡（T-0462——sfp/dcd 扣款源=funding 户实证 51736:交易户持币

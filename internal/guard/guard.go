@@ -30,6 +30,7 @@ type CloseSpec struct {
 	InstID      string
 	NotionalUSD float64
 	Legs        [2]CloseLeg
+	TriggerKind string // O-70600R：平仓事由原词（trig.kind）——order 层归因写径料
 }
 
 // CloseLeg 反向腿规格（side=平仓侧；sz=下单方言目标量——SWAP 张数/spot 币量
@@ -254,7 +255,8 @@ func (w *Warden) tend(ctx context.Context, p posRow, maxAtt int64, trig closeTri
 		return
 	}
 	execID, err := w.ex.ExecuteClose(ctx, CloseSpec{
-		DecisionID: dec.DecisionID, StrategyRef: p.stratRef, InstID: p.inst,
+		TriggerKind: trig.kind,
+		DecisionID:  dec.DecisionID, StrategyRef: p.stratRef, InstID: p.inst,
 		NotionalUSD: p.notional, Legs: cls,
 	})
 	if err != nil {

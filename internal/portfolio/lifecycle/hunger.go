@@ -255,8 +255,9 @@ func (r *Runner) hungerTick(ctx context.Context) {
 		log.Printf("[lifecycle] hungertick 派发超龄哨探针败: %v", err)
 		r.hungerEscalate(ctx, "dispstale_probe", err)
 	}
-	// 工单O-70600 订单归因守望同槽（同款败情隔离位——cutoff后开/平侧
-	// 归因缺席→reason_missing升件；「落地≠生效」机械验收，前史豁免不追溯）。
+	// 工单O-70600 订单归因守望同槽（同款败情隔离位——fin_position
+	// cutoff后开/平侧归因缺席→reason_missing升件归唤知；「落地≠
+	// 生效」验收机械化，前史豁免不追溯）。
 	if err := r.sensor.ProbePositionAttr(ctx); err != nil {
 		log.Printf("[lifecycle] hungertick 归因守望探针败: %v", err)
 		r.hungerEscalate(ctx, "posattr_probe", err)

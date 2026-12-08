@@ -11,6 +11,7 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 )
 
@@ -35,10 +36,12 @@ func (r *Runner) ExecuteEmergency(ctx context.Context, in EmergencyIntent) (int6
 	for i := range in.Legs {
 		in.Legs[i].Close = true // reduce-only 语义位必置（防装配侧漏带）
 	}
+	ekv, _ := json.Marshal(map[string]any{"close": map[string]any{
+		"op": "emergency_unwind", "legs": len(in.Legs), "strategy_ref": in.StrategyRef}})
 	var execID int64
-	if err := r.pool.QueryRow(ctx, `INSERT INTO fin_execution(strategy_ref,decision_id,token_id,inst_id,notional_usd,state)
-		VALUES($1,NULL,NULL,$2,$3,'open') RETURNING id`,
-		in.StrategyRef, in.InstID, in.NotionalUSD).Scan(&execID); err != nil {
+	if err := r.pool.QueryRow(ctx, `INSERT INTO fin_execution(strategy_ref,decision_id,token_id,inst_id,notional_usd,state,reason_code,reason_kv)
+		VALUES($1,NULL,NULL,$2,$3,'open','emergency_unwind',$4) RETURNING id`,
+		in.StrategyRef, in.InstID, in.NotionalUSD, ekv).Scan(&execID); err != nil {
 		r.rej.Inc("write_err")
 		return 0, err
 	}
