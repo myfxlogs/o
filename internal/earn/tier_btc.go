@@ -6,8 +6,9 @@
 //	闸=earn.tier2_btc_enabled∧auto_purchase∧fin_execution 在途让位
 //	  （同 tier2Yield 律——钱在途不叠注）；
 //	备付=OKX funding+trading 户 BTC 可用余×md_ticks BTC-USDT 现价
-//	  （crypto 锁仓币无 Savings 面——Simple Earn BTC 不入备付判据，
-//	  无赎回缝不臆部署）；
+//	  ×earn.tier2_btc_usable_frac（业主情报硬约束：挖矿现货 1/3
+//	  周期解锁可用，cap=1/3 码内顶夹不可上调——Simple Earn BTC 不入
+//	  备付判据，无赎回缝不臆部署）；
 //	候选=md_dcd_product direction='C'∧notionalCcy='BTC'∧
 //	  quoteCcy=USDT（结算本位=记账本位）∧strike≥锚∧期内∧新鲜∧
 //	  apr≥阈——锚=research.dcd.yield_anchor_px 业主底价锚复用
@@ -37,8 +38,13 @@ const (
 	keyTier2BtcMinAPR   = "earn.tier2_btc_min_apr"
 	keyTier2BtcMinDist  = "earn.tier2_btc_min_dist_pct"
 	keyTier2BtcTermDays = "earn.tier2_btc_term_max_days"
+	keyTier2BtcUsable   = "earn.tier2_btc_usable_frac"
 	keyYieldAnchorPx    = "research.dcd.yield_anchor_px" // 业主底价锚复用（单源——research 侧同键）
 	btcLockCcy          = "BTC"
+	// btcUsableFracCap BTC 可用量硬约束顶（业主情报 2026-12-08：挖矿
+	// 天然现货 1/3 周期解锁≈0.034BTC 可用非全量 0.1028——超配=动用
+	// 未解锁本金=红线外；机器可下调（择时自裁）不可上调）。
+	btcUsableFracCap = 1.0 / 3.0
 )
 
 // usdStableLockCcy USD 计价稳定币锁仓币闭集（tier2Committed 分桶+
@@ -67,7 +73,7 @@ func mergeUlySet(sets ...map[string]bool) map[string]bool {
 // tier2BtcCfg BTC 臂热读配置（全键必需缺一=fail-closed 不部署——
 // 半配置臆造参数禁同 tier2Config 律；anchor=业主锚必需>0）。
 type tier2BtcCfg struct {
-	maxUSD, clip, minAPR, minDist, termDays, anchorPx float64
+	maxUSD, clip, minAPR, minDist, termDays, anchorPx, usableFrac float64
 }
 
 func (w *Worker) tier2BtcConfig(ctx context.Context) (tier2BtcCfg, bool) {
@@ -90,6 +96,12 @@ func (w *Worker) tier2BtcConfig(ctx context.Context) (tier2BtcCfg, bool) {
 	}
 	if c.anchorPx, err = w.cfg.GetFloat(keyYieldAnchorPx); err != nil || c.anchorPx <= 0 {
 		return c, false // 业主锚缺位=BTC 臂整体停（守锚是硬约束非可选）
+	}
+	if c.usableFrac, err = w.getF(keyTier2BtcUsable); err != nil || c.usableFrac <= 0 {
+		return c, false // 可用量键缺位/非正=fail-closed（半配置臆造参数禁）
+	}
+	if c.usableFrac > btcUsableFracCap {
+		c.usableFrac = btcUsableFracCap // 硬约束顶夹——1/3 解锁量外不可动用
 	}
 	// 闸帽夹同 tier2Config 律（clip>risk.max_notional_usd 单笔必遭
 	// notional_cap 拒白转）。
@@ -115,9 +127,11 @@ func (w *Worker) tier2BtcSpot(ctx context.Context) (float64, error) {
 }
 
 // tier2BtcParked BTC 可部署备付 USD 现值=(funding+trading 可用余)
-// ×spot——Simple Earn BTC 不入判据（无 BTC 赎回缝，锁定币不可部署
-// 不臆计；funding/trading 为 DCD 扣款可达域）。
-func (w *Worker) tier2BtcParked(ctx context.Context, spot float64) (float64, error) {
+// ×spot×usableFrac——Simple Earn BTC 不入判据（无 BTC 赎回缝，锁定币
+// 不可部署不臆计；funding/trading 为 DCD 扣款可达域）。usableFrac=
+// 业主情报硬约束：挖矿现货 1/3 周期解锁可用（≈0.034BTC/0.1028 本金），
+// 配置可下调择时不可上调（cap 在 tier2BtcConfig 夹）。
+func (w *Worker) tier2BtcParked(ctx context.Context, spot, usableFrac float64) (float64, error) {
 	if w.api == nil {
 		return 0, fmt.Errorf("earn venue 未挂接")
 	}
@@ -129,7 +143,7 @@ func (w *Worker) tier2BtcParked(ctx context.Context, spot float64) (float64, err
 	if err != nil {
 		return 0, err
 	}
-	return (fund + trad) * spot, nil
+	return (fund + trad) * spot * usableFrac, nil
 }
 
 // tier2BtcHeadroom BTC 臂预算核算纯函数（桩测面）：BTC 本金无 tier1
@@ -189,7 +203,7 @@ func (w *Worker) tier2BtcYield(ctx context.Context) error {
 		w.dgSkip("tier2_btc_spot_missing")
 		return nil // 现价缺位=USD 折算无本 fail-closed（不臆价）
 	}
-	parked, err := w.tier2BtcParked(ctx, spot)
+	parked, err := w.tier2BtcParked(ctx, spot, cfg.usableFrac)
 	if err != nil {
 		w.rej.Inc("tier2_btc_balance_read_fail")
 		log.Printf("ALERT [earn] tier2-BTC 户余额读败——本拍让位: %v", err)

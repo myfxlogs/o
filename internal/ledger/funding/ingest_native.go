@@ -44,11 +44,14 @@ func (i *Ingester) spotNative(ctx context.Context, b Bill, ccy string, srcID int
 		}
 		n++
 	}
-	if kind == "" { // 币对解不出=残差守恒兜底（净额真值不丢）
-		if err := i.post(ctx, "unmapped_bill", b.BalChg, b, ccy, srcID, occurred); err != nil {
-			return n, err
+	if kind == "" { // 币对解不出=残差守恒兜底——unmapped 只载非费分量(gross),
+		// fee 腿已独立入账;落全额 balChg=费随净额+独立行双扣(O-81783 追加锚同根)
+		if gross != 0 {
+			if err := i.post(ctx, "unmapped_bill", gross, b, ccy, srcID, occurred); err != nil {
+				return n, err
+			}
+			n++
 		}
-		n++
 	}
 	return n, nil
 }

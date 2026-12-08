@@ -170,6 +170,74 @@ func TestDcdExecBtcTradingShortFailClosed(t *testing.T) {
 	}
 }
 
+// 锚⑤：O-70630E riskcap 缩水×显式 sz 脱耦——f_active 配键激活后
+// rc.Eff<Want 时显式 NotionalSz 按 Eff/Want 比例重算截 8dp（旧径
+// 透传=venue 实单>批准/泊账额=帽越单）；exec/quote/台账三面同额。
+func TestDcdExecBtcRiskcapShrinkRecompute(t *testing.T) {
+	ctx, pool := btcFixture(t, 80000)
+	// 帽激活面：dcd_call.f_active=0.05（fin_0378 种子基线显式覆写
+	// 防值域漂移）+NAV=10000→n_cap=floor(10000×0.05/10)=50→capN=$500
+	// <Want=4000→Eff=500（r_unit/uNot=dcd_call 族口径 $10，fin_0309
+	// 种子在案）。
+	for k, v := range map[string]string{
+		"riskunit.fam.dcd_call.f_active": "0.05",
+	} {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO app_config(key,value) VALUES($1,to_jsonb($2::text))
+			 ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM md_equity_curve`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO md_equity_curve(venue,ccy,equity,src,ts)
+		 VALUES('ledger','USDT',10000,'report_daily',now())`); err != nil {
+		t.Fatal(err)
+	}
+	v := &stubVenue{avail: 0.02}
+	spec := btcSpec()        // NotionalUSD=4000 Want
+	spec.NotionalSz = "0.05" // 候选期预折=4000/80000（wantUSD 锚）
+	execID, err := Open(ctx, btcDeps(t, pool), v, spec)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	// 重算锚：sz=0.05×500/4000=0.00625 截 8dp——非透传旧值 0.05。
+	if len(v.quoteSz) != 1 || v.quoteSz[0] != "0.00625" {
+		t.Fatalf("quote 应收重算 sz=0.00625（帽越单根修实证）: %v", v.quoteSz)
+	}
+	// 台账同额锚：exec notional_usd=Eff=500 非 Want=4000。
+	var notional float64
+	if err := pool.QueryRow(ctx, `SELECT notional_usd FROM fin_execution WHERE id=$1`, execID).Scan(&notional); err != nil {
+		t.Fatal(err)
+	}
+	if notional != 500 {
+		t.Fatalf("exec notional=%.2f want 500（rc.Eff 部署额）", notional)
+	}
+}
+
+// 锚⑥：resolveNotionalSz 缩水三态纯函数锚——未缩水显式 sz 直通/
+// 缩水比例重算截 8dp/重算截零 fail-closed（零名义单禁部署）。
+func TestResolveNotionalSzShrinkDecouple(t *testing.T) {
+	ctx := context.Background()
+	// 未缩水（Eff==Want）→显式 sz 原值直通零漂移
+	sz, err := resolveNotionalSz(ctx, nil, Spec{NotionalUSD: 4000, NotionalSz: "0.05"}, "BTC", 4000)
+	if err != nil || sz != "0.05" {
+		t.Fatalf("未缩水直通 sz=%q err=%v want 0.05", sz, err)
+	}
+	// 缩水→比例重算截 8dp（0.05×500/4000=0.00625）
+	sz, err = resolveNotionalSz(ctx, nil, Spec{NotionalUSD: 500, NotionalSz: "0.05"}, "BTC", 4000)
+	if err != nil || sz != "0.00625" {
+		t.Fatalf("缩水重算 sz=%q err=%v want 0.00625", sz, err)
+	}
+	// 截零→fail-closed（重算后 8dp 截为 0=零名义单禁部署）
+	if _, err = resolveNotionalSz(ctx, nil,
+		Spec{NotionalUSD: 0.0001, NotionalSz: "0.05"}, "BTC", 4000); err == nil {
+		t.Fatal("重算截零应 fail-closed 报错")
+	}
+}
+
 // 锚④：Spec.NotionalSz 显式给=直通（tier2 BTC 臂按候选新鲜 spot
 // 预折径——产品 spot 缺位也不折算不臆造；quote 实收显式串）。
 func TestDcdExecBtcExplicitNotionalSz(t *testing.T) {

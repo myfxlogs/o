@@ -288,41 +288,12 @@ if [ "$LOCAL" != "$REMOTE" ]; then
 		exit 0
 	fi
 fi
-# image_dep_clean <repo相对路径> <dep包径集> → rc0=该件在 core 依赖闭包外
-image_dep_clean() {
-	local p="$1" dirs="$2" d
-	while IFS= read -r d; do
-		[ -n "$d" ] || continue
-		case "$p" in "$d"/*|"$d") return 1;; esac
-	done <<< "$dirs"
-	return 0
-}
-# image_face_clean <deployed基线sha> → rc0=diff 全件证外（镜像面可跳零重启——
-# 工单#deploy-pipe-tax③：go list -deps ./cmd/core 实算依赖闭包∪构建输入
-# 硬列之外=o-core 二进制运行行为不可变；不可证空方向保守照换）。
-image_face_clean() {
-	local base="$1" files dirs p
-	[ -n "$base" ] || return 1 # 基线缺（首部署）=不可证空照换
-	git merge-base --is-ancestor "$base" "$HEAD" 2>/dev/null || return 1 # 非祖先=谱系岔不可证空
-	files=$(git diff --name-only "$base" "$HEAD" 2>/dev/null) || return 1
-	[ -n "$files" ] || return 1 # 空 diff 不应至此——不可证空
-	local raw
-	raw=$(go list -f '{{.ImportPath}}' -deps ./cmd/core 2>/dev/null) || return 1 # go list 败=闭包不完整→不可证空照换（半截闭包=假证空源）
-	dirs=$(printf '%s\n' "$raw" | sed -n 's|^o/||p')
-	[ -n "$dirs" ] || return 1 # go 面缺/空=不可证空照换
-	printf '%s\n' "$dirs" | grep -qx 'cmd/core' || return 1 # 闭包不含主件自体=实算面失真不可证空
-	while IFS= read -r p; do
-		[ -n "$p" ] || continue
-		p=${p##* -> } # rename 形取新名
-		case "$p" in
-			go.mod|go.sum|Dockerfile*|docker-compose*|.dockerignore) return 1;; # 构建输入硬列——碰即不证空
-		esac
-		image_dep_clean "$p" "$dirs" || return 1
-	done <<< "$files"
-	return 0
-}
+# image_dep_clean/image_face_clean/deployed_core_sha 判式归
+# scripts/image_face_lib.sh（O-70730 抽库——deploy_image 出处闸后
+# 共用同判，防双写漂；arm_faces_lib 同例）。
+. scripts/image_face_lib.sh
 HEAD=$(git rev-parse master)
-DEPLOYED=$([ -n "$DSN" ] && psql "$DSN" -qAt -c "SELECT (regexp_match(note,'o-core:([0-9a-f]+)'))[1] FROM ops_event WHERE seat='DEPLOY' AND event='部署' AND note LIKE '%rc=0%' AND note LIKE '%o-core:%' ORDER BY id DESC LIMIT 1" 2>/dev/null) # T-13283：行类滤先——deploy-oci 臂行同 seat/event/rc=0 无 o-core: 标记，取最新行后 extract 必空(假滞差→多余部署)
+DEPLOYED=$(deployed_core_sha "$DSN") # T-13283 行类滤判据归 image_face_lib——deploy_image 同源
 SHORT=${HEAD:0:12}
 # ── 工单O-51896 源码树面独立 reconcile（部署架构三面=tree/image/OCI——
 # tree 面不再搭 image 尾步/clean 便车：master ff 收敛后即对账，先于一切

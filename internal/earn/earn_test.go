@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -21,6 +22,9 @@ type fakeAPI struct {
 	transferState                                 string            // 非""=传输败后按 clTId 查得此态
 	btcFund, btcTrad                              float64           // O-70630：BTC 户可用余（funding/trading）
 	balance                                       float64
+	fundingAvail                                  float64
+	manualRedeem                                  bool // true=赎回到账由测试手工推进（异步部分到账桩）
+	redeemHook                                    func(float64)
 	balOverride                                   string // 非""=SavingsBalance 原文覆写（⑦锚：pendingAmt 在途形）
 	redeems, purchases, stateQueries              []float64
 	transfers                                     []string // "from->to:amt"
@@ -28,6 +32,13 @@ type fakeAPI struct {
 
 func (f *fakeAPI) SavingsRedeem(ctx context.Context, ccy string, amt float64) error {
 	f.redeems = append(f.redeems, amt)
+	if f.redeemErr == nil && !f.manualRedeem {
+		f.balance -= amt
+		f.fundingAvail += amt
+	}
+	if f.redeemErr == nil && f.redeemHook != nil {
+		f.redeemHook(amt)
+	}
 	return f.redeemErr
 }
 func (f *fakeAPI) SavingsPurchase(ctx context.Context, ccy string, amt float64) error {
@@ -45,6 +56,14 @@ func (f *fakeAPI) AssetTransfer(ctx context.Context, ccy string, amt float64, fr
 	if f.transferReject != nil {
 		return "phT777", "", f.transferReject
 	}
+	if f.transferErr == nil {
+		if from == okxexec.AcctFunding {
+			f.fundingAvail -= amt
+		}
+		if to == okxexec.AcctFunding {
+			f.fundingAvail += amt
+		}
+	}
 	return "phT777", "tr123", f.transferErr
 }
 func (f *fakeAPI) AssetTransferState(ctx context.Context, ccy, clTID string) (string, error) {
@@ -55,11 +74,21 @@ func (f *fakeAPI) AssetTransferState(ctx context.Context, ccy, clTID string) (st
 	return f.transferState, nil
 }
 
-// O-70630 VenueAPI 扩缝桩（BTC 臂备付现读——funding/trading 户 BTC
-// 可用余注入；他币恒零本测面不触）。
+// settleRedeem 桩面异步到账推进（只用于 manualRedeem 测试——按批增量
+// 从 savings 落入 funding，模拟 OKX redemption 分批到账）。
+func (f *fakeAPI) settleRedeem(amt float64) {
+	f.balance -= amt
+	f.fundingAvail += amt
+}
+
+// O-70630/O-81783 VenueAPI 扩缝桩并集——BTC→btcFund（BTC臂备付现读），
+// USDT/USD→fundingAvail（赎回到账实读），余币恒零本测面不触。
 func (f *fakeAPI) FundingAvail(_ context.Context, ccy string) (float64, error) {
-	if ccy == "BTC" {
+	switch ccy {
+	case "BTC":
 		return f.btcFund, nil
+	case "USDT", "USD":
+		return f.fundingAvail, nil
 	}
 	return 0, nil
 }
@@ -135,7 +164,7 @@ func cashflowOf(t *testing.T, ctx context.Context, w *Worker, kind string) []flo
 // TestRedeemAmountNotionalPlusBuffer 赎回金额=notional×(1+buffer bps) 可核；成=earn_in
 // 留痕（decision reason=transfer 走闸不被敞口判拦+cashflow source 双列）+停泊快照刷。
 func TestRedeemAmountNotionalPlusBuffer(t *testing.T) {
-	ctx, w, fake := setupW(t, &fakeAPI{balance: 42}, map[string]string{"earn.redeem_buffer_bps": "50"})
+	ctx, w, fake := setupW(t, &fakeAPI{balance: 142}, map[string]string{"earn.redeem_buffer_bps": "50"})
 	defer w.pool.Exec(ctx, "DELETE FROM fin_cashflow WHERE venue=$1 AND kind IN ('earn_in','earn_out')", w.venue)
 	defer w.pool.Exec(ctx, "DELETE FROM fin_risk_decision WHERE intent->>'kind'='transfer'")
 	if err := w.RedeemToTrading(ctx, 100); err != nil {
@@ -159,8 +188,8 @@ func TestRedeemAmountNotionalPlusBuffer(t *testing.T) {
 	}
 	var bal float64
 	if err := w.pool.QueryRow(ctx, `SELECT (data->>'earn_bal')::float FROM md_account_events
-		WHERE venue=$1 AND channel='earn_parking' AND ccy=$2 ORDER BY ts DESC LIMIT 1`, w.venue, w.ccy).Scan(&bal); err != nil || bal != 42 {
-		t.Fatalf("停泊事件行 bal=%v err=%v（应=balance 42）", bal, err)
+		WHERE venue=$1 AND channel='earn_parking' AND ccy=$2 ORDER BY ts DESC LIMIT 1`, w.venue, w.ccy).Scan(&bal); err != nil || math.Abs(bal-41.5) > 1e-6 {
+		t.Fatalf("停泊事件行 bal=%v err=%v（应=142-100.5）", bal, err)
 	}
 }
 
@@ -523,5 +552,72 @@ func TestAutoPurchaseGate(t *testing.T) {
 	if len(fake.purchases) != 0 || len(fake.transfers) != 1 {
 		t.Fatalf("缺键应 fail-closed 零购（redeem 摆渡 1 笔非申购）: purchases=%v transfers=%v",
 			fake.purchases, fake.transfers)
+	}
+}
+
+// TestRedeemAsyncPartialBatchesNoResubmit O-81783 验收桩：452.25 赎回中
+// 2.25 先到、450 延迟后到——SavingsRedeem 只发一次，AssetTransfer 按实可动
+// 分批 2.25+450，不重发不双动。
+func TestRedeemAsyncPartialBatchesNoResubmit(t *testing.T) {
+	fake := &fakeAPI{balance: 452.25, manualRedeem: true}
+	fake.redeemHook = func(float64) { fake.settleRedeem(2.25) }
+	ctx, w, fake := setupW(t, fake, map[string]string{"earn.redeem_buffer_bps": "50"})
+	defer w.pool.Exec(ctx, "DELETE FROM fin_risk_decision WHERE intent->>'kind'='transfer'")
+	w.redeemSettleWait = 300 * time.Millisecond
+	w.redeemSettlePoll = time.Millisecond
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-time.After(8 * time.Millisecond): // sched-exempt-ok：测试桩延迟到账注入（一次性定时非周期调度）
+			fake.settleRedeem(450)
+		case <-done:
+		}
+	}()
+	if err := w.RedeemToTrading(ctx, 450); err != nil {
+		close(done)
+		t.Fatalf("分批到账最终应赎回成: %v", err)
+	}
+	close(done)
+	if len(fake.redeems) != 1 || fmt.Sprintf("%.4f", fake.redeems[0]) != "452.2500" {
+		t.Fatalf("SavingsRedeem 应只发一次 452.25: %v", fake.redeems)
+	}
+	want := []string{"6->18:2.2500", "6->18:450.0000"}
+	if fmt.Sprint(fake.transfers) != fmt.Sprint(want) {
+		t.Fatalf("transfer 分批不符 got=%v want=%v", fake.transfers, want)
+	}
+	var partial bool
+	var moved float64
+	if err := w.pool.QueryRow(ctx, `SELECT (intent->>'partial')::bool,(intent->>'moved_amt')::float8
+		FROM fin_risk_decision WHERE intent->>'op'='earn_redeem' ORDER BY id DESC LIMIT 1`).Scan(&partial, &moved); err != nil {
+		t.Fatal(err)
+	}
+	if partial || math.Abs(moved-452.25) > 1e-6 {
+		t.Fatalf("全量结清不应 partial: partial=%v moved=%.4f", partial, moved)
+	}
+}
+
+// TestRedeemAsyncPartialTimeoutLeavesEvidence 部分到账超时：已动 2.25 必须
+// 留 partial 证据（amt=请求额/moved_amt=实动额），不开盲转不吞账。
+func TestRedeemAsyncPartialTimeoutLeavesEvidence(t *testing.T) {
+	fake := &fakeAPI{balance: 452.25, manualRedeem: true}
+	fake.redeemHook = func(float64) { fake.settleRedeem(2.25) }
+	ctx, w, fake := setupW(t, fake, map[string]string{"earn.redeem_buffer_bps": "50"})
+	defer w.pool.Exec(ctx, "DELETE FROM fin_risk_decision WHERE intent->>'kind'='transfer'")
+	w.redeemSettleWait = 8 * time.Millisecond
+	w.redeemSettlePoll = time.Millisecond
+	if err := w.RedeemToTrading(ctx, 450); err == nil {
+		t.Fatal("450 未到账应 fail-closed 上抛")
+	}
+	if len(fake.redeems) != 1 || len(fake.transfers) != 1 {
+		t.Fatalf("应赎回一次+实动一批: redeems=%v transfers=%v", fake.redeems, fake.transfers)
+	}
+	var partial bool
+	var amt, moved float64
+	if err := w.pool.QueryRow(ctx, `SELECT (intent->>'partial')::bool,(intent->>'amt')::float8,(intent->>'moved_amt')::float8
+		FROM fin_risk_decision WHERE intent->>'op'='earn_redeem' ORDER BY id DESC LIMIT 1`).Scan(&partial, &amt, &moved); err != nil {
+		t.Fatal(err)
+	}
+	if !partial || math.Abs(amt-452.25) > 1e-6 || math.Abs(moved-2.25) > 1e-6 {
+		t.Fatalf("partial 证据不符 partial=%v amt=%.4f moved=%.4f", partial, amt, moved)
 	}
 }

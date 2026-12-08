@@ -588,7 +588,6 @@ def render(st,w):
     # ══ 渲染
     try: totalsteps=len([l for l in open('/opt/o/scripts/check_all.sh') if 'step "' in l]) or 20
     except Exception: totalsteps=20
-    out.append('── 票在哪一站:')
     try:
         import sqlite3 as _s
         cx=_s.connect('file:'+os.environ.get('O_TICKETS_DB','/opt/o-research/share/tickets.db')+'?mode=ro',uri=True,timeout=3)
@@ -600,7 +599,10 @@ def render(st,w):
         sigs=cx.execute("""SELECT ticket,seat,(ts-2440587.5)*86400,state FROM transitions ORDER BY id DESC LIMIT 4""").fetchall()
         cx.close()
     except Exception as _e:
-        lrows=[]; nlnd=0; sigs=[]; out.append(f"   {R}台账库读不了 {_e}{Z}")
+        lrows=[]; nlnd=0; sigs=[]
+    out.append(f'── 票在哪一站: 在飞{len(lrows)}件')
+    if not lrows and not sigs and nlnd==0:
+        out.append(f"   {R}台账库读不了{Z}")
     LSTG={'dispatched':'已派未接','accepted':'已接待开工','building':'施工中','closed':'施工完待审','reviewing':'复审中','rejected':'✗被驳回','landed':'已合并待部署'}
     LORD={'✗被驳回':0,'已合并待部署':1,'复审中':3,'验证中':4,'施工完待审':5,'施工中':6,'已接待开工':7,'已派未接':8}
     for tk,stt,ti,seat,ts2 in sorted(lrows,key=lambda x:(LORD.get(LSTG.get(x[1],x[1]),9),x[0])):

@@ -241,3 +241,43 @@ func TestSpotQuoteClearOrderFeeOnly(t *testing.T) {
 		t.Fatalf("clear 单计价腿应只产 fee 行 got=%q", kinds)
 	}
 }
+
+// O-81783 追加锚：币对解不出兜底径 fee 双扣根修——unmapped_bill 只载非费
+// 分量 gross(=balChg−fee),fee 独立行照记;旧版落全额 balChg=费随净额+独立
+// 行双扣(phantom diff 同根)。native/quote 双径同锚:入账合计=balChg 守恒。
+func TestSpotUnmappedFeeNoDouble(t *testing.T) {
+	ctx, pool := setup(t)
+	nowMs := time.Now().UnixMilli()
+	bills := []Bill{
+		{BillID: "unm-native", SubType: "1", InstID: "WEIRD", InstType: "SPOT",
+			Ccy: "FOO", TsMs: nowMs, BalChg: 9, Fee: -1, Raw: []byte(`{}`)},
+		{BillID: "unm-quote", SubType: "2", InstID: "WEIRD", InstType: "SPOT",
+			Ccy: "USDT", TsMs: nowMs, BalChg: -100.5, Fee: -0.5, ClOrdID: "ph-nomatch-x",
+			Raw: []byte(`{}`)},
+	}
+	ing := NewIngester(pool, fakeSrc{pages: map[string][]Bill{"": bills}})
+	if _, err := ing.Ingest(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		bill            string
+		unm, fee, total float64
+	}{
+		{"unm-native", 10, -1, 9},         // gross=9-(-1)=10; unmapped10+fee-1=9=balChg
+		{"unm-quote", -100, -0.5, -100.5}, // gross=-100.5-(-0.5)=-100; 合计=-100.5=balChg
+	} {
+		var unm, fee float64
+		if err := pool.QueryRow(ctx, `SELECT
+			COALESCE(sum(c.amount) FILTER (WHERE c.kind='unmapped_bill'),0),
+			COALESCE(sum(c.amount) FILTER (WHERE c.kind='fee'),0)
+			FROM fin_cashflow c JOIN fin_venue_bill b
+			  ON c.source_ref=b.id AND c.source_table='fin_venue_bill'
+			WHERE b.bill_id=$1`, tc.bill).Scan(&unm, &fee); err != nil {
+			t.Fatal(err)
+		}
+		if unm != tc.unm || fee != tc.fee || unm+fee != tc.total {
+			t.Fatalf("%s: unm=%v fee=%v 合计=%v 应 unm=%v fee=%v 合计=%v(=balChg 守恒)",
+				tc.bill, unm, fee, unm+fee, tc.unm, tc.fee, tc.total)
+		}
+	}
+}
