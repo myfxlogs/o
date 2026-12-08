@@ -15,6 +15,7 @@ import (
 
 	"o/internal/mt5"
 	"o/internal/platform/decision"
+	"o/internal/platform/execfam"
 )
 
 // admitXvenuePair 主从双腿开户（主 okx perp+副 mt5 CFD）。
@@ -55,7 +56,11 @@ func (r *Runner) admitXvenuePair(ctx context.Context, proposalID int64, inst, di
 		log.Printf("[lifecycle] xvenue_carry #%d CFD venue 名册求解败——paper pair 跳过: %v", proposalID, err)
 		return nil
 	}
-	crit, _ := json.Marshal(map[string]float64{"min_hours": minH, "min_net": minNet, "max_dd": maxDD})
+	critMap := map[string]any{"min_hours": minH, "min_net": minNet, "max_dd": maxDD}
+	if cls := execfam.EvidenceClass("xvenue-carry"); cls != "" {
+		critMap["evidence_class"] = cls // O-70590：族属判据入策略元数据同 commitMint 径
+	}
+	crit, _ := json.Marshal(critMap)
 	// 主行（okx perp——funding 端）。
 	var mainID int64
 	if err := r.pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,proposal_ref,state,notional_usd,criteria,direction,venue,hypothesis_ref)

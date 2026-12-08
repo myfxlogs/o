@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -81,8 +82,26 @@ func QuoteReject(ctx context.Context, pool *pgxpool.Pool, spec Spec, vc, vm stri
 
 // ExecState order-status 态→fin_execution 态映射（T-0160 返修⑤桩锚件——
 // 未载态=空串让位（禁默认 open）；歧态势由调用径置 ambiguous）。
+// O-70670 全谱补载：OKX DCD order-status 七态词表（SDK DcdOrderStatusState
+// =initial/live/pending_settle/settled/pending_redeem/redeemed/rejected）
+// +CANCELLED/CANCELED 拼写变体。INITIAL=新单受理仓位建立中=成交实证
+// （exec#1758/59/67 venue order-history LIVE 持仓实锤三笔 $450 曾全误判
+// 歧态吞 headroom）——trade 受理即扣款故 INITIAL→open；在途两态
+// （pending_settle/pending_redeem）资本仍锁仓位未了→open；了结两态
+// （settled/redeemed）→closed；拒死两态（rejected/cancelled）→failed。
+// 输入归一大写——SDK 词表小写形/venue 大写形双 dialect 防未载歧态。
 func ExecState(vstate string) string {
-	return map[string]string{"LIVE": "open", "SETTLED": "closed", "CANCELLED": "failed"}[vstate]
+	return map[string]string{
+		"INITIAL":        "open",
+		"LIVE":           "open",
+		"PENDING_SETTLE": "open",
+		"PENDING_REDEEM": "open",
+		"SETTLED":        "closed",
+		"REDEEMED":       "closed",
+		"REJECTED":       "failed",
+		"CANCELLED":      "failed",
+		"CANCELED":       "failed",
+	}[strings.ToUpper(strings.TrimSpace(vstate))]
 }
 
 // Sz 数量格式化（venue sz 方言拒 sci——FormatFloat f,-1 去指数形；

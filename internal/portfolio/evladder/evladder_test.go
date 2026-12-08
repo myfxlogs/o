@@ -10,7 +10,7 @@ var thTest = Thresh{
 	MinClosedN: 10, MinEntryDays: 5, MinPaperDays: 10,
 	MinRegimes: 2, MinSurvivalD: 60, MinActiveFrac: 0.3,
 	WilsonLBReq: 0.5, TStatReq: 1.645,
-	UpHoldBeats: 3, CostCapLevel: TierPaper,
+	UpHoldHours: 48, CostCapLevel: TierPaper,
 }
 
 func baseInput() Input {
@@ -122,25 +122,35 @@ func TestSuggestMappingAndCostCap(t *testing.T) {
 
 func TestNextTierHysteresisAsymmetric(t *testing.T) {
 	// 首跑直通
-	if got := NextTier(-1, TierLiveSmall, 0, thTest); got != TierLiveSmall {
+	if got := NextTier(-1, TierLiveSmall, HoldWin{}, thTest); got != TierLiveSmall {
 		t.Fatalf("first run want target, got %d", got)
 	}
-	// 升档需连续 UpHoldBeats=3 拍
-	if got := NextTier(TierProbe, TierLiveSmall, 0, thTest); got != TierProbe {
-		t.Fatalf("up beat1 want hold prev, got %d", got)
+	// 升档须首末帧跨≥UpHoldHours=48h 墙钟（O-70500 裁定）——
+	// 同建议 3 帧跨 20min 不得升（旧拍数语义下会放行=病灶实证）。
+	if got := NextTier(TierProbe, TierLiveSmall,
+		HoldWin{Frames: 3, SpanS: 20 * 60}, thTest); got != TierProbe {
+		t.Fatalf("span 20min want hold prev, got %d", got)
 	}
-	if got := NextTier(TierProbe, TierLiveSmall, 1, thTest); got != TierProbe {
-		t.Fatalf("up beat2 want hold prev, got %d", got)
+	// 跨 50h 得升（帧数=3 注记不作判据——两帧跨 50h 同样放行）。
+	if got := NextTier(TierProbe, TierLiveSmall,
+		HoldWin{Frames: 3, SpanS: 50 * 3600}, thTest); got != TierLiveSmall {
+		t.Fatalf("span 50h want pass, got %d", got)
 	}
-	if got := NextTier(TierProbe, TierLiveSmall, 2, thTest); got != TierLiveSmall {
-		t.Fatalf("up beat3 want pass, got %d", got)
+	if got := NextTier(TierProbe, TierLiveSmall,
+		HoldWin{Frames: 2, SpanS: 50 * 3600}, thTest); got != TierLiveSmall {
+		t.Fatalf("2 frames span 50h want pass (count=annotation), got %d", got)
+	}
+	// 恰界 48h 放行（≥ 判据）。
+	if got := NextTier(TierProbe, TierLiveSmall,
+		HoldWin{Frames: 2, SpanS: 48 * 3600}, thTest); got != TierLiveSmall {
+		t.Fatalf("span=48h boundary want pass, got %d", got)
 	}
 	// 降档单拍即从谏（不对称）
-	if got := NextTier(TierLiveSmall, TierProbe, 0, thTest); got != TierProbe {
+	if got := NextTier(TierLiveSmall, TierProbe, HoldWin{}, thTest); got != TierProbe {
 		t.Fatalf("down want immediate, got %d", got)
 	}
 	// 平级直通
-	if got := NextTier(TierProbe, TierProbe, 0, thTest); got != TierProbe {
+	if got := NextTier(TierProbe, TierProbe, HoldWin{}, thTest); got != TierProbe {
 		t.Fatalf("same want pass, got %d", got)
 	}
 }

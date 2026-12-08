@@ -53,10 +53,18 @@ func (c verdictCfg) judgeBand(ageH, curPx, minPx, maxPx float64, d1Streak int, s
 // 取数径同吃此型）。
 type cand struct {
 	id, sid    int64
+	venue      string
 	algo, inst string
 	params     json.RawMessage
 	ageH       float64
 	s          snapRow
+	// O-70510 C2 阶梯收编面——tier=阶梯 sug 档序数（-1=无证据
+	// fail-closed）、kill=gate.kill.bot 族闸、cap/capOK=族级仓位
+	// 帽余量判据原料。
+	ladderTier  int
+	ladderKill  bool
+	ladderCap   float64
+	ladderCapOK bool
 }
 
 // judgeBandLive 破带判官取数径（O-62131）：现价=ticker 实时、

@@ -188,7 +188,10 @@ func poolIsolated(t *testing.T, dsn, callerDir string) *pgxpool.Pool {
 		}
 	}
 	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
-		_, err := c.Exec(ctx, "SET search_path TO "+schema+",public")
+		// ops.ticket_filegate=off（fin_0359 O-70480）：夹具建「闸前
+		// 存量行」语义正当径——立案即验闸只管增量合规，存量畸形票
+		// 投影面判据照旧；验闸测试用 SET LOCAL 'on' 事务内开。
+		_, err := c.Exec(ctx, "SET search_path TO "+schema+",public; SET ops.ticket_filegate='off'")
 		return err
 	}
 	pgguard.GuardPool(cfg) // T-0154 事务残留守卫（测试面同守——桩锚同池验）

@@ -89,6 +89,11 @@ func (h hedgeOpener) xvenueOpen(ctx context.Context, spec lifecycle.OpenSpec) (i
 		return 0, cerr(fmt.Errorf("cap 键缺 fail-closed: %v/%v", e1, e2))
 	}
 	notional = min(notional, cap1, cap2)
+	var lerr error
+	notional, lerr = h.ladderCapNotional(ctx, spec.Template, notional) // O-70510 C2 第三 cap
+	if lerr != nil {
+		return 0, cerr(lerr)
+	}
 	if notional <= 0 {
 		return 0, cerr(fmt.Errorf("notional≤0 拒（strategy=%.2f caps=%.2f/%.2f）", spec.NotionalUSD, cap1, cap2))
 	}

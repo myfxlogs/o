@@ -4,10 +4,30 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"time"
+
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"o/internal/gen/dashboardv1"
 )
+
+// reasonKVStruct 归因载荷 jsonb→proto Struct（O-70530——NULL/坏形=空
+// Struct 不虚构；scout_face 同型转换先例）。
+func reasonKVStruct(raw []byte) *structpb.Struct {
+	st, _ := structpb.NewStruct(map[string]any{})
+	if len(raw) == 0 {
+		return st
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return st
+	}
+	if s, err := structpb.NewStruct(m); err == nil {
+		return s
+	}
+	return st
+}
 
 // GetHostMetrics 主机资源全集（各机自报行直出——stale=拍断 2min 如实显形）。
 func (c coreService) GetHostMetrics(ctx context.Context,
@@ -56,7 +76,8 @@ func (c coreService) ListClosedPositions(ctx context.Context,
 	}
 	r.Total = total
 	rows, err := c.pool.Query(ctx, `SELECT id,inst_id,opened_at,closed_at,
-		coalesce(settled_amount,0),coalesce(settled_ccy,'') FROM fin_position
+		coalesce(settled_amount,0),coalesce(settled_ccy,''),
+		coalesce(reason_code,''),coalesce(reason_kv::text,'') FROM fin_position
 		WHERE state='closed' ORDER BY closed_at DESC LIMIT $1 OFFSET $2`,
 		limit, int(req.GetOffset()))
 	if err != nil {
@@ -68,14 +89,16 @@ func (c coreService) ListClosedPositions(ctx context.Context,
 		var inst string
 		var opened, closed time.Time
 		var amt float64
-		var ccy string
-		if err := rows.Scan(&id, &inst, &opened, &closed, &amt, &ccy); err != nil {
+		var ccy, rcode, rkv string
+		if err := rows.Scan(&id, &inst, &opened, &closed, &amt, &ccy,
+			&rcode, &rkv); err != nil {
 			return nil, err
 		}
 		r.Positions = append(r.Positions, &dashboardv1.ClosedPosition{
 			Id: id, InstId: inst,
 			OpenedAt: tsProto(opened), ClosedAt: tsProto(closed),
 			SettledAmount: amt, SettledCcy: ccy,
+			ReasonCode: rcode, ReasonKv: reasonKVStruct([]byte(rkv)),
 		})
 	}
 	return r, rows.Err()
@@ -89,7 +112,8 @@ func (c coreService) ListOpenPositions(ctx context.Context,
 	r := &dashboardv1.ListOpenPositionsResponse{}
 	prows, err := c.pool.Query(ctx, `SELECT p.id,p.execution_id,
 		coalesce(s.template_ref,''),coalesce(s.venue,''),p.inst_id,
-		coalesce(s.direction,''),p.notional_usd,p.opened_at
+		coalesce(s.direction,''),p.notional_usd,p.opened_at,
+		coalesce(p.reason_code,''),coalesce(p.reason_kv::text,'')
 		FROM fin_position p LEFT JOIN fin_strategy s ON s.id=p.strategy_ref
 		WHERE p.state<>'closed' ORDER BY p.opened_at DESC LIMIT 50`)
 	if err != nil {
@@ -100,11 +124,15 @@ func (c coreService) ListOpenPositions(ctx context.Context,
 	for prows.Next() {
 		p := &dashboardv1.OpenPosition{}
 		var opened time.Time
+		var rcode, rkv string
 		if err := prows.Scan(&p.Id, &p.ExecutionId, &p.Template, &p.Venue,
-			&p.InstId, &p.Direction, &p.NotionalUsd, &opened); err != nil {
+			&p.InstId, &p.Direction, &p.NotionalUsd, &opened,
+			&rcode, &rkv); err != nil {
 			prows.Close()
 			return nil, err
 		}
+		p.ReasonCode = rcode
+		p.ReasonKv = reasonKVStruct([]byte(rkv))
 		p.OpenedAt = tsProto(opened)
 		r.Positions = append(r.Positions, p)
 		posMap[p.ExecutionId] = p

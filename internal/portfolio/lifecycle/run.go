@@ -35,13 +35,12 @@ type Runner struct {
 	cfg           *config.Client
 	op            Opener
 	rej           *rejects.Door
-	sensor        hungerSensor     // 饥饿感知器（hunger.go 缝定义——默认实件，桩测面覆写）
-	chainV        opsChainVerifier // 验链器（hunger.go 缝定义——T-0386 同槽拍，桩测面覆写/置零即跳）
-
-	drillCh chan drillJob       // 工单#45468：probe 演习凭据产线队列（drillfeed.go）
-	drillMu sync.Mutex          // drillAt 节流图互斥（scan 拍/慢拍共踢）
-	drillAt map[int64]time.Time // 策略→最近入队戳（机械败重试节流锚）
-	drillFn DrillFunc           // 演习缝（nil=产线让位——AttachDrillFeed 注入制）
+	sensor        hungerSensor        // 饥饿感知器（hunger.go 缝定义——默认实件，桩测面覆写）
+	chainV        opsChainVerifier    // 验链器（hunger.go 缝定义——T-0386 同槽拍，桩测面覆写/置零即跳）
+	drillCh       chan drillJob       // 工单#45468：probe 演习凭据产线队列（drillfeed.go）
+	drillMu       sync.Mutex          // drillAt 节流图互斥（scan 拍/慢拍共踢）
+	drillAt       map[int64]time.Time // 策略→最近入队戳（机械败重试节流锚）
+	drillFn       DrillFunc           // 演习缝（nil=产线让位——AttachDrillFeed 注入制）
 }
 
 func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
@@ -54,7 +53,8 @@ func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
 			"exec_drill_unshaped", "exec_drill_err",
 			"conf_lb_fail", "entry_cond_defer", "dir_mark_stale", "inst_form_mismatch",
 			"grid_bot_owned", "xvenue_cfd_venue_missing",
-			"stake_yield_stale", "cmc_swap_stale", "paper_control_only", "grid_paper_evidence_missing", "grid_paper_bars_missing"), // O-41370：grid_bot_owned=grid_spot 开仓消费面归 okxgrid.Runner——openLive 跳过计数；xvenue_cfd_venue_missing=O-41383 名册零活 CFD 户 pair skip 计数 // 工单#21612：stake-carry 双腿率缺/陈让位拦词 // T-0521 毕业闸判词拒因；exec_drill_unshaped=#15291 消费域收窄拦词、exec_drill_err=#15292 断库上抛拒因；dir_mark_stale=方向面 MTM 价缺/陈让位（棒1）；inst_form_mismatch=#15943 inst 构型不配族拦词
+			"stake_yield_stale", "cmc_swap_stale", "paper_control_only", "grid_paper_evidence_missing", "grid_paper_bars_missing",
+			"carry_exec_evidence", "carry_probe_cap", "guard_kill_cooldown"), // O-70590 收租轨拦词：probe→live 真仓执行成本实证未过/carry probe 并发帽让位；O-70650 guard 杀仓冷却窗拦词 // O-41370：grid_bot_owned=grid_spot 开仓消费面归 okxgrid.Runner——openLive 跳过计数；xvenue_cfd_venue_missing=O-41383 名册零活 CFD 户 pair skip 计数 // 工单#21612：stake-carry 双腿率缺/陈让位拦词 // T-0521 毕业闸判词拒因；exec_drill_unshaped=#15291 消费域收窄拦词、exec_drill_err=#15292 断库上抛拒因；dir_mark_stale=方向面 MTM 价缺/陈让位（棒1）；inst_form_mismatch=#15943 inst 构型不配族拦词
 		sensor: hunger.New(pool, cfg),
 		chainV: opschain.New(pool)}
 }
@@ -70,13 +70,13 @@ func (r *Runner) Run(ctx context.Context, errc chan<- error) {
 	go r.paramIntakeLoop(ctx)    // #23296：裁定参数包进气道拍（同正径——5min 慢拍独立槽）
 	go r.riskunitShadowLoop(ctx) // O-54602：风险单位 shadow 旁路拍（同正径——60min 慢拍独立槽）
 	go r.intakeCapLoop(ctx)      // O-68300：WIP帽背压探针拍（同正径——15min 慢拍独立槽）
+	go r.btcWatchLoop(ctx)       // O-70350：BTC决策点阈值升件探针拍（同正径——5min 慢拍独立槽）
 	go r.reflexArcLoop(ctx)      // O-69090：反射弧停件拍（同正径——1min 快拍独立槽，机器反射弧秒级语义）
 	r.drillFeedStart(ctx)        // 工单#45468：probe 演习凭据产线（scan 拍踢+慢拍兜底）
 	// 事件化（T-0048：周期环拆——策略/评估卡行变 ev_strategy/ev_eval 驱动）。
 	events.ListenLoop(ctx, r.pool, "lifecycle",
 		[]string{"ev_strategy", "ev_eval"}, r.scan)
 }
-
 func (r *Runner) getF(key string) (float64, error) { return r.cfg.GetFloat(key) }
 
 // criteria 全键读（缺任一键=fail-closed 整拍停——判据不虚构）。

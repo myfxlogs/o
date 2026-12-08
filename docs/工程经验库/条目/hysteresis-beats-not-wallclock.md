@@ -8,7 +8,7 @@ keywords: [滞回拍数, 指纹闸帧频, 墙钟强度, 语义口径, gaugeDue, 
 scope: [evidence_ladder/任何 gaugeDue 纹闸驱动量表的消费面, 滞回/连续N拍判据设计]
 summary: 量表帧频由指纹闸驱动（证据微变即报）而非名义拍节——evidence_ladder 名义 20h 拍但生产实测 ~5min/帧，「连续 N 拍」滞回确认墙钟强度 ≪ N×20h 直觉语义；判据语义合规但消费/验收时须按实际帧频折算。
 first_seen: 2026-12-05
-last_verified: 2026-12-05
+last_verified: 2026-12-07
 skills: []
 evidence_refs:
   - type: ops_event
@@ -23,3 +23,10 @@ fix_and_prevention: "①滞回/连续确认类判据设计时显式二选一：�
 （见 front matter；本条由 O-60490 验收审计生产帧取证触发——evidence_ladder
 名义 20h 拍实测 ~5min/帧，「连续 3 拍」≈15min。判据层零违规；属
 canonical 拍数语义与墙钟直觉的口径缺口，列 acceptance §5 #5 在案。）
+
+**裁定落地（O-70500，2026-12-07）**：业主裁定滞回改墙钟语义——升档判据
+=连续建议≥目标档且首末帧墙钟跨度≥`evidence.ladder.up_hold_hours`(=48h
+热调），连拍数退为注记位非判据；降档单拍直通不动。实现=
+`evladder.HoldWin{Frames注记,SpanS判据}`+`evlHistOf` 帧史墙钟复算
+（beat 与 evl_accept 审计同窗同语义）。拍数语义教训仍有效：任何
+「连续 N 拍/事件」判据先核驱动面帧频再定量纲。

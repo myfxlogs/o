@@ -101,7 +101,7 @@ func TestFSMLegalTransitions(t *testing.T) {
 	// active_dedupe（venue,inst,direction,template WHERE state<>'retired'）
 	// ——首策略退役让位再造第二 fixture。
 	if _, err := w.pool.Exec(ctx,
-		`UPDATE fin_strategy SET state='retired' WHERE template_ref='guard-test'`); err != nil {
+		`UPDATE fin_strategy SET state='retired' WHERE criteria->>'fixture'='guard'`); err != nil {
 		t.Fatal(err)
 	}
 	posID2 := mkPosition(t, ctx, w, "live", 1, time.Now())
@@ -144,7 +144,7 @@ func TestFSMIllegalTransition(t *testing.T) {
 	// active_dedupe（venue,inst,direction,template WHERE state<>'retired'）
 	// ——退役首策略让位再造第二 fixture（同 TestFSMLegalTransitions 例）。
 	if _, err := w.pool.Exec(ctx,
-		`UPDATE fin_strategy SET state='retired' WHERE template_ref='guard-test'`); err != nil {
+		`UPDATE fin_strategy SET state='retired' WHERE criteria->>'fixture'='guard'`); err != nil {
 		t.Fatal(err)
 	}
 	posID2 := mkPosition(t, ctx, w, "live", 1, time.Now())

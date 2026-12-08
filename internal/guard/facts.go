@@ -4,10 +4,13 @@ package guard
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
 	"time"
+
+	"o/internal/platform/posreason"
 )
 
 // fundingRate funding 行读件（latest=已结算/next=预测分口径；无行/空值=false）。
@@ -38,31 +41,76 @@ func (w *Warden) nextFunding(ctx context.Context, inst string) (float64, bool) {
 	return w.fundingRate(ctx, inst, "next_funding_rate")
 }
 
-// driftTriggered 漂移双闸（T-0064）：①绝对兜底 |imb|>500bps 无条件杀——
-// 仅施于「基线域内」仓（|open|≤cap：该仓应近衡,裸值失守=真杀）；②语义闸
-// |imb_now−imb_open|>band——基线 NULL=首拍实算落列零杀（基线播种拍）。
-// 播种态豁免裸值兜底（升件#14117 修）：|open|>cap 的仓=粒度底残差域
-// （KB lotsz-granularity 实证 $24 腿×0.01 张网格≈9800bps），abs-cap 前置
-// 会把相对闸死码化+首拍残差不播种即杀——基线超阈仓只走相对闸域。
-const driftAbsCapBps = 500
-
-func (w *Warden) driftTriggered(ctx context.Context, posID int64, imbNow, bandBps float64) bool {
-	var open *float64
-	if err := w.pool.QueryRow(ctx,
-		"SELECT open_imbalance_bps FROM fin_position WHERE id=$1", posID).Scan(&open); err != nil || open == nil {
-		// 基线播种：首拍实算落列，本拍零杀（出生残差入基线——粒度底
-		// 残差先入列,次拍起相对闸接管；abs-cap 不前置抢杀播种拍）。
-		if _, err := w.pool.Exec(ctx,
-			"UPDATE fin_position SET open_imbalance_bps=$2 WHERE id=$1 AND open_imbalance_bps IS NULL", posID, imbNow); err != nil {
-			w.rej.Inc("write_err")
-		}
+// driftKill 腿量漂移确认链（O-70650 根修——旧 notional 现价口径废）：
+// 判据=driftEval 产 diffBps（|relLossA−relLossB| 腿量缺失率差分，价格/
+// 基差零入量）。链序：①幼仓宽赦前置——age<guard.drift_min_age_min
+//
+//	（缺省 30min）整段跳判不播种（开仓瞬时量不对称不入基线）；
+//
+// ②基线播种——drift_open_bps NULL=宽赦后首拍实算落列零杀（沉降稳态
+//
+//	残差入基线，粒度/部分成交持续残差先入列次拍起 band_eff 接管）；
+//
+// ③band_eff=max(exec.hedge_band_bps, guard.drift_band_mult×|drift_open|)
+//
+//	——band 须>双腿持续量残差实测（mult 缺省 2.0）；
+//
+// ④diff≤band_eff=清 breach 位不杀；
+// ⑤滞回确认——diff>band_eff 须持续 guard.drift_confirm_s（缺省 300s）
+//
+//	跨拍=不可逆证据（单拍毛刺/venue 读抖/外部瞬时态不杀——79253 误杀
+//	止血同哲学：guard杀仓须 irreversible证据）。重启 breach 图清零
+//	重计=保守向（证据链断即重新取证）。
+func (w *Warden) driftKill(ctx context.Context, posID int64, opened time.Time, diffBps, bandBps float64) bool {
+	// 幼仓宽赦前置（O-70650）：age<drift_min_age_min（缺省 30min——腿
+	// venue 到账/结算沉降窗）整段跳判——基线也不播：开仓瞬时量不对称
+	// （部分成交/腿结算在途）不入基线，宽赦期满首拍=沉降后稳态基线，
+	// band_eff=max(hedge_band,mult×|基线|) 只罩**持续性**粒度残差——
+	// 基线越紧漂移检出越灵（开仓摩擦在量口径下本就不入指标，残差基线
+	// 取稳态值=spec「band>摩擦实测」的量纲对应件）。
+	minAge := 30.0
+	if v, err := w.getF("guard.drift_min_age_min"); err == nil && v > 0 {
+		minAge = v
+	}
+	if w.clock().Sub(opened) < time.Duration(minAge*float64(time.Minute)) {
 		return false
 	}
-	if math.Abs(*open) <= driftAbsCapBps &&
-		(imbNow > driftAbsCapBps || imbNow < -driftAbsCapBps) {
-		return true // 绝对兜底闸：基线域内仓裸腿级失守无条件杀
+	var open *float64
+	if err := w.pool.QueryRow(ctx,
+		"SELECT drift_open_bps FROM fin_position WHERE id=$1", posID).Scan(&open); err != nil || open == nil {
+		if _, err := w.pool.Exec(ctx,
+			"UPDATE fin_position SET drift_open_bps=$2 WHERE id=$1 AND drift_open_bps IS NULL", posID, diffBps); err != nil {
+			w.rej.Inc("write_err")
+		}
+		return false // 基线播种拍零杀
 	}
-	return math.Abs(imbNow-*open) > bandBps
+	bandEff := bandBps
+	mult := 2.0
+	if v, err := w.getF("guard.drift_band_mult"); err == nil && v > 0 {
+		mult = v
+	}
+	if m := mult * math.Abs(*open); m > bandEff {
+		bandEff = m
+	}
+	now := w.clock()
+	if diffBps <= bandEff {
+		delete(w.drift.breach, posID) // 回带内=证据链断——确认计时清零
+		return false
+	}
+	start, seen := w.drift.breach[posID]
+	if !seen {
+		w.drift.breach[posID] = now
+		start = now
+	}
+	confirm := 300.0
+	if v, err := w.getF("guard.drift_confirm_s"); err == nil && v > 0 {
+		confirm = v
+	}
+	if now.Sub(start) < time.Duration(confirm*float64(time.Second)) {
+		return false // 滞回确认窗内——等持续实证
+	}
+	delete(w.drift.breach, posID)
+	return true
 }
 
 func (w *Warden) getF(k string) (float64, error) {
@@ -132,9 +180,18 @@ func (w *Warden) markClosed(ctx context.Context, p posRow, closeExecID int64, tr
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// O-70530 订单归因落账：reason_code=判据码（trigger_kind 规范化——
+	// posreason 单源词表）+reason_kv={"close":{判据+facts+exec锚}}；
+	// decision_id=ops_decision.id 记忆行提交后回补（writeCloseDecision
+	// 尾段——记忆面不阻钱径律不变，归因行先落码后补拍id）。
+	rcode := posreason.CloseCode(trig.kind)
+	rkv, _ := json.Marshal(posreason.CloseKV(rcode, trig.kind, trig.reason,
+		trig.facts, 0, closeExecID, "guard"))
 	if _, err := tx.Exec(ctx,
-		`UPDATE fin_position SET closed_at=now() WHERE (id=$1 OR execution_id=$2) AND state<>'closed'`,
-		p.id, closeExecID); err != nil {
+		`UPDATE fin_position SET closed_at=now(),reason_code=$3,
+			reason_kv=COALESCE(reason_kv,'{}'::jsonb)||$4::jsonb
+		 WHERE (id=$1 OR execution_id=$2) AND state<>'closed'`,
+		p.id, closeExecID, rcode, string(rkv)); err != nil {
 		w.rej.Inc("write_err")
 		return err
 	}

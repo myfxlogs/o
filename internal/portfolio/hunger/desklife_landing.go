@@ -33,10 +33,14 @@ var (
 	deskSuspHours = regexp.MustCompile(`挂起期限=([0-9]+)h`)
 )
 
-// ticketNums 票→支名候选号集：desk.id 本体 + note 内 O-/工单# 号
-// （「待派 O-60950」类票支号=O 号非 desk.id——双源缺一不可）。
-func ticketNums(id int64, note string) []string {
+// ticketNums 票→支名候选号集：desk.id 本体 + ticket_no(O号票面——
+// O代票支名/回执载O号非行id，号集缺一即失配) + note 内 O-/工单# 号
+// （「待派 O-60950」类票支号=O 号非 desk.id——多源缺一不可）。
+func ticketNums(id int64, note, ticketNo string) []string {
 	set := map[string]bool{strconv.FormatInt(id, 10): true}
+	if ticketNo != "" {
+		set[ticketNo] = true
+	}
 	for _, m := range deskTicketNum.FindAllStringSubmatch(note, -1) {
 		for _, g := range m[1:] {
 			if g != "" {
@@ -114,7 +118,7 @@ func (s *Sensor) deskLandingSweep(ctx context.Context) error {
 			}
 		}
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id, filed_ts, COALESCE(note,'') FROM ops_ticket_desk
+	rows, err := s.pool.Query(ctx, `SELECT id, filed_ts, COALESCE(note,''), COALESCE(ticket_no,'') FROM ops_ticket_desk
 		WHERE closed IS NOT TRUE AND susp_until IS NULL AND rulable IS NOT TRUE`)
 	if err != nil {
 		return fmt.Errorf("落定销票面读败: %w", err)
@@ -130,12 +134,12 @@ func (s *Sensor) deskLandingSweep(ctx context.Context) error {
 	for rows.Next() {
 		var id int64
 		var filed time.Time
-		var note string
-		if err := rows.Scan(&id, &filed, &note); err != nil {
+		var note, ticketNo string
+		if err := rows.Scan(&id, &filed, &note, &ticketNo); err != nil {
 			rows.Close()
 			return fmt.Errorf("落定销票扫败: %w", err)
 		}
-		nums := ticketNums(id, note)
+		nums := ticketNums(id, note, ticketNo)
 		for br, lt := range landTs {
 			if lt.After(filed) && branchHasNum(br, nums) {
 				if rt, ok := rejTs[br]; ok && rt.After(lt) {

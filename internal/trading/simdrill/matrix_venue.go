@@ -174,6 +174,10 @@ func (s *dcdSim) FundingAvail(_ context.Context, _ string) (float64, error) {
 	return s.notional, nil
 }
 
+func (s *dcdSim) TradingAvailBal(_ context.Context, _ string) (float64, error) {
+	return s.notional, nil
+}
+
 func (s *dcdSim) AssetTransfer(_ context.Context, _ string, _ float64, _, _ string) (string, string, error) {
 	return "", "", nil
 }

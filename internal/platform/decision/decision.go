@@ -37,17 +37,25 @@ type Row struct {
 // Write 单行落账（库函数 ops_decision_write 同径——词集 CHECK/裸词 RAISE
 // 库内单源）。败=error 上抛——调用面接 LostEsc 升件径（禁静默）。
 func Write(ctx context.Context, q Querier, r Row) error {
+	_, err := WriteID(ctx, q, r)
+	return err
+}
+
+// WriteID 同 Write——返落账行 id（O-70530：仓位归因载荷须携决策拍id
+// ——ops_decision.id 即「决策拍」机读锚；id=0+err!=nil=未落账）。
+func WriteID(ctx context.Context, q Querier, r Row) (int64, error) {
 	var payload any
 	if r.Payload != nil {
 		b, err := json.Marshal(r.Payload)
 		if err != nil {
-			return fmt.Errorf("ops_decision payload: %w", err)
+			return 0, fmt.Errorf("ops_decision payload: %w", err)
 		}
 		payload = string(b)
 	}
-	_, err := q.Exec(ctx, `SELECT ops_decision_write($1,$2,$3,$4,$5,$6::jsonb)`,
-		r.Domain, r.Actor, r.RefID, r.Action, r.Reason, payload)
-	return err
+	var id int64
+	err := q.QueryRow(ctx, `SELECT ops_decision_write($1,$2,$3,$4,$5,$6::jsonb)`,
+		r.Domain, r.Actor, r.RefID, r.Action, r.Reason, payload).Scan(&id)
+	return id, err
 }
 
 // WriteEsc 写+败升件合件（本包钦定调用形——写败即升件不沉默）。
@@ -55,6 +63,17 @@ func WriteEsc(ctx context.Context, pool *pgxpool.Pool, r Row) {
 	if err := Write(ctx, pool, r); err != nil {
 		LostEsc(ctx, pool, r, err)
 	}
+}
+
+// WriteEscID 同 WriteEsc——返落账行 id（写败=LostEsc 升件后返 0——
+// 归因载荷 decision_id=0 如实缺位不虚构）。
+func WriteEscID(ctx context.Context, pool *pgxpool.Pool, r Row) int64 {
+	id, err := WriteID(ctx, pool, r)
+	if err != nil {
+		LostEsc(ctx, pool, r, err)
+		return 0
+	}
+	return id
 }
 
 // MoneyFacts 「实现的vs期望的」钦定载荷件（平仓行必携）：期望=提案评估

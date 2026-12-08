@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"o/internal/platform/posreason"
 	"o/internal/trading/okxexec"
 )
 
@@ -98,10 +99,19 @@ func dcdSettleOne(ctx context.Context, pool *pgxpool.Pool, od okxexec.DcdOrder) 
 		}
 		_ = tx.Rollback(ctx)
 	} else {
+		// O-70530 订单归因：DCD 产品到期结算=业务平仓判据
+		// （venue settle 收敛径——非 guard 判序触发如实独立码）。
+		skv, _ := json.Marshal(posreason.CloseKV("dcd_settle", "dcd_settle",
+			"dcd_settle：venue 产品到期结算收敛",
+			map[string]any{"ord_id": od.OrdID, "product_id": od.ProductID,
+				"settle_sz": od.SettleSz, "settle_ccy": od.SettleCcy},
+			0, eid, "dcdrecon"))
 		if _, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE fin_position
-			SET closed_at=%s, settled_at=%s, settled_amount=$1, settled_ccy=$2
+			SET closed_at=%s, settled_at=%s, settled_amount=$1, settled_ccy=$2,
+				reason_code='dcd_settle',
+				reason_kv=COALESCE(reason_kv,'{}'::jsonb)||$4::jsonb
 			WHERE id=$3 AND state<>'closed'`, settleTs, settleTs),
-			okxexec.ParseF(od.SettleSz), od.SettleCcy, pid); err != nil {
+			okxexec.ParseF(od.SettleSz), od.SettleCcy, pid, string(skv)); err != nil {
 			log.Printf("[dcd] settle 仓收敛写败 pos=%d ordId=%s: %v", pid, od.OrdID, err)
 			_ = tx.Rollback(ctx)
 			return

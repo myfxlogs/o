@@ -174,7 +174,7 @@ func annJudgeSetup(t *testing.T) (context.Context, *coreService, *pgxpool.Pool) 
 func annJudgeNav(t *testing.T, ctx context.Context, pool *pgxpool.Pool, nav float64) {
 	t.Helper()
 	if _, err := pool.Exec(ctx, `INSERT INTO md_equity_curve(ts,venue,ccy,equity,src)
-		VALUES(now(),'okx','NAV',$1,'test')`, nav); err != nil {
+		VALUES(now(),'ledger','USDT',$1,'report_daily')`, nav); err != nil {
 		t.Fatal("NAV 桩:", err)
 	}
 }

@@ -14,13 +14,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"o/internal/platform/posreason"
 	"o/internal/portfolio/lifecycle"
 	"o/internal/risk"
 	"o/internal/trading/okxexec"
@@ -48,6 +51,11 @@ func (h hedgeOpener) marginShortOpen(ctx context.Context, spec lifecycle.OpenSpe
 		return 0, fmt.Errorf("cap 键缺 fail-closed: %v/%v", e1, e2)
 	}
 	notional := min(spec.NotionalUSD, maxUSD, cap1, cap2)
+	var lerr error
+	notional, lerr = h.ladderCapNotional(ctx, spec.Template, notional) // O-70510 C2 第三 cap
+	if lerr != nil {
+		return 0, lerr
+	}
 	if notional <= 0 {
 		return 0, fmt.Errorf("notional≤0 拒（spec=%.2f margin_cap=%.2f caps=%.2f/%.2f）",
 			spec.NotionalUSD, maxUSD, cap1, cap2)
@@ -219,9 +227,19 @@ func (h hedgeOpener) marginBookOpen(ctx context.Context, spec lifecycle.OpenSpec
 		return 0, fmt.Errorf("execution 簿记: %w", err)
 	}
 	var posID int64
-	if err := tx.QueryRow(ctx, `INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,delta_neutral)
-		VALUES($1,$2,$3,$4,false) RETURNING id`,
-		execID, spec.StrategyRef, spotInst, notional).Scan(&posID); err != nil {
+	// O-70530 订单归因：开仓信号族码+入场判据载荷（margin-short 域补
+	// ccy/qty 判据件；读败降级 unattributed——归因面不阻钱径）。
+	acode, akv, aerr := posreason.OpenAttribution(ctx, tx,
+		spec.StrategyRef, decisionID,
+		map[string]any{"direction": spec.Direction, "margin_ccy": ccy,
+			"borrow_qty": qty, "spot_inst": spotInst})
+	if aerr != nil {
+		log.Printf("WARN [margin] 仓归因装配读败（降级 unattributed）: %v", aerr)
+	}
+	akvb, _ := json.Marshal(akv)
+	if err := tx.QueryRow(ctx, `INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,delta_neutral,reason_code,reason_kv)
+		VALUES($1,$2,$3,$4,false,$5,$6::jsonb) RETURNING id`,
+		execID, spec.StrategyRef, spotInst, notional, acode, string(akvb)).Scan(&posID); err != nil {
 		return 0, fmt.Errorf("position 簿记: %w", err)
 	}
 	var apr float64

@@ -43,7 +43,7 @@ func TestRiskAuditFaceAndBeat(t *testing.T) {
 
 	// NAV=120000 鲜帧。
 	if _, err := pool.Exec(ctx, `INSERT INTO md_equity_curve(ts,venue,ccy,equity,src)
-		VALUES($1,'ledger','NAV',120000,'test')`, now); err != nil {
+		VALUES($1,'ledger','USDT',120000,'report_daily')`, now); err != nil {
 		t.Fatal(err)
 	}
 	// riskunit/riskaudit 键种子（dir u_not 10000→r_unit=1520 同纯测

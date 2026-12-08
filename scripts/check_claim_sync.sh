@@ -45,14 +45,24 @@ fi
 OFFENDERS=$($PSQL <<'SQL'
 WITH claims AS (
   SELECT e.id, e.ticket, e.ts, e.note, e.sem,
-         (regexp_match(e.note,'\[接票:O-([0-9]+)\]'))[1]::bigint AS tid,
+         (regexp_match(e.note,'\[接票:O-([0-9]+)\]'))[1]::bigint AS tid0,
          (regexp_match(e.note,'(^|[^a-zA-Z0-9_])wt=([A-Za-z0-9_-]+)'))[2] AS wt
     FROM ops_event e
    WHERE e.event='接票'
      AND (regexp_match(e.note,'\[接票:O-([0-9]+)\]'))[1] IS NOT NULL
+), claims_r AS (
+  -- O-70400：接票锚O号≠行id代（票号序列与行id序列分岔）——tid归一
+  -- 行id（ops_act_parse rel归一同判据：行id在案优先∥ticket='O-N'
+  -- 立案行反解，皆无原样）；原 t.id=tid 直取在O代恒假=闸空转。
+  SELECT c.*,
+    COALESCE(
+      (SELECT t.id FROM ops_event t WHERE t.id=c.tid0 AND t.event IN ('工单','立案')),
+      (SELECT t.id FROM ops_event t WHERE t.event IN ('工单','立案') AND t.ticket='O-'||c.tid0 ORDER BY t.id LIMIT 1),
+      c.tid0) AS tid
+    FROM claims c
 ), alive AS (
   SELECT c.*
-    FROM claims c
+    FROM claims_r c
    WHERE c.ts + make_interval(hours => COALESCE(
            NULLIF((regexp_match(c.note,'认领期限=([0-9]+)h'))[1],'')::int,
            NULLIF((regexp_match(c.sem->>'claim_ttl_h','^([0-9]+)$'))[1],'')::int,
@@ -60,7 +70,7 @@ WITH claims AS (
            8)) > now()
      AND c.tid IS NOT NULL
      AND EXISTS (SELECT 1 FROM ops_event t
-                  WHERE t.id=c.tid AND t.event='工单' AND c.ts > t.ts)
+                  WHERE t.id=c.tid AND t.event IN ('工单','立案') AND c.ts > t.ts)
      AND NOT EXISTS (SELECT 1 FROM ops_event r
                       WHERE r.event='接票退' AND r.ticket=c.ticket AND r.id>c.id
                         AND (regexp_match(r.note,'(^|[^a-zA-Z0-9_])wt=([A-Za-z0-9_-]+)'))[2] = c.wt)

@@ -35,7 +35,7 @@ func dirClean(t *testing.T, ctx context.Context, w *Warden) {
 		`DELETE FROM ops_event WHERE esc_scope='dir_loss_breaker'`,
 		`DELETE FROM md_ticks WHERE inst_id='ETH-USDT-SWAP'`,
 		`DELETE FROM md_mark_index WHERE inst_id='ETH-USDT-SWAP'`,
-		`DELETE FROM md_equity_curve WHERE src='test'`,
+		`DELETE FROM md_equity_curve WHERE venue='ledger'`,
 	} {
 		if _, err := w.pool.Exec(ctx, q); err != nil {
 			t.Fatal(err)
@@ -81,7 +81,7 @@ func mkDirPosition(t *testing.T, ctx context.Context, w *Warden, template, strat
 func dirSeedNav(t *testing.T, ctx context.Context, w *Warden, nav float64) {
 	t.Helper()
 	if _, err := w.pool.Exec(ctx,
-		`INSERT INTO md_equity_curve(ts,venue,ccy,equity,src) VALUES(now(),'ledger','NAV',$1,'test')`, nav); err != nil {
+		`INSERT INTO md_equity_curve(ts,venue,ccy,equity,src) VALUES(now(),'ledger','USDT',$1,'report_daily')`, nav); err != nil {
 		t.Fatal(err)
 	}
 }

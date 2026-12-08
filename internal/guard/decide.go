@@ -6,11 +6,13 @@ package guard
 import (
 	"context"
 	"fmt"
+	"log"
 	"math"
 	"strconv"
 	"time"
 
 	"o/internal/platform/decision"
+	"o/internal/platform/execfam"
 )
 
 // closeTrig 平仓触发件（kind=触发词留痕沿用；reason=触发判据+实况人读串；
@@ -24,8 +26,14 @@ type closeTrig struct {
 // evaluate 触发判序（单仓单触发，先到先平）：funding 翻面→delta 漂移→持仓超龄
 // →策略降级/退役联动。判据键缺=fail-closed 跳过+计数；事实行缺=计数不误判。
 func (w *Warden) evaluate(ctx context.Context, p posRow, legs legSet) closeTrig {
-	// ① funding 翻面：最新 funding 与开仓方向异号且超 guard.flip_bps。
-	if flipBps, err := w.getF("guard.flip_bps"); err != nil {
+	// ① funding 翻面：只对 funding_flip 适用族（execfam 单源——纯收租命题）
+	// 生效。dir 方向族 funding 是持仓成本非命题本体，翻面不单独硬平。
+	if p.stratTmpl == "" {
+		w.rej.Inc("facts_missing")
+		w.note("facts_missing:funding_flip_domain", fmt.Sprintf("仓 %d 策略模板缺——funding_flip 域不可证跳过", p.id))
+	} else if !execfam.FundingFlip(p.stratTmpl) {
+		// 域外族跳判（方向/basis/DCD 等）——费用归记账与族自带出场判据。
+	} else if flipBps, err := w.getF("guard.flip_bps"); err != nil {
 		w.rej.Inc("missing_param")
 		w.note("missing_param:flip", fmt.Sprintf("仓 %d guard.flip_bps 读败——判据链跳过: %v", p.id, err))
 	} else if rate, ok := w.latestFunding(ctx, p.inst); !ok {
@@ -45,30 +53,30 @@ func (w *Warden) evaluate(ctx context.Context, p posRow, legs legSet) closeTrig 
 				nr, sign, math.Abs(nr)*10000, flipBps),
 			facts: map[string]any{"next_funding_rate": nr, "perp_sign": sign, "flip_bps": flipBps}}
 	}
-	// ② delta 漂移（T-0064 语义正名）：漂移=对**开时基线**的偏移非绝对失衡——
-	// |imb_now − imb_open| > band（出生粒度残差不杀，canon
-	// lotsz-granularity-vs-hedge-band 裁决案）；双闸：imb_now>500bps 绝对
-	// 兜底（防 sizer 失守放裸腿级失衡）。基线=NULL=首拍实算落列（0033 列）。
+	// ② delta 漂移（O-70650 腿量口径根修）：漂移=腿量失衡——venue 现读
+	// vs 台账期望 base 币量差分 |relLossA−relLossB|（driftqty.go——价格/
+	// 基差噪声结构性零入量；旧 notionalNow 名义现价口径=基差波动表：
+	// #293-295 收租仓 <15min 三连处决实证废）。判死链=driftKill：
+	// 开仓基线播种→band_eff=max(hedge_band,mult×|基线|)→幼仓宽赦→
+	// 滞回确认（不可逆证据同 79253 哲学）。基线=NULL=首拍实算落列零杀。
 	if bandBps, err := w.getF("exec.hedge_band_bps"); err != nil {
 		w.rej.Inc("missing_param")
 		w.note("missing_param:band", fmt.Sprintf("仓 %d exec.hedge_band_bps 读败——漂移判据链跳过: %v", p.id, err))
 	} else if legs.single { // 棒5c：单腿方向位跳漂移判不计畸形（方向位的停/盈/TTL/翻面判在 dirTrig 件）
 	} else if legs.one {
 		w.rej.Inc("leg_anomaly")
-		w.note("leg_anomaly:legs", fmt.Sprintf("仓 %d 腿形态异常——漂移判据跳过", p.id))
-	} else if n1, ok1 := w.notionalNow(ctx, legs.a); !ok1 {
+		w.note("leg_anomaly:legs", fmt.Sprintf("仓 %d 腿形态异常——漂移判据链跳过", p.id))
+	} else if d, ok := w.driftEval(ctx, legs); !ok {
 		w.rej.Inc("facts_missing")
-		w.note("facts_missing:notional", fmt.Sprintf("仓 %d 腿 %s 名义读败（tick/ctVal 缺）——漂移判据跳过", p.id, legs.a.inst))
-	} else if n2, ok2 := w.notionalNow(ctx, legs.b); !ok2 {
-		w.rej.Inc("facts_missing")
-		w.note("facts_missing:notional", fmt.Sprintf("仓 %d 腿 %s 名义读败（tick/ctVal 缺）——漂移判据跳过", p.id, legs.b.inst))
-	} else if avg := (n1 + n2) / 2; avg > 0 {
-		if imb := (n1 - n2) / avg * 10000; w.driftTriggered(ctx, p.id, imb, bandBps) {
-			return closeTrig{kind: "delta_drift",
-				reason: fmt.Sprintf("delta_drift：imb_now=%.1fbps band=%.0fbps（对开时基线偏移；|imb|>500 绝对兜底同闸）",
-					imb, bandBps),
-				facts: map[string]any{"imb_now_bps": imb, "band_bps": bandBps, "abs_cap_bps": driftAbsCapBps}}
-		}
+		w.note("facts_missing:drift_venue", fmt.Sprintf("仓 %d 腿量漂移面不可判（venue 现读/簿记期望缺）——漂移判据跳过", p.id))
+	} else if w.driftKill(ctx, p.id, p.opened, d.diffBps, bandBps) {
+		return closeTrig{kind: "delta_drift",
+			reason: fmt.Sprintf("delta_drift：腿量失衡差分=%.1fbps band_eff≥%.0fbps（relLoss A=%.1f%% B=%.1f%%——venue现读vs台账期望base量；幼仓宽赦+滞回确认过）",
+				d.diffBps, bandBps, d.relLossA*100, d.relLossB*100),
+			facts: map[string]any{"diff_bps": d.diffBps, "band_bps": bandBps,
+				"rel_loss_a": d.relLossA, "rel_loss_b": d.relLossB,
+				"book_a": d.bookA, "book_b": d.bookB, "venue_a": d.venueA, "venue_b": d.venueB,
+				"key_a": d.keyA.inst + "@" + d.keyA.venue, "key_b": d.keyB.inst + "@" + d.keyB.venue}}
 	}
 	// ②.5 方向族单腿位出场判（棒5c——停/盈/TTL/翻面 dirTrig；判据键与
 	// paper 径同源 lifecycle.dir.*）。mark/entry 缺陈=让位不虚构。
@@ -133,7 +141,17 @@ func (w *Warden) writeCloseDecision(ctx context.Context, p posRow, closeExecID i
 	if exp, ok := payload["expected_net_apr"].(*float64); ok && exp != nil {
 		payload["expected_carry_usd"] = *exp * p.notional * time.Since(p.opened).Hours() / 8760
 	}
-	decision.WriteEsc(ctx, w.pool, decision.Row{
+	decID := decision.WriteEscID(ctx, w.pool, decision.Row{
 		Domain: "fin", Actor: "guard", RefID: refID,
 		Action: "close", Reason: trig.reason, Payload: payload})
+	// O-70530：决策拍id 回补仓位归因载荷（reason_kv.close.decision_id——
+	// markClosed tx 先落码后补拍，记忆写败 decID=0 跳过不虚构）。
+	if decID > 0 {
+		if _, err := w.pool.Exec(ctx, `UPDATE fin_position
+			SET reason_kv=jsonb_set(COALESCE(reason_kv,'{}'::jsonb),'{close,decision_id}',to_jsonb($3::bigint))
+			WHERE (id=$1 OR execution_id=$2)`, p.id, closeExecID, decID); err != nil {
+			w.rej.Inc("write_err")
+			log.Printf("WARN [guard] 仓 %d 归因拍id回补败（decision#%d）: %v", p.id, decID, err)
+		}
+	}
 }

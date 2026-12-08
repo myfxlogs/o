@@ -1,6 +1,6 @@
 // ddbar.go —— 回撤硬线 5 分钟柱聚合件（工单#20799 O-DD1）：采样只进内存，
 // 每满一柱（risk.dd_bar_seconds，默认 300s）取中位数落 md_equity_curve 柱行
-// （src='guard_dd_bar'），收柱才判撤、峰值只读柱行。
+// （src='guard_dd_qty'），收柱才判撤、峰值只读柱行。
 // 柱长 300s 而非 60s 的两条理由：①真实回撤以日计，5 分钟确认窗对保护
 // 时滞无感；②权益读径里 DCD 在持单枚举有 60s TTL 缓存
 // （okxexec.DcdLiveOrders），结算回款瞬间可出现最长 60s 的整段双计/漏计

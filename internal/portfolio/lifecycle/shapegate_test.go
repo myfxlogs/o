@@ -15,7 +15,7 @@ import (
 // NAV 回补=判据面自解→leveraged 放行。判据缺非越线——升件面零行。
 func TestShapeGateAdmitIntake(t *testing.T) {
 	ctx, pool, cfg := setup(t)
-	if _, err := pool.Exec(ctx, "DELETE FROM md_equity_curve WHERE ccy='NAV'"); err != nil {
+	if _, err := pool.Exec(ctx, "DELETE FROM md_equity_curve WHERE venue='ledger'"); err != nil {
 		t.Fatal(err)
 	}
 	r := NewRunner(pool, cfg)
@@ -47,7 +47,7 @@ func TestShapeGateAdmitIntake(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event WHERE esc_scope='shape_gate_principal'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("判据缺非越线不应升件: n=%d err=%v", n, err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO md_equity_curve(ccy,equity,src) VALUES('NAV',100000,'test')`); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO md_equity_curve(venue,ccy,equity,src) VALUES('ledger','USDT',100000,'report_daily')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.scan(ctx); err != nil {
@@ -66,7 +66,7 @@ func TestShapeGateAdmitIntake(t *testing.T) {
 func TestShapeGateAdmitEscalate(t *testing.T) {
 	ctx, pool, cfg := setup(t)
 	// NAV 只盖 1.5×notional——demand=2×notional 越线。
-	if _, err := pool.Exec(ctx, "UPDATE md_equity_curve SET equity=150 WHERE ccy='NAV'"); err != nil {
+	if _, err := pool.Exec(ctx, "UPDATE md_equity_curve SET equity=150 WHERE venue='ledger'"); err != nil {
 		t.Fatal(err)
 	}
 	r := NewRunner(pool, cfg)
@@ -102,7 +102,7 @@ func TestShapeGateOpenLiveBlock(t *testing.T) {
 	mkStrategy(t, ctx, r, "live", time.Hour)
 	seedAllCellsGreen(t, ctx, r)
 	// NAV 150 < demand 2×100 →越线拦在 Open 前。
-	if _, err := r.pool.Exec(ctx, "UPDATE md_equity_curve SET equity=150 WHERE ccy='NAV'"); err != nil {
+	if _, err := r.pool.Exec(ctx, "UPDATE md_equity_curve SET equity=150 WHERE venue='ledger'"); err != nil {
 		t.Fatal(err)
 	}
 	r.openLive(ctx)
@@ -138,7 +138,7 @@ func TestShapeGatePromoteBlock(t *testing.T) {
 		"UPDATE app_config SET value='\"true\"' WHERE key='invest.lifecycle.live_switch'"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.pool.Exec(ctx, "DELETE FROM md_equity_curve WHERE ccy='NAV'"); err != nil {
+	if _, err := r.pool.Exec(ctx, "DELETE FROM md_equity_curve WHERE venue='ledger'"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.cfg.Load(ctx); err != nil {

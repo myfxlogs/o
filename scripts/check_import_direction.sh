@@ -106,6 +106,10 @@ internal/trading/okxgrid -> internal/platform/config
 internal/trading/okxgrid -> internal/platform/escpost
 internal/trading/okxgrid -> internal/platform/roster
 internal/trading/okxgrid -> internal/trading/okxexec
+# O-70510：判决环收编规模阶梯——tier 词表/ParseSegs 契约正本消费
+# （evladder 纯叶包 math+strings 零回指，trading→portfolio 证据词表
+# 单源边——禁第二副本漂移同 allocin→evstat 先例形）。
+internal/trading/okxgrid -> internal/portfolio/evladder
 internal/risk -> internal/platform/rejects
 internal/risk -> internal/platform/roster
 # 升件#52170+#52171：合约类谓词/simdrill产线滤单源件消费——legset 为叶包
@@ -113,6 +117,9 @@ internal/risk -> internal/platform/roster
 internal/risk -> internal/platform/legset
 internal/guard -> internal/platform/config
 internal/guard -> internal/platform/legset
+# O-79253：execfam=platform 层执行族册唯一真源；guard 读 FundingFlip
+# 平闸适用族与 lifecycle 两口同源（非 portfolio 反向依赖）。
+internal/guard -> internal/platform/execfam
 internal/guard -> internal/platform/rejects
 internal/guard -> internal/platform/roster
 internal/guard -> internal/risk
@@ -372,6 +379,12 @@ internal/trading/okxgrid -> internal/portfolio/riskcap
 internal/trading/dcdexec -> internal/portfolio/riskcap
 internal/trading/dcdexec -> internal/risk
 internal/trading/dcdexec -> internal/trading/okxexec
+# O-70530：订单归因落账——posreason 归因码词表/载荷装配纯叶包
+# （math/json 零回指；guard 平仓判据码归一+execution/dcdexec 开仓
+# 信号族码装配三面同消费禁第二副本漂移，同 decision 单源先例形）。
+internal/guard -> internal/platform/posreason
+internal/trading/execution -> internal/platform/posreason
+internal/trading/dcdexec -> internal/platform/posreason
 internal/trading/mt5sim -> internal/gen/mtapi/mt5
 internal/trading/simdrill -> internal/platform/excell
 internal/trading/simdrill -> internal/trading/dcdexec

@@ -13,18 +13,18 @@ import (
 	"o/internal/portfolio/portcap"
 )
 
-// rcpNAV NAV 权益源——md_equity_curve ccy='NAV' 最新帧（books_beat
-// 同源先例）；缺席/读败→navOK=false 让位不虚构。
+// rcpNAV 分母权益源——md_equity_curve ledger|report_daily 稳定币种
+// 行和（O-70660 业主裁 Q2：判决分母=稳定币量，ccy='NAV' USD 聚合
+// 退居展示面）；缺席/读败/≤0→navOK=false 让位不虚构。
 func (c coreService) rcpNAV(ctx context.Context) (float64, bool, error) {
-	var eq *float64
-	if err := c.pool.QueryRow(ctx, `SELECT equity::float8 FROM md_equity_curve
-		WHERE ccy='NAV' ORDER BY ts DESC LIMIT 1`).Scan(&eq); err != nil {
+	eq, err := stableQtyNAV(ctx, c.pool)
+	if err != nil {
 		return 0, false, err
 	}
-	if eq == nil || math.IsNaN(*eq) || *eq <= 0 {
+	if math.IsNaN(eq) || eq <= 0 {
 		return 0, false, nil
 	}
-	return *eq, true, nil
+	return eq, true, nil
 }
 
 // rcpDirSign 策略 direction→净方向符号——单腿 perp 精确匹配；

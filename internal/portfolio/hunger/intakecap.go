@@ -60,6 +60,7 @@ const intakeRepo = "/opt/o"
 // 注入缝（包级覆写锚——hunger.go 棘轮满不增 Sensor 字段；生产=
 // 缺省本机仓面实读，单测覆写后 defer 还原，包内串行无竞）。
 var (
+	intakeHostFn     func(ctx context.Context) bool                      = defaultConstarveHost
 	intakeInflightFn func(ctx context.Context) ([]InflightBranch, error) = defaultInflightBranches
 	intakeStampAgeFn func(tip string) (time.Duration, bool)              = defaultStampAge
 )
@@ -129,6 +130,12 @@ func defaultStampAge(tip string) (time.Duration, bool) {
 // 写+三辅数 fp 迁移沿写。全败上抛归调用槽自报（hungerTick/intakeCapLoop
 // 同款败情隔离位约定）。
 func (s *Sensor) ProbeIntakeCap(ctx context.Context) error {
+	// 宿主能力闸先判：o-core 容器面无 git/仓面时静默让位——证据域缺席
+	// 非探针病，进 probe 只会把 environment 缺口刷成 intakecap_probe 败账
+	// （O-69700 constarve 同契；真实拍点归具备宿主能力的落地侧）。
+	if !intakeHostFn(ctx) {
+		return nil
+	}
 	branches, err := intakeInflightFn(ctx)
 	if err != nil {
 		return err

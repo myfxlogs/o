@@ -94,83 +94,26 @@ def verify_raw(d):
     since=time.strftime('%Y-%m-%d %H:%M:%S',time.localtime(time.time()-int(et)-2))
     return sh(f"journalctl --user -u '{un}' --since '{since}' -o cat --no-pager -q 2>/dev/null")
 
-# ══ 投影核心:权威事件台账→每票最新相 ══
-def ledger():
-    """ops_event落地链事件→{ticketnum:{phase,reason,sha,branch}}——权威生命周期账本投影"""
-    rows=psql("SELECT id,coalesce(ticket,''),event,left(regexp_replace(note,E'[\\n\\r]',' ','g'),200),extract(epoch from ts)::bigint FROM ops_event WHERE ts>now()-interval '5 days' AND (event IN ('候审','施工收口','复审过','落地拒','销案','销号','核销','废案') OR (event='落地' AND note LIKE ANY(ARRAY['落成%','列车入列%','落地暂缓%','落地败%']))) ORDER BY id")
+# ══ 投影消费面(O-70490)：生命周期/结案/可派性语义唯一正本=SQL视图
+#    fin_ticket_lifecycle——本文件只搬列不判语义（语义三副本漂移根修：
+#    旧 ledger()/landed_sha_ancestor()/渲染阶梯/negblock配对全删）。
+#    物理直测面（进程/支尖/git祖先/戳）非语义——保留为事实证据。
+def lifecycle():
+    """fin_ticket_lifecycle→{tn:row}——SQL投影列原样搬运，零判据。"""
+    rows=psql("SELECT tn,stage,stage_detail,closed,claimed,workable,rulable,dispatchable,susp_active,tier,filed_epoch,active_epoch,landed_epoch,sig_epoch,first_sig_epoch,block_cause FROM fin_ticket_lifecycle")
     per={}
     for line in rows.splitlines():
-        p=line.split('|',4)
-        if len(p)<5: continue
-        _id,tk,ev,note,te=p
-        tn=''
-        m=re.search(r'O-(\d{5})',tk)
-        if m: tn=m.group(1)
-        if not tn:
-            mb=re.search(r'支=(\S+)',note)
-            if mb: tn=ticknum(mb.group(1))
-        if not tn: continue
-        phase=''
-        if ev=='落地拒':
-            mr=re.search(r'因=(\S+)',note); phase='rejected'
-        elif ev=='落地':
-            if note.startswith('落成'): phase='landed'
-            elif note.startswith('列车入列'): phase='train'
-            elif note.startswith('落地暂缓'): phase='trainwait'
-            elif note.startswith('落地败'): phase='rejected'
-        elif ev in('销案','销号','核销','废案'): phase='closed'
-        elif ev=='复审过': phase='reviewed'
-        elif ev=='施工收口': phase='wrapped'
-        elif ev=='候审': phase='waiting'
-        if not phase: continue
-        d=per.setdefault(tn,{})
-        # 幂序即真相序——后行者覆盖(同票生命周期推进)
-        d['phase']=phase
-        try:
-            d['ets']=int(te)
-            if 'fts' not in d: d['fts']=int(te)
-        except Exception: d['ets']=0
-        if phase=='rejected':
-            mr=re.search(r'因=(\S+)',note)
-            d['reason']=mr.group(1) if mr else '?'
-        mb=re.search(r'支=(\S+)',note)
-        if mb: d['branch']=mb.group(1)
-        ms=re.search(r'(?:sha=|尖=)([0-9a-f]{40})',note)
-        if ms: d['sha']=ms.group(1)
+        p=line.split('|')
+        if len(p)<16 or not p[0]: continue
+        def _i(x):
+            try: return int(x)
+            except Exception: return 0
+        per[p[0]]={'stage':p[1],'note':p[2],'closed':p[3]=='t','claimed':p[4]=='t',
+                   'workable':p[5]=='t','rulable':p[6]=='t',
+                   'disp':(True if p[7]=='t' else (False if p[7]=='f' else None)),
+                   'susp':p[8]=='t','tier':p[9],'filed':_i(p[10]),'active':_i(p[11]),
+                   'landed':_i(p[12]),'sig':_i(p[13]),'first':_i(p[14]),'block':p[15]}
     return per
-
-def landed_sha_ancestor(br):
-    """O-70390：支名票号→票面最新交付行(落成∪完工/候审/施工收口回执,
-    复审过行自排除)提 sha 集→任一系 origin/master 祖先=票已落地结案。
-    与 land_queue landed_closed 同判据（祖先实证高于配对要件纠察——
-    O-70260/O-70300 祖先语义族延展）；支尖 committerdate 新于交付行
-    =返修在飞不结案；git/DB/sha/行形败=fail-closed False（保守向）。"""
-    m=re.match(r'[a-z]+/(\d+)-',br or '')
-    if not m or not re.fullmatch(r'[A-Za-z0-9._/-]+',br): return False
-    tid=m.group(1); bre=re.escape(br)
-    row=psql("SELECT extract(epoch from ts)::bigint||'|'||left(regexp_replace(note,E'[\\n\\r]',' ','g'),300) FROM ops_event /* pw:lc */"
-        " WHERE ts>now()-interval '14 days' AND ("
-        " ((event IN ('落地','落成') AND note LIKE '落成%')"
-        " OR ((event='施工收口' OR event ~ '完工|候审|工单完工|回执'"
-        " OR note ~ '^.{0,40}(完工回执|完工推支候审|候审回执|施工收口)')"
-        " AND seat NOT IN ('复审席','落地件')"
-        " AND note !~ '^复审过[[:space:]]*sha='))"
-        f" AND (ticket ~ '^(O-|工单#)?{tid}$'"
-        f" OR note ~ 'O-{tid}([^0-9]|$)'"
-        f" OR note ~ '工单#{tid}([^0-9]|$)'"
-        f" OR note ~ '{bre}([^0-9A-Za-z/_-]|$)')"
-        " ORDER BY id DESC LIMIT 1")
-    if '|' not in row: return False
-    dts,note=row.split('|',1)
-    if not dts.isdigit(): return False
-    for s in re.findall(r'(?:尖=|尖末=|sha=|merge=)([0-9a-f]{40})',note):
-        if sh(f"git -C /opt/o merge-base --is-ancestor {s} origin/master 2>/dev/null; echo $?").strip()!='0':
-            continue
-        tip=sh(f"git -C /opt/o rev-parse --verify -q origin/{br} 2>/dev/null || git -C /opt/o rev-parse --verify -q {br} 2>/dev/null").strip()
-        if not tip: return False
-        cts=sh(f"git -C /opt/o log -1 --format=%ct {tip} 2>/dev/null").strip()
-        return cts.isdigit() and int(cts)<=int(dts)
-    return False
 
 # ══ L2 负状态堵点账(O-70050)——按「在等谁」分账;零负状态整层不显 ══
 def negblock():
@@ -193,59 +136,25 @@ def negblock():
     if '|' in cq:
         n,a=cq.split('|',1)
         if n.isdigit() and int(n)>0: own.append(f"condreq pending×{n} 最陈{int(a)/86400:.1f}d")
-    dr=psql("SELECT count(*) FROM ops_ticket_desk WHERE closed IS NOT TRUE AND rulable IS TRUE")
+    dr=psql("SELECT count(*) FROM fin_ticket_lifecycle WHERE rulable IS TRUE AND closed IS NOT TRUE")
     if dr.isdigit() and int(dr)>0: own.append(f"desk rulable×{dr}")
     ev=psql("SELECT count(*) FROM ops_esc_pending WHERE valence>=60")
     if ev.isdigit() and int(ev)>0: own.append(f"高valence升件×{ev}")
     if own: rows.append(('   '+Y+'等业主:'+Z+' '+' | '.join(own),False))
-    # 等机器:落地拒未配对落成/dispstarve·constarve升件/超龄未领票
+    # 等机器:落地拒未配对(stage='reject'=投影侧已判——landed吸收律/
+    # 票终结案配对全在SQL视图裁定,本层只数列不配对——O-70490)+
+    # dispstarve·constarve升件/超龄未领票(dispatchable真集)
     mac=[]
-    # 拒配对走双轻查+Python对拍(重CTE自联8s超时会偶发空→负状态闪烁
-    # =invisible病复发;拆两查各轻,配对在内存完成)
-    rej=psql("SELECT substring(note from '支=([A-Za-z0-9][A-Za-z0-9._/-]*)'),extract(epoch from ts)::bigint,extract(epoch from now()-ts)::int FROM ops_event WHERE event='落地拒' AND ts>now()-interval '5 days' ORDER BY id")
-    lnd=psql("SELECT substring(note from '支=([A-Za-z0-9][A-Za-z0-9._/-]*)'),extract(epoch from ts)::bigint FROM ops_event WHERE event='落地' AND note LIKE '落成%' AND ts>now()-interval '5 days'")
-    trm=psql("SELECT ticket,extract(epoch from ts)::bigint FROM ops_event WHERE event IN ('销案','废案','核销','销号') AND ts>now()-interval '5 days'")
-    if rej and lnd:  # lnd空=查询败或5d零落成——保守不显拒计(防假阳性)
-        try:
-            lts={}
-            for ln in lnd.splitlines():
-                q=ln.split('|')
-                if len(q)>=2 and q[0] and q[1].isdigit(): lts[q[0]]=max(lts.get(q[0],0),int(q[1]))
-            # 逐支最新拒 vs 该支最新落成ts——落成晚于拒=已配对销账
-            per={}
-            for ln in rej.splitlines():
-                q=ln.split('|')
-                if len(q)>=3 and q[0] and q[1].isdigit() and q[2].lstrip('-').isdigit():
-                    ts=int(q[1]); age=int(q[2])
-                    if q[0] not in per or ts>per[q[0]][0]: per[q[0]]=(ts,age)
-            tts={}
-            if trm:
-                for ln in trm.splitlines():
-                    q=ln.split('|')
-                    if len(q)>=2 and q[0] and q[1].isdigit(): tts[q[0]]=max(tts.get(q[0],0),int(q[1]))
-            def closed(br,ts):
-                if lts.get(br,0)>ts: return True  # 落成晚于拒=配对
-                m=re.match(r'(?:feat|fix)/(\d+)',br or '')
-                if m and tts.get('O-'+m.group(1),0)>ts: return True  # 票终结案晚于拒=已处置非弃置
-                return False
-            # O-70390 祖先结案配对（land_queue landed_closed 同判据同族
-            # 延展）：直部署/landpipe 落地尖≠支尖≠票面sha——配对要件
-            # （支=/票号字面）对移位落地永久失明=未配对假阳性（实证
-            # 70310/60940/53727 等×6+starve×5）。票面最新交付行提
-            # sha=|尖=|尖末=|merge= 40hex，任一系 origin/master 祖先
-            # =已落地结案销账；git/DB/sha败=fail-closed不配对保守向。
-            unpaired=[br for br,(ts,age) in per.items() if not closed(br,ts)]
-            unpaired=[br for br in unpaired if not landed_sha_ancestor(br)]
-            unpaired_n=len(unpaired)
-            maxage=max((per[br][1] for br in unpaired),default=0)
-            if unpaired_n: mac.append(f"落地拒未配对×{unpaired_n} 最陈{maxage//3600}h")
-        except Exception: pass # tolerate: 拒配对解析败=本项缺席下拍重试,不炸整帧
+    ur=psql("SELECT count(*),COALESCE(max(extract(epoch from now())::bigint-sig_epoch),0) FROM fin_ticket_lifecycle WHERE stage='reject' AND sig_epoch>extract(epoch from now())::bigint-432000")
+    if '|' in ur:
+        n,a=ur.split('|',1)
+        if n.isdigit() and int(n)>0: mac.append(f"落地拒未配对×{n} 最陈{int(a)//3600}h")
     sv=psql("SELECT string_agg(esc_scope||'×'||c,' '),COALESCE(max(m),0) FROM (SELECT esc_scope,count(*) c,max(age_s) m FROM ops_esc_pending WHERE esc_scope ~ 'starved' GROUP BY 1) t")
     if '|' in sv:
         sc,ma=sv.split('|',1)
         if sc.strip() and sc.strip()!='|' and ma.strip().lstrip('-').isdigit():
             mac.append(f"starve升件 {sc.strip()} 最陈{int(ma)//3600}h")
-    ul=psql("SELECT count(*),COALESCE(min(extract(epoch from now()-filed_ts))::int,0) FROM ops_ticket_desk WHERE closed IS NOT TRUE AND workable IS TRUE AND claimed IS NOT TRUE AND filed_ts<now()-interval '12 hours'")
+    ul=psql("SELECT count(*),COALESCE(min(extract(epoch from now())::bigint-filed_epoch),0) FROM fin_ticket_lifecycle WHERE dispatchable IS TRUE AND filed_epoch<extract(epoch from now())::bigint-43200")
     if '|' in ul:
         n,a=ul.split('|',1)
         if n.isdigit() and int(n)>0: mac.append(f"超龄未领票×{n} 最陈{int(a)/86400:.1f}d")
@@ -607,8 +516,15 @@ def render(st,w):
     try: out.extend(organblock())
     except Exception as _e:
         out.append(f"── 器官心跳: {R}?（探测败 {_e}{Z}）") # tolerate: L0探测败不拖垮整帧,下拍重试
-    closedids=set(psql("SELECT id FROM ops_ticket_desk WHERE closed IS TRUE").split())
-    led=ledger()
+    life=lifecycle()  # 投影唯一消费面——阶段/终态/可派/死因全在SQL侧裁定
+    # ══ L2 诚实失效(O-70560)——投影失联/陈旧即大字布告,永不静默裸奔
+    mvage=psql("SELECT extract(epoch from now()-refreshed_at)::int FROM fin_pipe_mv_state WHERE id=1")
+    if not life:
+        out.append(f"── {R}⚠投影失联——票态行=物理证据裸奔,阶段/终态判词不可信{Z}")
+    elif not mvage.isdigit():
+        out.append(f"── {R}⚠投影状态不可读——staleness未知,票态行存疑{Z}")
+    elif int(mvage)>600:
+        out.append(f"── {R}⚠投影陈旧{int(mvage)//60}分——MV刷新器失联{Z}")
     # ══ 物理活性证据
     evidence=set()
     for wt in w['verify']:
@@ -620,7 +536,7 @@ def render(st,w):
         if not tn: continue
         ct=sh(f"git -C {d} log -1 --format=%ct 2>/dev/null").strip()
         if ct.isdigit() and time.time()-int(ct)<86400: evidence.add(tn)
-    # ══ 支面物理:祖先判定/戳
+    # ══ 支面物理:祖先判定/戳（git/文件直测事实——非生命周期语义）
     brphys={}
     for br,tip in w['branches'].items():
         tn=ticknum(br)
@@ -628,54 +544,55 @@ def render(st,w):
         anc=sh(f"git -C /opt/o merge-base --is-ancestor {tip} origin/master 2>/dev/null; echo $?").strip()
         hit=any(s==tip or s==tip[:len(s)] for s in w['stamps'])
         brphys[tn]={'ancestor':anc=='0','stamped':hit,'branch':br}
-    # ══ 全票号宇宙=台账∪支面∪活性
-    universe=set(led.keys())|set(brphys.keys())|evidence
+    # ══ 全票号宇宙=投影∪支面∪活性
+    universe=set(life.keys())|set(brphys.keys())|evidence
     rows=[]
     nterm=0
     for tn in sorted(universe):
-        L=led.get(tn,{}); B=brphys.get(tn,{})
-        phase=L.get('phase','')
-        # 终态判:销案/desk闭/落成/支已并——出局进计数
-        if phase in('closed',) or tn in closedids or phase=='landed' or (B.get('ancestor') and phase not in('rejected',)):
+        V=life.get(tn,{}); B=brphys.get(tn,{})
+        stage=V.get('stage') or ''
+        # 终态判:投影终态(closed/landed=SQL裁定)∪支尖物理已并(直测)
+        # ——出局进计数；reject 相位不被祖先判吞（拒因仍是真账）
+        if stage in('closed','landed') or (B.get('ancestor') and stage!='reject'):
             nterm+=1; continue
-        # 考古抑制闸(先于定相):最新台账>36h且零物理零活支=dormant——
+        # 考古抑制闸(先于定相):投影最新信号>36h且零物理零活支=dormant——
         # 非终态是「沉睡」非「在管」,再激活(新事件/新证据)自归
-        if L.get('ets',0) and time.time()-L['ets']>129600 and tn not in evidence and not B:
+        se=V.get('sig',0)
+        if se and time.time()-se>129600 and tn not in evidence and not B:
             nterm+=1; continue
-        # 投影定相:验证活性>拒>列车>台账相位>物理在场兜底
+        # 定相=投影stage原样+物理覆盖(验证中/戳=直测事实非语义)
         if tn in evidence and any(ticknum(wt)==tn for wt in w['verify']):
-            stage,pct,note='验证中',50,''
-        elif phase=='rejected':
-            stage,pct,note='✗落地拒',70,L.get('reason','?')
-        elif phase in('train','trainwait'):
-            stage,pct,note='列车中',80,''
-        elif B.get('stamped') and phase in('reviewed','waiting','wrapped'):
-            stage,pct,note='待并',75,''
-        elif phase=='reviewed':
-            stage,pct,note='复审过',60,''
-        elif phase in('wrapped','waiting'):
-            stage,pct,note='收口',45,''
-        elif B.get('stamped'):
-            stage,pct,note='待并',75,'缺复审'
-        elif tn in evidence:
-            stage,pct,note='施工',25,''
+            stg='验证中'; note=''
+        elif stage=='reject':
+            stg='✗落地拒'; note=V.get('note','?')
+        elif stage=='train':
+            stg='列车中'; note=''
+        elif stage=='reviewed':
+            stg='待并' if B.get('stamped') else '复审过'; note=''
+        elif stage=='receipt':
+            stg='待并' if B.get('stamped') else '收口'; note=''
+        elif stage=='doing':
+            stg,note=('待并','缺复审') if B.get('stamped') else ('施工','')
+        elif stage in('open',''):
+            # 零定相=未认领/无信号票——物理在场兜底同旧律
+            if B.get('stamped'): stg,note='待并','缺复审'
+            elif tn in evidence: stg,note='施工',''
+            else: continue  # 零台账零物理=非在管票,不占屏
         else:
-            continue  # 零台账零物理=非在管票,不占屏
-        rows.append({'tn':tn,'stage':stage,'pct':pct,'note':note})
-    # ══ desk可拣计数
-    nwork=0; nstalled=0
-    drows=psql("SELECT id,workable,claimed FROM ops_ticket_desk WHERE closed IS NOT TRUE OR closed IS NULL ORDER BY id DESC LIMIT 60")
-    for line in drows.splitlines():
-        p=line.split('|')
-        if len(p)<3 or not p[0].isdigit(): continue
-        tid,claimed=p[0],p[2]=='t'
-        if claimed and tid in evidence: continue
-        if claimed: nstalled+=1; continue
-        nwork+=1
+            continue
+        rows.append({'tn':tn,'stage':stg,'note':note})
+    # ══ desk可拣=dispatchable真集对拍+死票死因分解(全投影列消费)
+    nwork=0; nstalled=0; dead={}
+    for tn,v in life.items():
+        if v['claimed'] and not v['closed'] and tn not in evidence: nstalled+=1
+        if v['disp'] is True: nwork+=1
+        elif v['stage'] in('','open') and v['workable'] and not v['claimed'] \
+             and not v['closed'] and not v['landed']:
+            c=v['block'] or '其他'; dead[c]=dead.get(c,0)+1
     # ══ first-seen持久化(耗时列唯一州)
     firsts=st.setdefault('firsts',{})
     for r in rows:
-        ft=led.get(r['tn'],{}).get('fts',0)
+        ft=life.get(r['tn'],{}).get('first',0) or life.get(r['tn'],{}).get('filed',0)
         seed=time.strftime('%m-%d %H:%M',time.localtime(ft)) if ft else time.strftime('%m-%d %H:%M')
         old=firsts.get(r['tn'])
         if old and ft:
@@ -690,6 +607,9 @@ def render(st,w):
         if k not in livekeys and k in universe and len(firsts)>200: del firsts[k]
     # ══ 渲染
     out.append(f"── 票桌可拣: {Y}{nwork} 张{Z} 待领"+(f" {R}挂起{nstalled}{Z}" if nstalled else ''))
+    if dead:
+        top=sorted(dead.items(),key=lambda x:-x[1])[:4]
+        out.append(f"── 死票账: {R}{sum(dead.values())} 张{Z} {D}不可派"+Z+' '.join(f"{k}×{v}" for k,v in top))
     out.append('── 进度账:')
     try: totalsteps=len([l for l in open('/opt/o/scripts/check_all.sh') if 'step "' in l]) or 20
     except Exception: totalsteps=20

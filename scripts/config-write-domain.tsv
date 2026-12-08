@@ -33,10 +33,17 @@ dm.hunger.*	dm	饥饿响应自参数（检测窗 N——票面 T-0376 种 3 天�
 cognition.budget.tripped	dm	预算熔断置位键（O-59240——系统闸写只停不复;LLM会话自复位禁,复位=业主显式写径）
 selfstate.esc_cluster.*	dm	自态账升件聚类窗/截断（O-39420——esc_cluster_days/topn 双键齐才探,缺=fail-closed）
 explore.*	dm	探索普查细胞自参数（O-39480——decomp 分解阈/普查拍距净估spread样本升件上限抑复窗）
+dispatch.*	dm	派发超龄守望探针阈（O-70580——dispatch.stale_hours，缺省4h回退径热键）
 earn.auto_purchase_enabled	dm	闲置金 Earn 自动转入（资金运用重排）
 earn.sweep_whitelist	dm	Earn 扫袋白名单（T-0439 计价币放行线——USDT 首版，USDC 待议 DM 径可扩）
 earn.residual_clear_min_usd	dm	杂币实存即清粉尘阈（T-0439 闸值族——阈下挂账待归并）
 earn.residual_clear_halted	dm	残币处置停摆键（工单#22248①——置位即零动钱,超24h显形升件）
+earn.tier2_enabled	dm	O-70470 tier2 收益层总闸（缺省播种 true——停部署=显式置 false）
+earn.tier1_reserve_usd	dm	O-70470 tier1 活期流动性备付保底（T+0 应战硬约束）
+earn.tier2_max_usd	dm	O-70470 tier2 部署总额上限
+earn.tier2_clip_usd	dm	O-70470 tier2 单笔截量（分散部署节拍）
+earn.tier2_min_apr	dm	O-70470 tier2 最低年化分数阈
+earn.tier2_min_dist_pct	dm	O-70470 tier2 卖 put 安全边际分数阈（接盘风险闸）
 trx.floor_pct	dm	Tron 质押保底率（Earn 族参数）
 trx.vote_enabled	dm	Tron 投票开关（Earn 族）
 trx.vote_max_rebal_per_day	dm	Tron 再平衡频次（Earn 族）
@@ -114,6 +121,7 @@ okxgrid.stop_loss_frac	dm	判平亏穿线frac×投额（判官判据,缺省0.15�
 okxgrid.stop_patience_h	dm	亏穿持续窗小时（窗内快照全穿才判平,缺省72）
 okxgrid.stop_warmup_h	dm	判官热身期小时（新单不判死,缺省24）
 okxgrid.scale_min_age_h	dm	判加最小单龄小时（缺省168=7d）
+okxgrid.scale_min_tier	dm	判加规模阶梯档下限（O-70510——档名词表归 evladder 单源,缺省live_small）
 okxgrid.scale_apr_min	dm	判加网格APR阈（grid_profit/投/龄年化,缺省0.20）
 okxgrid.scale_float_max_frac	dm	判加浮亏界frac×投额（缺省0.05）
 okxgrid.scale_size_usd	dm	判加平行单投入USDT（缺省100）
@@ -137,6 +145,8 @@ directive.*	dm	业主指令机嫁面键域（O-70310——gate.*闸自身参数/
 riskunit.*	dm	风险单位 canonical shadow 旁路参数（O-54602 B1——度量层键域：shadow 拍参+族/inst R_unit 种子+单位名义）
 grid.inventory.*	dm	网格库存 skew 代理 observe 参数（O-54607——target_base_pct/band_pct/action 三键；观察档影子件非判据）
 evidence.ladder.*	dm	证据→规模阶梯 shadow 判据键域（O-54608 C1——四维阈值/regime带/滞回拍数/档封顶；shadow 旁路零闸接）
+ladder.*	dm	规模阶梯 active 执行面键域（O-70510 C2——ladder.cap.<fam>.usd 族级仓位帽/ladder.st.<fam> 执档/ladder.stt.<fam> 入档时戳；机器自裁写径唯一 DMSet）
+c2.*	dm	C2 激活闸+执行参数键域（O-70510——c2.active 总闸/c2.cooldown_hours/c2.retire_days/c2.shadow_days/c2.min_frames；机器自裁域）
 riskcap.*	dm	组合风险帽 shadow 度量键域（O-54610 B3——四维帽值 venue/coin/margin/corr+锁仓溢价+簇名单 tax.*+拍距/stale阈；shadow 旁路零闸接）
 allocin.*	dm	引擎输入卡 shadow 度量键域（O-54616 D1——六维估算参数：capacity.participation/vol_days/min_bars/vol_stale_hours+liq.*_bps 类常量+liq.grid_sigma_days+beat_hours；shadow 旁路零闸接）
 allocator.*	dm	shadow 组合分配器键域（O-60750 D2——weight.l0-l4 证据权重/max_risk_frac/cluster_max_pct/beat_hours/frame_stale_hours；shadow 旁路零闸接）

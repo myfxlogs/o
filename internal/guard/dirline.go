@@ -8,7 +8,8 @@
 // position_ref→strategy→template_ref 全史累计）；浮亏=族在仓方向位逐 inst 现读
 // mark 盯市（net_qty×last−net_cost，取 filled 腿 qty_base×px——mark 缺=该 inst
 // 让位+dir_mark_missing 计数,实现口径照判不虚构）。本金=md_equity_curve
-// ccy='NAV' 末行（<48h 鲜,同 idle_capital 判据;缺/陈=fail-closed 本拍不判）。
+// ledger|report_daily 稳定币种和（O-70660 币量本位分母——<48h 鲜,同
+// idle_capital 判据;缺/陈=fail-closed 本拍不判）。
 // 触线动作序：latch 键 guard.dir_broken.<T>=true 先落（防重复熔断+重启后续平
 // 定向）→模板 enabled=false→族策略（live/probe/paper 合法迁移集）降级→升件
 // →逐仓 dir_loss_breaker 强制平（复用 tend 径:过闸/反向原子平/节拍重试）。
@@ -39,10 +40,13 @@ func (w *Warden) dirScan(ctx context.Context) {
 	for fam := range broken {
 		w.dirFlatten(ctx, fam)
 	}
-	var nav float64 // 本金基线=NAV 聚合读面（同 idle_capital/profit 判据源）
-	if err := w.pool.QueryRow(ctx, `SELECT equity FROM md_equity_curve
-		WHERE ccy='NAV' AND ts>now()-interval '48 hours'
-		ORDER BY ts DESC LIMIT 1`).Scan(&nav); err != nil || nav <= 0 {
+	var nav float64 // 本金基线=稳定币量分母（O-70660 业主裁 Q2：判决分母迁币量——ledger|report_daily 按币簿记行稳定币种和；ccy='NAV' USD 聚合退居展示面）
+	if err := w.pool.QueryRow(ctx, `SELECT COALESCE(sum(eq),0) FROM (
+		SELECT DISTINCT ON (ccy) equity AS eq FROM md_equity_curve
+		WHERE venue='ledger' AND src='report_daily'
+		  AND ccy IN ('USDT','USDC','USD')
+		  AND ts>now()-interval '48 hours'
+		ORDER BY ccy, ts DESC) t`).Scan(&nav); err != nil || nav <= 0 {
 		w.rej.Inc("dir_nav_missing")
 		return
 	}

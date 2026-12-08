@@ -94,6 +94,14 @@ type Worker struct {
 	// lastReserveTopup 抵押保底泊资冷却锚（O-41364——15min 窗内不重复
 	// RedeemToTrading：读面滞后/连败防锤 venue）。
 	lastReserveTopup time.Time
+	// O-70470 tier2 收益层：开仓缝注入件+败后全局节流锚（O-70570 改
+	// 全局时点制——轮换后同因键退避失效，venue 负载上限独立成立）。
+	t2open          func(ctx context.Context, s Tier2Spec) (int64, error)
+	lastTier2FailAt time.Time
+	// O-70570 tier2 开仓败产品冷却表（productID→败时点）——确定性挑选
+	// 首个可行者语义下，venue 恒拒产品（52927 无报价等）占位首候选
+	// 空转饿死其余可报价候选；败后冷却窗内滤出候选让位次优。
+	tier2FailAt map[string]time.Time
 	// dg/dgMu 决策上下文聚合窗（O-69400 件②——拍聚合 digest 落
 	// ops_event 量表；独立锁因 afterMove 走 w.mu 持锁执行径跨径竞）。
 	dgMu sync.Mutex
@@ -112,7 +120,9 @@ func NewWorker(pool *pgxpool.Pool, cfg *config.Client) *Worker {
 			"residual_clear_halted", "sweep_intent_exempt",
 			"sweep_collateral_reserve", "reserve_topup_failed", "reserve_topup_cooldown",
 			"sweep_position_cover", "cover_read_fail",
-			"clearer_absent", "gross_fallback"),
+			"clearer_absent", "gross_fallback",
+			"tier2_disabled", "tier2_config_missing", "tier2_balance_read_fail",
+			"tier2_read_fail", "tier2_backoff", "tier2_open_failed"),
 		rateFn: func(ctx context.Context) (okxexec.RateSummary, error) {
 			return okxexec.LendingRateSummary(ctx, defaultCcy)
 		}}
@@ -161,7 +171,10 @@ func (w *Worker) scan(ctx context.Context) error {
 	if err := w.sweepIdle(ctx); err != nil {
 		return err
 	}
-	return w.sweepResidual(ctx)
+	if err := w.sweepResidual(ctx); err != nil {
+		return err
+	}
+	return w.tier2Yield(ctx) // O-70470：分层停泊 tier2 收益层末拍（让位不连坐）
 }
 
 // pollRate 现率采样→md_earn_rate 事实行（append-only；采不到=计数不入假值）。

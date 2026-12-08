@@ -57,6 +57,8 @@ var dmWritableGlobs = []string{
 	"riskunit.*",                        // 风险单位 shadow 旁路参数（O-54602——度量层键域：shadow 拍参/ref_f 网格/族-inst R_unit 种子）
 	"grid.inventory.*",                  // 网格库存 skew 代理 observe 参数（O-54607——target/band/action 三键观察档影子件）
 	"evidence.ladder.*",                 // 证据→规模阶梯 shadow 判据键域（O-54608 C1——四维阈值/regime带/滞回拍数/档封顶；shadow 旁路零闸接）
+	"ladder.*",                          // 规模阶梯 active 执行面键域（O-70510 C2——ladder.cap.<fam>.usd 族级仓位帽/ladder.st.<fam> 执档/ladder.stt.<fam> 入档时戳；机器自裁写径唯一 DMSet）
+	"c2.*",                              // C2 激活闸+执行参数键域（O-70510——c2.active 总闸/c2.cooldown_hours/c2.retire_days/c2.shadow_days/c2.min_frames；机器自裁域）
 	"riskcap.*",                         // 组合风险帽 shadow 度量键域（O-54610 B3——四维帽值/锁仓溢价/U上限/相关阈/簇名单/拍距/stale阈；shadow 旁路零闸接）
 	"allocin.*",                         // 引擎输入卡 shadow 度量键域（O-54616 D1——六维估算参数：容量参与率/量窗/stale阈+流动性类常量+拍距；shadow 旁路零闸接）
 	"allocator.*",                       // shadow 组合分配器键域（O-60750 D2——weight.l0-l4 证据权重/风险/簇帽/拍距/stale阈；shadow 旁路零闸接）
@@ -65,6 +67,7 @@ var dmWritableGlobs = []string{
 	"gapscan.scan_timeout_s",            // gap 扫描超时
 	"oppsurface.scan_timeout_s",         // 机会面扫描超时（O-49732）
 	"dm.hunger.*",                       // 饥饿响应自参数（检测窗）
+	"dispatch.*",                        // 派发超龄守望探针阈（O-70580——dispatch.stale_hours 缺省4h回退径）
 	"cognition.budget.tripped",          // 预算熔断置位键（O-59240——系统闸写只停不复;复位=业主显式写径）
 	"selfstate.esc_cluster.*",           // 自态账升件聚类窗/截断（O-39420）
 	"explore.*",                         // 探索普查细胞自参数（O-39480——decomp 阈/普查拍距净估spread样本升件上限）
@@ -72,6 +75,12 @@ var dmWritableGlobs = []string{
 	"earn.sweep_whitelist",              // Earn 扫袋白名单（T-0439 计价币放行线）
 	"earn.residual_clear_min_usd",       // 杂币实存即清粉尘阈（T-0439 闸值族）
 	"earn.residual_clear_halted",        // 残币处置停摆键（工单#22248①——置位即零动钱）
+	"earn.tier2_enabled",                // O-70470 tier2 收益层总闸（缺省播种 true——停部署=显式置 false）
+	"earn.tier1_reserve_usd",            // O-70470 tier1 活期流动性备付保底（T+0 应战硬约束）
+	"earn.tier2_max_usd",                // O-70470 tier2 部署总额上限
+	"earn.tier2_clip_usd",               // O-70470 tier2 单笔截量（分散部署节拍）
+	"earn.tier2_min_apr",                // O-70470 tier2 最低年化分数阈
+	"earn.tier2_min_dist_pct",           // O-70470 tier2 卖 put 安全边际分数阈（接盘风险闸）
 	"trx.floor_pct",                     // Tron 质押保底率（Earn 族）
 	"trx.vote_enabled",                  // Tron 投票开关（Earn 族）
 	"trx.vote_max_rebal_per_day",        // Tron 再平衡频次（Earn 族）
@@ -94,6 +103,7 @@ var dmWritableGlobs = []string{
 	"okxgrid.stop_patience_h",           // 亏穿持续窗小时
 	"okxgrid.stop_warmup_h",             // 判官热身期小时
 	"okxgrid.scale_min_age_h",           // 判加最小单龄小时
+	"okxgrid.scale_min_tier",            // 判加规模阶梯档下限（O-70510——档名词表归 evladder 单源）
 	"okxgrid.scale_apr_min",             // 判加网格APR阈
 	"okxgrid.scale_float_max_frac",      // 判加浮亏界frac×投额
 	"okxgrid.scale_size_usd",            // 判加平行单投入USDT
