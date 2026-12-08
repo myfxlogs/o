@@ -52,6 +52,7 @@ o-land-queue|oci单元|15min|dev(models)|落地队列拍壳——→scripts/land
 o-mirror-push|oci单元|15min+绿戳path事件|dev(models)|镜面推拍壳——→scripts/mirror_push.sh推已绿sha非HEAD；o-green-stamp.path事件驱+timer兜底
 o-branchclean|oci单元|30min|dev(models)|支树卫生清扫拍壳——→scripts/branchclean.sh ancestor-of-master支删+worktree三断言拆（工单O-70190，deploypipe清理面独立宿主）
 o-docker-prune|oci单元|1h|dev(models)|buildkit cache封顶剪枝拍壳——→scripts/docker_prune.sh builder prune --max-used-space LRU（工单O-70250，deploy_image尾步同件共用）
+o-canonhit|oci单元|周级|dev(models)|canon消费闸统计拍壳——→scripts/canon_hit_stat.sh 零命中30d条目清单+量表行+环比升件（工单O-70790，观测先行不硬闸）
 o-ops-relay|oci单元|15min(:8错峰)|dev(models)|RSI工作面摆渡拍壳——→scripts/ops_relay.sh收口/审计行→业主屏
 o-ops-relay-urgent|oci单元|1min|dev(models)|RSI急件摆渡拍壳——→scripts/ops_relay.sh urgent，P1/环死/部署升件即发
 o-overwatch|oci单元|6h|dev(models)|外监工哨拍壳——→tools/overwatch监账扫+飞书活卡原刷（部署前工具未落=静默退）
@@ -60,7 +61,7 @@ o-research-dispatch|oci单元|15min|dev(models)|研究机触发拍壳——→sc
 o-unit-watch|oci单元|5min|dev(models)|建制单元本机查件拍壳——→scripts/unit_watch.sh systemctl实查差分落账
 o-wakebus|oci单元|常驻(事件驱ev_work+漏唤timer兜底)|dev(models)|工作面唤醒总线——LISTEN ev_work攒批窗→按行(event,note)路由踹o-*-dispatch/o-land-queue单元，派发器幂等自闸（工单O-32300，tools/wakebus+deploy/o-wakebus.service）
 #
-# ── 定时脚本 payload（11 件——deploy oneshot ExecStart scripts/*.sh）──
+# ── 定时脚本 payload（12 件——deploy oneshot ExecStart scripts/*.sh）──
 scripts/audit/dispatch.sh|定时脚本|6h|dev(models)|审计机触发拍本体——域册轮换唤审计会话（o-audit-dispatch.service ExecStart）
 scripts/cognition/dispatch_research.sh|定时脚本|15min|dev(models)|研究机触发拍本体——五触发（intake_dry/breed_dry/求知票/venue推荐/venue新品新类vcenclass日闸）唤研究席（o-research-dispatch.service ExecStart）
 scripts/deploy_watch.sh|定时脚本|15min|dev(models)|部署自醒守望本体——master HEAD vs产线镜像滞差→自动部署/升件+o-core-clean水位（o-deploy-watch.service ExecStart）
@@ -71,3 +72,4 @@ scripts/docker_prune.sh|定时脚本|1h|dev(models)|buildkit cache封顶剪枝�
 scripts/ops_relay.sh|定时脚本|15min/1min|dev(models)|RSI摆渡本体——收口/审计行→飞书业主屏；urgent档=P1急件即发（o-ops-relay/.urgent.service ExecStart）
 scripts/unit_watch.sh|定时脚本|5min|dev(models)|建制单元查件本体——ops.unit_registry期望×systemctl实查差分落账+beat覆写（o-unit-watch.service ExecStart）
 scripts/pipewatch_reconcile.sh|定时脚本|1min|dev(models)|pipewatch运行面reconcile本体——artifact/unit/gen/show/stale五面收敛+簿记（o-pipewatchdog.service ExecStart）
+scripts/canon_hit_stat.sh|定时脚本|周级|dev(models)|canon消费闸统计本体——双库条目×canon消费回执+git隐式引用三径命中聚合→量表行+零命中30d清单JSON+环比升件（o-canonhit.service ExecStart，O-70790 观测先行不硬闸）
