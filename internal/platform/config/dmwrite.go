@@ -67,6 +67,7 @@ var dmWritableGlobs = []string{
 	"gapscan.scan_timeout_s",            // gap 扫描超时
 	"oppsurface.scan_timeout_s",         // 机会面扫描超时（O-49732）
 	"dm.hunger.*",                       // 饥饿响应自参数（检测窗）
+	"dispatch.*",                        // 派发超龄守望探针阈（O-70580——dispatch.stale_hours 缺省4h回退径）
 	"cognition.budget.tripped",          // 预算熔断置位键（O-59240——系统闸写只停不复;复位=业主显式写径）
 	"selfstate.esc_cluster.*",           // 自态账升件聚类窗/截断（O-39420）
 	"explore.*",                         // 探索普查细胞自参数（O-39480——decomp 阈/普查拍距净估spread样本升件上限）
@@ -74,6 +75,12 @@ var dmWritableGlobs = []string{
 	"earn.sweep_whitelist",              // Earn 扫袋白名单（T-0439 计价币放行线）
 	"earn.residual_clear_min_usd",       // 杂币实存即清粉尘阈（T-0439 闸值族）
 	"earn.residual_clear_halted",        // 残币处置停摆键（工单#22248①——置位即零动钱）
+	"earn.tier2_enabled",                // O-70470 tier2 收益层总闸（缺省播种 true——停部署=显式置 false）
+	"earn.tier1_reserve_usd",            // O-70470 tier1 活期流动性备付保底（T+0 应战硬约束）
+	"earn.tier2_max_usd",                // O-70470 tier2 部署总额上限
+	"earn.tier2_clip_usd",               // O-70470 tier2 单笔截量（分散部署节拍）
+	"earn.tier2_min_apr",                // O-70470 tier2 最低年化分数阈
+	"earn.tier2_min_dist_pct",           // O-70470 tier2 卖 put 安全边际分数阈（接盘风险闸）
 	"trx.floor_pct",                     // Tron 质押保底率（Earn 族）
 	"trx.vote_enabled",                  // Tron 投票开关（Earn 族）
 	"trx.vote_max_rebal_per_day",        // Tron 再平衡频次（Earn 族）

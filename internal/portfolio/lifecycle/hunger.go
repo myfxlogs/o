@@ -48,6 +48,8 @@ type hungerSensor interface {
 	ProbeIdleVerdictGate(ctx context.Context) error    // O-36962：有理闲置判词缺停泊基线=不合格件闸
 	ProbeDispatchStarve(ctx context.Context) error     // O-48093：派发道认领超时哨（dispatchable票龄>阈→dispatch_starved升件）
 	ProbeConstructionStarve(ctx context.Context) error // O-69700：在制死亡判官（worktree五连判→construction_starved升件+全景量表）
+	ProbeDispatchStale(ctx context.Context) error      // O-70580：派发超龄守望（lifecycle dispatchable未领票龄>阈→派发超龄升件，valence随龄三档爬坡）
+	ProbePositionAttr(ctx context.Context) error       // O-70600：订单归因守望（cutoff后开/平侧归因缺席→reason_missing升件——落地≠生效机械验收）
 	ProbeReflexArc(ctx context.Context) error          // O-69090：反射弧枚举表驱动停件（失血型急症破门——枚举外零火力）
 	ProbeIntakeCap(ctx context.Context) error          // O-68300：WIP帽背压探针（在飞支>3→intake_freeze信号行——15min独立槽非本拍）
 	ProbeBtcResumeWatch(ctx context.Context) error     // O-70350：BTC决策点阈值升件探针（hedge.paused∧触价→升件——5min独立槽非本拍）
@@ -111,8 +113,7 @@ func (r *Runner) hungerLoop(ctx context.Context) {
 // →账链断+升件自报）→族沉默探针（T-0384——先于 Detect 每拍皆测，饥饿与否
 // 无关；败情自报不拖主拍）→腿覆盖探针（T-0392——同款隔离位）→依赖对
 // 枚举探针（T-0394——同款隔离位）→feed 死闸（T-0410——同款隔离位）→
-// 族卡断流探针（O-39330——ProbeDeskOrphan 后 Detect 前钦定位）→
-// Detect→
+// 族卡断流探针（O-39330——ProbeDeskOrphan 后 Detect 前钦定位）→Detect→
 // 触发即落 `饥饿` 行（拍壳同构——触发形+证据落账）→Respond 一步响应。
 // 败情不上抛——本拍自身终结。
 func (r *Runner) hungerTick(ctx context.Context) {
@@ -146,8 +147,7 @@ func (r *Runner) hungerTick(ctx context.Context) {
 		log.Printf("[lifecycle] hungertick 依赖对探针败: %v", err)
 		r.hungerEscalate(ctx, "depblind_probe", err)
 	}
-	// T-0410 feed 死闸同槽（ProbeFamilies 同款败情隔离位——败情让位
-	// 不阻主拍；探针自身败=升件自报非静默）。
+	// T-0410 feed 死闸同槽（ProbeFamilies 同款败情隔离位——败情让位不阻主拍；探针自身败=升件自报非静默）。
 	if err := r.sensor.ProbeFeedStale(ctx); err != nil {
 		log.Printf("[lifecycle] hungertick feed死闸探针败: %v", err)
 		r.hungerEscalate(ctx, "feedstale_probe", err)
@@ -247,6 +247,19 @@ func (r *Runner) hungerTick(ctx context.Context) {
 	if err := r.sensor.ProbeConstructionStarve(ctx); err != nil {
 		log.Printf("[lifecycle] hungertick 在制死亡探针败: %v", err)
 		r.hungerEscalate(ctx, "constarve_probe", err)
+	}
+	// 工单O-70580 派发超龄守望同槽（同款败情隔离位——lifecycle
+	// dispatchable 未领票龄超阈→派发超龄升件三档爬坡归唤知；
+	// 验收义务机械化：超龄未领以升件→领走/核销为终非 pipe 显示）。
+	if err := r.sensor.ProbeDispatchStale(ctx); err != nil {
+		log.Printf("[lifecycle] hungertick 派发超龄哨探针败: %v", err)
+		r.hungerEscalate(ctx, "dispstale_probe", err)
+	}
+	// 工单O-70600 订单归因守望同槽（同款败情隔离位——cutoff后开/平侧
+	// 归因缺席→reason_missing升件；「落地≠生效」机械验收，前史豁免不追溯）。
+	if err := r.sensor.ProbePositionAttr(ctx); err != nil {
+		log.Printf("[lifecycle] hungertick 归因守望探针败: %v", err)
+		r.hungerEscalate(ctx, "posattr_probe", err)
 	}
 	rep, err := r.sensor.Detect(ctx)
 	if err != nil {

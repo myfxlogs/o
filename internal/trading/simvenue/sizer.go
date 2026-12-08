@@ -69,6 +69,12 @@ func (v *SimVenue) ContractPos(_ context.Context, instID string) (float64, error
 	return math.Abs(v.pos[instID]), nil
 }
 
+// ContractPosDir 合约腿符号位现读（O-70650 signedPosSizer 可选面——
+// v.pos 带号直取，同 Position 真相读）。
+func (v *SimVenue) ContractPosDir(_ context.Context, instID string) (float64, error) {
+	return v.Position(instID), nil
+}
+
 // LotSz 平仓量现读——数量步长（okx.InstrumentMeta 同语义）。
 func (v *SimVenue) LotSz(_ context.Context, instID string) (float64, error) {
 	v.mu.Lock()

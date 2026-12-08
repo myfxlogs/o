@@ -180,7 +180,7 @@ func (s *sharedPkg) setup(dsn string, spec ShareSpec) error {
 	// 业务池：search_path=包 schema（Migrate/快照全落本 schema）。
 	wcfg := cfg.Copy()
 	wcfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
-		_, err := c.Exec(ctx, "SET search_path TO "+s.schema+",public")
+		_, err := c.Exec(ctx, "SET search_path TO "+s.schema+",public; SET ops.ticket_filegate='off'")
 		return err
 	}
 	pgguard.GuardPool(wcfg)
@@ -249,7 +249,7 @@ func (s *sharedPkg) poolFor(t *testing.T, dsn string) *pgxpool.Pool {
 	}
 	cfg.ConnConfig.Database = s.dbname
 	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
-		_, err := c.Exec(ctx, "SET search_path TO "+s.schema+",public")
+		_, err := c.Exec(ctx, "SET search_path TO "+s.schema+",public; SET ops.ticket_filegate='off'")
 		return err
 	}
 	pgguard.GuardPool(cfg)

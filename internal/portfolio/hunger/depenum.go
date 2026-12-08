@@ -271,6 +271,10 @@ var depConfigReaders = map[string]string{
 	// （capacity/claim_ttl_hours/adj_ttl_days/pool_esc_classes——fin_0346
 	// 种键，SQL 径消费非 Go——册外登记防 config:ticket_desk→∅ orphan 误报）。
 	"ticket_desk": "票桌产销平衡视图面",
+	// dispatch.stale_hours 读者=hunger.ProbeDispatchStale（O-70580 派发
+	// 超龄守望阈——fin_0365 种键，缺省径 4h；册外登记防
+	// config:dispatch→∅ orphan 误报）。
+	"dispatch": "派发超龄守望探针",
 }
 
 // configDomains app_config 键域谱（首段域枚举——④族枚举源；

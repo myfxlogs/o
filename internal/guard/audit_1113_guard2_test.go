@@ -1,12 +1,14 @@
-// audit_1113_guard2_test.go —— 审计/风控哨戒(二巡) RED 锚：driftTriggered
-// 绝对兜底闸对裸 imbNow 先判于基线——粒度底>500bps 的仓基线机制死码化
-// （相对闸永不可达=恒假阳）。默认 skip；显跑：
-// AUDIT_RED=1 go test ./internal/guard -run TestAuditDriftAbsCapGranularityFloor
+// audit_1113_guard2_test.go —— 审计/风控哨戒(二巡) RED 锚：driftKill
+// 基线语义——O-70650 腿量口径根修后不变量承接：粒度底级持续残差的仓
+// 相对闸不得死码化（band_eff=max(hedge_band,mult×|drift_open|) 罩住
+// 自身基线域）；基线 NULL 首拍实算落列零杀。默认 skip；显跑：
+// AUDIT_RED=1 go test ./internal/guard -run TestAuditDriftBaselineRelativeGate
 package guard
 
 import (
 	"os"
 	"testing"
+	"time"
 )
 
 func auditRedGateGuard2(t *testing.T) {
@@ -16,18 +18,13 @@ func auditRedGateGuard2(t *testing.T) {
 	}
 }
 
-// TestAuditDriftAbsCapGranularityFloor 不变量（T-0064+canon
-// lotsz-granularity-vs-hedge-band）：漂移判词=对开时基线偏移，
-// 「出生粒度残差不杀」。现实现 facts.go:155 对裸 |imbNow|>500bps
-// 无条件 return true，先于基线读/种——两破洞：
-// ①基线已播种 9800bps 的仓（KB 实证粒度底：$24 腿×0.01 张网格≈9800bps），
-//
-//	稳定 9810（偏移 10bps<band 20）仍被兜底杀——相对闸成永不可达死支；
-//
-// ②基线 NULL 首拍残差 9800 不播种直接杀——「出生残差入基线」钦定被架空。
-// 正确语义=残差于该仓自身粒度底内不算「裸腿级失守」（兜底阈≥该仓
-// 粒度底，或播种态残差豁免裸值兜底）——修好本测试自然转绿。
-func TestAuditDriftAbsCapGranularityFloor(t *testing.T) {
+// TestAuditDriftBaselineRelativeGate 不变量（T-0064+canon
+// lotsz-granularity-vs-hedge-band 口径迁移 O-70650）：漂移判词=腿量
+// 失衡差分对基线 band_eff 偏移——「出生粒度残差不杀」。两破洞旧锚：
+// ①基线已播种高残差的仓稳定小幅波动仍被裸值闸杀——相对闸死码化；
+// ②基线 NULL 首拍残差不播种即杀——「残差入基线」钦定被架空。
+// 新口径下等价不变量=band_eff 罩基线域+首拍播种零杀——修好本测试自然转绿。
+func TestAuditDriftBaselineRelativeGate(t *testing.T) {
 	auditRedGateGuard2(t)
 	ctx, w, _ := setup(t)
 	var stratID, execID, posID int64
@@ -41,29 +38,30 @@ func TestAuditDriftAbsCapGranularityFloor(t *testing.T) {
 		 VALUES($1,'BTC-USDT-SWAP',24,'open') RETURNING id`, stratID).Scan(&execID); err != nil {
 		t.Fatal(err)
 	}
-	// 面①：基线=9800bps 已播种（该仓粒度底——KB 实证域），当前 9810 稳定。
+	opened := time.Now().Add(-time.Hour) // 宽赦期满——基线/判带链可达
+	// 面①：基线=8000bps 已播种（粒度底域），diff=8010 稳定——
+	// band_eff=max(20,2×8000)=16000 罩住→不杀（相对闸非死码）。
 	if err := w.pool.QueryRow(ctx,
-		`INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,open_imbalance_bps)
-		 VALUES($1,$2,'BTC-USDT-SWAP',24,9800) RETURNING id`, execID, stratID).Scan(&posID); err != nil {
+		`INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,opened_at,drift_open_bps)
+		 VALUES($1,$2,'BTC-USDT-SWAP',24,$3,8000) RETURNING id`, execID, stratID, opened).Scan(&posID); err != nil {
 		t.Fatal(err)
 	}
-	if w.driftTriggered(ctx, posID, 9810, 20) {
-		t.Fatal("面①：基线 9800/现 9810（偏移 10bps<band 20）稳定残差被裸值 abs-cap>500 杀——" +
-			"粒度底>500bps 仓的相对漂移闸死码化（恒假阳，T-0064 基线语义架空）")
+	if w.driftKill(ctx, posID, opened, 8010, 20) {
+		t.Fatal("面①：基线 8000/diff 8010 稳定残差被杀——band_eff 罩基线域失效（相对闸死码化复发）")
 	}
-	// 面②：基线 NULL 首拍——残差应播种入列而非即杀。
+	// 面②：基线 NULL 首拍——diff 实算应播种入列而非即杀。
 	var pos2 int64
 	if err := w.pool.QueryRow(ctx,
-		`INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd)
-		 VALUES($1,$2,'BTC-USDT-SWAP',24) RETURNING id`, execID, stratID).Scan(&pos2); err != nil {
+		`INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,opened_at)
+		 VALUES($1,$2,'BTC-USDT-SWAP',24,$3) RETURNING id`, execID, stratID, opened).Scan(&pos2); err != nil {
 		t.Fatal(err)
 	}
-	if w.driftTriggered(ctx, pos2, 9800, 20) {
-		t.Fatal("面②：基线 NULL 首拍残差 9800bps 未播种即杀——出生残差入基线判词被 abs-cap 前置短路")
+	if w.driftKill(ctx, pos2, opened, 5000, 20) {
+		t.Fatal("面②：基线 NULL 首拍 diff 5000 未播种即杀——残差入基线判词被短路")
 	}
 	var seeded *float64
 	if err := w.pool.QueryRow(ctx,
-		"SELECT open_imbalance_bps FROM fin_position WHERE id=$1", pos2).Scan(&seeded); err != nil || seeded == nil {
+		"SELECT drift_open_bps FROM fin_position WHERE id=$1", pos2).Scan(&seeded); err != nil || seeded == nil {
 		t.Fatal("面②：首拍后基线仍 NULL——播种径未走")
 	}
 }

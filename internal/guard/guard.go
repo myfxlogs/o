@@ -76,32 +76,11 @@ type Warden struct {
 	now         func() time.Time // 时钟缝（nil=time.Now；取用走 w.clock()）
 	bar         ddBar            // dd 硬线分钟柱在收柱（柱内样本攒内存）
 	eqFailSince time.Time        // 权益连续读败起点（成功拍清零）
+	drift       driftState       // O-70650 腿量漂移面缓存（driftqty.go——venue TTL/breach 确认图）
 }
 
 // AttachSizer 挂平仓量 venue 现读面（cmd 装配注入——未挂=平仓 fail-closed）。
 func (w *Warden) AttachSizer(s VenueSizer) { w.sizer = s }
-
-// AttachVenueSizer 挂 venue 路由现读面（T-0145——跨 venue 双腿按腿 venue 分派；
-// 同 venue 重复挂=后覆前幂等）。w.sizer=okx 默认兜底（未挂路由的 venue）。
-func (w *Warden) AttachVenueSizer(venue string, s VenueSizer) {
-	if w.sizers == nil {
-		w.sizers = map[string]VenueSizer{}
-	}
-	w.sizers[venue] = s
-}
-
-// sizerFor 腿 venue 路由现读件（T-0145）：venue 路由在册=专用件；okx/空=
-// 默认 w.sizer 兜底（单 venue 仓不变行为）；外 venue 无专用件=nil
-// fail-closed（错 venue 件=错读量——binance 腿抄 okx sizer=异 venue 误读）。
-func (w *Warden) sizerFor(venue string) VenueSizer {
-	if s, ok := w.sizers[venue]; ok && s != nil {
-		return s
-	}
-	if venue == "okx" || venue == "" {
-		return w.sizer
-	}
-	return nil
-}
 
 // AttachCtVal 挂合约面值现读面（T-0046①——未挂=SWAP 腿名义读不到 fail-closed）。
 func (w *Warden) AttachCtVal(f func(ctx context.Context, venue, instID string) (float64, bool)) {
@@ -125,8 +104,8 @@ func NewWarden(pool *pgxpool.Pool, cfg *config.Client, gate *risk.Gate, ex Execu
 			"dir_missing_param", "dir_nav_missing", "dir_measure_err", "dir_leg_px_missing", "dir_mark_missing",
 			"dir_freeze_err", "dir_loss_breaker_tripped", "dir_close_exhausted",
 			"bare_bag"),
-		emg:           emergencyState{seen: map[int64]bool{}, last: map[int64]time.Time{}},
-		anomalyMarked: map[int64]bool{}}
+		emg: emergencyState{seen: map[int64]bool{}, last: map[int64]time.Time{}}, anomalyMarked: map[int64]bool{},
+		drift: driftState{breach: map[int64]time.Time{}}}
 }
 
 // Run 在岗登记+心跳+哨戒循环（产出窗=fin_guard_close 行/fin_position.closed_at 迁移

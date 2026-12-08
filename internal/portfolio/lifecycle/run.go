@@ -53,7 +53,8 @@ func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
 			"exec_drill_unshaped", "exec_drill_err",
 			"conf_lb_fail", "entry_cond_defer", "dir_mark_stale", "inst_form_mismatch",
 			"grid_bot_owned", "xvenue_cfd_venue_missing",
-			"stake_yield_stale", "cmc_swap_stale", "paper_control_only", "grid_paper_evidence_missing", "grid_paper_bars_missing"), // O-41370：grid_bot_owned=grid_spot 开仓消费面归 okxgrid.Runner——openLive 跳过计数；xvenue_cfd_venue_missing=O-41383 名册零活 CFD 户 pair skip 计数 // 工单#21612：stake-carry 双腿率缺/陈让位拦词 // T-0521 毕业闸判词拒因；exec_drill_unshaped=#15291 消费域收窄拦词、exec_drill_err=#15292 断库上抛拒因；dir_mark_stale=方向面 MTM 价缺/陈让位（棒1）；inst_form_mismatch=#15943 inst 构型不配族拦词
+			"stake_yield_stale", "cmc_swap_stale", "paper_control_only", "grid_paper_evidence_missing", "grid_paper_bars_missing",
+			"carry_exec_evidence", "carry_probe_cap", "guard_kill_cooldown"), // O-70590 收租轨拦词：probe→live 真仓执行成本实证未过/carry probe 并发帽让位；O-70650 guard 杀仓冷却窗拦词 // O-41370：grid_bot_owned=grid_spot 开仓消费面归 okxgrid.Runner——openLive 跳过计数；xvenue_cfd_venue_missing=O-41383 名册零活 CFD 户 pair skip 计数 // 工单#21612：stake-carry 双腿率缺/陈让位拦词 // T-0521 毕业闸判词拒因；exec_drill_unshaped=#15291 消费域收窄拦词、exec_drill_err=#15292 断库上抛拒因；dir_mark_stale=方向面 MTM 价缺/陈让位（棒1）；inst_form_mismatch=#15943 inst 构型不配族拦词
 		sensor: hunger.New(pool, cfg),
 		chainV: opschain.New(pool)}
 }

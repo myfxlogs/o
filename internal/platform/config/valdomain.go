@@ -56,6 +56,11 @@ var valueDomainRules = []valRule{
 	{"risk.max_notional_usd", valPos},
 	{"ledger.recon_tol_usd", valNonNeg},
 	{"earn.residual_clear_min_usd", valNonNeg},
+	{"earn.tier1_reserve_usd", valNonNeg}, // O-70470 tier1 备付保底（负=失真）
+	{"earn.tier2_max_usd", valNonNeg},     // O-70470 tier2 总额上限
+	{"earn.tier2_clip_usd", valNonNeg},    // O-70470 tier2 单笔截量
+	{"earn.tier2_min_apr", valNonNeg},     // O-70470 tier2 最低年化分数阈
+	{"earn.tier2_min_dist_pct", valFrac},  // O-70470 tier2 卖 put 安全边际分数域（>1=闸永拒失真）
 	{"net.budget_kbps", valNonNeg},
 	{"risk.*_pct", valFrac},                     // 方向书外阈同分数实（risk.max_venue_pct=0.35 在册）
 	{"riskcap.*_pct", valFrac},                  // 组合风险帽 shadow 帽值分数域（O-54610 B3——venue/coin 集中度帽）

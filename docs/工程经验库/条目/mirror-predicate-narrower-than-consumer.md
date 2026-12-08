@@ -84,3 +84,23 @@ pnl 真 alpha 观测粒度饿死而序列仍"有数"，闸如实拦但拦的不�
 expiry>now() 由消费面自筛。判读先例：鲜度普查（O-60910 dsfresh）把
 「SG 冻结」误读成采集死——正本侧活、桥谓词窄=同型盲的新变体
 （断点在谓词不在采集单元）。
+
+## 同族实例（O-70570·md_dcd_product P 向——判例第二次复发）
+
+第五例同型且机制升级：O-60920 补 C 向消费臂时 tier2 消费面尚未存在
+（O-70470 后落地）——**消费面后至=谓词补臂必须随消费票同票走**，
+跨票时序天然留盲窗。earn tier2 候选域=okx P×notionalCcy=USDT
+（tier_pick lockCcy==w.ccy），qDcd 无 P 臂→SG P 向结构性冻结
+10-30（venue 健在架：currency-pair P 对 218/products?optType=P
+返 211 实证）→tier2Candidates 恒空→8400 刀活期泊资永「no_product」
+白流 38 天。spec 三嫌疑（retired 伞行/Gate 恒拒/评分零输入）全证伪
+——Gate.Check 无策略态判据，真断点在桥谓词。
+
+**新变体=观测失明叠加**：tier2FeedStale 鲜度判用全方向 max(ts)，
+C 向鲜行掩蔽 P 向断供——38 天断供报「no_product」（市道无货语义）
+而非「stale_feed」（断供语义），让位分流键失真=修复优先级被稀释。
+根修同票双件：qDcd 加 `direction='P' AND raw->>'notionalCcy'='USDT'`
+臂（消费谓词域=lockCcy 判据同源，阈值键不入镜像面）+
+tier2FeedStale 鲜度域收窄 direction='P'。立项自查清单增补：
+**新 mirror 消费面落地时同步审计一切「全表 max(ts)/count」型
+鲜度/存在性观测件的谓词域**——观测域宽于数据域=断供失明。
