@@ -47,7 +47,6 @@ o-research|oci单元|常驻|OCI|研究域节点OCI用户级单元——/opt/o-re
 o-collecto/tunnel|oci单元|常驻|dev(models)|collector隧道dev:5544→SG:15433——ssh -L，tunnel@ restrict+permitopen无壳键
 # 定时拍壳单元（Type=oneshot，timer/path 事件驱）
 o-audit-dispatch|oci单元|6h(03/09/15/21:30)|dev(models)|审计机触发拍壳——→scripts/audit/dispatch.sh唤审计会话，域册轮换
-o-cognition-dispatch|oci单元|15min|dev(models)|唤知机触发拍壳——→scripts/cognition/dispatch.sh扫信号面达阈唤会话
 o-deploy-watch|oci单元|15min|dev(models)|部署自醒守望拍壳——→scripts/deploy_watch.sh master滞差即部署/升件
 o-land-queue|oci单元|15min|dev(models)|落地队列拍壳——→scripts/land_queue.sh复审过支→master机械合+D-0048簿记
 o-mirror-push|oci单元|15min+绿戳path事件|dev(models)|镜面推拍壳——→scripts/mirror_push.sh推已绿sha非HEAD；o-green-stamp.path事件驱+timer兜底
@@ -59,14 +58,11 @@ o-overwatch|oci单元|6h|dev(models)|外监工哨拍壳——→tools/overwatch�
 o-pipewatchdog|oci单元|1min|dev(models)|pipewatch运行面reconcile拍壳——→scripts/pipewatch_reconcile.sh runtime/unit/gen/show/stale五面收敛（O-70160，旧黑箱pipeup/watchdog退役）
 o-research-dispatch|oci单元|15min|dev(models)|研究机触发拍壳——→scripts/cognition/dispatch_research.sh五触发唤研究席会话
 o-unit-watch|oci单元|5min|dev(models)|建制单元本机查件拍壳——→scripts/unit_watch.sh systemctl实查差分落账
-o-worker-dispatch|oci单元|15min|dev(models)|施工机触发拍壳——→scripts/cognition/dispatch_worker.sh OPEN工单唤施工席会话
 o-wakebus|oci单元|常驻(事件驱ev_work+漏唤timer兜底)|dev(models)|工作面唤醒总线——LISTEN ev_work攒批窗→按行(event,note)路由踹o-*-dispatch/o-land-queue单元，派发器幂等自闸（工单O-32300，tools/wakebus+deploy/o-wakebus.service）
 #
 # ── 定时脚本 payload（11 件——deploy oneshot ExecStart scripts/*.sh）──
 scripts/audit/dispatch.sh|定时脚本|6h|dev(models)|审计机触发拍本体——域册轮换唤审计会话（o-audit-dispatch.service ExecStart）
-scripts/cognition/dispatch.sh|定时脚本|15min|dev(models)|唤知机触发拍本体——扫信号面达阈→systemd-run单飞唤知会话（o-cognition-dispatch.service ExecStart）
 scripts/cognition/dispatch_research.sh|定时脚本|15min|dev(models)|研究机触发拍本体——五触发（intake_dry/breed_dry/求知票/venue推荐/venue新品新类vcenclass日闸）唤研究席（o-research-dispatch.service ExecStart）
-scripts/cognition/dispatch_worker.sh|定时脚本|15min|dev(models)|施工机触发拍本体——OPEN工单在案唤施工席会话+亡unit收口壳兜底（o-worker-dispatch.service ExecStart）
 scripts/deploy_watch.sh|定时脚本|15min|dev(models)|部署自醒守望本体——master HEAD vs产线镜像滞差→自动部署/升件+o-core-clean水位（o-deploy-watch.service ExecStart）
 scripts/land_queue.sh|定时脚本|15min|dev(models)|落地队列本体——复审过支→master机械合+merge簿记+D-0048分席闸+在制死亡判官拍（O-69700 constarvebeat自闸~6h）+落地配对祖先拍（O-70300 desklifebeat每拍，同函数hunger探针族）（o-land-queue.service ExecStart）
 scripts/mirror_push.sh|定时脚本|15min+事件|dev(models)|镜面推本体——推已绿sha非HEAD（o-mirror-push.service ExecStart+o-green-stamp.path触发）
