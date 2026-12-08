@@ -56,12 +56,13 @@ RUN buf generate --template buf.gen.mtapi.yaml
 # O-60890 凭据入仓工具径——secput 入镜像：docker exec o-core /bin/secput
 # 在 masterkey+DB_DSN 环境内直跑（容器外无钥不可达——入仓径钉死在盒内）。
 # bnverify=同票激活序③只读验收件（okxverify 同族收窄版）。
-# O-70250：四件 go build 合一 RUN——层内只余 /bin/* 产物，GOCACHE/mod
+# O-70250：五件 go build 合一 RUN——层内只余 /bin/* 产物，GOCACHE/mod
 # cache 走持久挂载不背层（原三分 RUN 各带缓存副本=逐层膨胀）。
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     go build -o /bin/core ./cmd/core && \
     go build -o /bin/simdrill ./cmd/simdrill && \
+    go build -o /bin/billrecon ./cmd/billrecon && \
     go build -o /bin/secput ./tools/secput && \
     go build -o /bin/bnverify ./tools/bnverify
 
@@ -73,6 +74,7 @@ RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories
     apk add --no-cache tzdata
 COPY --from=build /bin/core /bin/core
 COPY --from=build /bin/simdrill /bin/simdrill
+COPY --from=build /bin/billrecon /bin/billrecon
 COPY --from=build /bin/secput /bin/secput
 COPY --from=build /bin/bnverify /bin/bnverify
 ENTRYPOINT ["/bin/core"]
