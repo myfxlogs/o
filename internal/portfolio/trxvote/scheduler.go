@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"regexp"
+	"strconv"
 	"sync"
 	"time"
 
@@ -26,17 +28,18 @@ type AccountFetcher interface {
 
 // Scheduler 调度 TRX 投票收益优化器的两个独立 tick。
 type Scheduler struct {
-	executor             *Executor
-	store                Store
-	address              string
-	tronscanBase         string
-	config               RebalanceConfig
-	account              AccountFetcher // 获取当前投票+总 TP
-	now                  func() time.Time
-	lastClaimFailAt      time.Time // 领奖阻塞冷却（失败/带宽不足共用，15min）
-	lastRebalanceBlockAt time.Time // 改投阻塞冷却（带宽不足/查询失败共用，15min）
-	aboveThreshold       bool      // reward 是否在 >10e6 区间（状态迁移才打日志）
-	accountQueryFailing  bool      // D-117：账户查询失败 episode 标记（告警去重+恢复边沿）
+	executor               *Executor
+	store                  Store
+	address                string
+	tronscanBase           string
+	config                 RebalanceConfig
+	account                AccountFetcher // 获取当前投票+总 TP
+	now                    func() time.Time
+	lastClaimFailAt        time.Time // 领奖阻塞冷却（失败/带宽不足共用，15min）
+	claimChainCoolingUntil time.Time // TRON链24h领奖规冷却截止（链验证拒时自学,非故障不告警）
+	lastRebalanceBlockAt   time.Time // 改投阻塞冷却（带宽不足/查询失败共用，15min）
+	aboveThreshold         bool      // reward 是否在 >10e6 区间（状态迁移才打日志）
+	accountQueryFailing    bool      // D-117：账户查询失败 episode 标记（告警去重+恢复边沿）
 	// 事件驱动改投（30min 盲醒 tick 已摘除，见 boundary.go）。
 	boundaryCh        chan string
 	rekickSteps       []time.Duration                              // T-0192②：账户读败退避重 kick 步谱（60/300/900s 心跳律 sched-exempt-ok）
@@ -94,6 +97,22 @@ func (s *Scheduler) Run(ctx context.Context) {
 	safego.GoLoop("trxvote:rebalance", func() { s.eventLoop(ctx) })
 }
 
+// parseLastWithdrawMs 解析链验证拒「The last withdraw time is <ms>」——TRON 24h领奖规。
+// 返回毫秒epoch+是否命中；命中=时序拒（下次可期），非真故障。
+var lastWithdrawRe = regexp.MustCompile(`last withdraw time is (\d+)`)
+
+func parseLastWithdrawMs(err error) (int64, bool) {
+	m := lastWithdrawRe.FindStringSubmatch(err.Error())
+	if m == nil {
+		return 0, false
+	}
+	ms, perr := strconv.ParseInt(m[1], 10, 64)
+	if perr != nil {
+		return 0, false
+	}
+	return ms, true
+}
+
 // ClaimCheck 领奖条件触发（搭车 60s 采集流）。三态：≤10e6 跳过；冷却<15min 跳过；否则预检→ClaimReward。
 func (s *Scheduler) ClaimCheck(ctx context.Context, rewardSun int64) {
 	if rewardSun <= 10_000_000 { // 1. 奖励不足 10 TRX → 零 RPC 跳过（状态迁移才打日志）
@@ -106,6 +125,10 @@ func (s *Scheduler) ClaimCheck(ctx context.Context, rewardSun int64) {
 	if !s.aboveThreshold {
 		s.aboveThreshold = true
 		log.Printf("[trxvote] claim check: reward=%d sun >10e6, entered above-threshold", rewardSun)
+	}
+	// 1.5 链规冷却：TRON「24h一领」拒后自学截止——期内静默跳过（非故障，零告警零噪声）
+	if s.now().Before(s.claimChainCoolingUntil) {
+		return
 	}
 	// 2. 冷却：距上次领奖阻塞 <15min → 跳过（防重复告警轰炸）
 	if !s.lastClaimFailAt.IsZero() && s.now().Sub(s.lastClaimFailAt) < 15*time.Minute {
@@ -129,6 +152,14 @@ func (s *Scheduler) ClaimCheck(ctx context.Context, rewardSun int64) {
 	// 4. 执行领奖
 	txHash, amount, err := s.executor.ClaimReward(ctx)
 	if err != nil {
+		// TRON链规「24h一领」拒=时序正常非故障——自学冷却截止,不告critical
+		// （病案2026-12-08: 重启即撞链规,critical假警轰炸淹没真警）
+		if ms, okm := parseLastWithdrawMs(err); okm {
+			until := time.UnixMilli(ms).Add(24*time.Hour + 2*time.Minute)
+			s.claimChainCoolingUntil = until
+			log.Printf("[trxvote] claim: 链24h规未届(上次领奖+24h=%s)——静默冷却至彼时,非故障", until.UTC().Format("01-02 15:04UTC"))
+			return
+		}
 		log.Printf("[trxvote] claim failed: %v", err)
 		s.executor.Alert("critical", "[投票领奖失败] "+err.Error())
 		s.lastClaimFailAt = s.now()
@@ -138,6 +169,8 @@ func (s *Scheduler) ClaimCheck(ctx context.Context, rewardSun int64) {
 		log.Println("[trxvote] claim: reward dropped below threshold, skip")
 		return
 	}
+	// 领成即知链24h规——自学冷却,期内零白试零RPC浪费
+	s.claimChainCoolingUntil = s.now().Add(24*time.Hour + 2*time.Minute)
 	log.Printf("[trxvote] claim success: tx=%s amount=%d sun (%.4f TRX)", txHash, amount, float64(amount)/1e6)
 	s.executor.Alert("warn", formatClaimAlert(txHash, amount))
 	s.watchSelfTx(ctx, txHash) // D-137③：自发 tx 有界确认窗
