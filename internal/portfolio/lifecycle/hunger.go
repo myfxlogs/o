@@ -147,8 +147,7 @@ func (r *Runner) hungerTick(ctx context.Context) {
 		log.Printf("[lifecycle] hungertick 依赖对探针败: %v", err)
 		r.hungerEscalate(ctx, "depblind_probe", err)
 	}
-	// T-0410 feed 死闸同槽（ProbeFamilies 同款败情隔离位——败情让位
-	// 不阻主拍；探针自身败=升件自报非静默）。
+	// T-0410 feed 死闸同槽（ProbeFamilies 同款败情隔离位——败情让位不阻主拍；探针自身败=升件自报非静默）。
 	if err := r.sensor.ProbeFeedStale(ctx); err != nil {
 		log.Printf("[lifecycle] hungertick feed死闸探针败: %v", err)
 		r.hungerEscalate(ctx, "feedstale_probe", err)

@@ -20,12 +20,16 @@ import (
 	"o/internal/trading/okxexec"
 )
 
-// stubVenue dcdexec.Venue 七缝伪件——funding/trading 余/摆渡/trade/status 全控。
+// stubVenue dcdexec.Venue 七缝伪件——funding 余/摆渡/trade/status 全控。
+// availFn 注入序（O-70620 余额确认闸测面——落账迟滞/读败/恒不足全控；
+// call 序=FundingAvail 调用序，nil=回 avail 常量旧径）。
 type stubVenue struct {
 	avail       float64
 	availErr    error
 	tradAvail   float64
 	tradErr     error
+	availFn     func(call int) (float64, error)
+	availCalls  int
 	transfers   []transferCall
 	transferErr error
 	tradeCalls  int
@@ -57,6 +61,10 @@ func (s *stubVenue) DcdOrderStatus(context.Context, string) (json.RawMessage, er
 	return json.RawMessage(`[{"state":"LIVE"}]`), nil
 }
 func (s *stubVenue) FundingAvail(context.Context, string) (float64, error) {
+	s.availCalls++
+	if s.availFn != nil {
+		return s.availFn(s.availCalls)
+	}
 	return s.avail, s.availErr
 }
 func (s *stubVenue) TradingAvailBal(context.Context, string) (float64, error) {
@@ -64,6 +72,9 @@ func (s *stubVenue) TradingAvailBal(context.Context, string) (float64, error) {
 }
 func (s *stubVenue) AssetTransfer(_ context.Context, ccy string, amt float64, from, to string) (string, string, error) {
 	s.transfers = append(s.transfers, transferCall{ccy, from, to, amt})
+	if s.transferErr == nil {
+		s.avail += amt // O-70620：摆渡成=venue 即时入账桩（迟滞面归 availFn 注入测）
+	}
 	return "cl1", "tr1", s.transferErr
 }
 func (s *stubVenue) AssetTransferState(context.Context, string, string) (string, error) {

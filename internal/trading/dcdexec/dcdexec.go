@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -59,6 +60,10 @@ type Deps struct {
 	Pool   *pgxpool.Pool
 	Gate   *risk.Gate
 	Redeem func(ctx context.Context, usdAmt float64) error // O-CAP1：储蓄可赎前置缝（nil=旧径不变）
+	// O-70620 余额确认闸调参（零值=码内缺省 20s/1s——产线/simdrill
+	// 装配点不动；桩测注入短窗防真睡）。
+	ConfirmWait  time.Duration
+	ConfirmEvery time.Duration
 }
 
 // Open dcd 产品开仓全径（产线 dcdOpen 原码搬迁——行为零漂移）。
@@ -161,6 +166,15 @@ func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
 					Mark(ctx, d.Pool, execID, "ambiguous", terr)
 					return execID, fmt.Errorf("摆渡歧态势禁盲动（clTId=%s）: %w / %v", clTID, terr, qerr)
 				}
+			}
+			// O-70620 摆渡竞速根修：摆渡终态确认（直发成/传输败实成）
+			// 后 funding 落账迟滞窗内 avail 未必已含到账额——发单前
+			// 余额确认闸（51736 三连 Insufficient balance 实证：摆渡
+			// 成同秒订单仍歧）。窗满未达=failed 如实败订单未发，
+			// 下拍 avail 达标 deficit≤eps 直通径自愈。
+			if cerr := d.ferryBalanceConfirm(ctx, v, spec.NotionalUSD); cerr != nil {
+				Mark(ctx, d.Pool, execID, "failed", cerr)
+				return execID, fmt.Errorf("摆渡后余额确认闸拦（exec_id=%d clTId=%s）: %w", execID, clTID, cerr)
 			}
 		}
 	}
