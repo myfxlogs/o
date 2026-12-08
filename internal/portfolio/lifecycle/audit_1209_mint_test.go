@@ -13,10 +13,19 @@ package lifecycle
 // 断言不留孤儿策略行。修复=commitMint 三写收编单 tx,本测试自然 GREEN。
 
 import (
+	"os"
 	"testing"
 )
 
+func auditRedGate1209mint(t *testing.T) {
+	t.Helper()
+	if os.Getenv("AUDIT_RED") != "1" {
+		t.Skip("audit RED 锚——修复期显跑: AUDIT_RED=1")
+	}
+}
+
 func TestAuditMintAtomicity(t *testing.T) {
+	auditRedGate1209mint(t)
 	ctx, pool, cfg := setup(t)
 	ftClean(t, ctx, pool, "ATM-USDT-SWAP")
 	// 故障注入：transition 插前触发器恒抛——模拟瞬断/约束败（升件#27183

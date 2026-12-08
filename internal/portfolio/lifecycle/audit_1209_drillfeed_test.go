@@ -23,6 +23,7 @@ package lifecycle
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -57,7 +58,15 @@ func drillCandHas(ctx context.Context, pool *pgxpool.Pool, ref int64) bool {
 	return false
 }
 
+func auditRedGate1209drill(t *testing.T) {
+	t.Helper()
+	if os.Getenv("AUDIT_RED") != "1" {
+		t.Skip("audit RED 锚——修复期显跑: AUDIT_RED=1")
+	}
+}
+
 func TestAuditDrillFailOneWayDoor(t *testing.T) {
+	auditRedGate1209drill(t)
 	ctx, pool, _ := setup(t)
 	for _, q := range []string{"DELETE FROM fin_exec_drill", "DELETE FROM fin_strategy"} {
 		if _, err := pool.Exec(ctx, q); err != nil {

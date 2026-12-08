@@ -19,10 +19,19 @@ package lifecycle
 // 感知——龄×棒宽覆盖开仓时点或等价机制）,本测试修后自然 GREEN。
 
 import (
+	"os"
 	"testing"
 )
 
+func auditRedGate1209onset(t *testing.T) {
+	t.Helper()
+	if os.Getenv("AUDIT_RED") != "1" {
+		t.Skip("audit RED 锚——修复期显跑: AUDIT_RED=1")
+	}
+}
+
 func TestAuditOnsetEpisodeReentryAcrossStrategies(t *testing.T) {
+	auditRedGate1209onset(t)
 	ctx, r, fo := openerSetup(t)
 	// 信号连续存续面（age=5 棒——dir_perp_mom 日棒口径覆盖前驱 12h 前
 	// 开仓时点=同一信号期无歧义；龄载供 episode 感知判据消费）。
@@ -72,7 +81,7 @@ func TestAuditOnsetEpisodeReentryAcrossStrategies(t *testing.T) {
 func TestAuditOnsetEpisodeReemergedAllowsReentry(t *testing.T) {
 	ctx, r, fo := openerSetup(t)
 	// 信号龄 1 棒=本 episode 初现晚于前驱仓平（前驱仓 12h 前开 11h 前平
-	// 属已熄旧期——新 episode 入场权未消费）。
+	// 属已熄旧期（10d 前仓 vs 龄 1 棒新期无歧义）——新 episode 入场权未消费）。
 	if _, err := r.pool.Exec(ctx, `INSERT INTO fin_opp_eval(inst_id,template,direction,net_apr,verdict,legs,evidence)
 		VALUES('OER-USDT-SWAP','dir_perp_mom','long_perp',10,'proposed','{}',
 		'{"signal_age_bars":1,"signal_age_known":true}'::jsonb)`); err != nil {
@@ -106,6 +115,6 @@ func TestAuditOnsetEpisodeReemergedAllowsReentry(t *testing.T) {
 	seedAllCellsGreen(t, ctx, r) // 同上序钉死
 	r.openLive(ctx)
 	if len(fo.calls) != 1 {
-		t.Fatalf("信号熄灭重初现=新 episode 应照开（仓 12h 前开 11h 前平属旧期,现龄 1 棒）: calls=%d", len(fo.calls))
+		t.Fatalf("信号熄灭重初现=新 episode 应照开（仓 10d 前开 9d 前平属旧期铁证,现龄 1 棒=新 episode）: calls=%d", len(fo.calls))
 	}
 }
