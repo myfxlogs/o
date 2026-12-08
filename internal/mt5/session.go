@@ -197,7 +197,14 @@ func (c *Collector) session(ctx context.Context, dial func(string) (*Client, err
 	if err != nil {
 		return fmt.Errorf("OnOrderProfit 开流: %w", err)
 	}
-	profitErr := make(chan error, 2) // 双生产者（profit+orderupdate 流）——先死者胜，次死者的发送被缓冲吸收不泄
+	profitErr := make(chan error, 2) // 流死因通道（profit+orderupdate 两生产者裸发+活性探针 select 防堵）——先死者胜，次死者的发送被缓冲吸收不泄
+	// O-70740 会话活性探针——conn 级半开检出（unary AccountSummary
+	// 真值探活，连败判死收尸重连；事件流帧龄判据在空仓静默期结构性
+	// 不可用——本探针与持仓态解耦不误判）。
+	go c.livenessLoop(sessCtx, func(pctx context.Context) error {
+		_, _, _, err := cl.AccountSummary(pctx)
+		return err
+	}, a.acct.Venue, profitErr, cancel)
 	go func() {
 		err := c.profitLoop(ctx, pstr, a)
 		profitErr <- err // 先送因后 cancel——主循环 Recv 断时真因可取
