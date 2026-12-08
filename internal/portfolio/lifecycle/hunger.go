@@ -48,6 +48,7 @@ type hungerSensor interface {
 	ProbeIdleVerdictGate(ctx context.Context) error    // O-36962：有理闲置判词缺停泊基线=不合格件闸
 	ProbeDispatchStarve(ctx context.Context) error     // O-48093：派发道认领超时哨（dispatchable票龄>阈→dispatch_starved升件）
 	ProbeConstructionStarve(ctx context.Context) error // O-69700：在制死亡判官（worktree五连判→construction_starved升件+全景量表）
+	ProbeDispatchStale(ctx context.Context) error      // O-70580：派发超龄守望（lifecycle dispatchable未领票龄>阈→派发超龄升件，valence随龄三档爬坡）
 	ProbeReflexArc(ctx context.Context) error          // O-69090：反射弧枚举表驱动停件（失血型急症破门——枚举外零火力）
 	ProbeIntakeCap(ctx context.Context) error          // O-68300：WIP帽背压探针（在飞支>3→intake_freeze信号行——15min独立槽非本拍）
 	ProbeBtcResumeWatch(ctx context.Context) error     // O-70350：BTC决策点阈值升件探针（hedge.paused∧触价→升件——5min独立槽非本拍）
@@ -247,6 +248,13 @@ func (r *Runner) hungerTick(ctx context.Context) {
 	if err := r.sensor.ProbeConstructionStarve(ctx); err != nil {
 		log.Printf("[lifecycle] hungertick 在制死亡探针败: %v", err)
 		r.hungerEscalate(ctx, "constarve_probe", err)
+	}
+	// 工单O-70580 派发超龄守望同槽（同款败情隔离位——lifecycle
+	// dispatchable 未领票龄超阈→派发超龄升件三档爬坡归唤知；
+	// 验收义务机械化：超龄未领以升件→领走/核销为终非 pipe 显示）。
+	if err := r.sensor.ProbeDispatchStale(ctx); err != nil {
+		log.Printf("[lifecycle] hungertick 派发超龄哨探针败: %v", err)
+		r.hungerEscalate(ctx, "dispstale_probe", err)
 	}
 	rep, err := r.sensor.Detect(ctx)
 	if err != nil {

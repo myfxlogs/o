@@ -67,6 +67,7 @@ var dmWritableGlobs = []string{
 	"gapscan.scan_timeout_s",            // gap 扫描超时
 	"oppsurface.scan_timeout_s",         // 机会面扫描超时（O-49732）
 	"dm.hunger.*",                       // 饥饿响应自参数（检测窗）
+	"dispatch.*",                        // 派发超龄守望探针阈（O-70580——dispatch.stale_hours 缺省4h回退径）
 	"cognition.budget.tripped",          // 预算熔断置位键（O-59240——系统闸写只停不复;复位=业主显式写径）
 	"selfstate.esc_cluster.*",           // 自态账升件聚类窗/截断（O-39420）
 	"explore.*",                         // 探索普查细胞自参数（O-39480——decomp 阈/普查拍距净估spread样本升件上限）
