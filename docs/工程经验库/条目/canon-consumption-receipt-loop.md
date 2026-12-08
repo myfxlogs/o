@@ -75,3 +75,6 @@ evidence_refs:
   任何痕迹）→ zero_hit 仍虚高；隐式引用径（git 提交体点名 id）
   是当前唯一被动捕获面，覆盖度有限——v2 可考虑决策径模板内嵌
   lookup 调用强制点（届时升硬闸需另票裁定）。
+- 注记：fin_econ_lesson（经济流 kind+entity_ref 形）未带 scenes——
+  其 kind 是教训类型非决策场景键，词表不通；经济库条目侧 scenes:
+  frontmatter 照常可用，消费对拍不受损。
