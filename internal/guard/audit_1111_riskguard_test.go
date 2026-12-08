@@ -11,12 +11,13 @@ import (
 	"testing"
 )
 
-// ③ 哨戒事实面 venue 盲读：notionalNow 与 bagUSD 的 md_ticks 分支
-// WHERE inst_id=$1 无 venue 谓词——演习夹具 venue='sim' 行以真实 inst_id
-// 播种（产线 2026-11-10 05:41 实发同款），新陈期内假价进漂移判官→
-// 假失衡误杀真仓；bagUSD 同径把假价喂尘估值。risk.dcdExposureUSD 已显滤
-// venue<>'sim' 而对拍件未滤=跨包口径漂移。正确语义=产线事实读面显式拒
-// 'sim' 域（或 sim 行不与生线 inst_id 共享键空）。
+// ③ 哨戒事实面 venue 盲读：O-70650 后 delta_drift 判据=腿量基量差分
+// （driftqty.go——价格/基差结构性零入量，md_ticks 盲读面整体消失）；
+// legBaseQty 只产 base 币量不读价——sim 夹具 tick 无消费面。bagUSD 的
+// md_ticks 分支 WHERE inst_id=$1 无 venue 谓词仍在：演习夹具 venue='sim'
+// 行以真实 inst_id 播种（产线 2026-11-10 05:41 实发同款），新陈期内假价
+// 喂尘估值。risk.dcdExposureUSD 已显滤 venue<>'sim' 而对拍件未滤=
+// 跨包口径漂移。正确语义=产线事实读面显式拒 'sim' 域。
 func TestAuditNotionalNowSimVenueBlind(t *testing.T) {
 	ctx, w, _ := setup(t)
 	// ctVal 假件直挂（不引 seedFacts 的 okx tick——保 sim 行为唯一价源）。
@@ -29,9 +30,11 @@ func TestAuditNotionalNowSimVenueBlind(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	n, ok := w.notionalNow(ctx, leg{inst: "BTC-USDT-SWAP", venue: "okx", sz: 1, szUnit: "contract"})
-	if ok {
-		t.Fatalf("notionalNow 消费 venue='sim' 夹具价 6468→名义 %v——夹具污染判官径（当 ok=false 无价 fail-closed）", n)
+	// 腿量基量径：contract 腿 sz×ctVal 出 base 量——全程零价读，
+	// sim tick 即便在册也无从污染（结构性免疫非读面过滤）。
+	q, ok := w.legBaseQty(ctx, leg{inst: "BTC-USDT-SWAP", venue: "okx", sz: 1, szUnit: "contract"})
+	if !ok || q != 0.01 {
+		t.Fatalf("legBaseQty contract=sz×ctVal 应 0.01: got %v ok=%v", q, ok)
 	}
 	if v := w.bagUSD(ctx, "BTC", 1); v != 0 {
 		t.Fatalf("bagUSD 消费 venue='sim' 夹具价→袋估值 %v——当 0（估值缺席跳尘）", v)

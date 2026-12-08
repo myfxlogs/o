@@ -135,6 +135,11 @@ func (r *Runner) openProbe(ctx context.Context) {
 			}
 			continue
 		}
+		// O-70650 死亡循环闸：guard 杀仓冷却窗内禁重开（openLive 同闸同键）。
+		if !r.guardKillCooldownOK(ctx, c.spec.StrategyRef) {
+			r.rej.Inc("guard_kill_cooldown")
+			continue
+		}
 		if c.cls == "carry" {
 			// O-70590：收租轨真仓并发帽（懒计数——在持仓 probe 数≥帽
 			// 本候选让位；读败按零计同 probeFasttrackCount 先例）。
