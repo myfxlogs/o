@@ -21,11 +21,9 @@ import (
 )
 
 const (
-	// ferryAvailEps avail/need 差尘埃容差（O-70570 同判——venue 8dp
-	// 精度内 449.99999999758≈450.00000000 视同覆盖）。
-	ferryAvailEps = 0.01
 	// 余额确认窗缺省：实测落账迟滞=亚秒~秒级，20s 界=迟滞覆盖+防
 	// venue 读面持续病态时 opener 无限占（有界重查非长定时）。
+	// 容差本体=ccy.go ferryConfirmEps（币种化——USDT 0.01/crypto 1e-9）。
 	ferryDefConfirmWait  = 20 * time.Second
 	ferryDefConfirmEvery = time.Second
 )
@@ -34,7 +32,9 @@ const (
 // 返 nil；窗满未达/读败/ctx 断=error（调用侧 Mark failed 如实败，
 // 订单未发无歧态）。读败即退不重试——读面病态=证据链断，fail-closed
 // 同初读径（下拍 Open 全链重试自愈）。
-func (d Deps) ferryBalanceConfirm(ctx context.Context, v Venue, need float64) error {
+// O-70630 币种化：ccy/need=锁仓币本位（USDT 径原值零漂移——
+// eps=0.01/need=NotionalUSD；crypto=eps=1e-9 8dp 下噪声界）。
+func (d Deps) ferryBalanceConfirm(ctx context.Context, v Venue, ccy string, need float64) error {
 	wait := d.ConfirmWait
 	if wait <= 0 {
 		wait = ferryDefConfirmWait
@@ -43,26 +43,27 @@ func (d Deps) ferryBalanceConfirm(ctx context.Context, v Venue, need float64) er
 	if every <= 0 {
 		every = ferryDefConfirmEvery
 	}
+	eps := ferryConfirmEps(ccy)
 	deadline := time.Now().Add(wait)
 	var avail float64
 	var polls int
 	for {
-		a, err := v.FundingAvail(ctx, "USDT")
+		a, err := v.FundingAvail(ctx, ccy)
 		if err != nil {
-			return fmt.Errorf("摆渡后 funding 余复读败 fail-closed（polls=%d）: %w", polls, err)
+			return fmt.Errorf("摆渡后 funding 余复读败 fail-closed（ccy=%s polls=%d）: %w", ccy, polls, err)
 		}
 		avail, polls = a, polls+1
-		if need-avail <= ferryAvailEps {
+		if need-avail <= eps {
 			return nil
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("摆渡后 funding 余额确认窗满未达（avail=%.4f need=%.2f 短=%.4f polls=%d wait=%s）——订单未发 fail-closed",
-				avail, need, need-avail, polls, wait)
+			return fmt.Errorf("摆渡后 funding 余额确认窗满未达（ccy=%s avail=%.8f need=%.8f 短=%.8f polls=%d wait=%s）——订单未发 fail-closed",
+				ccy, avail, need, need-avail, polls, wait)
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("摆渡后 funding 余额确认 ctx 断（avail=%.4f need=%.2f polls=%d）: %w",
-				avail, need, polls, ctx.Err())
+			return fmt.Errorf("摆渡后 funding 余额确认 ctx 断（ccy=%s avail=%.8f need=%.8f polls=%d）: %w",
+				ccy, avail, need, polls, ctx.Err())
 		case <-time.After(every): // sched-exempt-ok：venue 落账迟滞证据重查节拍（openprobe 同径注记）
 		}
 	}

@@ -136,29 +136,9 @@ def negblock():
     if '|' in cq:
         n,a=cq.split('|',1)
         if n.isdigit() and int(n)>0: own.append(f"condreq pending×{n} 最陈{int(a)/86400:.1f}d")
-    dr=psql("SELECT count(*) FROM fin_ticket_lifecycle WHERE rulable IS TRUE AND closed IS NOT TRUE")
-    if dr.isdigit() and int(dr)>0: own.append(f"desk rulable×{dr}")
     ev=psql("SELECT count(*) FROM ops_esc_pending WHERE valence>=60")
     if ev.isdigit() and int(ev)>0: own.append(f"高valence升件×{ev}")
     if own: rows.append(('   '+Y+'等业主:'+Z+' '+' | '.join(own),False))
-    # 等机器:落地拒未配对(stage='reject'=投影侧已判——landed吸收律/
-    # 票终结案配对全在SQL视图裁定,本层只数列不配对——O-70490)+
-    # dispstarve·constarve升件/超龄未领票(dispatchable真集)
-    mac=[]
-    ur=psql("SELECT count(*),COALESCE(max(extract(epoch from now())::bigint-sig_epoch),0) FROM fin_ticket_lifecycle WHERE stage='reject' AND sig_epoch>extract(epoch from now())::bigint-432000")
-    if '|' in ur:
-        n,a=ur.split('|',1)
-        if n.isdigit() and int(n)>0: mac.append(f"落地拒未配对×{n} 最陈{int(a)//3600}h")
-    sv=psql("SELECT string_agg(esc_scope||'×'||c,' '),COALESCE(max(m),0) FROM (SELECT esc_scope,count(*) c,max(age_s) m FROM ops_esc_pending WHERE esc_scope ~ 'starved' GROUP BY 1) t")
-    if '|' in sv:
-        sc,ma=sv.split('|',1)
-        if sc.strip() and sc.strip()!='|' and ma.strip().lstrip('-').isdigit():
-            mac.append(f"starve升件 {sc.strip()} 最陈{int(ma)//3600}h")
-    ul=psql("SELECT count(*),COALESCE(min(extract(epoch from now())::bigint-filed_epoch),0) FROM fin_ticket_lifecycle WHERE dispatchable IS TRUE AND filed_epoch<extract(epoch from now())::bigint-43200")
-    if '|' in ul:
-        n,a=ul.split('|',1)
-        if n.isdigit() and int(n)>0: mac.append(f"超龄未领票×{n} 最陈{int(a)/86400:.1f}d")
-    if mac: rows.append(('   '+C+'等机器:'+Z+' '+' | '.join(mac),False))
     # 置顶红件提到最前;组行随后
     return sorted(rows,key=lambda x:not x[1])
 
@@ -606,13 +586,8 @@ def render(st,w):
     for k in list(firsts):
         if k not in livekeys and k in universe and len(firsts)>200: del firsts[k]
     # ══ 渲染
-    out.append(f"── 待领票(旧账参考): {Y}{nwork} 张{Z} 待领"+(f" {R}挂起{nstalled}{Z}" if nstalled else ''))
-    if dead:
-        top=sorted(dead.items(),key=lambda x:-x[1])[:4]
-        out.append(f"── 派不出的票: {R}{sum(dead.values())} 张{Z} {D}不可派"+Z+' '.join(f"{k}×{v}" for k,v in top))
     try: totalsteps=len([l for l in open('/opt/o/scripts/check_all.sh') if 'step "' in l]) or 20
     except Exception: totalsteps=20
-    out.append('── 票在哪一站:')
     try:
         import sqlite3 as _s
         cx=_s.connect('file:'+os.environ.get('O_TICKETS_DB','/opt/o-research/share/tickets.db')+'?mode=ro',uri=True,timeout=3)
@@ -624,7 +599,10 @@ def render(st,w):
         sigs=cx.execute("""SELECT ticket,seat,(ts-2440587.5)*86400,state FROM transitions ORDER BY id DESC LIMIT 4""").fetchall()
         cx.close()
     except Exception as _e:
-        lrows=[]; nlnd=0; sigs=[]; out.append(f"   {R}台账库读不了 {_e}{Z}")
+        lrows=[]; nlnd=0; sigs=[]
+    out.append(f'── 票在哪一站: 在飞{len(lrows)}件')
+    if not lrows and not sigs and nlnd==0:
+        out.append(f"   {R}台账库读不了{Z}")
     LSTG={'dispatched':'已派未接','accepted':'已接待开工','building':'施工中','closed':'施工完待审','reviewing':'复审中','rejected':'✗被驳回','landed':'已合并待部署'}
     LORD={'✗被驳回':0,'已合并待部署':1,'复审中':3,'验证中':4,'施工完待审':5,'施工中':6,'已接待开工':7,'已派未接':8}
     for tk,stt,ti,seat,ts2 in sorted(lrows,key=lambda x:(LORD.get(LSTG.get(x[1],x[1]),9),x[0])):
@@ -691,7 +669,11 @@ def gen_loop():
                 ef.write(f"{time.strftime('%m-%d %H:%M:%S')} 拍败(下拍重试): {type(e).__name__} {e}\n")
             time.sleep(10); continue
         logs=[d['log'] for d in w.get('verify',{}).values() if d.get('log','').startswith('/')]
-        paths='/opt/o/.git/ '+' '.join(set(logs)) if logs else '/opt/o/.git/'
+        # O-70720事驱根修：席位签字写 tickets.db 即触发重渲——签字事件入watch面,
+        # 退化轮询的病根(签字不在paths=屏面最长60s盲)消除;O_TICKETS_DB同源可配
+        tdb=os.environ.get('O_TICKETS_DB','/opt/o-research/share/tickets.db')
+        base=f'/opt/o/.git/ {tdb}'
+        paths=base+' '+' '.join(set(logs)) if logs else base
         subprocess.run(f'inotifywait -q -e create -e moved_to -e modify --timeout 60 {paths} >/dev/null 2>&1',shell=True)
         if os.path.getmtime(__file__)!=mymtime:
             os.execv(sys.executable,[sys.executable,__file__,'gen'])

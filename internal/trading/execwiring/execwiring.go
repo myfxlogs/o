@@ -31,7 +31,8 @@ func (c CloseExec) ExecuteClose(ctx context.Context, spec guard.CloseSpec) (int6
 func CloseDirIntent(spec guard.CloseSpec) execution.Intent {
 	return execution.Intent{Kind: "close", DecisionID: spec.DecisionID,
 		StrategyRef: spec.StrategyRef, InstID: spec.InstID, NotionalUSD: spec.NotionalUSD,
-		Legs: [2]execution.Leg{CloseLegOf(spec, spec.Legs[0]), {}}}
+		Reason: spec.TriggerKind,
+		Legs:   [2]execution.Leg{CloseLegOf(spec, spec.Legs[0]), {}}}
 }
 
 // CloseIntent 平仓 Intent 装配——Kind="close" 免闸免赎语义位+双腿 Close=true 必置。
@@ -39,8 +40,8 @@ func CloseIntent(spec guard.CloseSpec) execution.Intent {
 	return execution.Intent{
 		Kind:       "close", // T-0043：live_switch 翻 false 时平仓被拦=安全律反向
 		DecisionID: spec.DecisionID, StrategyRef: spec.StrategyRef, InstID: spec.InstID,
-		NotionalUSD: spec.NotionalUSD,
-		Legs:        [2]execution.Leg{CloseLegOf(spec, spec.Legs[0]), CloseLegOf(spec, spec.Legs[1])},
+		NotionalUSD: spec.NotionalUSD, Reason: spec.TriggerKind,
+		Legs: [2]execution.Leg{CloseLegOf(spec, spec.Legs[0]), CloseLegOf(spec, spec.Legs[1])},
 	}
 }
 

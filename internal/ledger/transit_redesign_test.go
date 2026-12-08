@@ -454,3 +454,141 @@ func TestTransitRejectLogThrottled(t *testing.T) {
 		t.Fatalf("delta 变带应再落 1 行（状态变更非静默）got=%d", n)
 	}
 }
+
+// seedVenueAssetBill 栽 O-81783 venue 原生凭据（type75/76/130/131 走
+// fin_venue_bill；测试不经过 ingester，直接落源表隔离 cashflow 副作用）。
+func seedVenueAssetBill(t *testing.T, ctx context.Context, r *Runner,
+	billID string, typ string, balChg float64) {
+	t.Helper()
+	if _, err := r.pool.Exec(ctx, `INSERT INTO fin_venue_bill
+		(bill_id,ts,inst_id,inst_type,ccy,type,bal_chg,raw)
+		VALUES($1,now(),'','ASSET','USDT',$2,$3,'{}'::jsonb)`, billID, typ, balChg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// O-81783 验收桩②：452.25 中 2.25 先到账、450 延迟到账——venue bill 凭据
+// 先落 partial 位；到期 15min 不开 stuck 假账；余量凭据到齐后闭环。
+func TestTransitVenueEvidencePartialThenClose(t *testing.T) {
+	ctx, r := setup(t)
+	seedThreeBuckets(t, ctx, r)
+	dID := seedTransferEvidence(t, ctx, r, "earn_redeem", 452.25, "earn", "trading")
+	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
+		return map[[2]string]float64{
+			{"okx:earn", "USDT"}:    100,
+			{"okx:funding", "USDT"}: 10,
+			{"okx:trading", "USDT"}: 500,
+		}, nil, nil
+	})
+	prefix := fmt.Sprintf("o81783-%d-", dID)
+	seedVenueAssetBill(t, ctx, r, prefix+"r1", "76", 2.25)
+	seedVenueAssetBill(t, ctx, r, prefix+"t1", "131", -2.25)
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	state, src, dst := intentRow(t, ctx, r, dID)
+	if state != "partial" || src != 2.25 || dst != 2.25 {
+		t.Fatalf("首批凭据应落 partial 双侧 2.25: state=%s src=%.4f dst=%.4f", state, src, dst)
+	}
+	// 硬截止已过但 venue 凭据显示 partial 在推进——不得 stuck 假升件。
+	if _, err := r.pool.Exec(ctx, `UPDATE fin_transit_intent SET deadline=now()-interval '1 minute'
+		WHERE decision_id=$1`, dID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	scope := fmt.Sprintf("transit_stuck_intent_%d", func() int64 {
+		var id int64
+		if err := r.pool.QueryRow(ctx, `SELECT id FROM fin_transit_intent WHERE decision_id=$1`, dID).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}())
+	if n := escCountScope(t, ctx, r, scope); n != 0 {
+		t.Fatalf("partial 追余量期不得开 stuck 假账 got=%d", n)
+	}
+	seedVenueAssetBill(t, ctx, r, prefix+"r2", "76", 450)
+	seedVenueAssetBill(t, ctx, r, prefix+"t2", "131", -450)
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	state, src, dst = intentRow(t, ctx, r, dID)
+	if state != "closed" || src != 452.25 || dst != 452.25 {
+		t.Fatalf("余量凭据到齐应闭环: state=%s src=%.4f dst=%.4f", state, src, dst)
+	}
+}
+
+// O-81783 反向钉：零 venue 凭据的到期 intent 仍是真失败升件——partial
+// 宽延不吞真终态失败。
+func TestTransitVenueEvidenceZeroStillStuck(t *testing.T) {
+	ctx, r := setup(t)
+	seedThreeBuckets(t, ctx, r)
+	dID := seedTransferEvidenceAge(t, ctx, r, "earn_redeem", 40, "earn", "trading", "20 minutes")
+	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
+		return map[[2]string]float64{
+			{"okx:earn", "USDT"}:    100,
+			{"okx:funding", "USDT"}: 10,
+			{"okx:trading", "USDT"}: 500,
+		}, nil, nil
+	})
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	state, _, _ := intentRow(t, ctx, r, dID)
+	if state != "stuck" {
+		t.Fatalf("零凭据到期应 stuck got=%s", state)
+	}
+}
+
+// O-81783 验收桩③：funding 户直购 earn（sweepFundingIdle 径）——type75
+// 申购账单 bal_chg 恒负（funding 视角扣款），一账同证源/目的两侧。
+// 病灶钉：src 侧凭据符号判据若仍按「源付出=正额」会永远匹配不到
+// 75 负额行→src_settled 恒零→intent 永不闭环（存量 5 stuck 实证形）。
+func TestTransitVenueEvidenceFundingDirectDeposit(t *testing.T) {
+	ctx, r := setup(t)
+	seedThreeBuckets(t, ctx, r)
+	dID := seedTransferEvidence(t, ctx, r, "earn_deposit", 100, "funding", "earn")
+	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
+		return map[[2]string]float64{
+			{"okx:earn", "USDT"}:    100,
+			{"okx:funding", "USDT"}: 10,
+			{"okx:trading", "USDT"}: 500,
+		}, nil, nil
+	})
+	prefix := fmt.Sprintf("o81783fd-%d-", dID)
+	seedVenueAssetBill(t, ctx, r, prefix+"sub", "75", -100)
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	state, src, dst := intentRow(t, ctx, r, dID)
+	if state != "closed" || src != 100 || dst != 100 {
+		t.Fatalf("funding 直购应一账双证闭环: state=%s src=%.4f dst=%.4f", state, src, dst)
+	}
+}
+
+// O-81783 验收桩④：trading→funding→earn 两跳链——type130 正额证源侧
+// （trading 付出=funding 视角到账），type75 负额证目的侧（funding 付出
+// =earn 到账）。两跳 bill 各归一侧，闭环须双证齐。
+func TestTransitVenueEvidenceTradingDepositTwoHop(t *testing.T) {
+	ctx, r := setup(t)
+	seedThreeBuckets(t, ctx, r)
+	dID := seedTransferEvidence(t, ctx, r, "earn_deposit", 100, "trading", "earn")
+	r.WithBalances(func(ctx context.Context) (map[[2]string]float64, VenueParts, error) {
+		return map[[2]string]float64{
+			{"okx:earn", "USDT"}:    100,
+			{"okx:funding", "USDT"}: 10,
+			{"okx:trading", "USDT"}: 500,
+		}, nil, nil
+	})
+	prefix := fmt.Sprintf("o81783td-%d-", dID)
+	seedVenueAssetBill(t, ctx, r, prefix+"in", "130", 100)
+	seedVenueAssetBill(t, ctx, r, prefix+"sub", "75", -100)
+	if err := r.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	state, src, dst := intentRow(t, ctx, r, dID)
+	if state != "closed" || src != 100 || dst != 100 {
+		t.Fatalf("两跳链应双证闭环: state=%s src=%.4f dst=%.4f", state, src, dst)
+	}
+}
