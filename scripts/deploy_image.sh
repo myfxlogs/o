@@ -26,6 +26,15 @@ LOCK_DIR=/opt/o/.deploy-lock
 cd "$(dirname "$0")/.."
 die() { echo "❌ [deploy_image] $1" >&2; exit 1; }
 
+# O-70730 计时分解面——各段耗时随行落 deploy.log（业主令「计时分解
+# 进收口行不许猜」：本件自此每部署自带分段实测，收口引日志不引估）。
+T0=$(date +%s)
+tmark() { echo "[deploy_image] ⏱ $1（累计 $(( $(date +%s) - T0 ))s）"; }
+
+# 镜像面谱系证空判归 scripts/image_face_lib.sh（O-70730 抽库——
+# deploy_watch 滞差判同源共用，防双写漂；arm_faces_lib 同例）。
+. scripts/image_face_lib.sh
+
 # gate_event <闸名> <细节> —— 出处闸拒部留痕行（工单#25903②：拒部
 # esc_row 与现有滞差探并行不替——deploy_watch 脏树连拍计数消费面；
 # 单拍不升件，连拍阈在 watch 侧防瞬时脏误报）。写径同 deploy_event
@@ -67,12 +76,16 @@ deploy_event() {
   local rc=$1 sha=${SHA:-$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)}
   local tail_note=""
   [ -n "${TAIL_FAIL:-}" ] && tail_note=" tail=${TAIL_FAIL}"
+  # O-70730 证空跳径诚实标记：镜像未建未运，image= 不得写 o-core:<sha>
+  # （DEPLOYED 基线 regex 会把它当真部署账=假新账）。clean-skip 无
+  # o-core: 词不入基线集，语义=「本拍无需换件」。
+  local img="${DEPLOY_IMAGE_TAG:-o-core:$sha}"
   # 回执径（T-0375 件③修通）：mbus 邮箱总线清档退役（脚本→archive、
   # /opt/meta/mail 箱面尽撤——复活即逆清档令），改 feishu-notify 直推
   # （同 report.sh 自报径的活通知面；实活验证 rc=0）。
-  echo "[deploy_image] 完工回执 deploy $sha rc=$rc image=o-core:$sha$tail_note" >>"$HOME/devin-relay.log" 2>/dev/null || true # tolerate: relay 留痕行 best-effort——回执本体 feishu 推送败已显报（下行回执缺 echo）
+  echo "[deploy_image] 完工回执 deploy $sha rc=$rc image=$img$tail_note" >>"$HOME/devin-relay.log" 2>/dev/null || true # tolerate: relay 留痕行 best-effort——回执本体 feishu 推送败已显报（下行回执缺 echo）
   timeout 15 /opt/meta/scripts/feishu-notify.sh \
-    "[部署回执] deploy $sha rc=$rc image=o-core:$sha$tail_note" >>"$HOME/devin-relay.log" 2>&1 \
+    "[部署回执] deploy $sha rc=$rc image=$img$tail_note" >>"$HOME/devin-relay.log" 2>&1 \
     || echo "[deploy_image] 完工投件败（回执缺，不影响部署 rc=$rc）" >&2
   # 驾驶舱 v4 完结线（设计稿钉：完结=部署上线）：部署事件落 ops_event
   # （event=部署,ticket=''——管道按部署 ts≥票末事件退场判，fin_0092 触发器
@@ -83,7 +96,7 @@ deploy_event() {
   dsn=$(grep '^FIN_PG_DSN=' /opt/o-research/env 2>/dev/null | cut -d= -f2- | tr -d '"')
   if [ -n "$dsn" ]; then
     timeout 15 psql "$dsn" -Atc \
-      "INSERT INTO ops_event(seat,event,ticket,note) VALUES('DEPLOY','部署','','deploy $sha rc=$rc image=o-core:$sha$tail_note')" \
+      "INSERT INTO ops_event(seat,event,ticket,note) VALUES('DEPLOY','部署','','deploy $sha rc=$rc image=$img$tail_note')" \
       >/dev/null 2>&1 \
       || echo "[deploy_image] ops_event 部署事件落簿败（管道完结线缺本拍，不影响部署 rc=$rc）" >&2
   fi
@@ -113,6 +126,36 @@ SHA=$(git rev-parse --short=12 HEAD)
 TAG="o-core:$SHA"
 SEAT="${O_DEPLOY_SEAT:-$(whoami)}@$(hostname -s 2>/dev/null || hostname)"
 TOKEN="$SEAT-$$-$(date +%s)"
+tmark 出处闸
+tmark 证空判前
+
+# ── ②' 镜像面谱系证空闸（O-70730 部署分级根修——判式归
+# image_face_lib 与 deploy_watch 滞差判同源）：diff DEPLOYED..HEAD
+# 全件在 cmd/core 依赖闭包∪构建输入外=二进制运行行为不可变，
+# build(实测~19s)+船运(实测2m16s/167MB)+swap+健康闸(~35s) 纯税——
+# 本拍只落 tree_sync+o-core-clean 水位行即完（秒级非分钟级）。
+# 不可证空/基线缺/回滚径（HEAD 非 DEPLOYED 后代）照走全段
+# fail-closed；clean-skip 不占 SG 部署锁（不碰 compose/镜像面）。
+DEPLOYED=$(deployed_core_sha "$(grep '^FIN_PG_DSN=' /opt/o-research/env 2>/dev/null | cut -d= -f2- | tr -d '"')")
+if [ -n "$DEPLOYED" ] && image_face_clean "$DEPLOYED"; then
+  DEPLOY_IMAGE_TAG="clean-skip"
+  tmark 证空判
+  DSN_CLEAN=$(grep '^FIN_PG_DSN=' /opt/o-research/env 2>/dev/null | cut -d= -f2- | tr -d '"')
+  if [ -n "$DSN_CLEAN" ]; then
+    timeout 15 psql "$DSN_CLEAN" -Atc \
+      "INSERT INTO ops_event(seat,event,ticket,note) VALUES('DEPLOY','部署','','o-core-clean:$SHA rc=0 base=$DEPLOYED 谱系证空——diff全件在cmd/core依赖闭包(go list -deps实算)∪构建输入外,镜像面零重建(deploy_image闸)')" \
+      >/dev/null 2>&1 \
+      || echo "⚠️  [deploy_image] o-core-clean 水位行写败（下拍重判重跳，不影响本拍）" >&2
+  fi
+  # nondeploy 面仍须归 SG synced 树——deploy_watch 下拍 reconcile 兜底，
+  # 本拍顺手幂等（水位在案=零 rsync 秒级）。
+  bash scripts/deploy_tree_sync.sh \
+    || tail_fail "deploy_tree_sync" "谱系证空径 tree_sync 败（deploy_watch 下拍 reconcile 自愈）"
+  tmark clean-skip完
+  echo "[deploy_image] 谱系证空——镜像面零重建 sha=$SHA base=${DEPLOYED:0:12}（build/船运/swap/健康闸全跳），tree_sync+水位落"
+  exit 0
+fi
+tmark 证空判
 
 # ── ② SG 部署锁 ─────────────────────────────────────────────
 if ssh "$SG" "mkdir $LOCK_DIR" 2>/dev/null; then
@@ -131,12 +174,15 @@ else
 fi
 ssh "$SG" "printf 'seat=%s\nsha=%s\nts=%s\ntoken=%s\n' '$SEAT' '$SHA' \"\$(date -Is)\" '$TOKEN' > $LOCK_DIR/holder"
 echo "[deploy_image] 锁持 $LOCK_DIR holder=$SEAT sha=$SHA"
+tmark 锁
 
 # ── ③ SHA tag 留痕 ──────────────────────────────────────────
 echo "[deploy_image] 本机构建 $TAG（+latest 同层别名）"
 docker build -q -f Dockerfile.core -t "$TAG" -t o-core:latest .
+tmark build
 echo "[deploy_image] 船运→SG（gzip 流，双 ref 齐运）"
 docker save "$TAG" o-core:latest | gzip -1 | ssh "$SG" 'gunzip | docker load'
+tmark 船运
 ssh "$SG" "cd /opt/o && O_CORE_IMAGE=$TAG docker compose -f docker-compose.yml -f docker-compose.sg.yml up -d o-core"
 echo "[deploy_image] 产地尾拍——容器自报镜像："
 ssh "$SG" "docker inspect o-core --format '{{.Config.Image}}'"
@@ -150,6 +196,7 @@ for i in $(seq 1 18); do
   sleep 5
 done
 echo "[deploy_image] o-core 健康态=$st"
+tmark 健康闸
 
 # 健康闸=部署主体成锚（工单#17818）：此后皆尾步——败记 TAIL_FAIL+升件，
 # 不翻 rc；deployed-sha 账只认 rc=0 部署行，尾步欠账走升件面追。
@@ -225,5 +272,6 @@ bash scripts/docker_prune.sh \
 # deploy_image 的应急径才实跑同步。尾步——败升件不翻部署结果。
 bash scripts/deploy_tree_sync.sh \
   || tail_fail "deploy_tree_sync" "源码树同步败（镜像已上，SG synced 树滞版——deploy_watch 下拍 reconcile 自愈，或手动补跑 scripts/deploy_tree_sync.sh）"
+tmark 全程
 
 echo "[deploy_image] done→$SG（部署锁 trap 已释）"

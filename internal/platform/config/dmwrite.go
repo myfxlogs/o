@@ -142,6 +142,7 @@ var ownerKeyGlobs = []string{
 	"okx.depth5.symbols",                          // books5 深度标的集（O-41376 自 bridge.* 迁出——枚举污染根修）
 	"mt5.symbols",                                 // 采集宇宙清单（GetStringList 数组键——基建面）
 	"mt5.tick_dead_sec",                           // OnQuote 死流活性阈秒（O-34264——基建自愈面）
+	"mt5.sess_probe_every",                        // 会话活性探针拍距秒（O-70740——conn 半开检出基建自愈面,缺省60s）
 	"readcred.entitlement",                        // 读凭据权限白名单（访问控制面——fail-closed）
 	"repair.feeds",                                // 采集臂修复注册表（基建自愈面——白名单在码面）
 	"repair.guard",                                // 修复环闸参数（配额闸防风暴）

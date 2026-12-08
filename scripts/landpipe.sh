@@ -641,21 +641,38 @@ res_line book ok "merge=$M"
 ops_row "step=book state=ok merge=$M"
 
 # ── 8 部署：deploy_at_sha 显式 sha+SG 镜像/健康对拍（WOUND④）───────
+# O-70730 部署合批：部署点取 origin/master 最新尖而非本票 M——镜像
+# 内容=尖全量（M 恒为尖祖先，他票 merge 先落则尖含本票码）；逐票
+# 部署中间 sha=队列积压病灶，尖到位后他票 landpipe 证空/账已新自然
+# 免重复部署。deploy_at_sha 本体仍 sha-faithful（回滚/热补径不
+# 被吞——尖解析只在本调用点）。
 DEP_STATE="skip"
 if [ "$NODEPLOY" = 1 ]; then
 	res_line deploy skip "--no-deploy"
 	ops_row "step=deploy state=skip"
 else
+	git -C "$REPO" fetch origin master -q 2>/dev/null || true # tolerate: fetch 败=沿用旧 ref（push 径已对拍过）
+	DEP_SHA=$(git -C "$REPO" rev-parse origin/master 2>/dev/null || echo "$M") # tolerate: rev-parse 败=M 兜底（本拍刚推上者必是祖先面内）
 	# deploy_verify 假绿根修（O-70370⑪）：DEP_STATE 显式变量追踪——
 	# 原 tail-1 grep 'step=deploy' 会被后写 deploy_verify 行覆盖/掩蔽
 	# deploy fail（deploy_at_sha 败后对拍 ok 反写 deploy ok=账实分叉）。
-	O_DEPLOY_AT_REPO="$REPO" bash -c "$DEPLOY $M" >"$LOGDIR/deploy.log" 2>&1 \
-		|| { DEP_STATE="fail"; res_line deploy fail "deploy_at_sha rc≠0（sha=$M 显式实参）log=$LOGDIR/deploy.log"; ops_row "step=deploy state=fail sha=$M"; say "⚠️ 落成已立但部署败——追 deploy_at_sha 输出 log=$LOGDIR/deploy.log"; }
+	O_DEPLOY_AT_REPO="$REPO" bash -c "$DEPLOY $DEP_SHA" >"$LOGDIR/deploy.log" 2>&1 \
+		|| { DEP_STATE="fail"; res_line deploy fail "deploy_at_sha rc≠0（sha=${DEP_SHA:0:12} 显式实参）log=$LOGDIR/deploy.log"; ops_row "step=deploy state=fail sha=${DEP_SHA:0:12}"; say "⚠️ 落成已立但部署败——追 deploy_at_sha 输出 log=$LOGDIR/deploy.log"; }
 	if [ "$DEP_STATE" != "fail" ]; then
+		if grep -q '谱系证空' "$LOGDIR/deploy.log" 2>/dev/null; then
+			# O-70730 证空跳径：deploy_image 判 diff 全件在 cmd/core
+			# 依赖闭包外→镜像零重建（SG 镜像面本就无需动），部署义务
+			# 由 tree_sync+水位行履约——如实记 clean-skip 不冒充换件
+			# （O-70800 标签对齐 deploy 行 image=clean-skip 词表——
+			# verdict deploy=clean-skip 与部署实况行同词，读账不误判）。
+			DEP_STATE="clean-skip"
+			res_line deploy clean-skip "clean-skip sha=${DEP_SHA:0:12}——镜像面证空零重建（deploy_image闸），tree_sync+水位落"
+			ops_row "step=deploy state=clean-skip sha=${DEP_SHA:0:12}"
+		else
 		DEP_STATE="ok"
-		# 部署后 SG 对拍：镜像 tag==o-core:<M12> ∧ 健康态∈{healthy,none}
+		# 部署后 SG 对拍：镜像 tag==o-core:<DEP_SHA12> ∧ 健康态∈{healthy,none}
 		INS=$($SSH "$SG" "docker inspect o-core --format '{{.Config.Image}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}'" 2>/dev/null || true) # tolerate: ssh 败=空串落下行判拒
-		EXP="o-core:${M:0:12}"
+		EXP="o-core:${DEP_SHA:0:12}"
 		case "$INS" in
 			"$EXP|healthy"|"$EXP|none")
 				res_line deploy ok "image=$EXP health=${INS##*|}"
@@ -669,6 +686,7 @@ else
 				res_line deploy_verify fail "SG 实况=$INS 期望=$EXP|healthy——白跑旧件实证面"
 				ops_row "step=deploy_verify state=fail actual=$INS";;
 		esac
+		fi
 	fi
 fi
 
