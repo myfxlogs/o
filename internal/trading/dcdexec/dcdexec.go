@@ -32,6 +32,7 @@ type Venue interface {
 	DcdTrade(ctx context.Context, quoteID string) (json.RawMessage, error)
 	DcdOrderStatus(ctx context.Context, ordID string) (json.RawMessage, error)
 	FundingAvail(ctx context.Context, ccy string) (float64, error)
+	TradingAvailBal(ctx context.Context, ccy string) (float64, error)
 	AssetTransfer(ctx context.Context, ccy string, amt float64, from, to string) (clTID, transID string, err error)
 	AssetTransferState(ctx context.Context, ccy, clTID string) (string, error)
 }
@@ -121,18 +122,30 @@ func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
 			Mark(ctx, d.Pool, execID, "failed", aerr)
 			return execID, fmt.Errorf("funding 户余读败 fail-closed: %w", aerr)
 		}
-		// O-70570：deficit 浮点尘埃闸——avail=449.99999999758 vs need=450
-		// 实测 deficit=2.4e-9>0 即进摆渡径，preRedeem(0.0000) 撞 venue
-		// 「Parameter amt error」fail-closed 连杀（exec#1728 实证）。
-		// ≤1 分USD 尘埃视同覆盖（venue 精度内），摆渡只覆真实缺口。
-		if deficit := spec.NotionalUSD - avail; deficit > 0.01 {
-			if rerr := d.preRedeem(ctx, execID, deficit); rerr != nil {
-				return execID, rerr
+		if deficit := spec.NotionalUSD - avail; deficit > 0 {
+			// O-70570④ 摆渡额顶高+trading 自足判据——avail 浮点尘埃+
+			// fmtAmt 8dp 截断曾致 funding 恒低于 notional→51736 死循环
+			// （exec#1731-38 实证：桥入 449.99999999 落账 449.99999999758
+			// <450；exec#1725-34 实证尘额 redeem 0.0000 撞 venue 51000）。
+			// amt=deficit+0.01 顶高缓冲（落账≥notional 自愈向——多余
+			// 缓冲滞 funding 户下拍 deficit 收敛自然归集）；trading
+			// 够数免走 Earn 赎回绕行（赎回最小面额以下尘额 redeem
+			// 注定废单——钱径半成不摆）。
+			amt := deficit + 0.01
+			tradAvail, terr := v.TradingAvailBal(ctx, "USDT")
+			if terr != nil {
+				Mark(ctx, d.Pool, execID, "failed", terr)
+				return execID, fmt.Errorf("trading 户余读败 fail-closed: %w", terr)
 			}
-			clTID, transID, terr := v.AssetTransfer(ctx, "USDT", deficit, AcctTrading, AcctFunding)
+			if tradAvail < amt {
+				if rerr := d.preRedeem(ctx, execID, amt-tradAvail); rerr != nil {
+					return execID, rerr
+				}
+			}
+			clTID, transID, terr := v.AssetTransfer(ctx, "USDT", amt, AcctTrading, AcctFunding)
 			switch {
 			case terr == nil:
-				log.Printf("[dcdexec] 摆渡成 clTId=%s transId=%s 缺额=%.4f USDT", clTID, transID, deficit)
+				log.Printf("[dcdexec] 摆渡成 clTId=%s transId=%s 缺额=%.4f USDT", clTID, transID, amt)
 			case isVenueReject(terr): // venue 业务终拒→禁补,如实败（581xx/5xxxx 族）
 				MarkVE(ctx, d.Pool, execID, "failed", "", terr.Error())
 				return execID, fmt.Errorf("摆渡终拒（clTId=%s）: %w", clTID, terr)
@@ -160,6 +173,14 @@ func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
 		if strings.Contains(err.Error(), "429") {
 			Mark(ctx, d.Pool, execID, "failed", err)
 			return execID, fmt.Errorf("dcd trade 429 限速退避（exec_id=%d）: %w", execID, err)
+		}
+		// O-70570⑤：venue 业务终拒=定态无单（51736 实证族——envelope
+		// 拒非传输败），如实 failed 不歧态势——否则幂等预算面按
+		// ambiguous 保守计已部署吞 headroom（exec#1680-1738 七连
+		// 幻影 3150 USDT 实证）。
+		if isVenueReject(err) {
+			Mark(ctx, d.Pool, execID, "failed", err)
+			return execID, fmt.Errorf("dcd trade venue 终拒（exec_id=%d）: %w", execID, err)
 		}
 		// 传输/超时败=歧态势：禁补单——exec 行待人工/读件定真态（okx-exec 纪律）。
 		Mark(ctx, d.Pool, execID, "ambiguous", err)

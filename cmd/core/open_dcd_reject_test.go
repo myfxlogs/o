@@ -41,6 +41,9 @@ func (s stubDcdVenue) DcdOrderStatus(context.Context, string) (json.RawMessage, 
 func (s stubDcdVenue) FundingAvail(context.Context, string) (float64, error) {
 	return 1e9, nil // 恒满仓——摆渡径天然跳过（本桩面只验拒因持久化非钱径）
 }
+func (s stubDcdVenue) TradingAvailBal(context.Context, string) (float64, error) {
+	return 1e9, nil
+}
 func (s stubDcdVenue) AssetTransfer(context.Context, string, float64, string, string) (string, string, error) {
 	return "", "", nil
 }
@@ -121,8 +124,10 @@ func TestDcdQuoteRejectPersist(t *testing.T) {
 }
 
 // 锚②③：trade 步 venue 拒→fin_execution.venue_err_* 随标定同写（同
-// UPDATE=同原子——断言同行同取）。三态：envelope 拒=ambiguous+内层码；
-// per-item sCode 拒=failed+原码；429 限速=failed+原文码 NULL 不臆造。
+// UPDATE=同原子——断言同行同取）。三态：envelope 拒=failed+内层码
+// （O-70570⑤：APIError=venue 终拒定态无单非歧态势——51736 幻影
+// ambiguous 吞预算面实证）；per-item sCode 拒=failed+原码；
+// 429 限速=failed+原文码 NULL 不臆造。
 func TestDcdTradeRejectPersist(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -134,7 +139,7 @@ func TestDcdTradeRejectPersist(t *testing.T) {
 	}{
 		{"envelope 壳码内层真因", "BTC-USDT-261225-95000-C", stubDcdVenue{qid: "q-1",
 			terr: &okxexec.APIError{Code: "1", Msg: "shell", SCode: "51008", SMsg: "Insufficient balance"}},
-			"ambiguous", strPtr("51008"), "Insufficient balance"},
+			"failed", strPtr("51008"), "Insufficient balance"},
 		{"per-item sCode 业务拒", "BTC-USDT-261225-96000-C", stubDcdVenue{qid: "q-2",
 			traw: json.RawMessage(`[{"ordId":"","sCode":"52927","sMsg":"no quote left"}]`)},
 			"failed", strPtr("52927"), "no quote left"},
