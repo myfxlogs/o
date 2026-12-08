@@ -58,10 +58,20 @@ deploy.log）：
 scripts/image_face_lib.sh 抽库（image_dep_clean/image_face_clean/
 deployed_core_sha 三件）；deploy_image 出处闸后证空闸（不占 SG
 锁——不碰 compose/镜像面）；landpipe 部署尖+deploy.log 谱系证空
-标记→DEP_STATE=clean 如实记；deploy_image tmark 计时分解面。
+标记→DEP_STATE=clean-skip 如实记（O-70800 标签对齐 deploy 行
+image=clean-skip 词表）；deploy_image tmark 计时分解面。
+
+修前债注明（O-70800）：ops_event #85816 `verdict=landed deploy=
+verify_fail` 系 O-70730 自身落地时 landpipe 跑**部署树旧版**所致
+——鸡生蛋形：deploy_at_sha 经 sha checkout 自更新 deploy_image
+（谱系证空闸已生效），而 landpipe.sh 本体驻部署树未同步，无
+clean-skip 分支→走 ok→SG 对拍期望新 sha 实得旧镜像→verify_fail
+误标。append-only 历史行不改；此后 clean-skip verdict 如实记
+`deploy=clean-skip`（rc=0 不验镜像——对拍义务由 tree_sync+水位
+行履约）。
 
 ## 验证
 
-landpipe_test 109 绿（新增证空跳径案 deploy=clean+尖实参）；
+landpipe_test 绿（证空跳径案钉 deploy=clean-skip+尖实参）；
 deploy_image_test/deploy_watch_test 夹具带库件全绿；生产实证
 待首个 clean-skip 真部署（tmark 分段数落 deploy.log）。

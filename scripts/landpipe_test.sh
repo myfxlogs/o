@@ -202,7 +202,7 @@ grep -q "DEPLOY $SHA" "$T/deploy.log" && ok "deploy_at_sha 显式 sha 实参" ||
 for s in bind sync verify review push book deploy; do res | grep -q "step=$s state=ok" && ok "分步行 $s" || bad "分步行 $s 缺"; done
 res | grep -q 'step=start' && ok "result 起手行在案(状态物化)" || bad "result 起手缺"
 
-# ══ 案②b O-70730 证空跳径——deploy_image 谱系证空→deploy=clean 不冒充换件 ══
+# ══ 案②b O-70730 证空跳径——deploy_image 谱系证空→deploy=clean-skip 不冒充换件 ══
 LP_TICKET=O-90043; BR=fix/90043-cleanskip; SHA=$(mk_branch "$BR" w43.txt branch43)
 LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"
 printf 'o-core:%s|healthy\n' "deadbeef0000" > "$T/ssh.resp" # 谱系证空径不该消费对拍——错值也过=跳验证实
@@ -210,8 +210,8 @@ printf 'o-core:%s|healthy\n' "deadbeef0000" > "$T/ssh.resp" # 谱系证空径不
 OUT=$(LP_DEPLOY_CLEAN=1 run_lp "$LP_TICKET" "$SHA")
 RC=$?
 [ "$RC" = 0 ] && ok "证空跳径 rc0" || { bad "证空跳径 rc=$RC"; echo "$OUT"; }
-res | grep -q 'verdict=landed.*deploy=clean' && ok "终态 deploy=clean 如实" || { bad "终态缺 clean"; res; }
-res | grep -q 'step=deploy state=clean' && ok "分步行 deploy clean" || bad "分步行 clean 缺"
+res | grep -q 'verdict=landed.*deploy=clean-skip' && ok "终态 deploy=clean-skip 如实" || { bad "终态缺 clean-skip"; res; }
+res | grep -q 'step=deploy state=clean-skip' && ok "分步行 deploy clean-skip" || bad "分步行 clean-skip 缺"
 # O-70730 合批：deploy 实参=origin/master 最新尖（本案与上案分叉→M=merge
 # commit 非收口sha——实参应=推后 master_of 而非 SHA_IN）
 grep -q "DEPLOY $(master_of)" "$T/deploy.log" && ok "deploy_at_sha 实参=master尖" || { bad "deploy 实参缺/非尖"; cat "$T/deploy.log"; }

@@ -662,10 +662,12 @@ else
 		if grep -q '谱系证空' "$LOGDIR/deploy.log" 2>/dev/null; then
 			# O-70730 证空跳径：deploy_image 判 diff 全件在 cmd/core
 			# 依赖闭包外→镜像零重建（SG 镜像面本就无需动），部署义务
-			# 由 tree_sync+水位行履约——如实记 clean 不冒充换件。
-			DEP_STATE="clean"
-			res_line deploy clean "clean-skip sha=${DEP_SHA:0:12}——镜像面证空零重建（deploy_image闸），tree_sync+水位落"
-			ops_row "step=deploy state=clean sha=${DEP_SHA:0:12}"
+			# 由 tree_sync+水位行履约——如实记 clean-skip 不冒充换件
+			# （O-70800 标签对齐 deploy 行 image=clean-skip 词表——
+			# verdict deploy=clean-skip 与部署实况行同词，读账不误判）。
+			DEP_STATE="clean-skip"
+			res_line deploy clean-skip "clean-skip sha=${DEP_SHA:0:12}——镜像面证空零重建（deploy_image闸），tree_sync+水位落"
+			ops_row "step=deploy state=clean-skip sha=${DEP_SHA:0:12}"
 		else
 		DEP_STATE="ok"
 		# 部署后 SG 对拍：镜像 tag==o-core:<DEP_SHA12> ∧ 健康态∈{healthy,none}
