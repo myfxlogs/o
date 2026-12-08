@@ -121,7 +121,11 @@ func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
 			Mark(ctx, d.Pool, execID, "failed", aerr)
 			return execID, fmt.Errorf("funding 户余读败 fail-closed: %w", aerr)
 		}
-		if deficit := spec.NotionalUSD - avail; deficit > 0 {
+		// O-70570：deficit 浮点尘埃闸——avail=449.99999999758 vs need=450
+		// 实测 deficit=2.4e-9>0 即进摆渡径，preRedeem(0.0000) 撞 venue
+		// 「Parameter amt error」fail-closed 连杀（exec#1728 实证）。
+		// ≤1 分USD 尘埃视同覆盖（venue 精度内），摆渡只覆真实缺口。
+		if deficit := spec.NotionalUSD - avail; deficit > 0.01 {
 			if rerr := d.preRedeem(ctx, execID, deficit); rerr != nil {
 				return execID, rerr
 			}
