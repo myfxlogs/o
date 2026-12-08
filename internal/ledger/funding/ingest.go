@@ -167,8 +167,13 @@ func (i *Ingester) record(ctx context.Context, b Bill) (int, error) {
 	if err != nil {
 		return 0, err // 上抛（写败≠已记过）
 	}
-	// O-34287「各币各域」：ccy 闭集开闸——venue 原生币按本域入账零换算
-	// （BTC/DOGE/TRX 腿不再只留档）；垃圾串形闸 CcyOK 外=源行已留档弃记。
+	return i.projectBill(ctx, b, srcID, occurred)
+}
+
+// projectBill 账单→cashflow 投影分派（record 落源行后段抽出——O-70820
+// 对账核销环重投影复用同一分派律：黑洞伤=源行已落 cashflow 未写，
+// 重投影走同一函数保证口径零漂移）。ccy 闭集外弃记留源行语义不变。
+func (i *Ingester) projectBill(ctx context.Context, b Bill, srcID int64, occurred time.Time) (int, error) {
 	ccy := b.Ccy
 	if ccy == "" {
 		ccy = "USDT"
