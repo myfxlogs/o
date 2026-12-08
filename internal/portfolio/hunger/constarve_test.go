@@ -125,7 +125,7 @@ func TestConstarveDeadEscalates(t *testing.T) {
 	if err := s.ProbeConstructionStarve(ctx); err != nil {
 		t.Fatalf("拍1败: %v", err)
 	}
-	esc := constarveRows(t, pool, "升件", "")
+	esc := constarveRows(t, pool, "候票", "")
 	var hit string
 	for _, n := range esc {
 		if strings.Contains(n, "construction_starved") {
@@ -241,7 +241,7 @@ func TestConstarveBoundaries(t *testing.T) {
 		!strings.Contains(pan[0], "免验docs=1") {
 		t.Fatalf("全景量表分界不符: %v", pan)
 	}
-	esc := constarveRows(t, pool, "升件", "")
+	esc := constarveRows(t, pool, "候票", "")
 	found := false
 	for _, n := range esc {
 		if strings.Contains(n, "construction_starved") {
