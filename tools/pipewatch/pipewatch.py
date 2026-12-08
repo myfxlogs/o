@@ -694,8 +694,10 @@ def render(st,w):
         out.append(f"   {R}台账库读不了{Z}")
     LSTG={'dispatched':'已派未接','accepted':'已接待开工','building':'施工中','closed':'施工完待审','reviewing':'复审中','rejected':'✗被驳回','landed':'已合并待部署'}
     LORD={'✗被驳回':0,'已合并待部署':1,'复审中':3,'验证中':4,'施工完待审':5,'施工中':6,'已接待开工':7,'已派未接':8}
+    HOLDER={'closed':'Land','reviewing':'Land','landed':'Land','rejected':'Land','dispatched':'COS'}
     for tk,stt,ti,seat,ts2 in sorted(lrows,key=lambda x:(LORD.get(LSTG.get(x[1],x[1]),9),x[0])):
         stg=LSTG.get(stt,stt)
+        seat=HOLDER.get(stt,seat)  # 持票人按状态推导非签字人——移交签字不改变持票事实
         tn5=re.sub(r'[^0-9]','',tk)[-5:]
         if tn5 and any(ticknum(wt)==tn5 for wt in w['verify']): stg='验证中'
         col=R if stg.startswith('✗') else (C if stg in('复审中','已合并待部署') else Y)
