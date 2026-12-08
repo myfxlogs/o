@@ -163,3 +163,4 @@ fin_esc_anatomy	fin
 fin_pipe_mv_state	fin
 fin_ticket_lifecycle_mv	fin
 fin_ticket_lifecycle_base	fin
+fin_mig_alloc	fin
