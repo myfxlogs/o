@@ -115,3 +115,25 @@ func (w *Warden) sizedCloseLegs(ctx context.Context, cls [2]CloseLeg) ([2]CloseL
 	}
 	return cls, settled, true
 }
+
+// AttachVenueSizer 挂 venue 路由现读面（T-0145——跨 venue 双腿按腿 venue 分派；
+// 同 venue 重复挂=后覆前幂等）。w.sizer=okx 默认兜底（未挂路由的 venue）。
+func (w *Warden) AttachVenueSizer(venue string, s VenueSizer) {
+	if w.sizers == nil {
+		w.sizers = map[string]VenueSizer{}
+	}
+	w.sizers[venue] = s
+}
+
+// sizerFor 腿 venue 路由现读件（T-0145）：venue 路由在册=专用件；okx/空=
+// 默认 w.sizer 兜底（单 venue 仓不变行为）；外 venue 无专用件=nil
+// fail-closed（错 venue 件=错读量——binance 腿抄 okx sizer=异 venue 误读）。
+func (w *Warden) sizerFor(venue string) VenueSizer {
+	if s, ok := w.sizers[venue]; ok && s != nil {
+		return s
+	}
+	if venue == "okx" || venue == "" {
+		return w.sizer
+	}
+	return nil
+}

@@ -161,6 +161,17 @@ func TestProbeToLivePromotion(t *testing.T) {
 		VALUES($1,'OP-USDT-SWAP','pass','simvenue/1','T-0050 锚③测试凭据')`, sid); err != nil {
 		t.Fatal(err)
 	}
+	// O-70590：funding-hedge=carry 轨——probe→live 实证改真仓执行成本
+	//（fin_cashflow 实收 funding_settle+费率界），墙钟/置信下界不适用；
+	// 8 笔 paper fill 仍是 paper→probe 段证据（本测 probe 直进不吃）。
+	cpos := seedCarryPos(t, ctx, r, sid, "OP-USDT-SWAP")
+	seedCarryCash(t, ctx, r, cpos, "funding_settle", 0.02, 0.02, 0.02, 0.02)
+	// 仓落 closed——carryLiveGate 归仓链不收 state 滤（实收史实证），
+	// openLive 幂等面只认未平仓（state<>'closed'）——开仓断言不受损。
+	if _, err := r.pool.Exec(ctx,
+		`UPDATE fin_position SET state='closed', closed_at=now() WHERE id=$1`, cpos); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.cfg.Load(ctx); err != nil {
 		t.Fatal(err)
 	}

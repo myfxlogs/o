@@ -78,6 +78,7 @@ func setup(t *testing.T) (context.Context, *Warden, *fakeExec) {
 type fakeSizer struct {
 	avail    float64
 	contract float64 // 合约实读（缺省随 avail）
+	posDir   float64 // O-70650：合约符号位现读（ContractPosDir——带号净持仓）
 	lot      float64
 	errOn    string // instID 后缀命中=读败
 }
@@ -101,6 +102,12 @@ func (f fakeSizer) ContractPos(ctx context.Context, instID string) (float64, err
 
 func (f fakeSizer) LotSz(ctx context.Context, instID string) (float64, error) {
 	return f.lot, nil
+}
+
+// ContractPosDir O-70650 signedPosSizer 可选面——带号净持仓直取 posDir
+// （缺省 0=venue 平——drift 面 venue 读与 ContractPos abs 径互不串）。
+func (f fakeSizer) ContractPosDir(ctx context.Context, instID string) (float64, error) {
+	return f.posDir, nil
 }
 
 // fakeExec 执行缝假件——录调用、可编程序失败（execID 定值 999 供衍生仓关闭断言；
@@ -259,26 +266,6 @@ func TestFundingFlipDirectionDomainSkipped(t *testing.T) {
 	}
 }
 
-// 锚②：delta 漂移——腿名义 100 vs 200（中差 6667bps>band 20bps），funding 正常不触发翻面。
-func TestDeltaDriftTrigger(t *testing.T) {
-	ctx, w, fx := setup(t)
-	seedFacts(t, ctx, w, 0.0001)
-	posID := mkPosition(t, ctx, w, "live", 2, time.Now())
-	// 基线预播域内（升件#14117 播种态豁免修——NULL 基线首拍一律播种
-	// 不杀;桩预播 0 表征「开仓近衡、基线已立」正形,漂移/abs-cap 照验）。
-	if _, err := w.pool.Exec(ctx,
-		"UPDATE fin_position SET open_imbalance_bps=0 WHERE id=$1", posID); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.scanOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	_, state, trig := posClosed(t, ctx, w, posID)
-	if state != "closed" || trig != "delta_drift" {
-		t.Fatalf("仓应 closed/delta_drift，got state=%q trig=%q calls=%d", state, trig, len(fx.calls))
-	}
-}
-
 // 锚③：持仓超龄——100h>max_hold(72h)，facts 正常不先触发。
 func TestMaxHoldTrigger(t *testing.T) {
 	ctx, w, _ := setup(t)
@@ -403,84 +390,45 @@ func TestMissingKeyFailClosed(t *testing.T) {
 	}
 }
 
-// T-0046 ①锚：SWAP 名义=sz×ctVal×px（0.03 张 ctVal=0.01 → ~$24 级非 $2421）；
-// 两腿均衡名义（$25 vs $25）漂移 < band 不误触发。
-func TestNotionalCtValDispatch(t *testing.T) {
+// T-0046 ①锚（O-70650 口径迁移）：腿量基量消歧——legBaseQty 出 base 币量
+// （价格零入量；旧 notionalNow 名义现价径废——delta_drift 判据迁
+// driftqty.go 腿量差分）。contract 腿 sz×ctVal、base 腿 sz 直取、
+// quote 腿 qty_base 唯一真源、量纲未消歧=fail-closed。
+func TestLegBaseQtyDispatch(t *testing.T) {
 	ctx, w, _ := setup(t)
-	seedFacts(t, ctx, w, 0.0001) // tick=100
+	seedFacts(t, ctx, w, 0.0001) // ctVal 注入件挂载（instrCtVal 径）
 	seedInstr(t, ctx, w, 0.01)   // ctVal=0.01 BTC/张
-	n, ok := w.notionalNow(ctx, leg{inst: "BTC-USDT-SWAP", venue: "okx", sz: 0.03, szUnit: "contract"})
-	if !ok || n != 0.03*0.01*100 {
-		t.Fatalf("SWAP 名义 sz×ctVal×px: got %v ok=%v want %v", n, ok, 0.03*0.01*100)
+	q, ok := w.legBaseQty(ctx, leg{inst: "BTC-USDT-SWAP", venue: "okx", sz: 0.03, szUnit: "contract"})
+	if !ok || q != 0.03*0.01 {
+		t.Fatalf("SWAP 基量 sz×ctVal: got %v ok=%v want %v", q, ok, 0.03*0.01)
 	}
-	ns, ok := w.notionalNow(ctx, leg{inst: "BTC-USDT", venue: "okx", sz: 0.25, szUnit: "base"})
-	if !ok || ns != 25 {
-		t.Fatalf("SPOT base 名义 sz×px: got %v ok=%v want 25", ns, ok)
+	qs, ok := w.legBaseQty(ctx, leg{inst: "BTC-USDT", venue: "okx", sz: 0.25, szUnit: "base"})
+	if !ok || qs != 0.25 {
+		t.Fatalf("SPOT base 基量 sz 直取: got %v ok=%v want 0.25", qs, ok)
 	}
 	// T-0522 锚：datedFUT contract 腿 qty_base=实填张数（T-0483 钦定）——
-	// 名义=张数×ctVal×px 非张数×px（修前按币量直乘 px=虚胖 1/ctVal 倍,
-	// delta_drift 绝对兜底秒杀全谱 basis 仓——simdrill 截获产线病灶重放）。
+	// 基量=张数×ctVal（修前按币量直乘=虚胖 1/ctVal 倍病灶同族）。
 	instrCtVal["BTC-USDT-260328"] = 0.001
-	if _, err := w.pool.Exec(ctx, `INSERT INTO md_ticks(ts,venue,inst_id,last)
-		VALUES(now(),'okx','BTC-USDT-260328',100)`); err != nil {
-		t.Fatal(err)
-	}
-	nf, ok := w.notionalNow(ctx, leg{inst: "BTC-USDT-260328", venue: "okx",
+	qf, ok := w.legBaseQty(ctx, leg{inst: "BTC-USDT-260328", venue: "okx",
 		sz: 3.865, szUnit: "contract", qtyBase: 3.865})
-	if !ok || nf < 0.3865-1e-9 || nf > 0.3865+1e-9 {
-		t.Fatalf("datedFUT 名义 张数×ctVal×px: got %v ok=%v want ~0.3865", nf, ok)
+	if !ok || qf < 0.003865-1e-12 || qf > 0.003865+1e-12 {
+		t.Fatalf("datedFUT 基量 张数×ctVal: got %v ok=%v want ~0.003865", qf, ok)
 	}
-	// T-0107 锚：实填币量径（qty_base 优先——accFillSz 唯一真源；tick=100）。
-	nq, ok := w.notionalNow(ctx, leg{inst: "BTC-USDT", venue: "okx", sz: 24.13, szUnit: "quote", qtyBase: 0.0003})
-	if !ok || nq < 0.03-0.001 || nq > 0.03+0.001 {
-		t.Fatalf("quote 腿实填币量×px: got %v ok=%v want ~0.03", nq, ok)
+	// T-0107 锚：实填币量径（qty_base 优先——accFillSz 唯一真源）。
+	qq, ok := w.legBaseQty(ctx, leg{inst: "BTC-USDT", venue: "okx", sz: 24.13, szUnit: "quote", qtyBase: 0.0003})
+	if !ok || qq != 0.0003 {
+		t.Fatalf("quote 腿实填币量直取: got %v ok=%v want 0.0003", qq, ok)
 	}
 	// T-0107 锚：quote 缺 base 量/量纲未消歧=fail-closed 不误读（病灶径）。
-	if n, ok := w.notionalNow(ctx, leg{inst: "BTC-USDT", venue: "okx", sz: 24.13, szUnit: "quote"}); ok || n != 0 {
-		t.Fatalf("quote 缺 qty_base 应 false: %v %v", n, ok)
+	if q, ok := w.legBaseQty(ctx, leg{inst: "BTC-USDT", venue: "okx", sz: 24.13, szUnit: "quote"}); ok || q != 0 {
+		t.Fatalf("quote 缺 qty_base 应 false: %v %v", q, ok)
 	}
-	if n, ok := w.notionalNow(ctx, leg{inst: "BTC-USDT", venue: "okx", sz: 24.13}); ok || n != 0 {
-		t.Fatalf("量纲未消歧应 false: %v %v", n, ok)
+	if q, ok := w.legBaseQty(ctx, leg{inst: "BTC-USDT", venue: "okx", sz: 24.13}); ok || q != 0 {
+		t.Fatalf("量纲未消歧应 false: %v %v", q, ok)
 	}
-	// 均衡仓（spot 0.25 BTC=$25 vs perp 25 张×0.01×100=$25）——漂移 0 不触发。
-	instrCtVal["BTC-USDT-SWAP"] = 1 // 面值假件全局表复位（跨测渗漏实证——
-	// 前测 seedInstr 改值后豁免测被假失衡误杀）
-	fx := &fakeExec{}
-	w2 := NewWarden(w.pool, w.cfg, w.gate, fx)
-	w2.AttachSizer(fakeSizer{})
-	var stratID, execID, posID int64
-	if err := w.pool.QueryRow(ctx,
-		`INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,venue) VALUES('BTC-USDT-SWAP','guard-test','live',25,'okx') RETURNING id`).Scan(&stratID); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.pool.QueryRow(ctx,
-		`INSERT INTO fin_execution(strategy_ref,inst_id,notional_usd,state) VALUES($1,'BTC-USDT-SWAP',25,'open') RETURNING id`, stratID).Scan(&execID); err != nil {
-		t.Fatal(err)
-	}
-	for i, lg := range []struct {
-		inst, side, unit string
-		sz, qty          float64
-	}{{"BTC-USDT", "buy", "base", 0.25, 0.25}, {"BTC-USDT-SWAP", "sell", "contract", 25, 0}} {
-		if _, err := w.pool.Exec(ctx,
-			`INSERT INTO fin_order_leg(execution_id,leg_no,cl_ord_id,venue,side,inst_id,sz,state,sz_unit,qty_base)
-			VALUES($1,$2,$3,'okx',$4,$5,$6,'filled',$7,NULLIF($8,0))`, execID, i+1, fmt.Sprintf("cl-x-%d", i), lg.side, lg.inst, lg.sz, lg.unit, lg.qty); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := w.pool.QueryRow(ctx,
-		`INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,opened_at)
-		VALUES($1,$2,'BTC-USDT-SWAP',25,now()) RETURNING id`, execID, stratID).Scan(&posID); err != nil {
-		t.Fatal(err)
-	}
-	if err := w2.scanOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(fx.calls) != 0 {
-		t.Fatalf("均衡仓误触发平仓（量纲病灶体征）: %+v", fx.calls)
-	}
-	// ctVal 读不到=fail-closed 不误判（facts_missing 计数不触发）。
+	// ctVal 读不到=fail-closed 不误判。
 	w.AttachCtVal(nil)
-	if n, ok := w.notionalNow(ctx, leg{inst: "BTC-USDT-SWAP", venue: "okx", sz: 1, szUnit: "contract"}); ok || n != 0 {
+	if q, ok := w.legBaseQty(ctx, leg{inst: "BTC-USDT-SWAP", venue: "okx", sz: 1, szUnit: "contract"}); ok || q != 0 {
 		t.Fatal("ctVal 缺行应 false")
 	}
 }
@@ -633,122 +581,12 @@ func TestMarkClosedClosesExecution(t *testing.T) {
 	}
 }
 
-// mkPosLegs 造指定腿量仓（T-0064 漂移基线锚用——返回 posID）。
-func mkPosLegs(t *testing.T, ctx context.Context, w *Warden, spotSz, perpSz float64) int64 {
-	t.Helper()
-	var stratID, execID, posID int64
-	if err := w.pool.QueryRow(ctx,
-		`INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,venue) VALUES('ETH-USDT-SWAP','guard-test','live',50,'okx') RETURNING id`).Scan(&stratID); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.pool.QueryRow(ctx,
-		`INSERT INTO fin_execution(strategy_ref,inst_id,notional_usd,state) VALUES($1,'ETH-USDT-SWAP',50,'open') RETURNING id`, stratID).Scan(&execID); err != nil {
-		t.Fatal(err)
-	}
-	for i, lg := range []struct {
-		inst, side, unit string
-		sz, qty          float64
-	}{{"ETH-USDT", "buy", "base", spotSz, spotSz}, {"ETH-USDT-SWAP", "sell", "contract", perpSz, 0}} {
-		if _, err := w.pool.Exec(ctx,
-			`INSERT INTO fin_order_leg(execution_id,leg_no,cl_ord_id,venue,side,inst_id,sz,state,sz_unit,qty_base)
-			VALUES($1,$2,$3,'okx',$4,$5,$6,'filled',$7,NULLIF($8,0))`, execID, i+1, fmt.Sprintf("imb-%d-%s", execID, lg.inst), lg.side, lg.inst, lg.sz, lg.unit, lg.qty); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := w.pool.QueryRow(ctx,
-		`INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,opened_at)
-		VALUES($1,$2,'ETH-USDT-SWAP',50,now()) RETURNING id`, execID, stratID).Scan(&posID); err != nil {
-		t.Fatal(err)
-	}
-	return posID
-}
-
-func seedEthFacts(t *testing.T, ctx context.Context, w *Warden, spotPx, perpPx string) {
-	t.Helper()
-	for inst, px := range map[string]string{"ETH-USDT": spotPx, "ETH-USDT-SWAP": perpPx} {
-		if _, err := w.pool.Exec(ctx,
-			`INSERT INTO md_ticks(ts,venue,inst_id,last) VALUES(now(),'okx',$1,$2)
-			ON CONFLICT (venue,inst_id) DO UPDATE SET ts=EXCLUDED.ts,last=EXCLUDED.last`, inst, px); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := w.pool.Exec(ctx,
-		`INSERT INTO md_funding(ts,venue,inst_id,funding_rate) VALUES(now(),'okx','ETH-USDT-SWAP',0.0001)`); err != nil {
-		t.Fatal(err)
-	}
-	instrCtVal["ETH-USDT-SWAP"] = 0.01
-	w.AttachCtVal(func(ctx context.Context, venue, instID string) (float64, bool) {
-		if v, ok := instrCtVal[instID]; ok {
-			return v, true
-		}
-		return 0, false
-	})
-}
-
-// T-0064 锚①：出生粒度残差（~300bps）入基线不杀——两拍零触发+基线落列。
-func TestDriftBaselineNoKill(t *testing.T) {
-	ctx, w, fx := setup(t)
-	posID := mkPosLegs(t, ctx, w, 0.2425, 25) // imb≈(24.25−25)/24.625≈−304bps
-	seedEthFacts(t, ctx, w, "100", "100")
-	for i := 0; i < 2; i++ {
-		if err := w.scanOnce(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(fx.calls) != 0 {
-		t.Fatalf("基线残差不应杀: %+v", fx.calls)
-	}
-	var imb *float64
-	if err := w.pool.QueryRow(ctx,
-		"SELECT open_imbalance_bps FROM fin_position WHERE id=$1", posID).Scan(&imb); err != nil || imb == nil || *imb > -250 || *imb < -350 {
-		t.Fatalf("基线未落列/值错: %v err=%v", imb, err)
-	}
-	_ = posID
-}
-
-// T-0064 锚②：基线外偏移 >band 照杀（spot 价走 100→100.5，imb 偏移>20bps）。
-func TestDriftOffsetKills(t *testing.T) {
-	ctx, w, fx := setup(t)
-	mkPosLegs(t, ctx, w, 0.2425, 25)
-	seedEthFacts(t, ctx, w, "100", "100")
-	if err := w.scanOnce(ctx); err != nil { // 基线播种拍
-		t.Fatal(err)
-	}
-	seedEthFacts(t, ctx, w, "100.5", "100") // spot 腿走强——imb 偏移≈200bps>20
-	if err := w.scanOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(fx.calls) == 0 {
-		t.Fatal("基线外真漂移应杀")
-	}
-}
-
-// T-0064 锚③：绝对兜底闸——imb>500bps 无条件杀（基线也拦不住）。
-func TestDriftAbsCap(t *testing.T) {
-	ctx, w, fx := setup(t)
-	posID := mkPosLegs(t, ctx, w, 0.2350, 25) // imb≈(23.5−25)/24.25≈−619bps>500
-	// 基线预播域内（升件#14117 播种态豁免修——|open|>cap 仓=粒度底域
-	// 走相对闸;abs-cap 只施于基线域内仓,桩预播 0=已立近衡基线正形）。
-	if _, err := w.pool.Exec(ctx,
-		"UPDATE fin_position SET open_imbalance_bps=0 WHERE id=$1", posID); err != nil {
-		t.Fatal(err)
-	}
-	seedEthFacts(t, ctx, w, "100", "100")
-	if err := w.scanOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(fx.calls) == 0 {
-		t.Fatal("绝对兜底闸应杀（裸腿级失衡）")
-	}
-}
-
-// T-0107 主锚：BTC quotecy 腿录（sz=USDT 额+venue 实填币量 qty_base）→
-// 漂移判据不得秒杀（病灶：24.13×80460=$1.94M 假失衡 20000bps≫500 开盘 140ms
-// 绞杀×9 轮）；开盘基线播种拍实测——首拍实算落列零杀，次拍仍衡不杀。
+// T-0107 主锚（O-70650 口径迁移）：quotecy 腿 qty_base 实填币量入腿量基量
+// 池——quote 委托 sz=USDT 额不再虚胖名义（病灶：24.13×px 假失衡）；
+// 幼仓宽赦期（<30min）drift 整段跳判——基线不播种零杀。
 func TestQuotedLegsNoInstantKill(t *testing.T) {
 	ctx, w, fx := setup(t)
-	seedFacts(t, ctx, w, 0.0001) // tick=100
-	seedInstr(t, ctx, w, 0.01)   // ctVal=0.01 BTC/张
+	seedInstr(t, ctx, w, 0.01)
 	var stratID, execID, posID int64
 	if err := w.pool.QueryRow(ctx,
 		`INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,venue) VALUES('BTC-USDT-SWAP','guard-test','live',25,'okx') RETURNING id`).Scan(&stratID); err != nil {
@@ -759,7 +597,7 @@ func TestQuotedLegsNoInstantKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 病灶形：spot 腿 quote_ccy 委托（sz=24.13 USDT 额，实填 0.0003 BTC）+
-	// perp 腿 0.03 张——两腿实盘各 ~$3 均衡。
+	// perp 腿 0.03 张——两腿实盘各 ~$3 均衡（基量两侧各 0.0003 BTC）。
 	for i, lg := range []struct {
 		inst, side, unit string
 		sz, qty          float64
@@ -779,24 +617,19 @@ func TestQuotedLegsNoInstantKill(t *testing.T) {
 		VALUES($1,$2,'BTC-USDT-SWAP',25,now()) RETURNING id`, execID, stratID).Scan(&posID); err != nil {
 		t.Fatal(err)
 	}
-	// 首拍=基线播种：零杀（140ms 绞杀病灶禁再演）。
-	if err := w.scanOnce(ctx); err != nil {
-		t.Fatal(err)
+	// 幼仓宽赦：opened=now()<30min——drift 整段跳判不播种零杀。
+	for i := 0; i < 2; i++ {
+		if err := w.scanOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if len(fx.calls) != 0 {
-		t.Fatalf("quotecy 腿不得秒杀: %+v", fx.calls)
+		t.Fatalf("幼仓宽赦期不得杀: %+v", fx.calls)
 	}
-	var imb *float64
+	var seeded *float64
 	if err := w.pool.QueryRow(ctx,
-		"SELECT open_imbalance_bps FROM fin_position WHERE id=$1", posID).Scan(&imb); err != nil || imb == nil {
-		t.Fatalf("基线应播种落列: %v err=%v", imb, err)
-	}
-	// 次拍（价稳）仍衡不杀。
-	if err := w.scanOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(fx.calls) != 0 {
-		t.Fatalf("次拍衡仓不得杀: %+v", fx.calls)
+		"SELECT drift_open_bps FROM fin_position WHERE id=$1", posID).Scan(&seeded); err != nil || seeded != nil {
+		t.Fatalf("宽赦期基线应保持 NULL 不播种: %v err=%v", seeded, err)
 	}
 }
 
@@ -836,28 +669,6 @@ func TestStaleTickNoKill(t *testing.T) {
 	_, state, _ := posClosed(t, ctx, w, posID)
 	if state == "closed" {
 		t.Fatal("陈 tick 腿被误杀——新鲜度闸失效")
-	}
-}
-
-// T-0128 锚②：两腿皆新但真失衡>band→照杀（不误伤判据面）。
-func TestFreshTickRealDriftKills(t *testing.T) {
-	ctx, w, _ := setup(t)
-	seedFacts(t, ctx, w, 0.0001)
-	posID := mkPosition(t, ctx, w, "live", 1, time.Now().Add(-time.Hour))
-	if err := w.scanOnce(ctx); err != nil { // 首拍=漂移基线播种
-		t.Fatal(err)
-	}
-	// 双腿真失衡（现货腿量×100——绝对兜底 |imb|>500bps 直杀，新鲜度闸不误伤）。
-	if _, err := w.pool.Exec(ctx, `UPDATE fin_order_leg SET qty_base=qty_base*100
-		WHERE inst_id='BTC-USDT'`); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.scanOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	_, state, trig := posClosed(t, ctx, w, posID)
-	if state != "closed" || trig != "delta_drift" {
-		t.Fatalf("真失衡仓应 closed/delta_drift，got %s/%s", state, trig)
 	}
 }
 

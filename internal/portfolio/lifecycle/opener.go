@@ -115,6 +115,13 @@ func (r *Runner) openLive(ctx context.Context) {
 			}
 			continue
 		}
+		// O-70650 死亡循环闸：guard 杀仓冷却窗内禁重开（环境未证已变——
+		// #293-295 <15min 三连处决空转烧费实证；窗=lifecycle.guard_kill_
+		// cooldown_s 缺省 8h=一结算窗）。
+		if !r.guardKillCooldownOK(ctx, c.spec.StrategyRef) {
+			r.rej.Inc("guard_kill_cooldown")
+			continue
+		}
 		// T-0202：funding 闸按模板域生效——lifetimeOK/breakevenOK 钦定语义
 		// =funding_flip 适用族（纯收租命题）专属；dcd_call/dir 等无收租命题
 		// 模板跳闸（模板域错配=全谱 live 零开仓/开即秒平病灶根治）。

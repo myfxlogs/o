@@ -16,6 +16,7 @@ import (
 	"strconv"
 
 	"o/internal/platform/decision"
+	"o/internal/platform/execfam"
 )
 
 // admitProp 提案行快照（admitProposals 循环共用——自 run.go 局部型提升
@@ -146,6 +147,9 @@ func (r *Runner) commitMint(ctx context.Context, x admitProp, state string,
 	crit := map[string]any{"min_hours": minH, "min_net": minNet, "max_dd": maxDD}
 	if isFT {
 		crit["fasttrack"] = true
+	}
+	if cls := execfam.EvidenceClass(x.tmpl); cls != "" {
+		crit["evidence_class"] = cls // O-70590：族属判据入策略元数据——promote 分轨读快照不散判词
 	}
 	critJ, _ := json.Marshal(crit)
 	var sid int64

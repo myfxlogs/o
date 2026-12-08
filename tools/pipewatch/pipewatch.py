@@ -517,6 +517,14 @@ def render(st,w):
     except Exception as _e:
         out.append(f"── 器官心跳: {R}?（探测败 {_e}{Z}）") # tolerate: L0探测败不拖垮整帧,下拍重试
     life=lifecycle()  # 投影唯一消费面——阶段/终态/可派/死因全在SQL侧裁定
+    # ══ L2 诚实失效(O-70560)——投影失联/陈旧即大字布告,永不静默裸奔
+    mvage=psql("SELECT extract(epoch from now()-refreshed_at)::int FROM fin_pipe_mv_state WHERE id=1")
+    if not life:
+        out.append(f"── {R}⚠投影失联——票态行=物理证据裸奔,阶段/终态判词不可信{Z}")
+    elif not mvage.isdigit():
+        out.append(f"── {R}⚠投影状态不可读——staleness未知,票态行存疑{Z}")
+    elif int(mvage)>600:
+        out.append(f"── {R}⚠投影陈旧{int(mvage)//60}分——MV刷新器失联{Z}")
     # ══ 物理活性证据
     evidence=set()
     for wt in w['verify']:

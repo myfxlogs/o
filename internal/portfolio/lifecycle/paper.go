@@ -77,37 +77,51 @@ func (r *Runner) promote(ctx context.Context, minH, minNet, maxDD float64, liveS
 		COALESCE((SELECT sum(amount_usd) FROM fin_paper_fill f WHERE f.strategy_id=s.id),0),
 		COALESCE((SELECT min(cum) FROM (SELECT sum(amount_usd) OVER (ORDER BY ts) cum
 			FROM fin_paper_fill f WHERE f.strategy_id=s.id) q),0),
-		COALESCE((SELECT p.net_apr FROM fin_proposal p WHERE p.id=s.proposal_ref),0)
+		COALESCE((SELECT p.net_apr FROM fin_proposal p WHERE p.id=s.proposal_ref),0),
+		COALESCE(s.criteria->>'evidence_class','')
 		FROM fin_strategy s WHERE s.state='paper'`)
 	if err != nil {
 		return err
 	}
 	type cand struct {
-		id         int64
-		inst, tmpl string
-		dir        string
-		hours      float64
-		net        float64
-		minCum     float64
-		refAPR     float64
+		id            int64
+		inst, tmpl    string
+		dir           string
+		hours         float64
+		net           float64
+		minCum        float64
+		refAPR        float64
+		evidenceClass string
 	}
 	var cs []cand
 	for rows.Next() {
 		var c cand
-		if err := rows.Scan(&c.id, &c.inst, &c.tmpl, &c.dir, &c.hours, &c.net, &c.minCum, &c.refAPR); err != nil {
+		if err := rows.Scan(&c.id, &c.inst, &c.tmpl, &c.dir, &c.hours, &c.net, &c.minCum, &c.refAPR, &c.evidenceClass); err != nil {
 			rows.Close()
 			return err
 		}
 		cs = append(cs, c)
 	}
 	rows.Close()
+	carry := r.carryParams() // O-70590：收租轨判据件包本拍一次装载
 	for _, c := range cs {
 		if onsetEntryTmpl[c.tmpl] && fasttrackTmpl[c.tmpl] {
 			r.rej.Inc("paper_control_only")
 			continue // O-52777 spec-10：dir_perp_mom 纸面策略=对照簿只记账,
 			// 不再是迟到入场通道（mt5_dir_mom 无直通真单径,本段行为不变）
 		}
-		if c.hours < minH || c.net < minNet || c.minCum < -maxDD {
+		isCarry := isCarryTrack(c.tmpl, c.evidenceClass)
+		if isCarry {
+			// O-70590 收租轨：判据=结算样本数+净额+回撤——墙钟/置信下界
+			// 不适用（收益=发布数据非预测命题，考题错配根修）。
+			settleN, err := r.carrySettleN(ctx, c.id)
+			if err != nil {
+				return err
+			}
+			if settleN < carry.minPaperSettles || c.net < minNet || c.minCum < -maxDD {
+				continue // 样本未满不晋升（不缺省放行）
+			}
+		} else if c.hours < minH || c.net < minNet || c.minCum < -maxDD {
 			continue // 判据未满不晋升（不缺省放行）
 		}
 		if fam, ok := grammar.LookupFamily(c.tmpl); ok && !fam.AcceptsInst(c.inst) {
@@ -116,18 +130,23 @@ func (r *Runner) promote(ctx context.Context, minH, minNet, maxDD float64, liveS
 				c.id, c.inst, c.tmpl)
 			continue
 		}
-		if ok, why := r.confGate(ctx, c.id, c.tmpl); !ok { // T-0521：置信下界证伪闸（O-36961 族分流 alpha 流）
-			r.rej.Inc("conf_lb_fail")
-			log.Printf("[lifecycle] #%d paper→probe 拦：%s", c.id, why)
-			continue
+		if !isCarry { // O-70590：方向轨原样——置信下界证伪闸（O-36961 族分流 alpha 流）；收租轨=样本数轨替代
+			if ok, why := r.confGate(ctx, c.id, c.tmpl); !ok { // T-0521：置信下界证伪闸（O-36961 族分流 alpha 流）
+				r.rej.Inc("conf_lb_fail")
+				log.Printf("[lifecycle] #%d paper→probe 拦：%s", c.id, why)
+				continue
+			}
 		}
 		if ok, why := r.entryCondition(ctx, c.inst, c.tmpl, c.dir, c.refAPR); !ok { // T-0521：进入条件判词
 			r.rej.Inc("entry_cond_defer")
 			log.Printf("[lifecycle] #%d paper→probe 拦：%s", c.id, why)
 			continue
 		}
-		if err := Transition(ctx, r.pool, c.id, "probe",
-			"paper 判据满（时长/净回报/回撤+置信下界+进入条件五机读全过）→probe 观察岗", liveSw); err != nil {
+		promoteWhy := "paper 判据满（时长/净回报/回撤+置信下界+进入条件五机读全过）→probe 观察岗"
+		if isCarry {
+			promoteWhy = "paper 判据满（收租轨=结算样本数+净回报/回撤+进入条件全过——O-70590 证据分轨）→probe 真仓观察岗"
+		}
+		if err := Transition(ctx, r.pool, c.id, "probe", promoteWhy, liveSw); err != nil {
 			r.rej.Inc("illegal_transition")
 			return err
 		}
@@ -142,27 +161,29 @@ func (r *Runner) promote(ctx context.Context, minH, minNet, maxDD float64, liveS
 		COALESCE((SELECT sum(amount_usd) FROM fin_paper_fill f WHERE f.strategy_id=s.id),0),
 		COALESCE((SELECT p.net_apr FROM fin_proposal p WHERE p.id=s.proposal_ref),0),
 		COALESCE(s.criteria->>'fasttrack','false'),
+		COALESCE(s.criteria->>'evidence_class',''),
 		EXISTS(SELECT 1 FROM fin_position p WHERE p.strategy_ref=s.id AND p.state<>'closed')
 		FROM fin_strategy s WHERE s.state='probe'`)
 	if err != nil {
 		return err
 	}
 	type pc struct {
-		id         int64
-		inst, tmpl string
-		dir        string
-		hours      float64
-		notional   float64
-		net        float64
-		refAPR     float64
-		fasttrack  string
-		openPos    bool
+		id            int64
+		inst, tmpl    string
+		dir           string
+		hours         float64
+		notional      float64
+		net           float64
+		refAPR        float64
+		fasttrack     string
+		evidenceClass string
+		openPos       bool
 	}
 	var pcs []pc
 	for prows.Next() {
 		var c pc
 		if err := prows.Scan(&c.id, &c.inst, &c.tmpl, &c.dir, &c.hours, &c.notional, &c.net, &c.refAPR,
-			&c.fasttrack, &c.openPos); err != nil {
+			&c.fasttrack, &c.evidenceClass, &c.openPos); err != nil {
 			prows.Close()
 			return err
 		}
@@ -183,15 +204,24 @@ func (r *Runner) promote(ctx context.Context, minH, minNet, maxDD float64, liveS
 			}
 			continue
 		}
-		if c.hours < minH || c.net < minNet {
-			continue
+		isCarry := isCarryTrack(c.tmpl, c.evidenceClass)
+		if !isCarry && (c.hours < minH || c.net < minNet) {
+			continue // 方向轨判据未满不晋升（不缺省放行）
 		}
 		if fam, ok := grammar.LookupFamily(c.tmpl); ok && !fam.AcceptsInst(c.inst) {
 			r.rej.Inc("inst_form_mismatch")
 			log.Printf("[lifecycle] #%d probe→live 拦：inst %s 构型不配族 %s 腿构型（工单#15943）", c.id, c.inst, c.tmpl)
 			continue
 		}
-		if ok, why := r.confGate(ctx, c.id, c.tmpl); !ok { // T-0521：置信下界证伪闸（同 paper→probe 径+族分流）
+		if isCarry {
+			// O-70590 收租轨：墙钟/置信下界不适用——真仓执行成本实证
+			//（fin_cashflow 实收 funding_settle 样本数+净捕获稳定性+费率界）。
+			if ok, why := r.carryLiveGate(ctx, c.id, c.notional); !ok {
+				r.rej.Inc("carry_exec_evidence")
+				log.Printf("[lifecycle] #%d probe→live 拦：%s", c.id, why)
+				continue
+			}
+		} else if ok, why := r.confGate(ctx, c.id, c.tmpl); !ok { // T-0521：置信下界证伪闸（同 paper→probe 径+族分流）
 			r.rej.Inc("conf_lb_fail")
 			log.Printf("[lifecycle] #%d probe→live 拦：%s", c.id, why)
 			continue
@@ -234,8 +264,11 @@ func (r *Runner) promote(ctx context.Context, minH, minNet, maxDD float64, liveS
 			log.Printf("[lifecycle] #%d probe→live 拦：形态闸——%s（滞留 probe 待判据面自解/业主处置）", c.id, why)
 			continue // #26436 判例#1：leveraged/funded 未过保证金面审——越本金线已由闸内升件记案
 		}
-		if err := Transition(ctx, r.pool, c.id, "live",
-			"probe 观察窗满+净回报续优+执行径演习绿+委员会开关 true→live 真钱开仓岗", liveSw); err != nil {
+		liveWhy := "probe 观察窗满+净回报续优+执行径演习绿+委员会开关 true→live 真钱开仓岗"
+		if isCarry {
+			liveWhy = "probe 真仓执行成本实证过（收租轨=实收结算样本+净捕获稳定+费率界——O-70590）+执行径演习绿+委员会开关 true→live 真钱开仓岗"
+		}
+		if err := Transition(ctx, r.pool, c.id, "live", liveWhy, liveSw); err != nil {
 			r.rej.Inc("illegal_transition")
 			return err
 		}
