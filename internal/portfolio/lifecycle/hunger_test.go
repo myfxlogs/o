@@ -163,6 +163,10 @@ func (s *stubSensor) ProbeDispatchStale(context.Context) error {
 	return nil
 }
 
+func (s *stubSensor) ProbePositionAttr(context.Context) error {
+	return nil
+}
+
 func (s *stubSensor) ProbeIntakeCap(context.Context) error {
 	return nil
 }
