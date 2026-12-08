@@ -167,6 +167,9 @@ func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
 					return execID, fmt.Errorf("摆渡歧态势禁盲动（clTId=%s）: %w / %v", clTID, terr, qerr)
 				}
 			}
+			// O-70660 在途挂账：摆渡受理→funding 落账间三分量非原子读
+			// 瞬盲根修——币量 NAV 权益读面回加在途额（TTL 自过期）。
+			holdTransit(ctx, d.Pool, "USDT", amt, "dcd_ferry")
 			// O-70620 摆渡竞速根修：摆渡终态确认（直发成/传输败实成）
 			// 后 funding 落账迟滞窗内 avail 未必已含到账额——发单前
 			// 余额确认闸（51736 三连 Insufficient balance 实证：摆渡

@@ -122,14 +122,14 @@ func (c coreService) annualJudgmentDenom(ctx context.Context, start, end time.Ti
 	if snap {
 		tag += annualSnapMark
 	}
-	var nav *float64
-	if err := c.pool.QueryRow(ctx, `SELECT equity FROM md_equity_curve
-		WHERE ccy='NAV' AND ts>now()-interval '48 hours'
-		ORDER BY ts DESC LIMIT 1`).Scan(&nav); err != nil || nav == nil || *nav <= 0 {
+	// O-70660：NAV 回退分母=稳定币量（业主裁 Q2 五分母迁币量——
+	// ccy='NAV' USD 聚合退居展示面；陈分母/零读=不可判让位同旧径）。
+	nav, err := stableQtyNAV(ctx, c.pool)
+	if err != nil || nav <= 0 {
 		return 0, false, tag, 0
 	}
-	p, ok := annualizedPct(net, days, *nav)
-	return p, ok, tag, *nav
+	p, ok := annualizedPct(net, days, nav)
+	return p, ok, tag, nav
 }
 
 // reportAnnualizer fin_report 年化注入面（O-60870——report.Gen 在

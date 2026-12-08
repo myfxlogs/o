@@ -13,7 +13,7 @@ import (
 // 共享库纪律：md_equity_curve/快照行属本包 schema 隔离面（T-0021 testutil），
 // 测试首拍清本表保确定性，收官不删库行。
 
-// ddSeed 净权益场景播种（历史柱行 src='guard_dd_bar'——峰值只读柱行；
+// ddSeed 净权益场景播种（历史柱行 src='guard_dd_qty'——峰值只读柱行；
 // cur 直挂定值权益件，逐值节拍用 newDDRig）。
 func ddSeed(t *testing.T, ctx context.Context, w *Warden, cur float64, hist map[string]float64) {
 	t.Helper()
@@ -23,7 +23,7 @@ func ddSeed(t *testing.T, ctx context.Context, w *Warden, cur float64, hist map[
 	w.AttachEquity(func(ctx context.Context) (float64, error) { return cur, nil })
 	for ago, eq := range hist {
 		if _, err := w.pool.Exec(ctx,
-			`INSERT INTO md_equity_curve(ts,venue,ccy,equity,src) VALUES(now()-$1::interval,'okx','USDT',$2,'guard_dd_bar')`, ago, eq); err != nil {
+			`INSERT INTO md_equity_curve(ts,venue,ccy,equity,src) VALUES(now()-$1::interval,'okx','USDT',$2,'guard_dd_qty')`, ago, eq); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -188,7 +188,7 @@ func TestDDMissingKeysFailClosed(t *testing.T) {
 		t.Fatal("缺键面不得动作（判据不虚构）")
 	}
 	var n int
-	if err := w.pool.QueryRow(ctx, "SELECT count(*) FROM md_equity_curve WHERE src='guard_dd_bar' AND ts>now()-interval '1 hour'").Scan(&n); err != nil || n != 0 {
+	if err := w.pool.QueryRow(ctx, "SELECT count(*) FROM md_equity_curve WHERE src='guard_dd_qty' AND ts>now()-interval '1 hour'").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("缺键面不应落柱行: n=%d", n)
 	}
 }
@@ -210,7 +210,7 @@ func TestDDEquityStaleSkips(t *testing.T) {
 	}
 }
 
-// TestDDBarAppendsCurve 柱行面：收柱前零行、收柱后恰 1 行 src='guard_dd_bar'（append-only）。
+// TestDDBarAppendsCurve 柱行面：收柱前零行、收柱后恰 1 行 src='guard_dd_qty'（append-only）。
 func TestDDBarAppendsCurve(t *testing.T) {
 	ctx, w, _ := setup(t)
 	if _, err := w.pool.Exec(ctx, "DELETE FROM md_equity_curve"); err != nil {
@@ -225,7 +225,7 @@ func TestDDBarAppendsCurve(t *testing.T) {
 	r.close(100)
 	var n int
 	var src string
-	if err := w.pool.QueryRow(ctx, `SELECT count(*),max(src) FROM md_equity_curve WHERE src='guard_dd_bar'`).Scan(&n, &src); err != nil || n != 1 {
+	if err := w.pool.QueryRow(ctx, `SELECT count(*),max(src) FROM md_equity_curve WHERE src='guard_dd_qty'`).Scan(&n, &src); err != nil || n != 1 {
 		t.Fatalf("收柱后柱行=%d err=%v", n, err)
 	}
 }

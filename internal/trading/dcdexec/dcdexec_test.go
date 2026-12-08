@@ -252,6 +252,13 @@ func TestDcdExecTradingSelfSufficientSkipsRedeem(t *testing.T) {
 	if v.tradeCalls != 1 {
 		t.Fatalf("DcdTrade 应被调一次: %d", v.tradeCalls)
 	}
+	// O-70660：摆渡受理→在途挂账落 fin_transit_hold（币量 NAV 读面
+	// 回加源——瞬盲归零件；until>now() 未到期=在途窗覆盖）。
+	var holds int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_transit_hold
+		WHERE ccy='USDT' AND amt=70.01 AND until>now()`).Scan(&holds); err != nil || holds != 1 {
+		t.Fatalf("在途挂账应恰 1 行未到期: holds=%d err=%v", holds, err)
+	}
 }
 
 // 锚⑥：trading 部分覆盖——tradAvail=50<amt=70.01→Redeem 只收缺口

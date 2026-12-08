@@ -12,6 +12,8 @@ import (
 	"log"
 	"strconv"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"o/internal/ledger"
 	"o/internal/trading/okxexec"
 )
@@ -105,6 +107,7 @@ func (w *Worker) transfer(ctx context.Context, ccy string, amt float64, from, to
 		if transID != "" {
 			log.Printf("[earn] transfer 成 clTId=%s transId=%s amt=%.8f", clTID, transID, amt)
 		}
+		holdTransit(ctx, w.pool, ccy, amt, "earn_"+from+"_"+to)
 		return txMoved, nil
 	}
 	var ae *okxexec.APIError
@@ -115,6 +118,7 @@ func (w *Worker) transfer(ctx context.Context, ccy string, amt float64, from, to
 	state, serr := w.api.AssetTransferState(ctx, ccy, clTID)
 	switch {
 	case serr == nil && state == transferTxSuccess:
+		holdTransit(ctx, w.pool, ccy, amt, "earn_"+from+"_"+to+"_arb")
 		return txMoved, nil // 传输名败实成——定真态放行
 	case serr == nil && state == transferTxFailed:
 		return txFailed, fmt.Errorf("transfer state=failed（clTId=%s）: %w", clTID, err)
@@ -210,4 +214,21 @@ func parseAmt(s string) float64 {
 	}
 	f, _ := strconv.ParseFloat(s, 64)
 	return f
+}
+
+// holdTransit O-70660 在途划转挂账（fin_transit_hold）——币量本位
+// NAV 权益读面回加源：划转受理→对端落账间三分量非原子读瞬盲结构性
+// 归零。TTL 自过期+写入方顺带清场（until<now()-1d 摊销 DELETE）——漏判向非误杀向（O-70650 同哲学）。
+func holdTransit(ctx context.Context, pool *pgxpool.Pool, ccy string, amt float64, note string) {
+	if pool == nil || amt <= 0 {
+		return
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_transit_hold(ccy,amt,until,note)
+		VALUES($1,$2,now()+interval '120 seconds',$3)`, ccy, amt, note); err != nil {
+		log.Printf("WARN [earn] 在途挂账写败 %s %.4f: %v", ccy, amt, err)
+		return
+	}
+	// 终态径（fin_surface_lifecycle 登记）：过期行顺带清场——低频
+	// 划转摊销 DELETE，活窗行率=并发在途数≈个位。
+	_, _ = pool.Exec(ctx, `DELETE FROM fin_transit_hold WHERE until < now()-interval '1 day'`)
 }
