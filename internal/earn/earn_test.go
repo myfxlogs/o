@@ -19,6 +19,7 @@ type fakeAPI struct {
 	redeemErr, purchaseErr, transferErr, stateErr error
 	transferReject                                *okxexec.APIError // venue 业务终拒（T-0059：txFailed 直返禁仲裁）
 	transferState                                 string            // 非""=传输败后按 clTId 查得此态
+	btcFund, btcTrad                              float64           // O-70630：BTC 户可用余（funding/trading）
 	balance                                       float64
 	balOverride                                   string // 非""=SavingsBalance 原文覆写（⑦锚：pendingAmt 在途形）
 	redeems, purchases, stateQueries              []float64
@@ -52,6 +53,21 @@ func (f *fakeAPI) AssetTransferState(ctx context.Context, ccy, clTID string) (st
 		return "", f.stateErr
 	}
 	return f.transferState, nil
+}
+
+// O-70630 VenueAPI 扩缝桩（BTC 臂备付现读——funding/trading 户 BTC
+// 可用余注入；他币恒零本测面不触）。
+func (f *fakeAPI) FundingAvail(_ context.Context, ccy string) (float64, error) {
+	if ccy == "BTC" {
+		return f.btcFund, nil
+	}
+	return 0, nil
+}
+func (f *fakeAPI) TradingAvailBal(_ context.Context, ccy string) (float64, error) {
+	if ccy == "BTC" {
+		return f.btcTrad, nil
+	}
+	return 0, nil
 }
 
 // setupW 装配 worker（迁移+键播种+fake 注入）。

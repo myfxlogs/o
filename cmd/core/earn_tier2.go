@@ -23,6 +23,7 @@ func wireEarnTier2(w *earn.Worker, pool *pgxpool.Pool, gate *risk.Gate, cli dcde
 	w.AttachTier2Open(func(ctx context.Context, s earn.Tier2Spec) (int64, error) {
 		return dcdexec.Open(ctx, dcdexec.Deps{Pool: pool, Gate: gate, Redeem: w.RedeemToTrading}, cli,
 			dcdexec.Spec{StrategyRef: s.StrategyRef, Venue: "okx", InstID: s.ProductID,
-				Direction: s.Direction, Template: s.Template, NotionalUSD: s.NotionalUSD})
+				Direction: s.Direction, Template: s.Template, NotionalUSD: s.NotionalUSD,
+				NotionalSz: s.NotionalSz}) // O-70630：BTC 臂币本位名义透传（空=USDT 旧径）
 	})
 }
