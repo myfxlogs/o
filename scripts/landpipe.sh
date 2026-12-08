@@ -50,6 +50,23 @@
 #   未含重试 3 拍×10s 再 die，同⑨ bind fetch 重试径；远端可见
 #   性传播延迟+瞬断常态，单次对拍即死=可用性自残。簿记仍只在
 #   对拍实证后落——重试不改 WOUND③ 语义只消瞬断假死。
+# O-70550 落地守卫 autopilot——机械异常自助层（业主令 2026-12-08，
+#   证=12-07~08 直部署潮外席人肉五烧：验证死手动重启×3/顶牛手动
+#   rebase×5/迁移号撞车拆弹×1/脏树免疫trailer补办×2/pkill自杀×3，
+#   机械异常占落地工作量80%）：
+#   ⑬顶牛自闭环——末刻resync 上界耗尽不再裸 die 让位：escalate
+#     升件带 diff 摘要（master 漂移面三点差集），语义裁决仍归人；
+#   ⑭迁移号中央预约——fin_mig_alloc 分配表（fin_0361）+
+#     scripts/mig_alloc.sh 单语句原子取号，撞车源头消失；
+#   ⑮验证死自动重跑——check_all 进程亡无判词无戳（被杀/OOM/
+#     外部 pkill——rc≠0 且 log 无 ❌/✅ [check-all] 终判行）自动
+#     重跑，上限 O_LP_VERIFY_RERUN=2 防死循环；真红判词直通不重跑；
+#   ⑯脏树/免疫trailer 验前预检——git status --porcelain 非空
+#     或 check_immune 红即拒即报，把闸红从验证末端（check_all
+#     全谱 ~30min 后才见）提到动手前；
+#   ⑰直部署径自动消化——--digest 模式：扫 ops_event 收口绑定行
+#     lane=direct 最新者，预检（已落地/支尖漂移/复审缺/尝试预算/
+#     败因分类）后串行唤起本件全链——收口落账→无人接力自转。
 #
 # 边界：本件=会话道（lane=direct 显式声明）专属机械链——lane=train
 # 归 land_queue 列车、lane 未声明 fail-closed 拒；复审过要件沿用
@@ -59,21 +76,33 @@
 # 冲突即 abort+停报+升件，不自动瞎合。
 #
 # 用法：scripts/landpipe.sh <票号> <收口sha40> [--no-deploy]
+#       scripts/landpipe.sh --digest [--dry-run] [--max N]
 #   rc0=全链落成（deploy=ok|skipped）；rc2=已落成但部署段败；
 #   rc1=链断于落成前（步态见 result 文件+ops_event 分步行）。
+#   --digest=直部署径收口行自动消化拍（o-landpipe-digest.timer 驱；
+#   每票串行唤起本件同径——预检不过跳过不烧验证）。
 # 桩测缝：O_LP_REPO/O_LP_PSQL/O_LP_DSN/O_LP_ENVF/O_LP_CHECK_ALL/
 #   O_LP_PUSH/O_LP_WT/O_LP_LOCK/O_LP_DEPLOY/O_LP_SG/O_LP_SSH/
 #   O_LP_RESULT_DIR/O_LP_SKIP_REVIEW=1（桩测旁路复审闸）/
 #   O_LP_LOGDIR（证据链日志根，缺省 $RDIR/landpipe-<票>-logs）/
 #   O_LP_FETCH（bind fetch 命令串，缺省 git fetch origin -q --prune）/
 #   O_LP_LSREMOTE（push 后 ls-remote 对拍命令串，缺省 git ls-remote
-#   origin master）/O_LP_LSREMOTE_SLEEP（对拍重试间隔秒，缺省10）。
+#   origin master）/O_LP_LSREMOTE_SLEEP（对拍重试间隔秒，缺省10）/
+#   O_LP_VERIFY_RERUN（验证死重跑上限，缺省2）/O_LP_VERIFY_RERUN_SLEEP
+#   （重跑间隔秒，缺省5）/O_LP_DIGEST_MAX（digest 单拍票数上限，
+#   缺省3）/O_LP_DIGEST_ATTEMPTS（同票同 sha 自动尝试上限，缺省3）/
+#   O_LP_DIGEST_LOCK（digest 单飞锁，缺省 /tmp/o-landpipe-digest.lock）/
+#   O_LP_DIGEST_BEAT_S（LPDIG headless beat 间隔秒，缺省60）。
 set -uo pipefail
 
+DIGEST=0
+if [ "${1:-}" = "--digest" ]; then DIGEST=1; shift; fi
 TICKET=${1:-}
 SHA_IN=${2:-}
 NODEPLOY=0
+LP_SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/$(basename "${BASH_SOURCE[0]}") # tolerate: cd 败=相对径——子件唤起仍在 $REPO 内自洽
 for a in "$@"; do [ "$a" = "--no-deploy" ] && NODEPLOY=1; done
+[ "$DIGEST" = 1 ] && { TICKET=""; SHA_IN=""; } # digest 旗标占 $1——归一空票防 LOGDIR/LOCK 名污染
 say() { echo "[landpipe] $*"; }
 wt_busy() { local p c; for p in /proc/[0-9]*/cwd; do c=$(readlink "$p" 2>/dev/null) || continue; case "$c" in "$1"|"$1"/*) return 0;; esac; done; return 1; }
 # 残壳自清理（O-70370⑥）：die/终态统一收工树——wt 拆+注册表
@@ -101,12 +130,15 @@ die() { # $1=步名 $2=因由——终态物化三件套（result+ops_event+stde
 }
 
 # ── 0 参数闸（缺参/形坏=立即显式红——WOUND④静默死根修面）──────────
-[ -n "$TICKET" ] && [ -n "$SHA_IN" ] \
-	|| { echo "❌ [landpipe] 用法: landpipe.sh <票号> <收口sha40> [--no-deploy]" >&2; exit 2; }
-printf '%s' "$TICKET" | grep -qE '^O-[0-9]+$' \
-	|| { echo "❌ [landpipe] 票号形坏: $TICKET（要 O-<数字>）" >&2; exit 2; }
-printf '%s' "$SHA_IN" | grep -qE '^[0-9a-f]{40}$' \
-	|| { echo "❌ [landpipe] sha 形坏: ${SHA_IN:0:20}（要 40hex 全 sha）" >&2; exit 2; }
+#    --digest 模式无票参——候选票由 lp_digest 自扫 ops_event 回执面。
+if [ "$DIGEST" != 1 ]; then
+	[ -n "$TICKET" ] && [ -n "$SHA_IN" ] \
+		|| { echo "❌ [landpipe] 用法: landpipe.sh <票号> <收口sha40> [--no-deploy] | --digest [--dry-run] [--max N]" >&2; exit 2; }
+	printf '%s' "$TICKET" | grep -qE '^O-[0-9]+$' \
+		|| { echo "❌ [landpipe] 票号形坏: $TICKET（要 O-<数字>）" >&2; exit 2; }
+	printf '%s' "$SHA_IN" | grep -qE '^[0-9a-f]{40}$' \
+		|| { echo "❌ [landpipe] sha 形坏: ${SHA_IN:0:20}（要 40hex 全 sha）" >&2; exit 2; }
+fi
 
 REPO="${O_LP_REPO:-/opt/o}"
 ENVF="${REPORT_ENV_FILE:-${O_LP_ENVF:-/opt/o-research/env}}"
@@ -121,12 +153,12 @@ SSH="${O_LP_SSH:-ssh}"
 FETCH="${O_LP_FETCH:-git fetch origin -q --prune}"
 LSREMOTE="${O_LP_LSREMOTE:-git ls-remote origin master}"
 WTBASE="${O_LP_WT:-/tmp/o-landpipe}"
-LOCK="${O_LP_LOCK:-/tmp/o-landpipe-$TICKET.lock}"
+LOCK="${O_LP_LOCK:-/tmp/o-landpipe-${TICKET:-digest}.lock}"
 RDIR="${O_LP_RESULT_DIR:-/tmp}"
-LOGDIR="${O_LP_LOGDIR:-$RDIR/landpipe-$TICKET-logs}"
+LOGDIR="${O_LP_LOGDIR:-$RDIR/landpipe-${TICKET:-digest}-logs}"
 WT="" # tolerate: die 早于 §2 建树——lp_cleanup 空值即跳
 mkdir -p "$RDIR" "$LOGDIR" 2>/dev/null || true # tolerate: 建败=/tmp 恒在案或 res/log 写败降级 stdout
-res_path() { echo "$RDIR/landpipe-$TICKET.result"; }
+res_path() { echo "$RDIR/landpipe-${TICKET:-digest}.result"; }
 RES="$(res_path)"
 BR_SAFE_RE='^[A-Za-z0-9][A-Za-z0-9._/-]*$'
 STAMP_FRESH_S=14400 # 4h——pre-push 6h 窗留 2h 余量（deploypipe 5h 同族取严）
@@ -144,6 +176,207 @@ ops_row() { # $1=note尾——seat=落地件 event=落地 同 deploypipe/land_qu
 sqlq() { printf '%s' "$1" | sed "s/'/''/g"; }
 q() { [ -n "$DSN" ] || return 0; "$PSQL" "$DSN" -qAt -c "$1" 2>/dev/null; }
 bre_esc() { printf '%s' "$1" | sed 's/[][\\.*^$()+?{}|]/\\&/g'; }
+
+# ── O-70550 autopilot 件：验证死重跑径+直部署径自动消化 ──────────
+# lp_run_check_all —— check_all 唤起+验证死自愈（⑮）：
+#   rc≠0 且日志无 ✅/❌ [check-all] 终判行=进程亡无判词（被杀/
+#   OOM/外部 pkill——机械死非码红）→自动重跑，上限 O_LP_VERIFY_
+#   RERUN=2；终判在=真红真绿直通不重跑（重跑不掩码码红）。败因
+#   取末跑日志 LP_CA_LOG（rerun 分件不覆写——证据链不断）。
+LP_CA_LOG=""
+lp_run_check_all() { # $1=日志基名（check_all/check_all.resync）
+	local base="$1" attempt=0 max="${O_LP_VERIFY_RERUN:-2}" log
+	while :; do
+		attempt=$((attempt+1))
+		if [ "$attempt" -eq 1 ]; then log="$LOGDIR/$base.log"; else log="$LOGDIR/$base.log.rerun$attempt"; fi
+		LP_CA_LOG="$log"
+		( cd "$WT" && bash -c "$CHECK_ALL" ) >"$log" 2>&1 && return 0
+		# 终判行在=check_all 自身判完——机械死与码红分流只认判词不认 rc
+		grep -qE '✅ \[check-all\]|❌ \[check-all\]' "$log" 2>/dev/null && return 1
+		[ "$attempt" -le "$max" ] || { say "❌ check_all 连死${attempt}跑无判词——真死非瞬死让位人工（上限重跑$max）log=$log"; return 1; }
+		say "⚠️ check_all 进程亡无判词（第${attempt}跑）——自动重跑第$((attempt+1))跑（上限$max）log=$log"
+		sleep "${O_LP_VERIFY_RERUN_SLEEP:-5}"
+	done
+}
+
+# lp_digest —— 直部署径收口行自动消化拍（⑰）：
+#   候选=ops_event 收口绑定行（完工系事件词+席∉复审/落地件）每票
+#   最新一行，lane=direct 且支名/sha 齐者；逐票机械预检不过即跳
+#   （不写 spawn 行不烧验证）：grace 窗/已落地祖先/支尖漂移/复审
+#   缺/尝试预算尽/败因终态/在途锁。过检者串行唤起本件同径全链——
+#   「收口落账→无人接力自转」的消化面；语义例外（合冲突/绑定漂移/
+#   lane 非 direct）仍由 landpipe die+escalate 人工裁决——digest
+#   只把「该跑没跑」从人肉接力收回机械拍，不越权替判。
+lp_digest() {
+	local dry=0 dmax="${O_LP_DIGEST_MAX:-3}" attmax="${O_LP_DIGEST_ATTEMPTS:-3}" grace="${O_LP_DIGEST_GRACE_S:-120}"
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--dry-run) dry=1; shift;;
+			--max) dmax="${2:-$dmax}"; shift 2;;
+			*) shift;;
+		esac
+	done
+	case "$dmax" in ''|*[!0-9]*) dmax=3;; esac
+	case "$attmax" in ''|*[!0-9]*) attmax=3;; esac
+	case "$grace" in ''|*[!0-9]*) grace=120;; esac
+	say "═══ digest 拍起跑 dry=$dry max=$dmax attmax=$attmax grace=${grace}s self=$LP_SELF ═══"
+	local dlock="${O_LP_DIGEST_LOCK:-/tmp/o-landpipe-digest.lock}"
+	exec 8>"$dlock" 2>/dev/null || { say "❌ digest 锁不可开 $dlock——让位"; return 1; }
+	flock -n 8 || { say "他 digest 实例在途——让位（锁=$dlock）"; return 0; }
+	# LPDIG headless beat——timer 起跑=单元活证（LANDQ/UNITW 同构）；
+	# beat 环挂 digest 父壳存活续搏：串行子件 landpipe 长跑期照产
+	# 不假死；父亡（含 SIGKILL 孤儿化）kill -0 探得即自灭不留伪活证。
+	LP_DIGEST_PID=$$
+	# beat 子壳三防：①exec 闭 fd8/9——后代（含 sleep 孤儿）不持 digest
+	# 锁不堵下拍 flock；②stdout/stderr→/dev/null——孤儿不占调用方管道
+	# （$( ) 命令替换须全 fd 关闭才返回，曾致 dry-run 假死）；③sleep
+	# &+wait+TERM trap 连坐——kill beat 壳时 sleep 同灭不留 3600s 尸。
+	( SLP=""; trap '[ -n "$SLP" ] && kill "$SLP" 2>/dev/null; exit 0' TERM INT
+	  exec 8>&- 9>&- >/dev/null 2>&1
+	  while kill -0 "$LP_DIGEST_PID" 2>/dev/null; do
+		[ -n "$DSN" ] && "$PSQL" "$DSN" -qAt -c "INSERT INTO ops_headless(ticket,seat,state,last_activity)
+			VALUES('LPDIG','落地件','alive',now())
+			ON CONFLICT (ticket) DO UPDATE SET seat=EXCLUDED.seat,state=EXCLUDED.state,last_activity=now(),updated_at=now()" >/dev/null 2>&1
+		sleep "${O_LP_DIGEST_BEAT_S:-60}" & SLP=$!
+		wait "$SLP" 2>/dev/null; SLP=""
+	done ) &
+	LP_BEAT_PID=$!
+	trap 'kill "$LP_BEAT_PID" 2>/dev/null || true' EXIT # tolerate: beat 已自灭/未起=kill 空打不阻退
+	# 账面可达闸——候选面=账内事实，psql 不可达=不可知 fail-closed
+	[ -n "$DSN" ] && [ -n "$(q 'SELECT 1')" ] \
+		|| { say "❌ digest 账面不可达（DSN/psql）——fail-closed 本拍让位"; return 1; }
+	cd "$REPO" 2>/dev/null || { say "❌ digest 仓径不可达 $REPO"; return 1; }
+	bash -c "$FETCH" >/dev/null 2>&1 \
+		|| { sleep 3; bash -c "$FETCH" >/dev/null 2>&1; } \
+		|| { say "❌ digest fetch 败×2——远端实态不可知本拍让位"; return 1; }
+	# 候选扫描——每票最新收口系行（id DESC 取首）FIFO id ASC 消化；
+	# cid=收口行 id 作「本 sha 活动窗」下界（旧 sha 历史行不污染判读）。
+	# stderr 落盘——空集=常态零候选，语法错/库面异常须可辨（静默死防）。
+	local cand
+	cand=$("$PSQL" "$DSN" -qAt -c "SELECT ticket,br,bsha,lane,epoch_ts,cid FROM (
+		SELECT 'O-'||tn AS ticket,
+			substring(note from '支=([A-Za-z0-9._/-]+)') AS br,
+			COALESCE(substring(note from '@ sha=([0-9a-f]{40})'),
+				 substring(note from ' sha=([0-9a-f]{40})'),
+				 substring(note from '尖=([0-9a-f]{40})')) AS bsha,
+			substring(note from 'lane=([a-z]+)') AS lane,
+			extract(epoch from ts)::bigint AS epoch_ts, id AS cid
+		FROM (
+			SELECT DISTINCT ON (tn) tn, ts, note, id FROM (
+				SELECT e.id, e.ts, e.note,
+					COALESCE(substring(e.ticket from '^(?:O-|工单#)?([0-9]+)$'),
+						substring(e.note from '\\[施工收口:O-([0-9]+)\\]'),
+						substring(e.note from '工单#([0-9]+)'),
+						substring(e.note from 'O-([0-9]+)([^0-9]|$)')) AS tn
+				FROM ops_event e
+				WHERE e.seat NOT IN ('复审席','落地件')
+				  AND (e.event ~ '完工|候审|施工收口|工单完工|回执'
+				       OR e.note ~ '^.{0,40}(完工回执|完工推支候审|候审回执|施工收口)')
+				  AND e.ts > now() - interval '30 days'
+			) x WHERE tn ~ '^[0-9]+$'
+			ORDER BY tn, id DESC
+		) y
+	) z ORDER BY cid ASC /* lp:digest:cand */" 2>"$LOGDIR/digest-scan.err")
+	[ ! -s "$LOGDIR/digest-scan.err" ] || say "⚠️ digest 候选查询 stderr 非空——查 $LOGDIR/digest-scan.err（空集或为语法/库面异常）"
+	local spawned=0 skipped=0 now_s tid br bsha lane ets cid
+	now_s=$(date +%s)
+	while IFS='|' read -r tid br bsha lane ets cid; do
+		[ -n "$tid" ] || continue
+		printf '%s' "$tid" | grep -qE '^O-[0-9]+$' || continue
+		case "$ets" in ''|*[!0-9]*) ets=0;; esac
+		case "$cid" in ''|*[!0-9]*) cid=0;; esac
+		# 预检① lane=direct——train 归列车/未声明 fail-closed（bind 同判据预滤）
+		if [ "$lane" != "direct" ]; then say "跳 $tid——lane=${lane:-未声明} 非 direct"; skipped=$((skipped+1)); continue; fi
+		[ -n "$br" ] && [ -n "$bsha" ] || { say "跳 $tid——支名/sha 绑定缺（br=${br:-?} sha=${bsha:-?}）"; skipped=$((skipped+1)); continue; }
+		printf '%s' "$bsha" | grep -qE '^[0-9a-f]{40}$' || { say "跳 $tid——sha 形坏 ${bsha:0:12}"; skipped=$((skipped+1)); continue; }
+		printf '%s' "$br" | grep -qE "$BR_SAFE_RE" || { say "跳 $tid——支名字符集外 $br"; skipped=$((skipped+1)); continue; }
+		# grace 窗——收口未满即跳（会话手动接力期不抢跑；落地后祖先判自滤）
+		[ $((now_s - ${ets:-0})) -ge "$grace" ] || { say "跳 $tid——收口 grace 窗内（age=$((now_s-${ets:-0}))s<${grace}s）"; skipped=$((skipped+1)); continue; }
+		# 预检② 已落地——祖先判（landed 簿记后自滤；sha 对象缺席=支未取跳过）
+		git merge-base --is-ancestor "$bsha" origin/master 2>/dev/null && { say "跳 $tid——已落地（尖 ∈ origin/master）"; skipped=$((skipped+1)); continue; }
+		git cat-file -e "$bsha^{commit}" 2>/dev/null || { say "跳 $tid——sha 非本地对象（支未取/GC）"; skipped=$((skipped+1)); continue; }
+		# 预检③ 支尖绑定——landpipe bind 同判据预滤（本地支优先于 origin 支）
+		local btip
+		btip=$(git rev-parse --verify -q "refs/heads/$br" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$br" 2>/dev/null || true) # tolerate: 双缺=空串落下行判拒（支尖漂移跳因）
+		[ "$btip" = "$bsha" ] || { say "跳 $tid——支尖漂移 tip=${btip:-无}≠收口sha（等新收口行）"; skipped=$((skipped+1)); continue; }
+		# 预检④ 复审过祖先预检——无复审不烧 check_all（landpipe step5 同判据预滤）
+		local rok=0 rs BRE
+		BRE=$(bre_esc "$br")
+		for rs in $(q "SELECT DISTINCT substring(note from 'sha=([0-9a-f]{40})') FROM ops_event /* lp:digest:rok */
+			WHERE note ~ '^复审过[[:space:]]*sha=[0-9a-f]{40}'
+			AND note ~ '${BRE}([^0-9A-Za-z/_-]|\$)'"); do
+			git merge-base --is-ancestor "$rs" "$bsha" 2>/dev/null && { rok=1; break; }
+		done
+		[ "$rok" = 1 ] || { say "跳 $tid——复审过未在案/非支尖祖先（等复审席）"; skipped=$((skipped+1)); continue; }
+		# 预检⑤ 尝试预算+spawn 水位——同票同 sha 自动尝试上限（预算尽升件一次，
+		# escalate 前缀 24h 去重兜底不刷屏）；smax=末次 spawn 行 id 作败因窗界。
+		local att smax _av
+		_av=$(q "SELECT count(*),COALESCE(max(id),0) FROM ops_event /* lp:digest:att */
+			WHERE seat='落地件' AND ticket='$tid' AND note ~ 'landpipe_digest'
+			AND note ~ 'sha=$bsha'")
+		att=${_av%%|*}; smax=${_av##*|}
+		case "$att" in ''|*[!0-9]*) att=0;; esac
+		case "$smax" in ''|*[!0-9]*) smax=0;; esac
+		if [ "$att" -ge "$attmax" ]; then
+			say "跳 $tid——自动尝试预算尽 att=$att≥$attmax（等人工/新收口行）"
+			bash "$REPO/scripts/cognition/escalate.sh" '探测席' '' '部署' \
+				"landpipe_digest_budget_${tid}" "部署/landpipe_digest_budget/$tid" \
+				"landpipe_digest $tid sha=${bsha:0:12} 自动尝试$attmax拍尽仍未落地——末态见 ops_event 分步行，人工裁决/新收口重置预算" \
+				>/dev/null 2>&1 || true # tolerate: 升件末环——写败无二级径
+			skipped=$((skipped+1)); continue
+		fi
+		# 预检⑥ 败因终态——本 sha 活动窗（cid∨末次 spawn 行 id 之后）末行
+		# landpipe 步态=fail 且因由属人工裁决类→不再自动重试（语义例外保留：
+		# 合冲突/绑定漂移/lane 拒——digest 不替人判）。窗界防旧 sha 败因误杀新 sha。
+		local thr last
+		thr=$(( ${cid:-0} > smax ? ${cid:-0} : smax ))
+		last=$(q "SELECT note FROM ops_event /* lp:digest:last */
+			WHERE seat='落地件' AND note ~ '^landpipe $tid ' AND id > $thr
+			ORDER BY id DESC LIMIT 1")
+		if printf '%s' "$last" | grep -q 'state=fail'; then
+			case "$last" in
+				*合冲突*|*收口sha漂移*|*支尖漂移*|*无支名/sha*|*非\ direct*|*字符集外*|*仓径不可达*)
+					say "跳 $tid——败因属人工裁决类不自动重试：${last:0:120}"; skipped=$((skipped+1)); continue;;
+			esac
+		fi
+		# 预检⑦ 在途锁——landpipe 单飞锁探占即放（子件自取同径锁；
+		# 在途=本拍让位不烧 spawn 预算）
+		local tlock="${O_LP_LOCK:-/tmp/o-landpipe-$tid.lock}"
+		( exec 8>"$tlock"; flock -n 8 ) 2>/dev/null \
+			|| { say "跳 $tid——landpipe 在途（锁=$tlock）"; skipped=$((skipped+1)); continue; }
+		[ "$dry" = 1 ] && { say "DRY 可消化 $tid br=$br 尖=${bsha:0:12} att=$((att+1))/$attmax"; spawned=$((spawned+1)); [ "$spawned" -ge "$dmax" ] && break; continue; }
+		# digest_spawn 落账行——attempt 计数+审计（ticket 列=票号，
+		# note 载 landpipe_digest+sha 全值=预算判据键）
+		local dnote
+		dnote=$(printf 'landpipe_digest 启 sha=%s attempt=%s br=%s——直部署径自动消化(O-70550)收口无人接力自转' "$bsha" "$((att+1))" "$br" | sed "s/'/''/g")
+		"$PSQL" "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
+			VALUES('落地件','落地','$tid','$dnote')" >/dev/null 2>&1 \
+			|| say "⚠️ digest_spawn 行写败 $tid——仍唤起（预算按账面行计或少计一拍）"
+		say "▶ 消化 $tid br=$br 尖=${bsha:0:12}（attempt=$((att+1))/$attmax）"
+		local dlog="$LOGDIR/digest-$tid.log" xrc=0
+		local cargs=("$tid" "$bsha")
+		[ "$NODEPLOY" = 1 ] && cargs+=(--no-deploy)
+		bash "$LP_SELF" "${cargs[@]}" >"$dlog" 2>&1 || xrc=$?
+		say "■ $tid landpipe rc=$xrc log=$dlog"
+		spawned=$((spawned+1))
+		[ "$spawned" -ge "$dmax" ] && { say "单拍上限 $dmax 已满——余票下拍续消化"; break; }
+	done <<< "$cand"
+	say "═══ digest 拍讫 spawned=$spawned skipped=$skipped ═══"
+	# 拍级簿记行——消化账一眼（spawn>0 才落，空拍不刷账；ticket=LPDIG
+	# 与分票 spawn 行 ticket=O-N 分域——预算查询天然不混）
+	if [ "$spawned" -gt 0 ] && [ "$dry" != 1 ] && [ -n "$DSN" ]; then
+		local snote
+		snote=$(printf 'landpipe_digest 拍讫 spawned=%s skipped=%s max=%s——直部署径自动消化(O-70550)' "$spawned" "$skipped" "$dmax" | sed "s/'/''/g")
+		"$PSQL" "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
+			VALUES('落地件','落地','LPDIG','$snote')" >/dev/null 2>&1 || true # tolerate: 拍级行写败=分票 spawn 行在案兜底
+	fi
+	return 0
+}
+
+if [ "$DIGEST" = 1 ]; then
+	lp_digest "$@"
+	exit $?
+fi
 
 exec 9>"$LOCK"
 flock -n 9 || { echo "❌ [landpipe] 他实例在途——让位（锁=$LOCK）" >&2; exit 1; }
@@ -230,6 +463,22 @@ git worktree add --detach "$WT" "$SHA_IN" >"$LOGDIR/wt.log" 2>&1 \
 	|| die sync "bootstrap_worktree 败——gen/dist 缺则 check_all 必炸 log=$LOGDIR/bootstrap.log"
 res_line wt ok "$WT"
 
+# ── 2b 验前预检（O-70550⑯）——脏树/免疫trailer 把闸红从验证末端
+#    （check_all 全谱跑完才 fail，~30min 白烧）提到动手前：WT 脏=
+#    戳键 HEAD sha 而测面含未提交件（check_all 尾闸同判据）；免疫
+#    触件缺「免疫件:」trailer=check_immune 中段闸红——两判均秒级，
+#    先死后验不烧全谱。判据与 check_all 内嵌闸逐字同（WT 内跑本树
+#    副本——与 verify 段所验同一份判官）。
+PC_DIRTY=$(cd "$WT" && git status --porcelain 2>/dev/null | head -5 | paste -sd'|' -) # tolerate: git 败=空串→判净
+[ -z "$PC_DIRTY" ] \
+	|| die precheck "工树脏（porcelain 非空：$PC_DIRTY）——check_all 戳闸同判据拒盖戳，先清树再验"
+if ! ( cd "$WT" && bash scripts/check_immune.sh >"$LOGDIR/immune-pre.log" 2>&1 ); then
+	ICFL=$(grep -E '❌' "$LOGDIR/immune-pre.log" 2>/dev/null | tail -3 | paste -sd'|' -) # tolerate: 败=空串不阻
+	die precheck "免疫件 trailer 缺——触面 commit 未宣告「免疫件:」（check_immune 同判据预检）log=$LOGDIR/immune-pre.log fail=${ICFL:-?}"
+fi
+res_line precheck ok "dirty=0 immune=ok"
+ops_row "step=precheck state=ok"
+
 # ── 3 同步：origin/master 非 TIP 祖先→merge --no-ff（冲突即停报）───
 M="$SHA_IN"
 if ! git merge-base --is-ancestor origin/master "$SHA_IN" 2>/dev/null; then
@@ -265,8 +514,9 @@ if [ -f "$STAMP" ]; then
 fi
 if [ "$_sage" -gt "$STAMP_FRESH_S" ]; then
 	[ -n "$GD" ] && rm -f "$STAMP" 2>/dev/null || true # tolerate: 删败=check_all 戳域锁内复用旧戳下拍重估
-	( cd "$WT" && bash -c "$CHECK_ALL" >"$LOGDIR/check_all.log" 2>&1 ) \
-		|| { CFL=$(grep -E 'FAIL|✗|❌' "$LOGDIR/check_all.log" 2>/dev/null | tail -3 | paste -sd'|' -); die verify "check_all 红（wt=$WT M=${M:0:12}）log=$LOGDIR/check_all.log fail=${CFL:-?}——闸不过不落地"; }
+	# O-70550③验证死自愈——进程亡无判词自动重跑（上限2），真红判词直通
+	lp_run_check_all check_all \
+		|| { CFL=$(grep -E 'FAIL|✗|❌' "$LP_CA_LOG" 2>/dev/null | tail -3 | paste -sd'|' -); die verify "check_all 红/死尽（wt=$WT M=${M:0:12}）log=$LP_CA_LOG fail=${CFL:-?}——闸不过不落地"; }
 fi
 [ -n "$GD" ] && [ -f "$STAMP" ] \
 	|| die verify "裸戳缺席 $STAMP——check-green-<全sha> 精确路径判据（禁 glob：.mode 中途件不算戳）"
@@ -296,8 +546,19 @@ while :; do
 	git fetch origin master -q 2>/dev/null || true # tolerate: fetch败=沿用旧ref——push远端自拒兜底
 	if ! git merge-base --is-ancestor origin/master "$M" 2>/dev/null; then
 		LP_RESYNC=$((LP_RESYNC+1))
-		[ "$LP_RESYNC" -le 3 ] \
-			|| die push "末刻resync第${LP_RESYNC}拍窗内master持续漂移——让位人工"
+		if [ "$LP_RESYNC" -gt 3 ]; then
+			# O-70550①顶牛自闭环——上界耗尽不再裸 die 让位：升件带 master
+			# 漂移 diff 摘要（三点差集 merge-base(M,origin/master)→master=
+			# 窗内新增面），语义裁决仍归人/唤知；escalate 前缀 24h 去重
+			# 兜底不刷屏。digest 败因分类不收「持续漂移」——属机械可重试
+			# 但拍内上界已封顶，升件后等人工/下拍重试。
+			DRIFT_SUM=$(git -c core.quotepath=false -C "$WT" diff --stat "$M"...origin/master 2>/dev/null | tail -8 | paste -sd'|' -) # tolerate: diff 败=空串→?兜底
+			bash "$REPO/scripts/cognition/escalate.sh" '探测席' '' '部署' \
+				"landpipe_resync_exhausted_${TICKET}" "部署/landpipe_resync_exhausted/$TICKET" \
+				"landpipe $TICKET 支=$BR 尖=${SHA_IN:0:12} 末刻resync第${LP_RESYNC}拍窗内master持续漂移超限——diff摘要=${DRIFT_SUM:-?}——语义裁决归会话/唤知" \
+				>/dev/null 2>&1 || true # tolerate: 升件末环——写败无二级径
+			die push "末刻resync第${LP_RESYNC}拍窗内master持续漂移已升件 landpipe_resync_exhausted_${TICKET}（diff=${DRIFT_SUM:-?}）——让位人工"
+		fi
 		OLD_M=$M
 		if ( cd "$WT" && git merge --no-ff -m "merge: landpipe $TICKET——末刻resync origin/master（O-70380窗内漂移共存根修）
 前尖=$OLD_M；verify窗内master前进致ff断——merge --no-ff保原尖为祖先
@@ -323,8 +584,9 @@ while :; do
 			res_line resync ok "态势页漂移戳随树迁 old=${OLD_M:0:12} M=${M:0:12}"
 			ops_row "step=resync state=ok kind=statepage old=${OLD_M:0:12} M=${M:0:12}"
 		else
-			( cd "$WT" && bash -c "$CHECK_ALL" ) >/dev/null 2>&1 \
-				|| die resync "末刻resync码面漂移后check_all红（M=${M:0:12} drift=$(printf '%s' "$DRIFT" | head -1)）——闸不过不落地"
+			# O-70550③验证死自愈同径——漂移重验段 check_all 亡无判词亦自动重跑
+			lp_run_check_all check_all.resync \
+				|| die resync "末刻resync码面漂移后check_all红/死尽（M=${M:0:12} drift=$(printf '%s' "$DRIFT" | head -1)）log=${LP_CA_LOG:-?}——闸不过不落地"
 			[ -n "$GD" ] && [ -f "$GD/check-green-$M" ] \
 				|| die resync "码面漂移重验后裸戳缺席 $GD/check-green-$M"
 			res_line resync ok "码面漂移原地重验 old=${OLD_M:0:12} M=${M:0:12} drift=$(printf '%s' "$DRIFT" | head -1)"

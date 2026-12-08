@@ -22,8 +22,16 @@ mkdir -p "$T/origin.git" "$T/repo" "$T/bin"
 git init -q --bare "$T/origin.git"
 git init -q "$T/repo" && cd "$T/repo"
 git remote add origin "$T/origin.git"
-mkdir -p scripts/cognition docs
-echo 'exit 0' > scripts/bootstrap_worktree.sh
+mkdir -p scripts/cognition scripts deploy docs
+echo '#!/usr/bin/env bash
+[ "${LP_BOOTSTRAP_DIRTY:-0}" = "1" ] && echo leftover > bootstrap_leftover.txt
+exit 0' > scripts/bootstrap_worktree.sh
+# O-70550⑯验前预检面——夹具须带判官同构件：check_immune 桩（LP_IMMUNE_FAIL
+# 判红）+immune_paths 清单（本件自身在册——landpipe.sh 触面宣告面同判）。
+echo 'scripts/landpipe.sh' > deploy/immune_paths.txt
+echo '#!/usr/bin/env bash
+[ "${LP_IMMUNE_FAIL:-0}" = "1" ] && { echo "❌ [immune] 桩判红——触面未宣告"; exit 1; }
+echo "OK: check_immune（桩）"; exit 0' > scripts/check_immune.sh
 echo '#!/usr/bin/env bash
 echo "ESC $*" >> "${ESC_LOG:-/dev/null}"; exit 0' > scripts/cognition/escalate.sh
 echo '#!/usr/bin/env bash
@@ -54,8 +62,15 @@ cat > "$T/bin/psql" <<'EOF'
 sql=""; prev=""
 for a in "$@"; do [ "$prev" = "-c" ] && sql="$a"; prev="$a"; done
 printf '%s\n' "$sql" >> "${PSQL_LOG:-/dev/null}"
+[[ "$sql" == "SELECT 1" ]] && { echo 1; exit 0; }
 [[ "$sql" == INSERT* ]] && { echo "INSERT $sql" >> "${PSQL_INSERTS:-/dev/null}"; exit "${LP_PSQL_INSERT_RC:-0}"; }
 [[ "$sql" == *ops_esc* ]] && { echo "ESC $sql" >> "${PSQL_INSERTS:-/dev/null}"; echo 1; exit 0; }
+# O-70550 digest 面——候选/预算/败因窗/复审预检四查询桩应答
+# （须先于 bind 模式——cand SQL 含 substring(note from '支= 会撞）
+[[ "$sql" == *"lp:digest:cand"* ]] && { printf '%s' "${LP_DIGEST_CAND:-}"; exit 0; }
+[[ "$sql" == *"lp:digest:att"* ]] && { printf '%s' "${LP_DIGEST_ATT:-0|0}"; exit 0; }
+[[ "$sql" == *"lp:digest:last"* ]] && { printf '%s' "${LP_DIGEST_LAST:-}"; exit 0; }
+[[ "$sql" == *"lp:digest:rok"* ]] && { printf '%s' "${LP_DIGEST_REVIEW:-}"; exit 0; }
 [[ "$sql" == *"lp:rok"* ]] && { printf '%s' "${LP_REVIEW:-}"; exit 0; }
 [[ "$sql" == *"substring(note from '支="* ]] && { printf '%s' "${LP_BIND:-}"; exit 0; }
 exit 0
@@ -94,7 +109,11 @@ case "${LP_CA_MODE:-stamp}" in
   stamp)    date -Is > "$gd/check-green-$sha"; printf 'merge-scoped\n' > "$gd/check-green-$sha.mode";;
   modeonly) printf 'merge-scoped\n' > "$gd/check-green-$sha.mode";; # 只产 .mode——WOUND①假戳面
   nostamp)  : ;;
-  fail)     exit 1;;
+  fail)     echo "❌ [check-all] 桩判红——绿了才推"; exit 1;; # 真红终判行——O-70550③机械死/码红分流面
+  die)      exit 1;;                                       # 进程亡无判词——O-70550③验证死面
+  dieonce)  _dm="${CA_LOG:-/tmp}.dieonce.${LP_TICKET:-x}"
+            [ -f "$_dm" ] || { touch "$_dm"; exit 1; }
+            date -Is > "$gd/check-green-$sha"; printf 'merge-scoped\n' > "$gd/check-green-$sha.mode";; # 首跑亡次跑成
 esac
 exit 0
 EOF
@@ -126,12 +145,15 @@ cd "${LP_REPO_DIR}" && git ls-remote origin master
 EOF
 chmod +x "$T/bin/lsremote_stub.sh"
 
-run_lp() { # → 全链 env 注入跑 landpipe（参数=$1票 $2sha 余参直通）
+run_lp() { # → 全链 env 注入跑 landpipe（参数=$1票 $2sha 余参直通；--digest 亦走此径）
 	LP_BIND="${LP_BIND:-}" LP_REVIEW="${LP_REVIEW:-}" \
 	LP_CA_MODE="${LP_CA_MODE:-stamp}" LP_PUSH_MODE="${LP_PUSH_MODE:-real}" \
 	LP_DEPLOY_RC="${LP_DEPLOY_RC:-0}" LP_REPO_DIR="$T/repo" \
 	LP_TICKET="$LP_TICKET" LP_CA_DRIFT="${LP_CA_DRIFT:-}" \
 	LP_CA_DRIFT_FILE="${LP_CA_DRIFT_FILE:-}" \
+	LP_BOOTSTRAP_DIRTY="${LP_BOOTSTRAP_DIRTY:-0}" LP_IMMUNE_FAIL="${LP_IMMUNE_FAIL:-0}" \
+	LP_DIGEST_CAND="${LP_DIGEST_CAND:-}" LP_DIGEST_ATT="${LP_DIGEST_ATT:-0|0}" \
+	LP_DIGEST_LAST="${LP_DIGEST_LAST:-}" LP_DIGEST_REVIEW="${LP_DIGEST_REVIEW:-}" \
 	PSQL_LOG="$T/psql.log" PSQL_INSERTS="$T/inserts.log" \
 	PUSH_LOG="$T/push.log" DEPLOY_LOG="$T/deploy.log" CA_LOG="$T/ca.log" \
 	DRIFT_LOG="$T/drift.log" \
@@ -141,11 +163,14 @@ run_lp() { # → 全链 env 注入跑 landpipe（参数=$1票 $2sha 余参直通
 	O_LP_REPO="$T/repo" O_LP_PSQL="$T/bin/psql" O_LP_DSN="postgres://stub" \
 	O_LP_CHECK_ALL="bash $T/bin/checkall_stub.sh" \
 	O_LP_PUSH="bash scripts/lp_push_stub.sh" O_LP_WT="$T/lpwt" \
-	O_LP_LOCK="$T/lp-$LP_TICKET.lock" O_LP_RESULT_DIR="$T/res" \
+	O_LP_LOCK="$T/lp-${LP_TICKET:-x}.lock" O_LP_RESULT_DIR="$T/res" \
 	O_LP_DEPLOY="bash scripts/lp_deploy_stub.sh" \
 	O_LP_SG="stub@sg" O_LP_SSH="$T/bin/ssh_stub.sh" \
 	O_LP_FETCH="${LP_FETCH_CMD:-}" \
 	O_LP_LSREMOTE="${LP_LSREMOTE_CMD:-}" O_LP_LSREMOTE_SLEEP="${LP_LSREMOTE_SLEEP:-10}" \
+	O_LP_DIGEST_LOCK="$T/digest.lock" O_LP_DIGEST_GRACE_S="${LP_DIGEST_GRACE_S:-0}" \
+	O_LP_DIGEST_BEAT_S=3600 O_LP_DIGEST_MAX="${LP_DIGEST_MAX:-3}" \
+	O_LP_DIGEST_ATTEMPTS="${LP_DIGEST_ATTEMPTS:-3}" \
 	LP_PSQL_INSERT_RC="${LP_PSQL_INSERT_RC:-0}" LP_FETCH_MODE="${LP_FETCH_MODE:-ok}" \
 	FETCH_MARKER="$T/fetch.mark" \
 	LP_LSREMOTE_MODE="${LP_LSREMOTE_MODE:-ok}" LSREMOTE_MARKER="$T/lsremote.mark" \
@@ -373,6 +398,8 @@ OUT=$(run_lp "$LP_TICKET" "$SHA" --no-deploy); RC=$?
 [ "$(grep -c CHECKALL "$T/ca.log")" = "4" ] && ok "持续漂移验跑=初验+3重验=4" || { bad "验跑数≠4"; cat "$T/ca.log"; }
 [ ! -s "$T/push.log" ] && ok "持续漂移零推送发起" || bad "持续漂移有推送"
 ! grep -q '落成 支=' "$T/inserts.log" && ok "持续漂移零簿记" || bad "持续漂移有簿记"
+# O-70550①顶牛自闭环——上界耗尽不再裸 die：escalate 升件带 diff 摘要
+grep -q "landpipe_resync_exhausted_$LP_TICKET" "$T/esc.log" && ok "持续漂移超限升件在案(带diff摘要)" || { bad "超限未升件"; cat "$T/esc.log"; }
 
 # ══ 案⑰ O-70450 ls-remote 首返空次返正→重试放行 verdict=landed ══
 # 70380 实证面：push 成而验证器瞬断返空（remote=?）单拍 die=僵尸票——
@@ -402,6 +429,157 @@ OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
 ! grep -q '落成 支=' "$T/inserts.log" && ok "恒空零簿记(WOUND③不破)" || bad "恒空有簿记"
 [ ! -s "$T/deploy.log" ] && ok "恒空零部署" || bad "恒空有部署"
 LP_LSREMOTE_MODE=ok; LP_LSREMOTE_CMD=""; LP_LSREMOTE_SLEEP=10
+
+# ══ 案⑲ O-70550③ 验证死自动重跑——dieonce 首跑亡次跑成→landed ══
+# 进程亡无判词（rc≠0 无 ✅/❌ [check-all] 终判行）自动重跑上限2——
+# 机械死与码红分流：桩 dieonce=首跑静默亡次跑 stamp，验重跑救回链。
+LP_TICKET=O-90059; BR=fix/90059-dieonce; SHA=$(mk_branch "$BR" w59.txt branch59)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_CA_MODE=dieonce; LP_PUSH_MODE=real; LP_DEPLOY_RC=0
+printf 'o-core:%s|healthy\n' "${SHA:0:12}" > "$T/ssh.resp"
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"; : > "$T/ca.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA" --no-deploy); RC=$?
+[ "$RC" = 0 ] && res | grep -q 'verdict=landed' && ok "验证死重跑救回 landed rc0" || { bad "验证死未救回 rc=$RC"; echo "$OUT"; res; }
+[ "$(grep -c CHECKALL "$T/ca.log")" = "2" ] && ok "验证死重跑=check_all×2(亡+成)" || { bad "重跑次数≠2"; cat "$T/ca.log"; }
+[ -f "$T/res/landpipe-$LP_TICKET-logs/check_all.log.rerun2" ] && ok "rerun 日志分件在案(证据链不断)" || bad "rerun 日志缺"
+
+# ══ 案⑳ O-70550③ 验证死重跑上限——die 恒亡→3跑尽显式败 ══
+# 上限=1初跑+2重跑=3——防死循环；真死非瞬死让位人工，败因指末跑日志。
+LP_TICKET=O-90060; BR=fix/90060-dieloop; SHA=$(mk_branch "$BR" w60.txt branch60)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_CA_MODE=die; LP_PUSH_MODE=real
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/ca.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" != 0 ] && res | grep -q 'verdict=failed step=verify' && res | grep -q 'check_all.log.rerun3' \
+	&& ok "验证死3跑尽显式败(上限2重跑)" || { bad "死循环未封顶/败因不对"; echo "$OUT"; res; }
+[ "$(grep -c CHECKALL "$T/ca.log")" = "3" ] && ok "验证死跑数=初跑+2重跑=3" || { bad "跑数≠3"; cat "$T/ca.log"; }
+[ ! -s "$T/push.log" ] && ok "验证死尽零推送" || bad "验证死尽有推送"
+
+# ══ 案㉑ O-70550④ 验前预检·脏树——bootstrap 留痕→precheck 秒拒零验证 ══
+# 旧径：check_all 全谱跑完尾闸才见脏树拒戳=~30min 白烧；新径 WT 建后
+# 即判 porcelain 非空 die——闸红从验证末端提到动手前。
+LP_TICKET=O-90061; BR=fix/90061-dirty; SHA=$(mk_branch "$BR" w61.txt branch61)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_CA_MODE=stamp; LP_PUSH_MODE=real
+LP_BOOTSTRAP_DIRTY=1
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/ca.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" != 0 ] && res | grep -q 'verdict=failed step=precheck' && res | grep -q '工树脏' \
+	&& ok "脏树预检秒拒 rc=$RC" || { bad "脏树未预检拦"; echo "$OUT"; res; }
+[ ! -s "$T/ca.log" ] && ok "脏树零 check_all 白烧" || { bad "脏树仍烧验证"; cat "$T/ca.log"; }
+[ ! -s "$T/push.log" ] && ok "脏树零推送" || bad "脏树有推送"
+LP_BOOTSTRAP_DIRTY=0
+
+# ══ 案㉒ O-70550④ 验前预检·免疫trailer——触面未宣告→precheck 秒拒 ══
+LP_TICKET=O-90062; BR=fix/90062-immune; SHA=$(mk_branch "$BR" w62.txt branch62)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_CA_MODE=stamp; LP_PUSH_MODE=real
+LP_IMMUNE_FAIL=1
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/ca.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" != 0 ] && res | grep -q 'verdict=failed step=precheck' && res | grep -q '免疫件 trailer 缺' \
+	&& ok "免疫trailer预检秒拒 rc=$RC" || { bad "免疫未预检拦"; echo "$OUT"; res; }
+[ ! -s "$T/ca.log" ] && ok "免疫缺零 check_all 白烧" || { bad "免疫缺仍烧验证"; cat "$T/ca.log"; }
+LP_IMMUNE_FAIL=0
+
+# ══ 案㉓ O-70550⑰ digest·dry-run——候选齐但不落地不写 spawn ══
+LP_TICKET=""; LP_BIND=""; LP_REVIEW=""
+LP_TICKET=O-90063; BR=fix/90063-digest; SHA=$(mk_branch "$BR" w63.txt branch63)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_DIGEST_REVIEW="$SHA"
+LP_DIGEST_CAND="O-90063|$BR|$SHA|direct|$(( $(date +%s) - 400 ))|100"
+LP_CA_MODE=stamp; LP_PUSH_MODE=real; LP_DEPLOY_RC=0
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"
+OUT=$(run_lp --digest --dry-run); RC=$?
+[ "$RC" = 0 ] && echo "$OUT" | grep -q 'DRY 可消化 O-90063' && echo "$OUT" | grep -q 'digest 拍讫 spawned=1' \
+	&& ok "digest dry-run 候选可消化判读" || { bad "dry-run 判读异常 rc=$RC"; echo "$OUT"; }
+! grep -q 'landpipe_digest 启' "$T/inserts.log" && ok "dry-run 零 spawn 行零子件" || bad "dry-run 有 spawn"
+[ ! -s "$T/push.log" ] && ok "dry-run 零推送" || bad "dry-run 有推送"
+
+# ══ 案㉔ O-70550⑰ digest·真消化——spawn 行+串行唤起全链 landed ══
+# 收口落账→无人接力自转验收面：digest_spawn 落账→子件 landpipe 同径
+# 全链（bind→wt→precheck→sync→verify→review→push→book→deploy skip）。
+LP_TICKET=O-90064; BR=fix/90064-digest; SHA=$(mk_branch "$BR" w64.txt branch64)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_DIGEST_REVIEW="$SHA"
+LP_DIGEST_CAND="O-90064|$BR|$SHA|direct|$(( $(date +%s) - 400 ))|100"
+LP_CA_MODE=stamp; LP_PUSH_MODE=real; LP_DEPLOY_RC=0
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"; : > "$T/ca.log"
+OUT=$(run_lp --digest --no-deploy); RC=$?
+[ "$RC" = 0 ] && echo "$OUT" | grep -q '▶ 消化 O-90064' && echo "$OUT" | grep -q 'digest 拍讫 spawned=1' \
+	&& ok "digest 真消化唤起+拍讫" || { bad "digest 消化异常 rc=$RC"; echo "$OUT"; }
+grep -q "landpipe_digest 启 sha=$SHA" "$T/inserts.log" && ok "digest_spawn 落账行在案(sha全值=预算键)" || { bad "spawn 行缺"; cat "$T/inserts.log"; }
+grep -q "landpipe_digest 拍讫 spawned=1" "$T/inserts.log" && ok "拍级簿记行在案" || bad "拍级行缺"
+grep -q "ops_headless" "$T/psql.log" && ok "LPDIG headless beat 在案" || bad "beat 缺"
+DRES=$(cat "$T/res/landpipe-O-90064.result" 2>/dev/null)
+echo "$DRES" | grep -q 'verdict=landed.*deploy=skip' && ok "子件全链 landed+--no-deploy 透传" || { bad "子件未落成"; echo "$DRES"; }
+M64=$(echo "$DRES" | sed -n 's/.*verdict=landed sha=[0-9a-f]* merge=\([0-9a-f]*\).*/\1/p')
+[ -n "$M64" ] && [ "$(master_of)" = "$M64" ] && ok "digest 消化远端 master==M" || bad "digest 消化 master 未至 M=$M64"
+
+# ══ 案㉕ O-70550⑰ digest·预检跳集——dry-run 五类跳因同拍判读 ══
+# 已落地祖先/lane≠direct/支尖漂移——预检不过跳过不烧验证不写 spawn。
+LP_TICKET=""
+EKS=$(git -C "$T/repo" rev-parse origin/master)   # 已落地面=master 尖本体
+git -C "$T/repo" checkout -qb fix/90066-drift2 "$BASE" 2>/dev/null && echo d1 > "$T/repo/d66.txt" && git -C "$T/repo" add d66.txt && git -C "$T/repo" commit -qm c1 && SHA66A=$(git -C "$T/repo" rev-parse HEAD) && echo d2 > "$T/repo/d66.txt" && git -C "$T/repo" add d66.txt && git -C "$T/repo" commit -qm c2 && SHA66B=$(git -C "$T/repo" rev-parse HEAD)
+LP_BIND=""; LP_REVIEW=""; LP_DIGEST_REVIEW="deadbeef"
+LP_DIGEST_CAND="O-90065|fix/90065-x|$EKS|direct|$(( $(date +%s) - 400 ))|101
+O-90066|fix/90066-train|$SHA66B|train|$(( $(date +%s) - 400 ))|102
+O-90067|fix/90066-drift2|$SHA66A|direct|$(( $(date +%s) - 400 ))|103"
+: > "$T/inserts.log"; : > "$T/push.log"
+OUT=$(run_lp --digest --dry-run); RC=$?
+[ "$RC" = 0 ] && echo "$OUT" | grep -q '跳 O-90065.*已落地' && echo "$OUT" | grep -q '跳 O-90066.*非 direct' \
+	&& echo "$OUT" | grep -q '跳 O-90067.*支尖漂移' && echo "$OUT" | grep -q 'digest 拍讫 spawned=0' \
+	&& ok "digest 三类预检跳因同拍判读" || { bad "预检跳因判读异常"; echo "$OUT"; }
+! grep -q 'landpipe_digest 启' "$T/inserts.log" && ok "预检跳过零 spawn 零验证" || bad "跳票有 spawn"
+
+# ══ 案㉖ O-70550⑰ digest·复审缺跳——无复审过不烧 check_all ══
+LP_TICKET=O-90068; BR=fix/90068-norev; SHA=$(mk_branch "$BR" w68.txt branch68)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW=""; LP_DIGEST_REVIEW=""
+LP_DIGEST_CAND="O-90068|$BR|$SHA|direct|$(( $(date +%s) - 400 ))|104"
+: > "$T/inserts.log"; : > "$T/ca.log"
+OUT=$(run_lp --digest --dry-run); RC=$?
+[ "$RC" = 0 ] && echo "$OUT" | grep -q '跳 O-90068.*复审过未在案' && ok "复审缺预检跳" || { bad "复审缺未跳"; echo "$OUT"; }
+[ ! -s "$T/ca.log" ] && ok "复审缺零 check_all 烧" || bad "复审缺烧验证"
+
+# ══ 案㉗ O-70550⑰ digest·尝试预算尽——att≥3 升件一次不烧 spawn ══
+LP_TICKET=O-90069; BR=fix/90069-budget; SHA=$(mk_branch "$BR" w69.txt branch69)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_DIGEST_REVIEW="$SHA"
+LP_DIGEST_ATT="3|555"; LP_DIGEST_ATTEMPTS=3
+LP_DIGEST_CAND="O-90069|$BR|$SHA|direct|$(( $(date +%s) - 400 ))|105"
+: > "$T/inserts.log"; : > "$T/esc.log"
+OUT=$(run_lp --digest --dry-run); RC=$?
+[ "$RC" = 0 ] && echo "$OUT" | grep -q '跳 O-90069.*预算尽' && ok "预算尽预检跳" || { bad "预算尽未跳"; echo "$OUT"; }
+grep -q 'landpipe_digest_budget_O-90069' "$T/esc.log" && ok "预算尽升件在案(24h去重兜底)" || { bad "预算尽未升件"; cat "$T/esc.log"; }
+! grep -q 'landpipe_digest 启' "$T/inserts.log" && ok "预算尽零 spawn" || bad "预算尽有 spawn"
+LP_DIGEST_ATT="0|0"; LP_DIGEST_ATTEMPTS=3
+
+# ══ 案㉘ O-70550⑰ digest·败因分类——人工裁决类不重试/机械可重试放行 ══
+LP_TICKET=O-90070; BR=fix/90070-term; SHA=$(mk_branch "$BR" w70.txt branch70)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_DIGEST_REVIEW="$SHA"
+LP_DIGEST_LAST="landpipe O-90070 step=sync state=fail detail=对 origin/master 合冲突已 abort+升件"
+LP_DIGEST_CAND="O-90070|$BR|$SHA|direct|$(( $(date +%s) - 400 ))|106"
+OUT=$(run_lp --digest --dry-run); RC=$?
+[ "$RC" = 0 ] && echo "$OUT" | grep -q '跳 O-90070.*人工裁决类' && ok "合冲突败因=人工裁决类不重试" || { bad "终态败因误重试"; echo "$OUT"; }
+LP_TICKET=O-90071; BR=fix/90071-retry; SHA=$(mk_branch "$BR" w71.txt branch71)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_DIGEST_REVIEW="$SHA"
+LP_DIGEST_LAST="landpipe O-90071 step=verify state=fail detail=check_all 红（wt=x M=abc）"
+LP_DIGEST_CAND="O-90071|$BR|$SHA|direct|$(( $(date +%s) - 400 ))|107"
+OUT=$(run_lp --digest --dry-run); RC=$?
+[ "$RC" = 0 ] && echo "$OUT" | grep -q 'DRY 可消化 O-90071' && ok "check_all红败因=机械可重试放行" || { bad "可重试败因误杀"; echo "$OUT"; }
+LP_DIGEST_LAST=""
+
+# ══ 案㉙ O-70550⑰ digest·grace 窗+在途锁——双闸各自让位 ══
+LP_TICKET=O-90072; BR=fix/90072-grace; SHA=$(mk_branch "$BR" w72.txt branch72)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_DIGEST_REVIEW="$SHA"
+LP_DIGEST_GRACE_S=999999
+LP_DIGEST_CAND="O-90072|$BR|$SHA|direct|$(date +%s)|108"
+OUT=$(run_lp --digest --dry-run); RC=$?
+[ "$RC" = 0 ] && echo "$OUT" | grep -q '跳 O-90072.*grace 窗内' && ok "grace 窗预检跳(收口未满不抢跑)" || { bad "grace 未跳"; echo "$OUT"; }
+LP_DIGEST_GRACE_S=0
+# 在途锁——主壳真持 O_LP_LOCK=lp-x.lock（LP_TICKET 空→x）跨 digest 调用，
+# 探占失败=本拍让位不烧 spawn 预算（flock 在打开文件描述上——fd9 持锁）。
+LP_TICKET=O-90073; BR=fix/90073-lock; SHA=$(mk_branch "$BR" w73.txt branch73)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_DIGEST_REVIEW="$SHA"
+LP_DIGEST_CAND="O-90073|$BR|$SHA|direct|$(( $(date +%s) - 400 ))|109"
+LP_TICKET=""
+exec 9>"$T/lp-x.lock" && flock -n 9 || { bad "在途锁预置失败"; }
+OUT=$(run_lp --digest --dry-run); RC=$?
+exec 9>&-
+[ "$RC" = 0 ] && echo "$OUT" | grep -q '跳 O-90073.*在途' && ok "在途锁预检跳(不烧spawn预算)" || { bad "在途锁未跳"; echo "$OUT"; }
 
 echo "════ landpipe_test: $PASS ok / $FAILN fail ════"
 [ "$FAILN" = 0 ]
