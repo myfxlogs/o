@@ -29,6 +29,9 @@ func (c *Collector) handle(data []byte) {
 		}
 		return // subscribe ack/channel-conn-count/error 留痕非业务帧
 	}
+	if len(msg.Data) > 0 {
+		c.noteChannel(msg.Arg.Channel) // O-78593：帧到即证频道活——先于解析拒/写节流/谓词闸
+	}
 	instID := msg.Arg.InstID
 	// O-32540：期权 instId 非 USDT 计价但系钦定采集域——IsUSDTInst 闸前
 	// 放行本形（optInstRe 尾三段钉，SWAP/期货/现货形零误中）。
