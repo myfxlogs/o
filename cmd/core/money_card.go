@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"strconv"
+	"time"
 
 	"o/internal/trading/okxexec"
 
@@ -53,6 +54,43 @@ func (c coreService) dcdOrds(ctx context.Context) ([]okxexec.DcdOrder, bool) {
 		return nil, false
 	}
 	return ords, true
+}
+
+// cfdBrokerCN roster venue token→券商显示名（O-70760 钱卡 section 位——
+// 域树「CFD」下行级券商标；空 token=平台级「MT5」回退，未载 token 原样
+// 显不猜名——三层语义 venue=域/section=券商/label=户）。
+func cfdBrokerCN(tok string) string {
+	if tok == "" {
+		return "MT5"
+	}
+	switch tok {
+	case "exness":
+		return "Exness"
+	case "xmglobal":
+		return "XM"
+	case "mt5":
+		return "MT5"
+	}
+	return tok
+}
+
+// msStamp 毫秒时戳→RFC3339（dcd cTime 开仓时点展示位——空/解析败=now）。
+// msDay 毫秒时戳→YYYY-MM-DD（dcd settleTime 展示位——空/解析败=原文返回）。
+// O-70760 自 nav_live.go 迁入（行数棘轮顶线——纯搬移零语义改）。
+func msStamp(ms string) string {
+	v, err := strconv.ParseInt(ms, 10, 64)
+	if err != nil || v <= 0 {
+		return time.Now().UTC().Format(time.RFC3339)
+	}
+	return time.UnixMilli(v).UTC().Format(time.RFC3339)
+}
+
+func msDay(ms string) string {
+	v, err := strconv.ParseInt(ms, 10, 64)
+	if err != nil {
+		return ms
+	}
+	return time.UnixMilli(v).UTC().Format("2006-01-02")
 }
 
 // dcdRows 结构性持仓区行组装（T-0101：LIVE 单=已部署产品持仓=基金的钱第三
@@ -160,7 +198,11 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 	c.binanceMoneyRows(ctx, o)
 	// T-0096：MT5 入户（专属券商户全计）——逐真实账号一行；读件缺/读败
 	// =「读件缺」行不藏（禁假零）；nav_total += MT5 净值合计。
-	miss := &dashboardv1.MoneyRow{Venue: "exness", Section: "户", Label: "读件缺", Note: "读件缺"}
+	// O-70760 三层语义归位：venue=域「cfd」（树级——MT5 系全归 CFD 域，
+	// 原 venue='exness' 域位放 broker 名错配）；section=券商名（行级——
+	// Exness/XM 等 roster venue token 显名，原 section='户' 桶级泛词）；
+	// label='户 <login>'=账户级不动。
+	miss := &dashboardv1.MoneyRow{Venue: "cfd", Section: "MT5", Label: "读件缺", Note: "读件缺"}
 	var accts []mt5Acct
 	var aerr error
 	if c.mt5Live != nil {
@@ -179,7 +221,7 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 	} else {
 		for _, a := range accts {
 			o.NavTotal += a.Equity
-			o.Money = append(o.Money, moneyRow("exness", "户", "USD",
+			o.Money = append(o.Money, moneyRow("cfd", cfdBrokerCN(a.Venue), "USD",
 				"户 "+a.Login, a.Equity, a.Equity))
 		}
 	}
