@@ -82,6 +82,8 @@ func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
 	// O-54613 B2 风险单位帽 active 段（DCD=premium 有界族：R_unit=premium、
 	// 单位名义=R_unit 自身（UnitIsR）——帽裁 premium 计数；premium≤
 	// notional 故帽名义即帽 premium 上限保守向。帽<1 份=拒开如实报）。
+	wantUSD := spec.NotionalUSD // O-70630E：riskcap 前名义锚——显式
+	// NotionalSz 缩水比例重算分母（rc.Eff<Want 时 sz 不得透传旧值）。
 	if rc := riskcap.New(d.Pool, nil, nil).Eval(ctx, riskcap.In{
 		Fam: spec.Template, Inst: spec.InstID, Venue: spec.Venue,
 		SID:  fmt.Sprintf("strategy=#%d", spec.StrategyRef),
@@ -96,8 +98,9 @@ func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
 	// 超额根修）。须在 riskcap 截量后裁定——rc.Eff 缩水后名义额与
 	// 台账/闸口径一致（旧径 quote 在帽后取 Sz 同序）。裁定件=ccy.go
 	// resolveNotionalSz（USD 稳定币原义零漂移/crypto spot 折算截 8dp/
-	// 缺件 fail-closed）。
-	notionalSz, err := resolveNotionalSz(ctx, d.Pool, spec, notionalCcy)
+	// 缺件 fail-closed；O-70630E 显式 sz 缩水比例重算脱耦——wantUSD
+	// 为重算分母锚）。
+	notionalSz, err := resolveNotionalSz(ctx, d.Pool, spec, notionalCcy, wantUSD)
 	if err != nil {
 		return 0, err
 	}
