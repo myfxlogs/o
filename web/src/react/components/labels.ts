@@ -134,8 +134,9 @@ export const CASHFLOW_KIND_CN: Record<string, string> = {
 };
 export const KIND_FALLBACK = "其他";
 
-// —— 现金流平台（CashflowRow.venue / HedgeFlowItem.source）——
-export const VENUE_CN: Record<string, string> = { okx: "OKX", mt5: "MT5", trx: "TRX", cmc: "CMC" };
+// —— 现金流平台（CashflowRow.venue / HedgeFlowItem.source / MoneyRow.venue 域树）——
+// O-70760：cfd=域键（MT5 系券商户全归 CFD 域树——券商名在 section 行级）。
+export const VENUE_CN: Record<string, string> = { okx: "OKX", mt5: "MT5", cfd: "CFD", trx: "TRX", cmc: "CMC" };
 
 // —— 侦察榜（scoutv1.Board 行：家族/态/基线源）——
 export const SCOUT_FAMILY_CN: Record<string, string> = {
