@@ -33,3 +33,7 @@ md_eval_beat
 # 非追加积累面；消费=hunger ProbeReflexArc 每拍全表读+breakglass_lib
 # 复活径判读——登记册本体非终态积累
 fin_reflex_arc
+# O-70550——迁移号中央预约分配表（fin_0361）：行集=链数有界（fin|md
+# 各一行），next_no 单调递增 UPDATE 非追加积累；消费=mig_alloc.sh
+# 原子取号径+规约强制预约——分配器状态册本体非终态积累面
+fin_mig_alloc
