@@ -17,12 +17,12 @@ import (
 func seedNav(t *testing.T, pool *pgxpool.Pool, nav float64) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(),
-		`DELETE FROM md_equity_curve WHERE ccy='NAV'`); err != nil {
+		`DELETE FROM md_equity_curve WHERE venue='ledger'`); err != nil {
 		t.Skipf("md_equity_curve 缺席: %v", err)
 	}
 	if nav > 0 {
 		if _, err := pool.Exec(context.Background(),
-			`INSERT INTO md_equity_curve(ccy,equity,src,ts) VALUES('NAV',$1,'riskcap_test',now())`, nav); err != nil {
+			`INSERT INTO md_equity_curve(venue,ccy,equity,src,ts) VALUES('ledger','USDT',$1,'report_daily',now())`, nav); err != nil {
 			t.Fatalf("nav 种败: %v", err)
 		}
 	}
