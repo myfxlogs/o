@@ -75,6 +75,9 @@ const (
 	subBonusReclamOut = "292" // type1 Trading bonus reclamation transfer out
 	// type1 划转双腿——残差守恒排外域：内部划转现金由 withdrawal/deposit
 	// 终证扫描径记账（withdraw 案行钦定「划转行禁记账」），bill 侧补记=双计。
+	// O-70690 注：funding↔trading 对腿实由 /asset/bills acctTransferPair
+	// 对家腿覆盖（sub11/12 raw.from/to 实证方向可推断但双源同簿=双计，
+	// 排外维持）；earn↔trading 直转形 asset bills 不可见仍走镜像径。
 	subTransferIn  = "11" // type1 Transfer in
 	subTransferOut = "12" // type1 Transfer out
 	maxPages       = 5    // 单次事件拉取上限页（100/页——常规结算拍远不及）
@@ -228,7 +231,8 @@ func (i *Ingester) record(ctx context.Context, b Bill) (int, error) {
 		// 升件#14671：现金守恒兜底——未映射子型 balChg 未被 fee/pnl 分量
 		// 覆盖部分落 unmapped_bill（adjustment 待归因；静默零覆盖=对账
 		// phantom diff 源）。衍生品行 covered=balChg 零残差不产行；
-		// 划转双腿排外——现金已由 withdrawal/deposit 终证扫描径记账。
+		// 划转双腿排外——funding↔trading 对腿由 /asset/bills
+		// acctTransferPair 对家腿覆盖（O-70690），勿双源同簿。
 		if rem := b.BalChg - covered; !spotLike &&
 			b.SubType != subTransferIn && b.SubType != subTransferOut &&
 			(rem > 1e-9 || rem < -1e-9) {
