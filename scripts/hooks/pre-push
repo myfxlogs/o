@@ -47,6 +47,15 @@ stamp_ok() {
         fi
         fail "$2 绿戳已陈（${age}s>6h）——check_all.sh 重跑盖新戳"
     fi
+    # O-70680 merge-queue 语义：非 master ref 受理 check-fast 戳——
+    # 工树快检（check_all.sh --fast）证码安全即可推支；全谱判据
+    # 归 landpipe/land_queue 落地 verify 绑落地 sha（跑步机根修：
+    # 验证不再烧在注定非最终形态的工树 sha 上）。master ref 仍只
+    # 认 check-green——钱径全谱绿戳红线不破。
+    if [ "$2" != "refs/heads/master" ] && [ -f "$GITDIR/check-fast-$1" ]; then
+        local fage=$(( $(date +%s) - $(date -r "$GITDIR/check-fast-$1" +%s) ))
+        [ "$fage" -le 21600 ] && return 0
+    fi
     if bg_gate_exempt 戳 "sha:$1" >/dev/null 2>&1; then
         echo "⚠ [pre-push] $2 急诊破门豁免绿戳闸（破门在案——追验义务挂破门截时限）" >&2
         return 0

@@ -6,14 +6,24 @@
 # GW-001 A3 戳位归一：戳落 git-common-dir——linked worktree 的 --git-dir
 # 是私有目录（.git/worktrees/<n>），戳须落公共仓戳面供 pre-push/mirror
 # 读（worktree 盖戳与主树推/镜同域）。
+# O-70680 merge-queue 语义：--fast=工树快检径——静态闸全件+测试面
+#   降档（scoped/merge-scoped 照 TEST_PKGS；full 类变更面降变更
+#   .go 目录包集定向测；无 .go 面=免测留痕），戳落 check-fast-<sha>
+#   （非 check-green——pre-push 仅非 master ref 受理；master/落地
+#   合并 sha 判据不变：landpipe/land_queue 落地 verify 照跑本件
+#   自动分档，钱径域=full 钉死见 check_all_scope.sh）。bridge-audit
+#   豁免（~250s 只读审计——落地 verify 照跑不省判据只省工树墙钟）。
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
+FAST=0
+for _a in "$@"; do [ "$_a" = "--fast" ] && FAST=1; done
 # O-70180：验证链自卫件——TERM/INT/HUP 后代树自净+子件验证锁 fd 关域
 # 唤起口 verify_exec（根修取证/锁谱见 scripts/verify_guard.sh 头注）。
 . "$(pwd -P)/scripts/verify_guard.sh"
 verify_install_term_trap
 GITDIR=$(git rev-parse --git-common-dir)
 STAMP="$GITDIR/check-green-$(git rev-parse HEAD)"
+[ "$FAST" = 1 ] && STAMP="$GITDIR/check-fast-$(git rev-parse HEAD)"
 
 fail() {
   echo "❌ [check-all] $1——绿了才推" >&2
@@ -182,7 +192,7 @@ fi
 # 零变，失败仍 fail-closed，墙钟=max(test,bridge)+恒件。偶发败=测试段
 # 白跑一次（正确性优先于吞吐；bridge 传输层自带退避重试）。
 BRIDGE_PID=""; BRIDGE_LOG=""
-if [ "$BRIDGE_DEFERRED" != 1 ]; then
+if [ "$BRIDGE_DEFERRED" != 1 ] && [ "$FAST" != 1 ]; then
   BRIDGE_LOG=$(mktemp /tmp/o-checkall-bridge-XXXXXX.log) || fail "bridge-audit 日志 mktemp 败"
   (
     exec 6>&- 7>&- 8>&- 9>&- 10>&- 11>&- 12>&- 13>&- 14>&- 15>&-
@@ -281,6 +291,23 @@ if [ "${CHECK_ALL_FORCE_FULL:-}" != "1" ]; then
     MODE=$(printf '%s\n' "$SCOPE_RES" | sed -n 's/^MODE=//p' | head -1)
     TEST_PKGS=$(printf '%s\n' "$SCOPE_RES" | sed -n 's/^TEST_PKGS=//p')
     case "$MODE" in docs-only|script-light|scoped|merge-scoped|full) ;; *) MODE=full; TEST_PKGS="";; esac
+  fi
+fi
+# O-70680 --fast 测试面降档：full 类变更面（go.mod/web/Dockerfile 等
+# scope 判不准集）→变更 .go 目录包集定向测（无闭包/恒测册——工树
+# 快检只证码安全，落地全谱判据归 landpipe/land_queue verify 本件
+# 自动分档重跑）；零 .go 变更面=免测留痕（静态闸已全跑）。scoped/
+# merge-scoped 档 TEST_PKGS 照用不降——恒测册本就是 scoped 谱定义件。
+# CHANGED 空集=scope 未跑（FORCE_FULL/无 merge-base/判定兜底）——
+# 不降档退全谱过验（过验非欠账；快检只许降 scope 实算出全档的面）。
+if [ "$FAST" = 1 ] && [ "$MODE" = full ] && [ -n "${CHANGED:-}" ]; then
+  FP=$(printf '%s\n' "${CHANGED:-}" | grep '\.go$' | xargs -r -n1 dirname 2>/dev/null \
+       | sort -u | while IFS= read -r d; do go list "./$d" 2>/dev/null; done \
+       | sort -u | tr '\n' ' ' || true) # tolerate: go list 败=该目录滤除——快检尽力面非判据面
+  if [ -n "$FP" ]; then
+    MODE=fast-scoped; TEST_PKGS="$FP"
+  else
+    MODE=fast-nogo; TEST_PKGS=""
   fi
 fi
 
@@ -435,11 +462,17 @@ elif [ "$MODE" = "script-light" ]; then
   [ -n "$SH_NOTEST" ] && echo "ℹ️ [check-all] script-light 无桩件:${SH_NOTEST}——语法检已过（补 *_test.{sh,py} 归各件票面）" >&2
   [ "$SH_FAIL" = 0 ] || fail "script-light 面红——语法/桩测见上"
   echo "── go test：script-light 豁免跳过——变更面全中 Go 零耦合中性件（*.sh/*.py/scripts非码）；语法检+桩测 ${SH_RUN} 件绿；CHECK_ALL_FORCE_FULL=1 压过" >&2
-elif [ "$MODE" = scoped ] || [ "$MODE" = merge-scoped ]; then
-  echo "── go test：$MODE 定向谱——变更包+反向依赖闭包+恒测册（risk/ledger/trading/guard/lifecycle+cmd/core依赖闭包）$( [ "$MODE" = merge-scoped ] && echo '+迁移pgstore/proto-gen附加种子' )；包集: $TEST_PKGS" >&2
+elif [ "$MODE" = scoped ] || [ "$MODE" = merge-scoped ] || [ "$MODE" = fast-scoped ]; then
+  echo "── go test：$MODE 定向谱——变更包+反向依赖闭包+恒测册（risk/ledger/trading/guard/lifecycle+cmd/core依赖闭包）$( [ "$MODE" = merge-scoped ] && echo '+迁移pgstore/proto-gen附加种子' )$( [ "$MODE" = fast-scoped ] && echo '（--fast 变更目录包集——工树快检非落地判据）' )；包集: $TEST_PKGS" >&2
   { echo "$MODE"; printf '%s\n' $TEST_PKGS; } > "$STAMP.mode"
   step "go test $MODE"
   run_go_test "go test 红（$MODE）" $TEST_PKGS
+elif [ "$MODE" = fast-nogo ]; then
+  # --fast full 类变更面零 .go 目录——免测留痕（静态闸全件已跑；
+  # 全谱判据归落地 verify 本件自动分档重跑，工树快检不冒充）。
+  echo "── go test：fast-nogo 豁免——full 类变更面无 .go 目录包可定向；静态闸全件已过，落地 verify 照跑全谱" >&2
+  echo "fast-nogo" > "$STAMP.mode"
+  step "go test 豁免 fast-nogo"
 else
   echo "full" > "$STAMP.mode"
   step "go test 全谱"
