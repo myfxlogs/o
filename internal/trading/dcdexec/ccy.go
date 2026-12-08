@@ -34,8 +34,24 @@ func cryptoNotionalCcy(ccy string) bool { return !usdStableCcy(ccy) }
 // 显式给=直通（tier2 BTC 臂按候选新鲜 spot 预折）；空=USD 稳定币
 // 锁仓币取 NotionalUSD 原义，crypto 锁仓币按产品快照 spot 折算
 // USD/spot 截 8dp（缺 spot/非正 fail-closed 不臆造）。
-func resolveNotionalSz(ctx context.Context, pool *pgxpool.Pool, spec Spec, notionalCcy string) (string, error) {
+// O-70630E 脱耦：显式 sz 按 wantUSD（riskcap 前名义）锚定——
+// rc.Eff<Want 缩水时 sz 须按 Eff/Want 比例重算截 8dp，否则 venue
+// 实单=缩水前币额>批准/泊账额=帽越单（f_active 配键激活即触发，
+// 复审残欠#85213 修向=比例重算∨拒——取比例重算与空 sz 径部署
+// Eff 语义一致）。重算截零=fail-closed 不部署零名义单。
+func resolveNotionalSz(ctx context.Context, pool *pgxpool.Pool, spec Spec, notionalCcy string, wantUSD float64) (string, error) {
 	if spec.NotionalSz != "" {
+		if wantUSD > 0 && spec.NotionalUSD < wantUSD {
+			base, err := parseNotionalSz(spec.NotionalSz)
+			if err != nil {
+				return "", err
+			}
+			sz := math.Trunc(base*spec.NotionalUSD/wantUSD*1e8) / 1e8
+			if sz <= 0 {
+				return "", fmt.Errorf("dcd riskcap 缩水后名义额截零 fail-closed fam=%s", spec.Template)
+			}
+			return Sz(sz), nil
+		}
 		return spec.NotionalSz, nil
 	}
 	if usdStableCcy(notionalCcy) {

@@ -25,6 +25,7 @@ func tier2BtcKeys() map[string]string {
 		"earn.tier2_btc_min_apr":       "0.03",
 		"earn.tier2_btc_min_dist_pct":  "0.05",
 		"earn.tier2_btc_term_max_days": "400",
+		"earn.tier2_btc_usable_frac":   "0.3333333333",
 		"research.dcd.yield_anchor_px": "82000",
 		"risk.max_notional_usd":        "10000",
 	}
@@ -370,6 +371,84 @@ func TestTier2BtcGuardsAndFailClosed(t *testing.T) {
 	}
 	if w5.rej.Snapshot()["earn/tier2_btc_spot_missing"] == 0 {
 		t.Fatal("spot_missing 计数门未计")
+	}
+}
+
+// TestTier2BtcUsableFrac 可用量硬约束锚（业主情报 2026-12-08：挖矿
+// 现货 1/3 周期解锁≈0.034BTC 可用非全量）——parked×frac=可部署
+// 备付；配置>1/3 码内顶夹不可上调、下调生效、缺键/非正 fail-closed。
+func TestTier2BtcUsableFrac(t *testing.T) {
+	// 案A 顶夹：frac=0.9 超 cap→夹 1/3——parked=0.1BTC×48000=$4800
+	// →usable≈1600；clip 抬到 2000 使 usable 成为截量点（clip 450
+	// 案下 frac 不可见）。
+	keys := tier2BtcKeys()
+	keys["earn.tier2_btc_usable_frac"] = "0.9"
+	keys["earn.tier2_btc_clip_usd"] = "2000"
+	ctx, w, _ := setupBtcW(t, &fakeAPI{btcFund: 0.06, btcTrad: 0.04}, keys, "tstbtcf1")
+	seedBtcSpot(t, ctx, w, 48000)
+	seedDCDProductBtc(t, ctx, w, "BTC-C-F1", "BTC-USDT", "C", "BTC", "USDT",
+		85000, 48000, 0.04, 0.001, 0.05)
+	tier2StrategyID(t, ctx, w)
+	var got []Tier2Spec
+	w.AttachTier2Open(func(ctx context.Context, s Tier2Spec) (int64, error) {
+		got = append(got, s)
+		return 1, nil
+	})
+	if err := w.tier2BtcYield(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("opens=%d want 1", len(got))
+	}
+	// usable=4800×(1/3)=1600（float 0.3333333333→1599.9999998 容差判）
+	if d := got[0].NotionalUSD - 1600; d > 0.01 || d < -0.01 {
+		t.Fatalf("notional=%.4f want ≈1600（4800×1/3 顶夹——0.9 配置被压）", got[0].NotionalUSD)
+	}
+	// 案B 下调生效：frac=0.2→usable=960<clip
+	keys2 := tier2BtcKeys()
+	keys2["earn.tier2_btc_usable_frac"] = "0.2"
+	keys2["earn.tier2_btc_clip_usd"] = "2000"
+	ctx2, w2, _ := setupBtcW(t, &fakeAPI{btcFund: 0.06, btcTrad: 0.04}, keys2, "tstbtcf2")
+	seedBtcSpot(t, ctx2, w2, 48000)
+	seedDCDProductBtc(t, ctx2, w2, "BTC-C-F2", "BTC-USDT", "C", "BTC", "USDT",
+		85000, 48000, 0.04, 0.001, 0.05)
+	tier2StrategyID(t, ctx2, w2)
+	var got2 []Tier2Spec
+	w2.AttachTier2Open(func(ctx context.Context, s Tier2Spec) (int64, error) {
+		got2 = append(got2, s)
+		return 1, nil
+	})
+	if err := w2.tier2BtcYield(ctx2); err != nil {
+		t.Fatal(err)
+	}
+	if len(got2) != 1 {
+		t.Fatalf("opens=%d want 1", len(got2))
+	}
+	if d := got2[0].NotionalUSD - 960; d > 0.01 || d < -0.01 {
+		t.Fatalf("notional=%.4f want ≈960（4800×0.2 下调生效）", got2[0].NotionalUSD)
+	}
+	// 案C 键缺位=fail-closed（全键必需律同族）
+	ctx3, w3, _ := setupBtcW(t, &fakeAPI{btcFund: 0.06, btcTrad: 0.04}, tier2BtcKeys(), "tstbtcf3")
+	if _, err := w3.pool.Exec(ctx3,
+		`DELETE FROM app_config WHERE key='earn.tier2_btc_usable_frac'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := w3.cfg.Load(ctx3); err != nil {
+		t.Fatal(err)
+	}
+	seedBtcSpot(t, ctx3, w3, 48000)
+	seedDCDProductBtc(t, ctx3, w3, "BTC-C-F3", "BTC-USDT", "C", "BTC", "USDT",
+		85000, 48000, 0.04, 0.001, 0.05)
+	called3 := false
+	w3.AttachTier2Open(func(ctx context.Context, s Tier2Spec) (int64, error) {
+		called3 = true
+		return 1, nil
+	})
+	if err := w3.tier2BtcYield(ctx3); err != nil {
+		t.Fatal(err)
+	}
+	if called3 {
+		t.Fatal("usable_frac 键缺位不应部署（fail-closed）")
 	}
 }
 
