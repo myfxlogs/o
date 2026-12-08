@@ -4,6 +4,7 @@
 // ev_cashflow 信号帧重取零轮询；空榜=如实空不兜底）。
 import { client } from "../api";
 import { useLive } from "../hooks";
+import { PagerBar, usePager } from "./pager";
 import { Card, EmptyState, ErrorState, Skeleton } from "./ui";
 import { pbDate } from "./fmt";
 
@@ -16,8 +17,13 @@ const pnlCls = (v: number) => (v > 0 ? "u-good" : v < 0 ? "u-bad" : "");
 export function StrategyPnlCard() {
   const lv = useLive(["ev_cashflow"], () => client.listStrategyPnl({ days: 30 }));
   const rows = lv.data?.rows ?? [];
+  // O-70760：榜单不撑高页面（业主令 11-11 同律）——页大小 10 同 Act 行列惯例。
+  const pager = usePager(rows, 10);
   return (
-    <Card title="策略盈亏榜（30 天）">
+    <Card
+      title="策略盈亏榜（30 天）"
+      extra={<PagerBar {...pager} onPage={pager.setPage} />}
+    >
       {lv.loading && !lv.data ? (
         <Skeleton rows={4} />
       ) : lv.err && !lv.data ? (
@@ -42,7 +48,7 @@ export function StrategyPnlCard() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
+            {pager.slice.map((r) => (
               <tr key={String(r.strategyRef)}>
                 <td>{r.template || "—"}</td>
                 <td className={`num mono ${pnlCls(r.realizedUsd)}`}>{fmtUsd(r.realizedUsd)}</td>

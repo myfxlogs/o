@@ -8,6 +8,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -17,24 +19,48 @@ import (
 	"o/internal/platform/testutil"
 	"o/internal/risk"
 	"o/internal/store/pgstore"
+	"o/internal/trading/okxexec"
 )
 
 // tier2StubVenueAPI earn.VenueAPI 桩——SavingsBalance 供 tier2Parked
 // 活期现读（8000 USDT）；余缝本测不触（开仓径 venue 面走 dcdexec.Venue
 // stubDcdVenue 另一缝）。
-type tier2StubVenueAPI struct{}
-
-func (tier2StubVenueAPI) SavingsPurchase(context.Context, string, float64) error { return nil }
-func (tier2StubVenueAPI) SavingsRedeem(context.Context, string, float64) error   { return nil }
-func (tier2StubVenueAPI) SavingsBalance(context.Context) (json.RawMessage, error) {
-	return json.RawMessage(`[{"ccy":"USDT","amt":"8000"}]`), nil
+type tier2StubVenueAPI struct {
+	sav, fund float64
 }
-func (tier2StubVenueAPI) AssetTransfer(context.Context, string, float64, string, string) (string, string, error) {
+
+func (*tier2StubVenueAPI) SavingsPurchase(context.Context, string, float64) error { return nil }
+func (v *tier2StubVenueAPI) SavingsRedeem(_ context.Context, _ string, amt float64) error {
+	v.sav -= amt
+	v.fund += amt
+	return nil
+}
+func (v *tier2StubVenueAPI) SavingsBalance(context.Context) (json.RawMessage, error) {
+	return json.RawMessage(`[{"ccy":"USDT","amt":"` + json.Number(fmtFloat(v.sav)).String() + `"}]`), nil
+}
+func (v *tier2StubVenueAPI) AssetTransfer(_ context.Context, _ string, amt float64, from, to string) (string, string, error) {
+	if from == okxexec.AcctFunding {
+		v.fund -= amt
+	}
+	if to == okxexec.AcctFunding {
+		v.fund += amt
+	}
 	return "", "", nil
 }
-func (tier2StubVenueAPI) AssetTransferState(context.Context, string, string) (string, error) {
+func (*tier2StubVenueAPI) AssetTransferState(context.Context, string, string) (string, error) {
 	return "success", nil
 }
+func (v *tier2StubVenueAPI) FundingAvail(context.Context, string) (float64, error) {
+	return v.fund, nil
+}
+
+func fmtFloat(f float64) string {
+	return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(f, 'f', 8, 64), "0"), ".")
+}
+
+// O-70630 VenueAPI 扩缝桩（BTC 臂备付现读——本测 BTC 臂未启用零调用；
+// FundingAvail 并集留上方 v.fund 版——赎回径实读需注入值，零值=0 同义）。
+func (tier2StubVenueAPI) TradingAvailBal(context.Context, string) (float64, error) { return 0, nil }
 
 // tier2WireFixture 装配面：迁移+键播种+产品行+闸放行（dcdRejectFixture
 // 同先例——本桩面只验开仓缝接线非闸判据；clip=450<闸帽种子 500 不触
@@ -108,7 +134,7 @@ func TestEarnTier2WireGateSeam(t *testing.T) {
 		t.Fatalf("哨兵0对照锚失真: %+v", deny)
 	}
 	w := earn.NewWorker(pool, cfg)
-	w.AttachVenue(tier2StubVenueAPI{})
+	w.AttachVenue(&tier2StubVenueAPI{sav: 8000})
 	wireEarnTier2(w, pool, gate, stubDcdVenue{
 		qid:  "Q1",
 		traw: json.RawMessage(`[{"ordId":"O1","sCode":"0"}]`),

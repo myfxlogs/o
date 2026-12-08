@@ -58,8 +58,10 @@ func (i *Ingester) spotQuote(ctx context.Context, b Bill, ccy string, srcID int6
 			}
 			n++
 		}
-		if kind == "" { // 币对解不出=残差守恒兜底（净额真值不丢）
-			if err := i.post(ctx, "unmapped_bill", b.BalChg, b, ccy, srcID, occurred); err != nil {
+		if kind == "" && gross != 0 { // 币对解不出=残差守恒兜底——unmapped 只载
+			// 非费分量(gross);fee 腿独立判别入账,落全额 balChg=费双扣
+			// (O-81783 追加锚同根;covered=false⇒feeCovered 恒 false⇒fee 必补记)
+			if err := i.post(ctx, "unmapped_bill", gross, b, ccy, srcID, occurred); err != nil {
 				return n, err
 			}
 			n++

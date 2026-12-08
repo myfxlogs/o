@@ -136,29 +136,9 @@ def negblock():
     if '|' in cq:
         n,a=cq.split('|',1)
         if n.isdigit() and int(n)>0: own.append(f"condreq pending×{n} 最陈{int(a)/86400:.1f}d")
-    dr=psql("SELECT count(*) FROM fin_ticket_lifecycle WHERE rulable IS TRUE AND closed IS NOT TRUE")
-    if dr.isdigit() and int(dr)>0: own.append(f"desk rulable×{dr}")
     ev=psql("SELECT count(*) FROM ops_esc_pending WHERE valence>=60")
     if ev.isdigit() and int(ev)>0: own.append(f"高valence升件×{ev}")
     if own: rows.append(('   '+Y+'等业主:'+Z+' '+' | '.join(own),False))
-    # 等机器:落地拒未配对(stage='reject'=投影侧已判——landed吸收律/
-    # 票终结案配对全在SQL视图裁定,本层只数列不配对——O-70490)+
-    # dispstarve·constarve升件/超龄未领票(dispatchable真集)
-    mac=[]
-    ur=psql("SELECT count(*),COALESCE(max(extract(epoch from now())::bigint-sig_epoch),0) FROM fin_ticket_lifecycle WHERE stage='reject' AND sig_epoch>extract(epoch from now())::bigint-432000")
-    if '|' in ur:
-        n,a=ur.split('|',1)
-        if n.isdigit() and int(n)>0: mac.append(f"落地拒未配对×{n} 最陈{int(a)//3600}h")
-    sv=psql("SELECT string_agg(esc_scope||'×'||c,' '),COALESCE(max(m),0) FROM (SELECT esc_scope,count(*) c,max(age_s) m FROM ops_esc_pending WHERE esc_scope ~ 'starved' GROUP BY 1) t")
-    if '|' in sv:
-        sc,ma=sv.split('|',1)
-        if sc.strip() and sc.strip()!='|' and ma.strip().lstrip('-').isdigit():
-            mac.append(f"starve升件 {sc.strip()} 最陈{int(ma)//3600}h")
-    ul=psql("SELECT count(*),COALESCE(min(extract(epoch from now())::bigint-filed_epoch),0) FROM fin_ticket_lifecycle WHERE dispatchable IS TRUE AND filed_epoch<extract(epoch from now())::bigint-43200")
-    if '|' in ul:
-        n,a=ul.split('|',1)
-        if n.isdigit() and int(n)>0: mac.append(f"超龄未领票×{n} 最陈{int(a)/86400:.1f}d")
-    if mac: rows.append(('   '+C+'等机器:'+Z+' '+' | '.join(mac),False))
     # 置顶红件提到最前;组行随后
     return sorted(rows,key=lambda x:not x[1])
 
@@ -499,7 +479,7 @@ def organblock():
             unk.append(nm)
     # ── 渲染:全绿压缩一行;红展开;?计数+短名 ──
     T=len(green)+len(red); nex=len(unk)
-    head=f"── 器官心跳: {G}{len(green)}/{T} 心跳齐{Z}"
+    head=f"── 器官在岗: {G}{len(green)}/{T} 心跳齐{Z}"
     if nex: head+=f" {D}?×{nex}({','.join(u.split('/')[-1] for u in unk[:4])}{'…' if nex>4 else ''}){Z}"
     exm=sum(1 for it in items if it['exempt'])
     if exm: head+=f" {D}豁免×{exm}(事件驱/按需){Z}"
@@ -508,14 +488,103 @@ def organblock():
         lines.append(f"   {R}🔴{Z} {nm} — {Y}{note}{Z} {D}{src} {h}{Z}")
     return lines
 
+# ══ O-70770 部署泳道——三行说清钱在哪一步 ════════════════════════════
+def deploy_img_tag(inspect_out):
+    """docker inspect 输出→(镜像tag sha段, StartedAt)——'o-core:44d21c98516a|2026-…'"""
+    p=inspect_out.split('|')
+    if len(p)<2: return '',''
+    img=p[0].strip().split(':')[-1].strip()
+    return img,p[1].strip()
+
+def deploy_ticket_of(sha):
+    """sha→票号——git log -1 提交面 O-\\d+ 首个命中(merge:landpipe O-x/直推[域:O-x]同径)"""
+    if not re.fullmatch(r'[0-9a-f]{6,40}',sha or ''): return ''
+    s=sh(f"git -C /opt/o log -1 --format=%s {sha} 2>/dev/null")
+    m=re.search(r'O-\d+[A-Z]?',s)
+    return m.group(0) if m else ''
+
+def deploy_tickets_in_transit(deployed_sha):
+    """在途票=deployed_sha..origin/master 提交面 O-票提取(祖先链对拍——
+    git 物理裁定,landed 签字×镜像祖先链语义);FIFO 序=最旧先部署,去重保序。"""
+    if not re.fullmatch(r'[0-9a-f]{6,40}',deployed_sha or ''): return []
+    if sh(f"git -C /opt/o merge-base --is-ancestor {deployed_sha} origin/master 2>/dev/null; echo $?").strip()!='0':
+        return []  # 产镜像不在 master 祖先链=对拍基准失效,不猜
+    subs=sh(f"git -C /opt/o log {deployed_sha}..origin/master --format=%s 2>/dev/null").splitlines()
+    seen=set(); out=[]
+    for s in reversed(subs):  # git log 新→旧,屏显 FIFO 旧→新
+        for m in re.finditer(r'O-\d+[A-Z]?',s):
+            t=m.group(0)
+            if t not in seen: seen.add(t); out.append(t)
+    return out
+
+def deploy_parse_procs(ps_out):
+    """pgrep -af 输出→[(kind,ticket,sha8,pid)]——landpipe.sh O-x <sha> /
+    deploy_at_sha.sh <sha> 两形;自匹配由调用方 bracket-pattern 防。"""
+    res=[]
+    for ln in ps_out.splitlines():
+        m=re.match(r'\s*(\d+)\s+(.*)',ln)
+        if not m: continue
+        pid,cmd=int(m.group(1)),m.group(2)
+        if 'landpipe' in cmd:
+            tm=re.search(r'(O-\d+[A-Z]?)\s+([0-9a-f]{7,40})',cmd)
+            res.append(('landpipe',tm.group(1) if tm else '',(tm.group(2) if tm else '')[:8],pid))
+        elif 'deploy_at_sha' in cmd:
+            sm=re.search(r'deploy_at_sha\.sh\s+([0-9a-f]{7,40})',cmd)
+            res.append(('deploy','',(sm.group(1)[:8] if sm else ''),pid))
+    # 同件去重——bash -c 壳与 nohup 脚本双 pid 同指一部署只显一次
+    seen=set(); out=[]
+    for r in res:
+        k=(r[0],r[1],r[2])
+        if k in seen: continue
+        seen.add(k); out.append(r)
+    return out
+
+def deployblock():
+    """三行部署泳道——①产实跑 ②在途 ③部署中;全件 ?=读败不猜。"""
+    lines=[f"── {C}钱在哪一步:{Z}"]
+    # ① 生产实跑——SG o-core 镜像 tag sha(=部署 commit 前12)+容器起龄
+    ins=sh("ssh -o BatchMode=yes -o ConnectTimeout=5 sg 'docker inspect -f \"{{.Config.Image}}|{{.State.StartedAt}}\" o-core 2>/dev/null'")
+    tag,started=deploy_img_tag(ins)
+    if not tag:
+        lines.append(f"   {Y}①生产实跑: ssh sg 读不了{Z}")
+    else:
+        full=sh(f"git -C /opt/o rev-parse {tag} 2>/dev/null").strip() or tag
+        tk=deploy_ticket_of(full)
+        age=''
+        try:
+            ep=int(datetime.datetime.fromisoformat(started.replace('Z','+00:00')).timestamp())
+            h=(time.time()-ep)/3600
+            age=f" 起{h:.1f}h" if h<48 else f" 起{h/24:.1f}d"
+        except Exception: pass
+        tk_s=f"({tk})" if tk else ''
+        lines.append(f"   {G}①生产实跑{Z} o-core@{tag}{tk_s}{D}{age}{Z}")
+        # ② 在途——产镜像..origin/master 票面
+        tr=deploy_tickets_in_transit(full)
+        if tr:
+            show=tr[:6]; more=f" +{len(tr)-6}" if len(tr)>6 else ''
+            lines.append(f"   {Y}②在途{Z} {'→'.join(show)}{more} {D}(已合master未进产镜像){Z}")
+        else:
+            lines.append(f"   {G}②在途{Z} {D}净——产=master尖{Z}")
+    # ③ 部署中——deploy/landpipe 进程物理直读(宿主=dev 本机)
+    ps=sh("pgrep -af 'deploy_at_sha[.]sh|landpipe[.]sh' 2>/dev/null")
+    procs=deploy_parse_procs(ps)
+    if not procs:
+        lines.append(f"   {D}③部署中: 无{Z}")
+    for kind,tk,sha8,pid in procs[:3]:
+        et=sh(f"ps -o etimes= -p {pid} 2>/dev/null").strip()
+        mins=int(et)//60 if et.isdigit() else 0
+        what=f"{tk}@{sha8}" if tk else (sha8 or '?')
+        lines.append(f"   {C}③部署中{Z} {kind} {what} {D}跑{mins}min pid={pid}{Z}")
+    return lines
+
 def render(st,w):
-    out=[f"═══ 票本位进度账 {time.strftime('%m-%d %H:%M:%S')} ═══"]
+    out=[f"═══ 工程票流转实况 {time.strftime('%m-%d %H:%M:%S')} ═══"]
     sync='同步' if w['master']==w['local'] else '≠尖!'
-    out.append(f"── master尖: {w['master'][:10]} 生产树{sync}")
+    out.append(f"── 仓库最新: {w['master'][:10]} {'生产已同步' if sync=='同步' else R+'生产未同步!'+Z}")
     # ══ L0 器官心跳(O-70040)——与L2/L3渲染块物理隔离
     try: out.extend(organblock())
     except Exception as _e:
-        out.append(f"── 器官心跳: {R}?（探测败 {_e}{Z}）") # tolerate: L0探测败不拖垮整帧,下拍重试
+        out.append(f"── 器官在岗: {R}?（探测败 {_e}{Z}）") # tolerate: L0探测败不拖垮整帧,下拍重试
     life=lifecycle()  # 投影唯一消费面——阶段/终态/可派/死因全在SQL侧裁定
     # ══ L2 诚实失效(O-70560)——投影失联/陈旧即大字布告,永不静默裸奔
     mvage=psql("SELECT extract(epoch from now()-refreshed_at)::int FROM fin_pipe_mv_state WHERE id=1")
@@ -606,49 +675,55 @@ def render(st,w):
     for k in list(firsts):
         if k not in livekeys and k in universe and len(firsts)>200: del firsts[k]
     # ══ 渲染
-    out.append(f"── 票桌可拣: {Y}{nwork} 张{Z} 待领"+(f" {R}挂起{nstalled}{Z}" if nstalled else ''))
-    if dead:
-        top=sorted(dead.items(),key=lambda x:-x[1])[:4]
-        out.append(f"── 死票账: {R}{sum(dead.values())} 张{Z} {D}不可派"+Z+' '.join(f"{k}×{v}" for k,v in top))
-    out.append('── 进度账:')
     try: totalsteps=len([l for l in open('/opt/o/scripts/check_all.sh') if 'step "' in l]) or 20
     except Exception: totalsteps=20
-    # 序数冒充基数根修(业主令2026-12-06「这个进度条和%,不是流?」):
-    # 阶段是序数非定量——施工25%/收口45%类硬编码映射=伪精密,杀。
-    # 条只在有真流处出现:验证段step X/Y可实测(日志步进/总步数);
-    # 其余阶段=状态非进度,只呈「阶段+耗时」——无数据不编数。
-    STGORD={'✗落地拒':0,'列车中':1,'待并':2,'复审过':3,'验证中':4,'收口':5,'施工':6}
-    for r in sorted(rows,key=lambda x:(STGORD.get(x['stage'],9),x['tn'])):
-        flow=''
-        if r['stage']=='验证中':
-            started=0
-            for wt,d in w['verify'].items():
-                if ticknum(wt)!=r['tn']: continue
-                try: started=max(started,len([l for l in verify_raw(d).splitlines() if l.startswith('── ')]))
-                except Exception: pass
-            if started:
-                vpct=min(int(started*100/totalsteps),99)
-                flow=f"{bar(vpct)} {vpct:3d}% {D}验证{started}/{totalsteps}步{Z} "
-            else:
-                flow=f"{D}验证(步进未出){Z} "
-        icon='✗' if r['stage'].startswith('✗') else '🔄️'
-        stg=(R if r['stage'].startswith('✗') else Y)+r['stage']+Z
-        fs=firsts.get(r['tn'],'')
+    try:
+        import sqlite3 as _s
+        cx=_s.connect('file:'+os.environ.get('O_TICKETS_DB','/opt/o-research/share/tickets.db')+'?mode=ro',uri=True,timeout=3)
+        lrows=cx.execute("""SELECT t.ticket,t.state,COALESCE(t.title,''),
+          COALESCE((SELECT seat FROM transitions tr WHERE tr.ticket=t.ticket ORDER BY tr.id DESC LIMIT 1),'?'),
+          COALESCE((SELECT tr2.ts FROM transitions tr2 WHERE tr2.ticket=t.ticket ORDER BY tr2.id DESC LIMIT 1),0)
+          FROM tickets t WHERE t.state NOT IN ('deployed','dropped') ORDER BY t.prio,t.ticket""").fetchall()
+        nlnd=cx.execute("SELECT count(*) FROM tickets WHERE state IN ('deployed','dropped')").fetchone()[0]
+        sigs=cx.execute("""SELECT ticket,seat,(ts-2440587.5)*86400,state FROM transitions ORDER BY id DESC LIMIT 4""").fetchall()
+        cx.close()
+    except Exception as _e:
+        lrows=[]; nlnd=0; sigs=[]
+    out.append(f'── 票在哪一站: 在飞{len(lrows)}件')
+    if not lrows and not sigs and nlnd==0:
+        out.append(f"   {R}台账库读不了{Z}")
+    LSTG={'dispatched':'已派未接','accepted':'已接待开工','building':'施工中','closed':'施工完待审','reviewing':'复审中','rejected':'✗被驳回','landed':'已合并待部署'}
+    LORD={'✗被驳回':0,'已合并待部署':1,'复审中':3,'验证中':4,'施工完待审':5,'施工中':6,'已接待开工':7,'已派未接':8}
+    for tk,stt,ti,seat,ts2 in sorted(lrows,key=lambda x:(LORD.get(LSTG.get(x[1],x[1]),9),x[0])):
+        stg=LSTG.get(stt,stt)
+        tn5=re.sub(r'[^0-9]','',tk)[-5:]
+        if tn5 and any(ticknum(wt)==tn5 for wt in w['verify']): stg='验证中'
+        col=R if stg.startswith('✗') else (C if stg in('复审中','已合并待部署') else Y)
         try:
-            ft=time.strptime(fs,'%m-%d %H:%M'); el=int(time.time()-time.mktime((time.localtime().tm_year,)+ft[1:]))//60
-            dur=f"{el//60}h{el%60:02d}m" if el>=60 else f"{el}m"
+            mins=int(time.time()-((ts2-2440587.5)*86400))//60 if ts2 else 0
+            dur=f"{mins//60}小时{mins%60}分" if mins>=60 else f"{mins}分钟"
         except Exception: dur='?'
-        nt=(' '+r['note'][:22]) if r['note'] else ''
-        out.append(f"   {icon} {flow}#{r['tn']} — {stg} {D}耗时{dur}{Z}{nt}")
-    if nterm: out.append(f"   {G}✓{Z} {D}已结案/落地 {nterm} 件(终态即销不占屏){Z}")
+        tis=(' · '+ti[:18]) if ti else ''
+        out.append(f"   🔄️ {tk} — {col}{stg}{Z} 在{seat}手上 {D}停留{dur}{Z}{D}{tis}{Z}")
+    if nlnd: out.append(f"   {G}✓{Z} {D}已上线/废案 {nlnd} 件(办结不占屏){Z}")
+    if sigs:
+        sf=[]
+        for tk,seat,ep,stt in sigs:
+            hh=time.strftime('%H:%M',time.localtime(ep))
+            sf.append(f"{D}{hh} {tk} {LSTG.get(stt,stt)}({seat}){Z}")
+        out.append("   最近动向: "+"  ".join(sf))
+    # ══ O-70770 部署泳道——钱在哪一步(产实跑/在途/部署中三行)
+    try: out.extend(deployblock())
+    except Exception as _e:
+        out.append(f"── {C}钱在哪一步:{Z} {Y}?（探测败 {_e}{Z}）") # tolerate: 泳道探测败不拖垮整帧
     # ══ L2/L3(O-70050)——负状态堵点账+吞吐速率;与L0心跳块物理隔离
     neg=negblock()
     if neg:
-        out.append('── 堵点账(负状态):')
+        out.append('── 卡在哪:')
         out.extend(t for t,_ in neg)
     out.append(throughput())
     # ══ 车间实态
-    out.append('── 验证车间:')
+    out.append('── 正在验证:')
     if not w['verify']: out.append('   (空)')
     for wt,d in sorted(w['verify'].items()):
         hdrs=[]; raw=''
@@ -665,7 +740,7 @@ def render(st,w):
         else:
             et=sh(f"ps -o etimes= -p {d.get('pid','')} 2>/dev/null").strip()
             mins=int(et)//60 if et.isdigit() else 0
-            out.append(f"   🔄️ {wt} — {Y}在跑{mins}min(步进未出){Z}")
+            out.append(f"   🔄️ {wt} — {Y}在跑{mins}min(还没出进度){Z}")
     open(STATUS,'w').write('\n'.join(out)+'\n')
     open(STATUS+'.ts','w').write(str(time.time()))
 
@@ -687,7 +762,11 @@ def gen_loop():
                 ef.write(f"{time.strftime('%m-%d %H:%M:%S')} 拍败(下拍重试): {type(e).__name__} {e}\n")
             time.sleep(10); continue
         logs=[d['log'] for d in w.get('verify',{}).values() if d.get('log','').startswith('/')]
-        paths='/opt/o/.git/ '+' '.join(set(logs)) if logs else '/opt/o/.git/'
+        # O-70720事驱根修：席位签字写 tickets.db 即触发重渲——签字事件入watch面,
+        # 退化轮询的病根(签字不在paths=屏面最长60s盲)消除;O_TICKETS_DB同源可配
+        tdb=os.environ.get('O_TICKETS_DB','/opt/o-research/share/tickets.db')
+        base=f'/opt/o/.git/ {tdb}'
+        paths=base+' '+' '.join(set(logs)) if logs else base
         subprocess.run(f'inotifywait -q -e create -e moved_to -e modify --timeout 60 {paths} >/dev/null 2>&1',shell=True)
         if os.path.getmtime(__file__)!=mymtime:
             os.execv(sys.executable,[sys.executable,__file__,'gen'])

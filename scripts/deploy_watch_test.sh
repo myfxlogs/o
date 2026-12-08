@@ -213,6 +213,8 @@ new_repo() {
 	git -C "$T/o" remote add origin "$T/origin.git"
 	mkdir -p "$T/o/docs" "$T/o/scripts/cognition" "$T/sg"
 	cp "$DW" "$T/o/scripts/deploy_watch.sh"
+	# O-70730：deploy_watch source image_face_lib（证空判抽库同源件）
+	cp "$HERE/image_face_lib.sh" "$T/o/scripts/image_face_lib.sh"
 	# O-51896：tree-sync 面拷真件（archive/水位/退避行为即被测对象，
 	# 非仿写）——rsync/ssh/psql 三外缘由桩接管。
 	cp "$HERE/deploy_tree_sync.sh" "$T/o/scripts/deploy_tree_sync.sh"

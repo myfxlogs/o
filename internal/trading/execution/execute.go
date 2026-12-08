@@ -73,6 +73,7 @@ type Intent struct {
 	InstID      string
 	NotionalUSD float64
 	Legs        [2]Leg
+	Reason      string // O-70600R：close=平仓事由原词（guard trig.kind 透传）；open 空=信号族码走 OpenAttribution
 }
 
 // Runner 执事岗。

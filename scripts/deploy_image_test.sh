@@ -45,6 +45,10 @@ new_repo() {
 	mkdir -p "$T/o/scripts"
 	sed "s|/opt/o-research/env|$T/env|" "$DI" > "$T/o/scripts/deploy_image.sh"
 	chmod +x "$T/o/scripts/deploy_image.sh"
+	# O-70730：deploy_image source image_face_lib——夹具须带同件
+	# （真件拷入——判式本身由 deploy_watch_test 面覆盖，本夹具只验
+	# 接线不断）。
+	cp "$HERE/image_face_lib.sh" "$T/o/scripts/image_face_lib.sh"
 	echo base > "$T/o/f.txt"
 	git -C "$T/o" add -A && git -C "$T/o" commit -qm init
 	git -C "$T/o" push -qu origin master

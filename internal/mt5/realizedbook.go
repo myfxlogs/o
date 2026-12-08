@@ -145,8 +145,9 @@ func (c *Collector) bookRealizedDeal(ctx context.Context, a *acctRun, d realized
 		log.Printf("[mt5] %s 平仓入账写败 deal=%d pos=%d amt=%.4f: %v", a.acct.Venue, d.dealTicket, d.posTicket, d.amount, err)
 		return
 	}
-	log.Printf("[mt5] %s 平仓入账 id=%d amt=%.4f deal=%d pos=%d sym=%s occurred=%s comment=%q",
-		a.acct.Venue, id, d.amount, d.dealTicket, d.posTicket, d.symbol, d.occurred.Format(time.RFC3339), d.comment)
+	log.Printf("[mt5] %s 平仓入账 id=%d amt=%.4f deal=%d pos=%d sym=%s occurred=%s lag=%.0fs comment=%q",
+		a.acct.Venue, id, d.amount, d.dealTicket, d.posTicket, d.symbol, d.occurred.Format(time.RFC3339),
+		time.Since(d.occurred).Seconds(), d.comment)
 }
 
 // positionRefFor O 仓归仓双索——①comment=clOrdID→leg→position（开仓

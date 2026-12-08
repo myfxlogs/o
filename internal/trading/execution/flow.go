@@ -42,10 +42,11 @@ func (r *Runner) Execute(ctx context.Context, in Intent) (int64, error) {
 		r.rej.Inc("hedge_band")
 		return 0, fmt.Errorf("hedge_band: 双腿名义差 %.4f > %.4f", diff, band/1e4)
 	}
+	rcode, rkv := execReasonOf(ctx, r.pool, in)
 	var execID int64
-	if err := r.pool.QueryRow(ctx, `INSERT INTO fin_execution(strategy_ref,decision_id,token_id,inst_id,notional_usd,state)
-		VALUES($1,$2,$3,$4,$5,'open') RETURNING id`,
-		in.StrategyRef, in.DecisionID, tok, in.InstID, in.NotionalUSD).Scan(&execID); err != nil {
+	if err := r.pool.QueryRow(ctx, `INSERT INTO fin_execution(strategy_ref,decision_id,token_id,inst_id,notional_usd,state,reason_code,reason_kv)
+		VALUES($1,$2,$3,$4,$5,'open',$6,$7) RETURNING id`,
+		in.StrategyRef, in.DecisionID, tok, in.InstID, in.NotionalUSD, rcode, rkv).Scan(&execID); err != nil {
 		r.rej.Inc("write_err")
 		return 0, err
 	}

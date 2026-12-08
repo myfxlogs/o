@@ -25,8 +25,20 @@ import (
 func (r *Runner) transitStuckCheck(ctx context.Context, open []transitIntent, tol float64) {
 	now := time.Now()
 	for _, it := range open {
+		if it.state != "open" && it.state != "partial" {
+			continue
+		}
 		if now.Before(it.deadline) {
 			continue
+		}
+		if it.state == "partial" {
+			anchor := it.deadline
+			if it.lastEvidenceAt != nil {
+				anchor = *it.lastEvidenceAt
+			}
+			if now.Before(anchor.Add(2 * time.Hour)) {
+				continue // venue 凭据部分到账仍在追余量——15min 不是赎回终态
+			}
 		}
 		srcL := it.amt - it.srcSettled
 		dstL := it.amt - it.dstSettled
@@ -118,6 +130,10 @@ func (r *Runner) settleTransitLeg(ctx context.Context, open []transitIntent,
 			break
 		}
 		it := &open[i]
+		if it.state == "stuck" {
+			continue // stuck 不吃守恒腿——UPDATE 态闸虽兜底，但 remaining
+			// 已被吞=腿预算空耗，后续 open intent 领不满（错配防线）
+		}
 		match := false
 		if amount < 0 && it.srcAcct == acct {
 			match = true
@@ -142,7 +158,8 @@ func (r *Runner) settleTransitLeg(ctx context.Context, open []transitIntent,
 		}
 		use := math.Min(remaining, need)
 		if _, err := r.pool.Exec(ctx, `UPDATE fin_transit_intent
-			SET `+col+`=`+col+`+$2, updated_at=now() WHERE id=$1`,
+			SET `+col+`=`+col+`+$2,state='partial',last_evidence_at=now(),updated_at=now()
+			WHERE id=$1 AND state IN ('open','partial')`,
 			it.id, use); err != nil {
 			r.rej.Inc("write_err")
 			log.Printf("WARN [ledger] 在途 intent 结清归因写败 #%d: %v", it.id, err)
@@ -179,7 +196,8 @@ func (r *Runner) settleTransitLegID(ctx context.Context, it *transitIntent,
 		return
 	}
 	if _, err := r.pool.Exec(ctx, `UPDATE fin_transit_intent
-		SET dst_settled=dst_settled+$2, updated_at=now() WHERE id=$1`,
+		SET dst_settled=dst_settled+$2,state='partial',last_evidence_at=now(),updated_at=now()
+		WHERE id=$1 AND state IN ('open','partial')`,
 		it.id, use); err != nil {
 		r.rej.Inc("write_err")
 		log.Printf("WARN [ledger] 在途 intent 定点结清写败 #%d: %v", it.id, err)
@@ -194,8 +212,8 @@ func (r *Runner) settleTransitLegID(ctx context.Context, it *transitIntent,
 // ≥amt−tol=closed 终态+completion_ref 证据锚）。
 func (r *Runner) closeTransitIntents(ctx context.Context, tol float64) {
 	if _, err := r.pool.Exec(ctx, `UPDATE fin_transit_intent
-		SET state='closed', completion_ref='conservation_pair', updated_at=now()
-		WHERE state IN ('open','stuck')
+		SET state='closed', completion_ref=CASE WHEN evidence<>'{}'::jsonb THEN 'venue_bill_evidence' ELSE 'conservation_pair' END, updated_at=now()
+		WHERE state IN ('open','partial','stuck')
 		AND src_settled >= amt - $1 AND dst_settled >= amt - $1`, tol); err != nil {
 		r.rej.Inc("write_err")
 		log.Printf("WARN [ledger] 在途 intent 闭环收口写败: %v", err)

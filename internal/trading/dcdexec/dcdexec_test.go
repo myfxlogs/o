@@ -30,6 +30,9 @@ type stubVenue struct {
 	tradErr     error
 	availFn     func(call int) (float64, error)
 	availCalls  int
+	availCcy    []string // O-70630：FundingAvail 调用币种序（币种化闸桩证）
+	quoteSz     []string // O-70630：DcdQuote notionalSz 实参录（币本位锚）
+	quoteCcy    []string
 	transfers   []transferCall
 	transferErr error
 	tradeCalls  int
@@ -44,7 +47,9 @@ type transferCall struct {
 	amt           float64
 }
 
-func (s *stubVenue) DcdQuote(context.Context, string, string, string) (string, error) {
+func (s *stubVenue) DcdQuote(_ context.Context, _, notionalSz, notionalCcy string) (string, error) {
+	s.quoteSz = append(s.quoteSz, notionalSz)
+	s.quoteCcy = append(s.quoteCcy, notionalCcy)
 	return "Q1", nil
 }
 func (s *stubVenue) DcdTrade(context.Context, string) (json.RawMessage, error) {
@@ -65,8 +70,9 @@ func (s *stubVenue) DcdOrderStatus(context.Context, string) (json.RawMessage, er
 	}
 	return json.RawMessage(`[{"state":"` + st + `"}]`), nil
 }
-func (s *stubVenue) FundingAvail(context.Context, string) (float64, error) {
+func (s *stubVenue) FundingAvail(_ context.Context, ccy string) (float64, error) {
 	s.availCalls++
+	s.availCcy = append(s.availCcy, ccy)
 	if s.availFn != nil {
 		return s.availFn(s.availCalls)
 	}
