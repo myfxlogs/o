@@ -79,6 +79,15 @@ func (w *Worker) sweepIntentExempt(ctx context.Context) (string, bool) {
 	// ① 在途赎回款（簿记未落行窗的唯一信号——decision 行先于仓位行落账）
 	var n int
 	if err := w.pool.QueryRow(ctx,
+		`SELECT count(*) FROM fin_transit_intent
+		 WHERE op='earn_redeem' AND venue=$1 AND state IN ('open','partial')`, w.venue).Scan(&n); err != nil {
+		return "intent_read_fail", true
+	}
+	if n > 0 {
+		return fmt.Sprintf("redeem_inflight:%d", n), true
+	}
+	// 登记滞后冷窗：decision 已落而 ledger 下一拍尚未注册 intent 时仍豁免。
+	if err := w.pool.QueryRow(ctx,
 		`SELECT count(*) FROM fin_risk_decision
 		 WHERE intent->>'kind'='transfer' AND intent->>'op'='earn_redeem'
 		   AND intent->>'venue'=$1
