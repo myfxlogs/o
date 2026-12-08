@@ -2,6 +2,7 @@ package hunger
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -133,6 +134,71 @@ func TestProbeReflexArcRejectsSemicolon(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatal("词表外判据仍写停件——fail-closed 失效")
+	}
+}
+
+// O-70710 锚：错单撒弧册行 trigger_sql=真单径判据——fin_strategy.
+// template_ref LIKE 'simdrill%' 演习腿 failed/ambiguous 不计入
+// （30min 重试波≥5 误触 kill_switch 实证#84893）；真单腿与判不出
+// 腿（strategy 缺席/模板 NULL）全计=spec 铁界宁可误报不漏报。
+// 测试直取册行 SQL 求值——判据本体在册不在码，断言对象=迁移后真行。
+func TestReflexArcDrillLegsExcluded(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	var trig string
+	if err := pool.QueryRow(ctx,
+		`SELECT trigger_sql FROM fin_reflex_arc WHERE bleed='错单撒'`).Scan(&trig); err != nil {
+		t.Fatalf("错单撒弧册行缺: %v", err)
+	}
+	if !strings.Contains(trig, "simdrill") {
+		t.Fatalf("册行判据缺演习腿过滤（O-70710 迁移未生效）: %s", trig)
+	}
+	eval := func() bool {
+		var fired bool
+		if err := pool.QueryRow(ctx,
+			`SELECT COALESCE((`+trig+`)::boolean,false)`).Scan(&fired); err != nil {
+			t.Fatalf("册行判据求值败: %v", err)
+		}
+		return fired
+	}
+	mkLeg := func(strategyID *int64) {
+		var xid int64
+		if err := pool.QueryRow(ctx, `INSERT INTO fin_execution(inst_id,notional_usd,state,strategy_ref)
+			VALUES('OKB-USDT-SWAP',25,'failed',$1) RETURNING id`, strategyID).Scan(&xid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO fin_order_leg(execution_id,leg_no,cl_ord_id,venue,side,inst_id,sz,state,sz_unit)
+			VALUES($1,1,$2,'okx','buy','OKB-USDT',25,'failed','quote')`,
+			xid, fmt.Sprintf("cl-drill-%d", xid)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var drillSid, realSid int64
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,venue)
+		VALUES('drill-i','simdrill','live',1,'okx') RETURNING id`).Scan(&drillSid); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,venue)
+		VALUES('real-i','trend-x','live',1,'okx') RETURNING id`).Scan(&realSid); err != nil {
+		t.Fatal(err)
+	}
+	// 6 条演习腿 failed（≥5 阈上——旧口径必误触）→ 新判据=0 计不触发
+	for i := 0; i < 6; i++ {
+		mkLeg(&drillSid)
+	}
+	if eval() {
+		t.Fatal("演习腿 failed/ambiguous 计入判据——O-70710 过滤失效")
+	}
+	// 4 真单腿+1 判不出腿（strategy 缺席）=5 计→触发（真失败不弱化）
+	for i := 0; i < 4; i++ {
+		mkLeg(&realSid)
+	}
+	mkLeg(nil)
+	if !eval() {
+		t.Fatal("真单/判不出腿 failed 未计入——判据弱化（spec 铁界违例）")
 	}
 }
 
