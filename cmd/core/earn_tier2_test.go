@@ -36,6 +36,10 @@ func (tier2StubVenueAPI) AssetTransferState(context.Context, string, string) (st
 	return "success", nil
 }
 
+// O-70630 VenueAPI 扩缝桩（BTC 臂备付现读——本测 BTC 臂未启用零调用）。
+func (tier2StubVenueAPI) FundingAvail(context.Context, string) (float64, error)    { return 0, nil }
+func (tier2StubVenueAPI) TradingAvailBal(context.Context, string) (float64, error) { return 0, nil }
+
 // tier2WireFixture 装配面：迁移+键播种+产品行+闸放行（dcdRejectFixture
 // 同先例——本桩面只验开仓缝接线非闸判据；clip=450<闸帽种子 500 不触
 // notional_cap，闸帽夹行为 earn 包桩测已覆）。
