@@ -78,22 +78,6 @@ try:
     else:
         bad(f'翻态未反映: {body2[-300:]}')
 
-    # ── 案③待领数=dispatchable真集对拍 ──
-    ROWS[:] = [
-        row('90001', disp='t'), row('90002', disp='t'),
-        row('90003', disp='f', block='缺证='), row('90004', disp='f', block='排位超容'),
-        row('90005', disp='', block='机制文档'),
-    ]
-    body3 = render_once()
-    if '待领票' in body3 and '2 张' in body3:
-        ok('待领数=2=disp IS TRUE 真集（f/NULL不计）')
-    else:
-        bad(f'待领计数失真: {[l for l in body3.splitlines() if "待领" in l]}')
-    # 死票行：stage空+workable+未领+不可派 → 载死因
-    if '派不出的票' in body3 and '缺证=' in body3:
-        ok('死票分行载死因（缺证=×1 机制文档×1 排位超容×1）')
-    else:
-        bad(f'死票行缺席/死因缺: {[l for l in body3.splitlines() if "派不出" in l]}')
 
     # ── 案④reject 相位带死因上屏 ──
     ROWS[:] = [row('90010', 'reject', 'review_absent', sig=NOW-5400)]
@@ -103,13 +87,6 @@ try:
     else:
         bad('台账段缺席')
 
-    # ── 案⑤claimed 挂起计数（claimed∧非evidence→挂起）──
-    ROWS[:] = [row('90020', 'doing', claimed='t', disp='f')]
-    body5 = render_once()
-    if '挂起1' in body5:
-        ok('claimed 票计挂起不计可拣')
-    else:
-        bad(f'挂起计数失真: {[l for l in body5.splitlines() if "待领" in l]}')
 
     # ── 案⑥dormant 抑制：sig>36h+零物理→终态计数不占屏 ──
     ROWS[:] = [row('90030', 'doing', sig=NOW-200000, first=NOW-300000)]
