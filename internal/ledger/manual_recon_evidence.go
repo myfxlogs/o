@@ -60,7 +60,7 @@ func (r *Runner) manualFlows(ctx context.Context, venue, ccy string,
 				WHERE l.venue=$1 AND l.cl_ord_id=vb.raw->>'clOrdId')
 		 OR EXISTS(SELECT 1 FROM fin_risk_decision d
 				WHERE d.intent->>'cl_ord_id'=vb.raw->>'clOrdId')))
-		ORDER BY cf.occurred_at`, venue, ccy, start, end)
+		ORDER BY cf.occurred_at, cf.id`, venue, ccy, start, end)
 	if err != nil {
 		return nil, fmt.Errorf("外部流读败: %w", err)
 	}
@@ -89,7 +89,8 @@ func (r *Runner) manualPositions(ctx context.Context, venue string,
 		state, opened_at, closed_at, upl_usd
 		FROM fin_external_position
 		WHERE venue=$1 AND (opened_at BETWEEN $2 AND $3 OR closed_at BETWEEN $2 AND $3
-			OR enrolled_at BETWEEN $2 AND $3)`, venue, start, end)
+			OR enrolled_at BETWEEN $2 AND $3)
+		ORDER BY id`, venue, start, end)
 	if err != nil {
 		return nil, fmt.Errorf("册外仓证据读败: %w", err)
 	}
@@ -112,8 +113,8 @@ func (r *Runner) manualPositions(ctx context.Context, venue string,
 	rows2, err := r.pool.Query(ctx, `SELECT id, COALESCE(account_id,''), symbol,
 		state, open_ts, close_ts, realized
 		FROM fin_venue_position
-		WHERE venue=$1 AND (open_ts BETWEEN $2 AND $3 OR close_ts BETWEEN $2 AND $3)`,
-		venue, start, end)
+		WHERE venue=$1 AND (open_ts BETWEEN $2 AND $3 OR close_ts BETWEEN $2 AND $3)
+		ORDER BY id`, venue, start, end)
 	if err != nil {
 		return nil, fmt.Errorf("手动仓证据读败: %w", err)
 	}
@@ -149,7 +150,7 @@ func (r *Runner) manualUnbookedBills(ctx context.Context, venue, ccy string,
 				WHERE l.venue=$1 AND l.cl_ord_id=vb.raw->>'clOrdId')
 		 OR EXISTS(SELECT 1 FROM fin_risk_decision d
 				WHERE d.intent->>'cl_ord_id'=vb.raw->>'clOrdId')))
-		ORDER BY vb.ts`, venue, ccy, start, end)
+		ORDER BY vb.ts, vb.id`, venue, ccy, start, end)
 	if err != nil {
 		return nil, fmt.Errorf("未投影账单读败: %w", err)
 	}
