@@ -22,32 +22,34 @@ import (
 
 // stubSensor 感知缝桩（计数 Detect/Respond——接线面机械实证）。
 type stubSensor struct {
-	rep      *hunger.Report
-	derr     error
-	rerr     error
-	perr     error
-	cerr     error
-	merr     error
-	mineN    int
-	depErr   error
-	fserr    error
-	kserr    error
-	odErr    error
-	ldErr    error
-	copErr   error
-	dwErr    error
-	detects  atomic.Int64
-	responds atomic.Int64
-	probes   atomic.Int64
-	covers   atomic.Int64
-	mines    atomic.Int64
-	deps     atomic.Int64
-	fstales  atomic.Int64
-	kstales  atomic.Int64
-	ods      atomic.Int64
-	lds      atomic.Int64
-	cops     atomic.Int64
-	dws      atomic.Int64
+	rep       *hunger.Report
+	derr      error
+	rerr      error
+	perr      error
+	cerr      error
+	merr      error
+	mineN     int
+	depErr    error
+	fserr     error
+	kserr     error
+	odErr     error
+	ldErr     error
+	copErr    error
+	dwErr     error
+	replayErr error
+	replays   atomic.Int64
+	detects   atomic.Int64
+	responds  atomic.Int64
+	probes    atomic.Int64
+	covers    atomic.Int64
+	mines     atomic.Int64
+	deps      atomic.Int64
+	fstales   atomic.Int64
+	kstales   atomic.Int64
+	ods       atomic.Int64
+	lds       atomic.Int64
+	cops      atomic.Int64
+	dws       atomic.Int64
 }
 
 func (s *stubSensor) Detect(context.Context) (*hunger.Report, error) {
@@ -182,6 +184,11 @@ func (s *stubSensor) ProbeReflexArc(context.Context) error {
 func (s *stubSensor) MineLessons(context.Context) (int, error) {
 	s.mines.Add(1)
 	return s.mineN, s.merr
+}
+
+func (s *stubSensor) ReplayOrders(context.Context) (*hunger.ReplayReport, error) {
+	s.replays.Add(1)
+	return &hunger.ReplayReport{}, s.replayErr
 }
 
 // stubVerifier 验链缝桩（T-0386——Verify/ReportBreak 计数接线实证）。

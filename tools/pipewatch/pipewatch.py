@@ -488,6 +488,95 @@ def organblock():
         lines.append(f"   {R}🔴{Z} {nm} — {Y}{note}{Z} {D}{src} {h}{Z}")
     return lines
 
+# ══ O-70770 部署泳道——三行说清钱在哪一步 ════════════════════════════
+def deploy_img_tag(inspect_out):
+    """docker inspect 输出→(镜像tag sha段, StartedAt)——'o-core:44d21c98516a|2026-…'"""
+    p=inspect_out.split('|')
+    if len(p)<2: return '',''
+    img=p[0].strip().split(':')[-1].strip()
+    return img,p[1].strip()
+
+def deploy_ticket_of(sha):
+    """sha→票号——git log -1 提交面 O-\\d+ 首个命中(merge:landpipe O-x/直推[域:O-x]同径)"""
+    if not re.fullmatch(r'[0-9a-f]{6,40}',sha or ''): return ''
+    s=sh(f"git -C /opt/o log -1 --format=%s {sha} 2>/dev/null")
+    m=re.search(r'O-\d+[A-Z]?',s)
+    return m.group(0) if m else ''
+
+def deploy_tickets_in_transit(deployed_sha):
+    """在途票=deployed_sha..origin/master 提交面 O-票提取(祖先链对拍——
+    git 物理裁定,landed 签字×镜像祖先链语义);FIFO 序=最旧先部署,去重保序。"""
+    if not re.fullmatch(r'[0-9a-f]{6,40}',deployed_sha or ''): return []
+    if sh(f"git -C /opt/o merge-base --is-ancestor {deployed_sha} origin/master 2>/dev/null; echo $?").strip()!='0':
+        return []  # 产镜像不在 master 祖先链=对拍基准失效,不猜
+    subs=sh(f"git -C /opt/o log {deployed_sha}..origin/master --format=%s 2>/dev/null").splitlines()
+    seen=set(); out=[]
+    for s in reversed(subs):  # git log 新→旧,屏显 FIFO 旧→新
+        for m in re.finditer(r'O-\d+[A-Z]?',s):
+            t=m.group(0)
+            if t not in seen: seen.add(t); out.append(t)
+    return out
+
+def deploy_parse_procs(ps_out):
+    """pgrep -af 输出→[(kind,ticket,sha8,pid)]——landpipe.sh O-x <sha> /
+    deploy_at_sha.sh <sha> 两形;自匹配由调用方 bracket-pattern 防。"""
+    res=[]
+    for ln in ps_out.splitlines():
+        m=re.match(r'\s*(\d+)\s+(.*)',ln)
+        if not m: continue
+        pid,cmd=int(m.group(1)),m.group(2)
+        if 'landpipe' in cmd:
+            tm=re.search(r'(O-\d+[A-Z]?)\s+([0-9a-f]{7,40})',cmd)
+            res.append(('landpipe',tm.group(1) if tm else '',(tm.group(2) if tm else '')[:8],pid))
+        elif 'deploy_at_sha' in cmd:
+            sm=re.search(r'deploy_at_sha\.sh\s+([0-9a-f]{7,40})',cmd)
+            res.append(('deploy','',(sm.group(1)[:8] if sm else ''),pid))
+    # 同件去重——bash -c 壳与 nohup 脚本双 pid 同指一部署只显一次
+    seen=set(); out=[]
+    for r in res:
+        k=(r[0],r[1],r[2])
+        if k in seen: continue
+        seen.add(k); out.append(r)
+    return out
+
+def deployblock():
+    """三行部署泳道——①产实跑 ②在途 ③部署中;全件 ?=读败不猜。"""
+    lines=[f"── {C}钱在哪一步:{Z}"]
+    # ① 生产实跑——SG o-core 镜像 tag sha(=部署 commit 前12)+容器起龄
+    ins=sh("ssh -o BatchMode=yes -o ConnectTimeout=5 sg 'docker inspect -f \"{{.Config.Image}}|{{.State.StartedAt}}\" o-core 2>/dev/null'")
+    tag,started=deploy_img_tag(ins)
+    if not tag:
+        lines.append(f"   {Y}①生产实跑: ssh sg 读不了{Z}")
+    else:
+        full=sh(f"git -C /opt/o rev-parse {tag} 2>/dev/null").strip() or tag
+        tk=deploy_ticket_of(full)
+        age=''
+        try:
+            ep=int(datetime.datetime.fromisoformat(started.replace('Z','+00:00')).timestamp())
+            h=(time.time()-ep)/3600
+            age=f" 起{h:.1f}h" if h<48 else f" 起{h/24:.1f}d"
+        except Exception: pass
+        tk_s=f"({tk})" if tk else ''
+        lines.append(f"   {G}①生产实跑{Z} o-core@{tag}{tk_s}{D}{age}{Z}")
+        # ② 在途——产镜像..origin/master 票面
+        tr=deploy_tickets_in_transit(full)
+        if tr:
+            show=tr[:6]; more=f" +{len(tr)-6}" if len(tr)>6 else ''
+            lines.append(f"   {Y}②在途{Z} {'→'.join(show)}{more} {D}(已合master未进产镜像){Z}")
+        else:
+            lines.append(f"   {G}②在途{Z} {D}净——产=master尖{Z}")
+    # ③ 部署中——deploy/landpipe 进程物理直读(宿主=dev 本机)
+    ps=sh("pgrep -af 'deploy_at_sha[.]sh|landpipe[.]sh' 2>/dev/null")
+    procs=deploy_parse_procs(ps)
+    if not procs:
+        lines.append(f"   {D}③部署中: 无{Z}")
+    for kind,tk,sha8,pid in procs[:3]:
+        et=sh(f"ps -o etimes= -p {pid} 2>/dev/null").strip()
+        mins=int(et)//60 if et.isdigit() else 0
+        what=f"{tk}@{sha8}" if tk else (sha8 or '?')
+        lines.append(f"   {C}③部署中{Z} {kind} {what} {D}跑{mins}min pid={pid}{Z}")
+    return lines
+
 def render(st,w):
     out=[f"═══ 工程票流转实况 {time.strftime('%m-%d %H:%M:%S')} ═══"]
     sync='同步' if w['master']==w['local'] else '≠尖!'
@@ -623,6 +712,10 @@ def render(st,w):
             hh=time.strftime('%H:%M',time.localtime(ep))
             sf.append(f"{D}{hh} {tk} {LSTG.get(stt,stt)}({seat}){Z}")
         out.append("   最近动向: "+"  ".join(sf))
+    # ══ O-70770 部署泳道——钱在哪一步(产实跑/在途/部署中三行)
+    try: out.extend(deployblock())
+    except Exception as _e:
+        out.append(f"── {C}钱在哪一步:{Z} {Y}?（探测败 {_e}{Z}）") # tolerate: 泳道探测败不拖垮整帧
     # ══ L2/L3(O-70050)——负状态堵点账+吞吐速率;与L0心跳块物理隔离
     neg=negblock()
     if neg:

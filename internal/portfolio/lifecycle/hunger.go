@@ -20,8 +20,7 @@ import (
 // hungerSensor 饥饿感知缝（T-0378——签名对形 hunger.Sensor；桩测覆写锚）。
 // T-0384：ProbeFamilies 族级沉默探针同缝入拍（Detect 同槽省协程）。
 // T-0385：MineLessons 教训矿工同缝——独立 minerLoop 12h 慢拍槽。
-// T-0392：ProbeLegCoverage 腿-行情覆盖探针同缝——探针族同槽入拍。
-// T-0394：ProbeDeps 依赖对活性枚举探针同缝——探针族同槽入拍。
+// T-0392/T-0394：ProbeLegCoverage 腿-行情覆盖+ProbeDeps 依赖对活性枚举探针同缝——探针族同槽入拍。
 // T-0410：ProbeFeedStale 日历 feed 死闸同缝——探针族同槽入拍。
 // 工单#25803：ProbeDeployWatch deploy_watch 心跳看门狗同缝——同款隔离位。
 type hungerSensor interface {
@@ -54,6 +53,7 @@ type hungerSensor interface {
 	ProbeIntakeCap(ctx context.Context) error          // O-68300：WIP帽背压探针（在飞支>3→intake_freeze信号行——15min独立槽非本拍）
 	ProbeBtcResumeWatch(ctx context.Context) error     // O-70350：BTC决策点阈值升件探针（hedge.paused∧触价→升件——5min独立槽非本拍）
 	MineLessons(ctx context.Context) (int, error)
+	ReplayOrders(ctx context.Context) (*hunger.ReplayReport, error) // O-70780：历史单复盘（判错→教训 pending——24h 独立槽非本拍）
 }
 
 // opsChainVerifier 验链缝（T-0386——ops_event 防篡改账验链拍挂饥饿同槽；
