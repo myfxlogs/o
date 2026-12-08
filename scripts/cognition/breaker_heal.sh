@@ -6,6 +6,8 @@
 # 挂 dispatch.sh 唤知拍（15min）——拍内细胞层同 sessionpulse/
 # closeoutcert 先例不立登记。三件：
 #   ① 日界自愈：tripped=true ∧ 当日 sessions+1≤额 ∧ prompt≤额
+#     （sessions 席集必须与 budget_gate.sh 同七席口径含复审机——
+#     O-80159 实证漏计复审机致 28/36 假额内自愈后 34s 复跳）
 #     （计数器回额内=物理事实,不猜不宽免)→机械复位 false+参数调整行
 #     载证据（破因回查+当日计数）。事故型（单日 token>80%额∨单场
 #     weighted 巨烧>5M∨破因未载）仍自愈但 ops_esc 升件「请业主审」
@@ -43,7 +45,7 @@ FROM (
  SELECT
   (SELECT count(*) FROM ops_event WHERE event='唤起'
     AND ts>=current_date-1 AND ts<current_date
-    AND seat IN ('唤知机','施工机','自我机','研究机','审计机','做梦机')) AS sess,
+    AND seat IN ('唤知机','施工机','自我机','研究机','审计机','做梦机','复审机')) AS sess,
   (SELECT COALESCE(value#>>'{}','?') FROM app_config
     WHERE key='cognition.budget.daily_sessions') AS sess_cap,
   (SELECT COALESCE(sum(prompt_delta),0)::bigint FROM fin_llm_usage
@@ -106,7 +108,7 @@ done <<< "$KV"
 # 当日计数（budget_gate 同口径同席表——读败=不复位 fail-closed）。
 SESS_USED=$(psql "$DSN" -qAt -c "SELECT count(*) FROM ops_event
 	WHERE event='唤起' AND ts>current_date
-	AND seat IN ('唤知机','施工机','自我机','研究机','审计机','做梦机')" 2>/dev/null)
+	AND seat IN ('唤知机','施工机','自我机','研究机','审计机','做梦机','复审机')" 2>/dev/null)
 PROMPT_USED=$(psql "$DSN" -qAt -c "SELECT COALESCE(sum(prompt_delta),0)::bigint
 	FROM fin_llm_usage WHERE ts>current_date" 2>/dev/null)
 [[ "$SESS_USED" =~ ^[0-9]+$ && "$PROMPT_USED" =~ ^[0-9]+$ ]] || exit 0

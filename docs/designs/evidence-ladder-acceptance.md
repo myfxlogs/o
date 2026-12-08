@@ -99,8 +99,13 @@ v=<fp> frames=<K> fams=<n> hit=<m>/<tot> mism=<n> up=<n> dn=<n> hb=<n>
 C 线进 active 状态机施工前提（本审计供给的机读答案面）：
 1. `verdict=clean` 连续在窗——判据层发布与复算零漂移；
 2. `fam_absent`/`stat_nan`/`cost_nan` 收敛（产源覆盖足够）；
-3. 滞回件行为非对称在案（升档需 up_hold_beats 连续、降档直通）；
+3. 滞回件行为非对称在案（升档需连续建议首末帧跨 up_hold_hours=48h 墙钟、降档直通——O-70500 墙钟裁定）；
 4. eg 词表稳定可读——缺口全部有名无黑盒。
+
+**active 落地注记（O-70510 C2）**：执行面已施工=`docs/designs/ladder-exec.md`——
+`c2.active` 缺省 false 跑 shadow-validate 对照拍（帧流虚拟态零配置写），
+`lxFlipCheck` 自翻闸机器消费本节判据面（对照窗帧数+帧龄+cap 不变量+
+幂等+降档对称全过→DMSet 自翻，业主令 2026-12-07 激活裁决归 O 自裁）。
 
 **当前取证结论（首拍锚）**：对生产末 3 帧逐族手工复算全一致
 （bot surv=12<60→L2 且 net<0 封顶 paper；earn surv=43<60→L2 probe；

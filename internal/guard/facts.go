@@ -4,10 +4,13 @@ package guard
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
 	"time"
+
+	"o/internal/platform/posreason"
 )
 
 // fundingRate funding 行读件（latest=已结算/next=预测分口径；无行/空值=false）。
@@ -132,9 +135,18 @@ func (w *Warden) markClosed(ctx context.Context, p posRow, closeExecID int64, tr
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// O-70530 订单归因落账：reason_code=判据码（trigger_kind 规范化——
+	// posreason 单源词表）+reason_kv={"close":{判据+facts+exec锚}}；
+	// decision_id=ops_decision.id 记忆行提交后回补（writeCloseDecision
+	// 尾段——记忆面不阻钱径律不变，归因行先落码后补拍id）。
+	rcode := posreason.CloseCode(trig.kind)
+	rkv, _ := json.Marshal(posreason.CloseKV(rcode, trig.kind, trig.reason,
+		trig.facts, 0, closeExecID, "guard"))
 	if _, err := tx.Exec(ctx,
-		`UPDATE fin_position SET closed_at=now() WHERE (id=$1 OR execution_id=$2) AND state<>'closed'`,
-		p.id, closeExecID); err != nil {
+		`UPDATE fin_position SET closed_at=now(),reason_code=$3,
+			reason_kv=COALESCE(reason_kv,'{}'::jsonb)||$4::jsonb
+		 WHERE (id=$1 OR execution_id=$2) AND state<>'closed'`,
+		p.id, closeExecID, rcode, string(rkv)); err != nil {
 		w.rej.Inc("write_err")
 		return err
 	}

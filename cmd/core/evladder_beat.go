@@ -6,7 +6,8 @@
 //	launched 场原生网格）∪ earn:<venue>:<product>（fin_holding
 //	earn_flexible 停泊）——新族部署即入闸零码改。
 //	四维证据→evladder.Level→Suggest 档建议→NextTier 滞回（升档连续
-//	UpHoldBeats 拍、降档单拍从谏——读本票 ops_event 史自持态）。
+//	建议帧首末跨 up_hold_hours 墙钟、降档单拍从谏——读本票
+//	ops_event 史自持态，O-70500 墙钟裁定）。
 //	输出=证据字段+规模建议量表行——零闸接零执行（spec 禁线：统计判据
 //	禁当自动扳机，摘牌/停用归现有裁定链）。
 //	消费 B1 canonical（riskunit-canonical.md）：档界语义引用不重造，
@@ -81,7 +82,7 @@ func (c coreService) evlCfg() evladderCfg {
 			MinActiveFrac: f("min_active_frac", 0.3),
 			WilsonLBReq:   f("wilson_lb_req", 0.5),
 			TStatReq:      f("tstat_req", 1.645),
-			UpHoldBeats:   i("up_hold_beats", 3),
+			UpHoldHours:   i("up_hold_hours", 48),
 			CostCapLevel:  i("cost_cap_tier", int64(evladder.TierPaper)),
 		},
 		windowDay:   i("window_days", 90),
@@ -104,6 +105,9 @@ func (c coreService) evladderBeat(ctx context.Context) {
 		return // regime 读败本帧让位（窗覆盖维不可虚构）
 	}
 	now := time.Now().UTC()
+	// 滞回史一次取回全族共享（O-70500 墙钟裁定——窗=hold+拍节+余量，
+	// 读败=空史 prev=-1 首跑直通同旧 evlHistory 错径语义）。
+	hist := c.evlHistoryRows(ctx, cfg, now)
 	var rows []evlRow
 	var fps []string
 	for _, s := range subs {
@@ -113,8 +117,8 @@ func (c coreService) evladderBeat(ctx context.Context) {
 		}
 		lv, rs := evladder.Level(in, cfg.th)
 		raw := evladder.Suggest(lv, in, cfg.th)
-		prev, streak := c.evlHistory(ctx, s.key, raw, cfg.th.UpHoldBeats)
-		sug := evladder.NextTier(prev, raw, streak, cfg.th)
+		prev, hold := evlHistOf(hist, s.key, raw, now.Unix(), cfg.th)
+		sug := evladder.NextTier(prev, raw, hold, cfg.th)
 		rows = append(rows, evlRow{key: s.key, level: lv, reasons: rs,
 			act: s.act, rawSug: raw, sug: sug, in: in})
 		fps = append(fps, evlFPPart(rows[len(rows)-1]))

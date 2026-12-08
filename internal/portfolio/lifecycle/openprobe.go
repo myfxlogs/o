@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"o/internal/platform/decision"
+	"o/internal/platform/execfam"
 )
 
 // openProbe fasttrack probe 开仓消费面（scan 尾槽——openLive 后）：
@@ -74,6 +75,15 @@ func (r *Runner) openProbe(ctx context.Context) {
 			r.rej.Inc("entry_cond_defer")
 			log.Printf("[lifecycle] probe #%d %s 开仓延评：%s", c.spec.StrategyRef, c.spec.InstID, why)
 			continue
+		}
+		// O-79253：funding_flip 适用族三口同读——若收租命题族经 probe 径
+		// 开仓，寿命判与 openLive/guard 同注册表同口径；dir 方向族不入此闸。
+		if execfam.FundingFlip(c.spec.Template) {
+			if ok, why := r.lifetimeOK(ctx, c.spec); !ok {
+				r.denyAt[c.spec.StrategyRef] = time.Now()
+				log.Printf("[lifecycle] probe 策略 %d %s 开闸拒——%s", c.spec.StrategyRef, c.spec.InstID, why)
+				continue
+			}
 		}
 		var rounds int
 		if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM fin_position

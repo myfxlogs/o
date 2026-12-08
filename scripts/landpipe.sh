@@ -45,6 +45,11 @@
 #   末刻合冲突=abort+升件停报同sync径；resync上界3拍仍漂移=显式
 #   败让位人工。推败分辨：fetch后远端仍非M祖先=窗内再漂移回环，
 #   是祖先=真闸拒/网阻die——簿记仍只在ls-remote对拍后落。
+# O-70450 ls-remote 瞬断杀链根修（70380 实证：push 成而验证器
+#   返空 remote=? 对拍步 die=§4.5 僵尸票人工补账救回）——返空/
+#   未含重试 3 拍×10s 再 die，同⑨ bind fetch 重试径；远端可见
+#   性传播延迟+瞬断常态，单次对拍即死=可用性自残。簿记仍只在
+#   对拍实证后落——重试不改 WOUND③ 语义只消瞬断假死。
 #
 # 边界：本件=会话道（lane=direct 显式声明）专属机械链——lane=train
 # 归 land_queue 列车、lane 未声明 fail-closed 拒；复审过要件沿用
@@ -60,7 +65,9 @@
 #   O_LP_PUSH/O_LP_WT/O_LP_LOCK/O_LP_DEPLOY/O_LP_SG/O_LP_SSH/
 #   O_LP_RESULT_DIR/O_LP_SKIP_REVIEW=1（桩测旁路复审闸）/
 #   O_LP_LOGDIR（证据链日志根，缺省 $RDIR/landpipe-<票>-logs）/
-#   O_LP_FETCH（bind fetch 命令串，缺省 git fetch origin -q --prune）。
+#   O_LP_FETCH（bind fetch 命令串，缺省 git fetch origin -q --prune）/
+#   O_LP_LSREMOTE（push 后 ls-remote 对拍命令串，缺省 git ls-remote
+#   origin master）/O_LP_LSREMOTE_SLEEP（对拍重试间隔秒，缺省10）。
 set -uo pipefail
 
 TICKET=${1:-}
@@ -112,6 +119,7 @@ DEPLOY="${O_LP_DEPLOY:-bash scripts/deploy_at_sha.sh}"
 SG="${O_LP_SG:-root@192.229.85.35}"
 SSH="${O_LP_SSH:-ssh}"
 FETCH="${O_LP_FETCH:-git fetch origin -q --prune}"
+LSREMOTE="${O_LP_LSREMOTE:-git ls-remote origin master}"
 WTBASE="${O_LP_WT:-/tmp/o-landpipe}"
 LOCK="${O_LP_LOCK:-/tmp/o-landpipe-$TICKET.lock}"
 RDIR="${O_LP_RESULT_DIR:-/tmp}"
@@ -340,9 +348,17 @@ while :; do
 	fi
 	# 推败且窗内再漂移——回环顶走漂移分支（LP_RESYNC 上界兜死循环）
 done
-REMOTE_M=$(git ls-remote origin master 2>/dev/null | awk '{print $1}')
+# ls-remote 瞬断根修（O-70450——70380 实证 push 成而验证器返空
+# remote=? 单拍即 die=僵尸票）：返空/未含重试 3 拍×10s 再 die，
+# 同⑨ bind fetch 重试径——传播延迟/瞬断不再杀已成 push 的链。
+REMOTE_M=""
+for _lsr in 1 2 3; do
+	REMOTE_M=$(bash -c "$LSREMOTE" 2>/dev/null | awk '{print $1}')
+	[ "$REMOTE_M" = "$M" ] && break
+	[ "$_lsr" -lt 3 ] && sleep "${O_LP_LSREMOTE_SLEEP:-10}"
+done
 [ "$REMOTE_M" = "$M" ] \
-	|| die push "ls-remote 对拍不符 remote=${REMOTE_M:-?}≠M=${M:0:12}——推报成功但远端未含，簿记拒落（WOUND③实证面）"
+	|| die push "ls-remote 对拍不符 remote=${REMOTE_M:-?}≠M=${M:0:12}（3拍×${O_LP_LSREMOTE_SLEEP:-10}s 重试毕）——推报成功但远端未含，簿记拒落（WOUND③实证面）"
 git fetch origin master -q 2>/dev/null || true # tolerate: fetch 败=沿用旧 ref，落成行照写
 res_line push ok "remote_master=$M"
 ops_row "step=push state=ok remote_master=${M:0:12}"

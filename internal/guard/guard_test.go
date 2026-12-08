@@ -30,15 +30,15 @@ func setup(t *testing.T) (context.Context, *Warden, *fakeExec) {
 	for _, stmt := range []string{
 		`DELETE FROM fin_guard_close WHERE position_id IN
 		   (SELECT id FROM fin_position WHERE strategy_ref IN
-		     (SELECT id FROM fin_strategy WHERE template_ref='guard-test' OR template_ref LIKE 'simdrill%'))`,
+		     (SELECT id FROM fin_strategy WHERE (template_ref='guard-test' OR template_ref LIKE 'simdrill%' OR criteria->>'fixture'='guard')))`,
 		`DELETE FROM fin_position WHERE strategy_ref IN
-		   (SELECT id FROM fin_strategy WHERE template_ref='guard-test' OR template_ref LIKE 'simdrill%')`,
+		   (SELECT id FROM fin_strategy WHERE (template_ref='guard-test' OR template_ref LIKE 'simdrill%' OR criteria->>'fixture'='guard'))`,
 		`DELETE FROM fin_order_leg WHERE execution_id IN
 		   (SELECT id FROM fin_execution WHERE strategy_ref IN
-		     (SELECT id FROM fin_strategy WHERE template_ref='guard-test' OR template_ref LIKE 'simdrill%'))`,
+		     (SELECT id FROM fin_strategy WHERE (template_ref='guard-test' OR template_ref LIKE 'simdrill%' OR criteria->>'fixture'='guard')))`,
 		`DELETE FROM fin_execution WHERE strategy_ref IN
-		   (SELECT id FROM fin_strategy WHERE template_ref='guard-test' OR template_ref LIKE 'simdrill%')`,
-		"DELETE FROM fin_strategy WHERE template_ref='guard-test' OR template_ref LIKE 'simdrill%'",
+		   (SELECT id FROM fin_strategy WHERE (template_ref='guard-test' OR template_ref LIKE 'simdrill%' OR criteria->>'fixture'='guard'))`,
+		"DELETE FROM fin_strategy WHERE (template_ref='guard-test' OR template_ref LIKE 'simdrill%' OR criteria->>'fixture'='guard')",
 		// T-0355：迁移种子 dcd_baseline 入 exposure_cap 闸后须配价——本包
 		// 测面不涉产品仓，清场免无价 fail-closed 干扰闸语义断言。
 		`DELETE FROM fin_risk_decision WHERE intent->>'op'='dcd_baseline'`,
@@ -128,7 +128,8 @@ func mkPosition(t *testing.T, ctx context.Context, w *Warden, stratState string,
 	t.Helper()
 	var stratID, execID, posID int64
 	if err := w.pool.QueryRow(ctx,
-		`INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,venue) VALUES('BTC-USDT-SWAP','guard-test',$1,100,'okx') RETURNING id`,
+		`INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,venue,direction,criteria)
+		VALUES('BTC-USDT-SWAP','funding-hedge',$1,100,'okx','short_perp_long_spot','{"fixture":"guard"}'::jsonb) RETURNING id`,
 		stratState).Scan(&stratID); err != nil {
 		t.Fatal(err)
 	}
@@ -238,6 +239,23 @@ func TestFundingFlipTrigger(t *testing.T) {
 	}
 	if kind != "close" || decision != "allow" {
 		t.Fatalf("决策行应 close/allow，got %s/%s", kind, decision)
+	}
+}
+
+// O-79253 域裁定锚：dir 方向族即使 latest funding 已翻面，guard 也不得以
+// funding_flip 秒平——资金费是方向仓成本/记账分量，出场归 dirTrig/经济判据。
+func TestFundingFlipDirectionDomainSkipped(t *testing.T) {
+	ctx, w, _ := setup(t)
+	seedFacts(t, ctx, w, -0.001)
+	ls := legSet{single: true, a: leg{inst: "BTC-USDT-SWAP", side: "sell", venue: "okx"}}
+	trig := w.evaluate(ctx, posRow{id: 999001, inst: "BTC-USDT-SWAP", opened: time.Now(), stratTmpl: "dir_perp_mom"}, ls)
+	if trig.kind == "funding_flip" || trig.kind == "funding_flip_preempt" {
+		t.Fatalf("dir 域外竟触发 funding 硬平: %+v", trig)
+	}
+	carry := w.evaluate(ctx, posRow{id: 999002, inst: "BTC-USDT-SWAP", opened: time.Now(), stratTmpl: "funding-hedge"},
+		legSet{a: leg{inst: "BTC-USDT", side: "buy", venue: "okx"}, b: leg{inst: "BTC-USDT-SWAP", side: "sell", venue: "okx"}})
+	if carry.kind != "funding_flip" {
+		t.Fatalf("funding-hedge 收租命题族应仍触发 funding_flip: %+v", carry)
 	}
 }
 

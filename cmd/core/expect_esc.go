@@ -72,6 +72,10 @@ var expectDecls = []expectDecl{
 		`SELECT count(*) FROM ops_event WHERE event='量表'
 			AND ticket='alloc_shadow' AND ts>now()-interval '30 hours'`, 1,
 		"allocShadowBeat 断供——shadow 组合分配建议帧停更（O-60750 D2）"},
+	{"ladder_exec", "量表 ladder_exec(2h拍)",
+		`SELECT count(*) FROM ops_event WHERE event='量表'
+			AND ticket='ladder_exec' AND ts>now()-interval '5 hours'`, 1,
+		"ladderExecBeat 断供——规模阶梯 active 拍停更（O-70510 C2）"},
 	{"self_aware", "量表 self_aware(6h拍)",
 		`SELECT count(*) FROM ops_event WHERE event='量表'
 			AND ticket='self_aware' AND ts>now()-interval '9 hours'`, 1,

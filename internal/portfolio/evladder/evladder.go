@@ -109,7 +109,7 @@ type Thresh struct {
 	MinActiveFrac float64 // 窗内活跃日占比下限（数据连续性）
 	WilsonLBReq   float64 // L4 Wilson 下界门槛
 	TStatReq      float64 // L4 聚类 t 门槛（依赖性检验显著性）
-	UpHoldBeats   int     // 升档滞回：连续同级建议拍数
+	UpHoldHours   int     // 升档滞回：连续建议帧首末墙钟跨度下限（小时，O-70500 墙钟裁定）
 	CostCapLevel  int     // 净期望≤0 时建议档封顶序数（保守向）
 }
 
@@ -185,15 +185,25 @@ func Suggest(level int, in Input, th Thresh) int {
 	return t
 }
 
-// NextTier 滞回态机——升档需连续 UpHoldBeats 拍同级或更高建议（防抖
-// 动，O-53413 滞回闸思想）；降档单拍即从谏（不对称=保守向）。
-// prev=-1 表示无前建议（首跑直通）。
-func NextTier(prev, target, consecUp int, th Thresh) int {
+// HoldWin 升档滞回窗证据（O-70500 业主裁定=滞回以墙钟窗口为准）——
+// 连续建议≥目标档帧的首末跨度；Frames=连拍计数=证据注记非判据
+// （帧频由指纹闸驱动 ~5min/帧，拍数语义墙钟强度失真两数量级——
+// KB hysteresis-beats-not-wallclock 实证）。
+type HoldWin struct {
+	Frames int   // 连续建议帧数（含当前帧——注记位，非判据）
+	SpanS  int64 // 首末帧墙钟跨度秒（最老合格帧ts→当前帧ts；判据原料）
+}
+
+// NextTier 滞回态机——升档须连续建议≥目标档且首末帧跨≥UpHoldHours
+// 小时墙钟（O-70500：生产帧频~5-10min 指纹驱动，「连续3拍」名义60h
+// 实然~15min 形同虚设——裁定改墙钟语义）；降档单拍即从谏
+// （不对称=保守向）。prev=-1 表示无前建议（首跑直通）。
+func NextTier(prev, target int, hold HoldWin, th Thresh) int {
 	if prev < 0 {
 		return target
 	}
 	if target > prev {
-		if consecUp+1 >= th.UpHoldBeats {
+		if hold.SpanS >= int64(th.UpHoldHours)*3600 {
 			return target
 		}
 		return prev

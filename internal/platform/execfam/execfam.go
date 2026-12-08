@@ -97,6 +97,12 @@ var fundingHedge = map[string]bool{
 // long_perp_short_spot 向——funding 闸域与现货腿派生同判据）。
 func FundingHedge(template string) bool { return fundingHedge[template] }
 
+// FundingFlip 模板属 funding_flip 平闸适用族否（O-79253 族语义裁定件）。
+// 当前域=纯收租命题族（funding-hedge/xvenue-carry，与 FundingHedge 同集）：
+// 资金费率翻面即命题死亡；dir 方向族与 basis 族的 funding 是成本/记账分量，
+// 不单独构成硬平触发，生死归 dirTrig/价差与费用入账后经济判据。
+func FundingFlip(template string) bool { return fundingHedge[template] }
+
 // FundingHedgeList 族键序（SQL IN 表/桩测面——序定排防断言漂移）。
 func FundingHedgeList() []string {
 	out := make([]string, 0, len(fundingHedge))

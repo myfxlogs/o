@@ -45,6 +45,11 @@ func (h hedgeOpener) cfdOpen(ctx context.Context, spec lifecycle.OpenSpec) (int6
 		return 0, fmt.Errorf("cap 键缺 fail-closed: %v/%v", e1, e2)
 	}
 	notional = min(notional, cap1, cap2)
+	var lerr error
+	notional, lerr = h.ladderCapNotional(ctx, spec.Template, notional) // O-70510 C2 第三 cap
+	if lerr != nil {
+		return 0, lerr
+	}
 	if notional <= 0 {
 		return 0, fmt.Errorf("notional≤0 拒（strategy=%.2f caps=%.2f/%.2f）",
 			spec.NotionalUSD, cap1, cap2)

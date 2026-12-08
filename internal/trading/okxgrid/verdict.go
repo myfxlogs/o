@@ -31,60 +31,6 @@ import (
 	"time"
 )
 
-// verdictCfg 判据集（dm 键机器自调——业主令「判据 O 自行判断」钦定域）。
-type verdictCfg struct {
-	stopFrac      float64 // total_pnl ≤ -stopFrac×investment = 亏穿线
-	stopPatienceH float64 // 亏穿持续窗（快照全穿才算）
-	stopWarmupH   float64 // 判官热身——新单不判死
-	scaleMinAgeH  float64
-	scaleAprMin   float64 // 网格 APR 判据（grid_profit/invest/龄×365d）
-	scaleFloatMax float64 // 浮亏界（float ≥ -frac×investment）
-	scaleSize     float64
-	aggCap        float64 // 聚合投入帽（机器线内护栏）
-	maxParallel   int
-	harvestMin    float64
-	harvestCoolS  float64
-	enabled       bool
-	bandEnabled   bool    // 破带判官独立开关（缺省 false——启用即对在飞 bot 生效，启用前须与最新持仓处置裁定对账）
-	bandDepth     float64 // 界外深度阈（相对界价行进幅，缺省0.01=1%）
-	bandConfirms  int     // 持续确认=近 N 根已确认 1D 收盘全在界外（缺省2）
-	bandBaseFrac  float64 // 存货阈=基币市值/(基币+计价币)占估值下限（缺省0.3）
-}
-
-func (r *Runner) verdictCfg(ctx context.Context) verdictCfg {
-	f := func(k string, d float64) float64 {
-		if v, err := r.cfg.GetFloat(k); err == nil && v > 0 {
-			return v
-		}
-		return d
-	}
-	en := true
-	if v, err := r.cfg.GetBool("okxgrid.verdict_enabled"); err == nil && !v {
-		en = false
-	}
-	// 破带判官独立闸（工单O-62131）：缺省 false——机制先落、启用=dm
-	// 显式放行。在飞 bot 一旦启用即按判据评估（深度+持续+存货三全
-	// 满足→回收形停），启用前须与最新仓位处置裁定对账。
-	bandEn := false
-	if v, err := r.cfg.GetBool("okxgrid.band_blown_enabled"); err == nil && v {
-		bandEn = true
-	}
-	bandN := 2
-	if v, err := r.cfg.GetFloat("okxgrid.band_blown_d1_confirms"); err == nil && v >= 1 {
-		bandN = int(v)
-	}
-	return verdictCfg{
-		stopFrac: f("okxgrid.stop_loss_frac", 0.15), stopPatienceH: f("okxgrid.stop_patience_h", 72),
-		stopWarmupH: f("okxgrid.stop_warmup_h", 24), scaleMinAgeH: f("okxgrid.scale_min_age_h", 168),
-		scaleAprMin: f("okxgrid.scale_apr_min", 0.20), scaleFloatMax: f("okxgrid.scale_float_max_frac", 0.05),
-		scaleSize: f("okxgrid.scale_size_usd", 100), aggCap: f("okxgrid.agg_invest_max_usd", 500),
-		maxParallel: 3, harvestMin: f("okxgrid.harvest_min_usd", 5),
-		harvestCoolS: f("okxgrid.harvest_cooldown_s", 86400), enabled: en,
-		bandEnabled: bandEn, bandDepth: f("okxgrid.band_blown_depth", 0.01),
-		bandConfirms: bandN, bandBaseFrac: f("okxgrid.band_blown_base_frac", 0.3),
-	}
-}
-
 // snapRow 快照行（判官读面+skew 观察面）。
 type snapRow struct {
 	invest, gridP, floatP, totalP float64
@@ -125,7 +71,7 @@ func (r *Runner) verdictBots(ctx context.Context) error {
 	kill, _ := r.cfg.GetBool("gate.kill.okx_grid")
 	sw, _ := r.cfg.GetBool("okxgrid.live_switch")
 	rows, err := r.pool.Query(ctx,
-		`SELECT b.id,b.algo_id,b.inst_id,b.params,COALESCE(b.strategy_id,0),
+		`SELECT b.id,b.algo_id,b.inst_id,b.venue,b.params,COALESCE(b.strategy_id,0),
 		        EXTRACT(EPOCH FROM (now()-b.launched_at))/3600.0,
 		        s.investment,s.grid_profit,s.float_profit,s.total_pnl,s.cb,s.rp,s.cq
 		 FROM fin_bot_order b JOIN LATERAL (
@@ -141,7 +87,7 @@ func (r *Runner) verdictBots(ctx context.Context) error {
 	var cs []cand
 	for rows.Next() {
 		var c cand
-		if err := rows.Scan(&c.id, &c.algo, &c.inst, &c.params, &c.sid, &c.ageH,
+		if err := rows.Scan(&c.id, &c.algo, &c.inst, &c.venue, &c.params, &c.sid, &c.ageH,
 			&c.s.invest, &c.s.gridP, &c.s.floatP, &c.s.totalP, &c.s.baseSz, &c.s.runPx, &c.s.quoteSz); err != nil {
 			rows.Close()
 			return err
@@ -150,8 +96,20 @@ func (r *Runner) verdictBots(ctx context.Context) error {
 	}
 	rows.Close()
 	var agg float64
+	instInv := map[string]float64{} // O-70510：inst 级实配合计（ladder.cap 余量判原料）
 	for _, c := range cs {
 		agg += c.s.invest
+		instInv[c.venue+"|"+c.inst] += c.s.invest
+	}
+	// O-70510 C2 阶梯收编输入——档=tier（evidence_ladder 帧 sug，
+	// 帧缺/超龄/族缺段=-1 fail-closed 判加永不放大）；闸/帽=
+	// app_config gate.kill.bot.*/ladder.cap.bot.*.usd 直读（配置
+	// 即真源——retired 族停开仓+判加帽余量判据）。闸读败=整拍
+	// 让位下拍重试（同其余读面败径——kill/cap 不可知不臆判）。
+	tiers, _ := r.lxTiers(ctx)
+	gates, gerr := r.lxBotGates(ctx)
+	if gerr != nil {
+		return fmt.Errorf("ladder 闸读败（判决拍让位下拍）: %w", gerr)
 	}
 	// 破带判官输入缓存（O-62131）：现价=ticker 实时（venue 真值——
 	// Details.RunPx 出带后实证冻结不可用）、d1Streak=已确认 1D 收盘
@@ -169,6 +127,17 @@ func (r *Runner) verdictBots(ctx context.Context) error {
 			continue
 		}
 		r.skewObserve(ctx, c.id, c.algo, c.inst, c.s) // O-54607：库存 skew observe 影子档——度量+假想动作记账，零判决行为变更（置 switch 前——判词 continue 不跳过观察）
+		// O-70510：阶梯输入落候选（tier 缺席=-1 fail-closed；闸/帽
+		// 族键=bot:<venue>:<inst> evlSubjects 枚举行同词表）。
+		fam := lxFamOf(c.venue, c.inst)
+		if t, ok := tiers[fam]; ok {
+			c.ladderTier = t
+		} else {
+			c.ladderTier = -1
+		}
+		if g, ok := gates[fam]; ok {
+			c.ladderKill, c.ladderCap, c.ladderCapOK = g.kill, g.capUSD, g.hasCap
+		}
 		k, why := vc.judge(c.ageH, c.s, bad, all)
 		// 破带判（O-62131）：三要件全满→vBandStop 压过常判（破带语义
 		// =死存货回收，stopType 恒 "1" 不走 kill_stop_type 可配）。
@@ -177,6 +146,13 @@ func (r *Runner) verdictBots(ctx context.Context) error {
 			if bk, bwhy := r.judgeBandLive(ctx, vc, c, pxCache, closesCache); bk == vBandStop {
 				k, why = bk, bwhy
 			}
+		}
+		// O-70510：gate.kill.bot 族闸=阶梯 retired 档停开仓——压过
+		// 常判/判加（存量 bot=族级部署资本，退役=回收）；破带/亏损
+		// 判平已是停不重复覆盖（判词优先级：安全件>阶梯闸）。
+		var ladderStop bool
+		if k, ladderStop = lxKillOverride(k, c.ladderKill); ladderStop {
+			why = fmt.Sprintf("ladder gate.kill.%s=true（retired 档）——阶梯退役停开仓回收", fam)
 		}
 		switch k {
 		case vStop, vBandStop:
@@ -203,6 +179,8 @@ func (r *Runner) verdictBots(ctx context.Context) error {
 			kind := "判平"
 			if k == vBandStop {
 				kind = "判平·破带"
+			} else if ladderStop {
+				kind = "判平·阶梯"
 			}
 			r.note(ctx, fmt.Sprintf("判例:bot#%d %s %s——%s（venue 已停回收形%s）", c.id, c.inst, kind, why, st))
 			log.Printf("[okxgrid] bot#%d %s: %s", c.id, kind, why)
@@ -211,7 +189,13 @@ func (r *Runner) verdictBots(ctx context.Context) error {
 			_ = r.pool.QueryRow(ctx,
 				`SELECT count(*) FROM fin_bot_order WHERE inst_id=$1 AND state='launched'`,
 				c.inst).Scan(&par)
-			if !sw || kill || !aggOK || par >= vc.maxParallel {
+			// O-70510：阶梯档闸+族帽余量——判加须 sug≥scale_min_tier
+			// （无证据=-1 fail-closed 永不放大）∧ inst 实配+新增≤
+			// ladder.cap（键缺=无约束让位）。
+			if !sw || kill || !aggOK || par >= vc.maxParallel ||
+				!lxScaleOK(c.ladderTier, vc.scaleMinTier,
+					instInv[c.venue+"|"+c.inst], vc.scaleSize,
+					c.ladderCap, c.ladderCapOK) {
 				continue
 			}
 			var p struct {
@@ -251,7 +235,8 @@ func (r *Runner) verdictBots(ctx context.Context) error {
 				return err
 			}
 			agg += vc.scaleSize
-			r.note(ctx, fmt.Sprintf("判例:bot#%d %s 判加 $%.0f——%s（新 bot algoId=%s 平行第%d台）", c.id, c.inst, vc.scaleSize, why, algoID, par+1))
+			r.note(ctx, fmt.Sprintf("判例:bot#%d %s 判加 $%.0f——%s（阶梯=%s 新 bot algoId=%s 平行第%d台）",
+				c.id, c.inst, vc.scaleSize, why, lxTierName(c.ladderTier), algoID, par+1))
 			log.Printf("[okxgrid] bot#%d 判加: %s", c.id, why)
 		}
 		// 收割判（独立于平/加——产利落 quote 回笼）

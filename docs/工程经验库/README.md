@@ -41,3 +41,7 @@
 - `evidence_refs` 五类：decision（D#）/commit/doc（file:line）/review_signature/server_fact（只读 query，禁 DSN 凭据）
 - 正文六节：事实/症状 · 根因 · 处置 · 证据 · **反证条件**（必填——什么结果让结论失效）· 适用边界
 - 动态事实条目 `last_verified` 须滚动更新；伴生量表节（T-0332 格式）照模板带
+- **免疫层标注**（O-70520 钦定——坑记录自此必带）：frontmatter `immune_layer:`
+  列免疫递升层级 canon知→机制防呆→行为修正；只到 canon 层的条目须在正文
+  明写「未免疫会再犯」。元教训=记账≠免疫，canon 坟墓化=零价值
+  （正本=`条目/direct-deploy-five-pits-20261207.md`）。

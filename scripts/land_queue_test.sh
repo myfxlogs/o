@@ -1210,5 +1210,44 @@ TIP=$(tip_of "$T/o" fix/99007-normal); stamp "$T/o" "$TIP"
 run_lq T_REVIEW_OK=1
 if landed "$T/o" "$TIP"; then ok "案⑥无交付行常态落成不破"; else bad "案⑥无交付行支未落——结案判误伤"; fi
 
+# ═══ O-70460：结案票号考古第二判径——rebase落地票sha不入master仍结案 ═══
+echo "== O-70460 票号考古判径 =="
+
+# 案⑦ 正例：rebase落地模型——支尖sha永不入master（交付行sha=支尖
+# 非祖先，sha判物理闭不了），票号入master commit-msg（rebase后新
+# sha载票号=落地链钦定形）→考古命中结案跳支：不落地不写落地拒
+new_case
+mk_branch "$T/o" fix/99008-rebaseland feat_rb8.txt rb8
+TIP=$(tip_of "$T/o" fix/99008-rebaseland)
+# 模拟rebase落地：master新commit载票号O-99008（新sha≠支尖——原sha永不入master）
+(cd "$T/o" && git checkout -q master \
+  && echo rb8landed > rb8landed.txt && git add -A \
+  && git commit -qm "[部署:O-99008] rebase落地件——票号入commit-msg钦定形" \
+  && git push -qu origin master)
+LQ_OUT="$T/lq.out" run_lq T_REVIEW_OK=1 T_LANDED_DLV_99008="9999999999|[施工收口:O-99008] @ sha=$TIP lane=train——rebase落地票模型"
+grep -q '已落地结案' "$T/lq.out" && ok "案⑦票号考古命中结案say" || bad "案⑦考古命中未结案"
+grep -q '落地拒 支=fix/99008-rebaseland' "$T/psql.log" && bad "案⑦已落地支竟写落地拒" || ok "案⑦零落地拒行"
+grep -q 'fix/99008-rebaseland.*landq_starved\|landq_starved.*fix/99008-rebaseland' "$T/psql.log" \
+  && bad "案⑦已落地支混入滞留告警" || ok "案⑦不入滞留集"
+
+# 案⑧ 反例：票号亦不在master任何commit-msg（真未落地）→两径皆败照拒
+new_case
+mk_branch "$T/o" fix/99009-nolog feat_rb9.txt rb9
+TIP=$(tip_of "$T/o" fix/99009-nolog); stamp "$T/o" "$TIP"
+LQ_OUT="$T/lq.out" run_lq T_REVIEW_OK=0 T_LANDED_DLV_99009="9999999999|[施工收口:O-99009] @ sha=$TIP lane=train——未落地票"
+grep -q '落地拒 支=fix/99009-nolog' "$T/psql.log" && ok "案⑧票号不在master照拒" || bad "案⑧考古未命中竟结案——判据过宽"
+
+# 案⑨ 词边界：master载O-99010，支票号=9901——'O-9901([^0-9]|$)'
+# 不撞'O-99010'（后随数字=词内）→照拒不误结
+new_case
+mk_branch "$T/o" fix/9901-collision feat_rb11.txt rb11
+TIP=$(tip_of "$T/o" fix/9901-collision); stamp "$T/o" "$TIP"
+(cd "$T/o" && git checkout -q master \
+  && echo rb10landed > rb10landed.txt && git add -A \
+  && git commit -qm "[部署:O-99010] 邻号票落地——词边界反例" \
+  && git push -qu origin master)
+LQ_OUT="$T/lq.out" run_lq T_REVIEW_OK=0 T_LANDED_DLV_9901="9999999999|[施工收口:O-9901] @ sha=$TIP lane=train——邻号未落地票"
+grep -q '落地拒 支=fix/9901-collision' "$T/psql.log" && ok "案⑨邻号票号不撞词边界照拒" || bad "案⑨O-99010误中O-9901——词边界失守"
+
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]

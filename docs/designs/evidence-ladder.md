@@ -140,7 +140,7 @@ T 的 AAT/GAT/BiggestLoss 输入=B1 R_unit 面汇合后供给，本 canonical
 
 | 方向 | 规则 | 理由 |
 |---|---|---|
-| 升档 | 须连续 `up_hold_beats`(=3) 拍 shadow 建议≥目标档（读本票 ops_event 史自持态） | 证据持续满足才动——O-53413 滞回闸思想复用，防单日噪声升档 |
+| 升档 | 须连续 shadow 建议≥目标档且首末帧墙钟跨度≥`up_hold_hours`(=48h)（读本票 ops_event 史自持态；O-70500 墙钟裁定——帧频指纹闸驱动非定拍，拍数语义墙钟强度失真两数量级） | 证据持续满足才动——O-53413 滞回闸思想复用，防单日噪声升档 |
 | 降档 | 单拍即从谏 | 保守向——证据变坏不等确认期 |
 | 平级 | 直通 | — |
 
@@ -186,11 +186,16 @@ lvl/sug 字段；缺口清单即「距下档还差几件证据」的机读差距
 
 ## 7. 消费面纪律（B2/D 线衔接约定）
 
-- 本阶梯输出=**建议**——任何自动化消费（B2 接入放行、D 分配权重）
-  须另走裁定链；shadow 期内 sug 字段仅作对拍数据源。
+- 本阶梯输出=**建议**——active 执行面已落地=`docs/designs/ladder-exec.md`
+  （O-70510 C2：ladder_exec 拍七档状态机+cap 三线只压不抬+shadow
+  对照自翻闸；档源仍本文件 sug/lvl 唯一真源零重算）。B2/D 线其余
+  自动化消费仍须另走裁定链。
 - 阈值调整=`evidence.ladder.*` app_config 键 dm 域（config-write-domain
   .tsv 在册）——改判据=改配置非改码，留 ops_event 参数调整行。
 - 与 riskunit_shadow（B1）并行不互替：本阶梯答「证据够不够格升档」，
-  B1 答「够格时多少单位」——D 线汇合点=档位序数×R_unit→n_units。
+  B1 答「够格时多少单位」——D 线汇合点=档位序数×R_unit→n_units；
+  C2 cap 三线之 risk 线即 B1 帽反解 USD 的消费实例。
 - 验收审计面=`docs/designs/evidence-ladder-acceptance.md`（O-60490——
-  已发帧判据复算对拍量表 evl_accept；本文件判据消费归其回环验证）。
+  已发帧判据复算对拍量表 evl_accept；本文件判据消费归其回环验证；
+  其 §4 active 前提判据由 ladder_exec 自翻闸机器消费——见
+  ladder-exec.md §4）。
