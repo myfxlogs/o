@@ -77,3 +77,35 @@ func TestMinerNoiseScopeFailureEvidenceExempt(t *testing.T) {
 		t.Fatalf("同scope机制失效证据未豁免黑名册簇: got=%d err=%v n=%d", got, err, n)
 	}
 }
+
+// O-79060 复审#80767负桩①：黑名册升件原题自含「闸坏」但零候选外独立
+// 证据=自叙事非伴随证据——不豁免不进矿（修前候选自身 note 命中即自豁免）。
+func TestMinerNoiseSelfNoteFailureWordsNotExempt(t *testing.T) {
+	s, pool := minerFixture(t)
+	ctx := context.Background()
+	seedOps(t, pool, "探测席", "升件", "", "mkts rapid_move 归档闸坏：TEST-USDT 帧无法落账", "market_structure", "TEST-USDT")
+	n, err := s.MineLessons(ctx)
+	if err != nil {
+		t.Fatalf("mine: %v", err)
+	}
+	if n != 0 || pendingCount(t, pool) != 0 {
+		t.Fatalf("候选自身note含闸坏不应自豁免: n=%d pending=%d", n, pendingCount(t, pool))
+	}
+}
+
+// O-79060 复审#80767负桩②：sibling 同族升件互证同样不构成独立证据——
+// 黑名册升件=候选永非证据，两行同 scope 一行含闸坏仍全灭（证据须
+// 处置/判词/工程类等候选外行）。
+func TestMinerNoiseSiblingEscNotEvidence(t *testing.T) {
+	s, pool := minerFixture(t)
+	ctx := context.Background()
+	seedOps(t, pool, "探测席", "升件", "", "mkts rapid_move tier=B rapid_move inst=TEST-USDT move=5%", "market_structure", "TEST-USDT")
+	seedOps(t, pool, "探测席", "升件", "", "mkts digest 闸坏：TEST-USDT 归档失败重试中", "market_structure", "TEST-USDT")
+	n, err := s.MineLessons(ctx)
+	if err != nil {
+		t.Fatalf("mine: %v", err)
+	}
+	if n != 0 || pendingCount(t, pool) != 0 {
+		t.Fatalf("sibling同族升件互证不应豁免: n=%d pending=%d", n, pendingCount(t, pool))
+	}
+}

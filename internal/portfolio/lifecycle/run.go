@@ -35,13 +35,12 @@ type Runner struct {
 	cfg           *config.Client
 	op            Opener
 	rej           *rejects.Door
-	sensor        hungerSensor     // 饥饿感知器（hunger.go 缝定义——默认实件，桩测面覆写）
-	chainV        opsChainVerifier // 验链器（hunger.go 缝定义——T-0386 同槽拍，桩测面覆写/置零即跳）
-
-	drillCh chan drillJob       // 工单#45468：probe 演习凭据产线队列（drillfeed.go）
-	drillMu sync.Mutex          // drillAt 节流图互斥（scan 拍/慢拍共踢）
-	drillAt map[int64]time.Time // 策略→最近入队戳（机械败重试节流锚）
-	drillFn DrillFunc           // 演习缝（nil=产线让位——AttachDrillFeed 注入制）
+	sensor        hungerSensor        // 饥饿感知器（hunger.go 缝定义——默认实件，桩测面覆写）
+	chainV        opsChainVerifier    // 验链器（hunger.go 缝定义——T-0386 同槽拍，桩测面覆写/置零即跳）
+	drillCh       chan drillJob       // 工单#45468：probe 演习凭据产线队列（drillfeed.go）
+	drillMu       sync.Mutex          // drillAt 节流图互斥（scan 拍/慢拍共踢）
+	drillAt       map[int64]time.Time // 策略→最近入队戳（机械败重试节流锚）
+	drillFn       DrillFunc           // 演习缝（nil=产线让位——AttachDrillFeed 注入制）
 }
 
 func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
@@ -77,7 +76,6 @@ func (r *Runner) Run(ctx context.Context, errc chan<- error) {
 	events.ListenLoop(ctx, r.pool, "lifecycle",
 		[]string{"ev_strategy", "ev_eval"}, r.scan)
 }
-
 func (r *Runner) getF(key string) (float64, error) { return r.cfg.GetFloat(key) }
 
 // criteria 全键读（缺任一键=fail-closed 整拍停——判据不虚构）。
@@ -263,4 +261,39 @@ func (r *Runner) admitProposals(ctx context.Context, notional, minH, minNet, max
 		log.Printf("[lifecycle] 门闸拦下 %+v（executor 缺∨econ_rule 规约在拦——提案留 fin_proposed）", blocked)
 	}
 	return r.retireStaleArmed(ctx)
+}
+
+// retireStaleArmed armed 提案卫生闸（T-0069：同键只留最新一行 armed——
+// 被吸收/被取代的旧武装退役，表不再随周期线性胀；paper/probe/live 语义零触）。
+func (r *Runner) retireStaleArmed(ctx context.Context) error {
+	tag, err := r.pool.Exec(ctx, `UPDATE fin_proposal SET state='fin_retired',retire_reason='superseded_armed',retired_at=now()
+		WHERE state='fin_armed' AND id NOT IN (
+			SELECT max(id) FROM fin_proposal WHERE state='fin_armed'
+			GROUP BY inst_id,direction)`)
+	if err == nil && tag.RowsAffected() > 0 {
+		log.Printf("[lifecycle] armed 退役 %d 行（同键只留最新——淤积卫生闸）", tag.RowsAffected())
+	}
+	// T-0136 ②armed 超龄退役：提案/策略 armed 超 lifecycle.armed_ttl_h
+	//（缺省 24h）未开火→自动退役+留痕（释放额度预算+T-0069 淤积同族治）。
+	// T-0161 补溯源列（armed_ttl_expired）——每条退役径必落因。
+	ttl := 24.0
+	if v, err := r.cfg.GetFloat("lifecycle.armed_ttl_h"); err == nil && v > 0 {
+		ttl = v
+	}
+	tag2, err2 := r.pool.Exec(ctx, `UPDATE fin_proposal SET state='fin_retired',
+		retire_reason='armed_ttl_expired', retired_at=now()
+		WHERE state='fin_armed' AND created_at<now()-make_interval(hours=>$1)`, ttl)
+	if err2 == nil && tag2.RowsAffected() > 0 {
+		log.Printf("[lifecycle] armed 提案超 %.0fh 退役 %d 行（未开火额度释放）", ttl, tag2.RowsAffected())
+	}
+	// T-0258：tag3 策略面拆 retire.go——活动锚改执行侧证据+退役走
+	// Transition 留痕（裸 UPDATE 零 transition 行=T-0255 取证断点根修）。
+	err3 := r.retireStaleArmedStrategies(ctx, ttl)
+	if err != nil {
+		return err
+	}
+	if err2 != nil {
+		return err2
+	}
+	return err3
 }

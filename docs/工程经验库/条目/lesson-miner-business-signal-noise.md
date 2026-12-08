@@ -8,7 +8,7 @@ keywords: [fin_eng_lesson, 教训矿工, market_structure, desk_lifespan, hunger
 scope: [hunger, miner, inferloop, lesson_pipeline]
 summary: 教训矿工把全部 event=升件 当工程病灶候选——业务感知/卫生/动机信号被误矿并诱发 learn_canon 二级扫雪；矿输入必须先做领域分类，业务信号只在同 scope 伴随处置败/闸坏证据时进矿
 first_seen: 2026-12-07
-last_seen: 2026-12-07
+last_seen: 2026-12-08
 evidence_refs:
   - type: ticket
     ref: O-79060
@@ -40,6 +40,10 @@ evidence_refs:
   研究员交付升件默认剔除；
 - 豁免唯一径：同 `esc_class+esc_scope` 在扫窗内伴随 `处置败/处置失败/闸坏`
   证据——此时命题已从业务事实转为机制失效，保留进矿；
+- **自叙事≠伴随证据**（复审#80767 补钉）：候选行自身 note 命中「闸坏」
+  不构成豁免——黑名册升件=候选永非证据（自身与 sibling 同族行皆然），
+  证据只取处置/判词/工程类升件等候选外行；否则黑名册行只要在题面写
+  「闸坏」即可零独立证据自豁免进矿，分类面形同虚设；
 - 断流/对账/部署/审计等工程类默认放行，不做宽 whitelist 首版——避免
   分类根修把未登记工程病灶面一并灭掉；
 - 只修矿工输入侧，不用「inferloop 不再升 learn_canon」单灭二级放大——
@@ -53,6 +57,10 @@ evidence_refs:
   四类单件升件仍各产 pending
 - check: `TestMinerNoiseScopeFailureEvidenceExempt`——同 scope 机制失效
   证据存在时黑名册簇恢复进矿
+- check: `TestMinerNoiseSelfNoteFailureWordsNotExempt`——候选原题自含
+  「闸坏」零独立证据时 n=0 不进矿
+- check: `TestMinerNoiseSiblingEscNotEvidence`——sibling 同族升件互证
+  不构成豁免，两行同 scope 全灭
 - ref: fin_eng_lesson#157-166 已判弃；验收锚=工单#79060
 
 ## 反证条件
