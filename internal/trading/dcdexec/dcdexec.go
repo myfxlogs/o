@@ -53,6 +53,10 @@ type Spec struct {
 	Direction   string
 	Template    string // dcd_call|dcd_put|vol_sell_single_call
 	NotionalUSD float64
+	// O-70630 NotionalSz=venue 名义额串（notionalCcy 本位单位——BTC 锁仓
+	// 产品须传 BTC 额非 USD 值；空=旧径：USD 稳定币锁仓币取 NotionalUSD，
+	// crypto 锁仓币按产品快照 spot 折算 USD/spot 截 8dp）。
+	NotionalSz string
 }
 
 // Deps 开仓依赖面（pool=台账/gate=风控闸——产线装配同位注入）。
@@ -87,9 +91,23 @@ func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
 	} else {
 		spec.NotionalUSD = rc.Eff
 	}
+	// O-70630 币本位参数化：notionalSz=锁仓币额（venue 三参语义=币额
+	// 非 USD 值——旧径 Sz(NotionalUSD) 把 USD 值当 BTC 额传=~4.7 万倍
+	// 超额根修）。须在 riskcap 截量后裁定——rc.Eff 缩水后名义额与
+	// 台账/闸口径一致（旧径 quote 在帽后取 Sz 同序）。裁定件=ccy.go
+	// resolveNotionalSz（USD 稳定币原义零漂移/crypto spot 折算截 8dp/
+	// 缺件 fail-closed）。
+	notionalSz, err := resolveNotionalSz(ctx, d.Pool, spec, notionalCcy)
+	if err != nil {
+		return 0, err
+	}
+	needCcy, err := parseNotionalSz(notionalSz)
+	if err != nil {
+		return 0, err
+	}
 	// 陈旧提案闸：按 spec.InstID=productId 重取 quote——产品失效=弃权如实；
 	// quoteId 报价绑单径（每开必新 quote=陈旧提案不盲执语义自然保）。
-	quoteID, err := v.DcdQuote(ctx, spec.InstID, Sz(spec.NotionalUSD), notionalCcy)
+	quoteID, err := v.DcdQuote(ctx, spec.InstID, notionalSz, notionalCcy)
 	if err != nil {
 		// T-0259：上游拦 venue 拒因落 fin_eval_reject——exec 行未建径的
 		// 持久化位（容器重建毁 stdout 实证，拒码+拒文+hits 留证）。
@@ -98,10 +116,14 @@ func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
 		return 0, fmt.Errorf("dcd quote 失效弃权（陈旧提案不盲执）: %w", err)
 	}
 	// 风控过闸同 carry 仓（notional/exposure 谓词现行；Legs 记 dcd 单腿形——
-	// T-0353：put=卖权收权利金腿标如实分记）。
+	// T-0353：put=卖权收权利金腿标如实分记。O-70630：crypto 锁仓币 C 向
+	// =covered call 卖权形如实分记 dcd_call_sell——USDT 锁仓 C 向=行权
+	// 买币形 dcd_call_buy 原义不动）。
 	legLabel := "dcd_call_buy"
 	if spec.Template == "dcd_put" {
 		legLabel = "dcd_put_sell"
+	} else if cryptoNotionalCcy(notionalCcy) {
+		legLabel = "dcd_call_sell"
 	}
 	dec := d.Gate.Check(ctx, risk.Intent{StrategyRef: spec.StrategyRef, Venue: spec.Venue,
 		InstID: spec.InstID, Legs: []string{legLabel},
@@ -119,67 +141,13 @@ func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
 	// 不够数。缺额 trading→funding 幂等摆渡；exec 行先落='open'=earn
 	// 在途让位闸锚——防 sweepIdle 抢渡款买 Earn 的 ping-pong 病灶。
 	// 歧态势 fail-closed：下拍重读 funding 余按新缺额自愈,禁盲动。
-	// 域界：摆渡只覆 USDT 锁仓——非 USDT 锁仓币直通交 venue 仲裁
-	// （ccy 计价尺度换算另票,禁拿 NotionalUSD 当异币额充数）。
-	if notionalCcy == "USDT" {
-		avail, aerr := v.FundingAvail(ctx, "USDT")
-		if aerr != nil {
-			Mark(ctx, d.Pool, execID, "failed", aerr)
-			return execID, fmt.Errorf("funding 户余读败 fail-closed: %w", aerr)
-		}
-		if deficit := spec.NotionalUSD - avail; deficit > 0 {
-			// O-70570④ 摆渡额顶高+trading 自足判据——avail 浮点尘埃+
-			// fmtAmt 8dp 截断曾致 funding 恒低于 notional→51736 死循环
-			// （exec#1731-38 实证：桥入 449.99999999 落账 449.99999999758
-			// <450；exec#1725-34 实证尘额 redeem 0.0000 撞 venue 51000）。
-			// amt=deficit+0.01 顶高缓冲（落账≥notional 自愈向——多余
-			// 缓冲滞 funding 户下拍 deficit 收敛自然归集）；trading
-			// 够数免走 Earn 赎回绕行（赎回最小面额以下尘额 redeem
-			// 注定废单——钱径半成不摆）。
-			amt := deficit + 0.01
-			tradAvail, terr := v.TradingAvailBal(ctx, "USDT")
-			if terr != nil {
-				Mark(ctx, d.Pool, execID, "failed", terr)
-				return execID, fmt.Errorf("trading 户余读败 fail-closed: %w", terr)
-			}
-			if tradAvail < amt {
-				if rerr := d.preRedeem(ctx, execID, amt-tradAvail); rerr != nil {
-					return execID, rerr
-				}
-			}
-			clTID, transID, terr := v.AssetTransfer(ctx, "USDT", amt, AcctTrading, AcctFunding)
-			switch {
-			case terr == nil:
-				log.Printf("[dcdexec] 摆渡成 clTId=%s transId=%s 缺额=%.4f USDT", clTID, transID, amt)
-			case isVenueReject(terr): // venue 业务终拒→禁补,如实败（581xx/5xxxx 族）
-				MarkVE(ctx, d.Pool, execID, "failed", "", terr.Error())
-				return execID, fmt.Errorf("摆渡终拒（clTId=%s）: %w", clTID, terr)
-			default: // 传输名败→transfer-state 仲裁定真态
-				st, qerr := v.AssetTransferState(ctx, "USDT", clTID)
-				switch {
-				case qerr == nil && st == "success":
-					log.Printf("[dcdexec] 摆渡传输败实成 clTId=%s", clTID)
-				case qerr == nil && st == "failed":
-					Mark(ctx, d.Pool, execID, "failed", terr)
-					return execID, fmt.Errorf("摆渡 state=failed（clTId=%s）: %w", clTID, terr)
-				default:
-					Mark(ctx, d.Pool, execID, "ambiguous", terr)
-					return execID, fmt.Errorf("摆渡歧态势禁盲动（clTId=%s）: %w / %v", clTID, terr, qerr)
-				}
-			}
-			// O-70660 在途挂账：摆渡受理→funding 落账间三分量非原子读
-			// 瞬盲根修——币量 NAV 权益读面回加在途额（TTL 自过期）。
-			holdTransit(ctx, d.Pool, "USDT", amt, "dcd_ferry")
-			// O-70620 摆渡竞速根修：摆渡终态确认（直发成/传输败实成）
-			// 后 funding 落账迟滞窗内 avail 未必已含到账额——发单前
-			// 余额确认闸（51736 三连 Insufficient balance 实证：摆渡
-			// 成同秒订单仍歧）。窗满未达=failed 如实败订单未发，
-			// 下拍 avail 达标 deficit≤eps 直通径自愈。
-			if cerr := d.ferryBalanceConfirm(ctx, v, spec.NotionalUSD); cerr != nil {
-				Mark(ctx, d.Pool, execID, "failed", cerr)
-				return execID, fmt.Errorf("摆渡后余额确认闸拦（exec_id=%d clTId=%s）: %w", execID, clTID, cerr)
-			}
-		}
+	// O-70630 币种泛化：摆渡域自 USDT-only 扩全部 notionalCcy——币本位
+	// 算术 needCcy/ccyEps 参数化（USD 稳定币=原值零漂移；crypto=BTC 等
+	// 锁仓币同律摆渡，trading 不足无赎回缝=fail-closed 不臆赎）。
+	// 裁定件=ferry.go ferryIfNeeded（check-lines 拆件；O-70660 在途
+	// 挂账随块迁入同件币种化——holdTransit(notionalCcy,amt)）。
+	if err := d.ferryIfNeeded(ctx, v, execID, notionalCcy, needCcy); err != nil {
+		return execID, err
 	}
 	// T-0207：venue trade 无 clOrdId 幂等键——fin_execution intent 行承幂等
 	// 径照旧；歧态势=order-status?ordId/order-history 反查真态禁盲补。

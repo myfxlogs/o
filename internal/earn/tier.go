@@ -66,14 +66,22 @@ type Tier2Spec struct {
 	StrategyRef int64 // fin_strategy 伞行 id（tier2StrategyRef 解析——闸/exposure JOIN 键）
 	ProductID   string
 	Uly         string
-	Direction   string // 'P'
-	Template    string // dcd_put
+	Direction   string // 'P'|'C'
+	Template    string // dcd_put|dcd_call
 	NotionalUSD float64
+	// O-70630 币本位字段（BTC 臂）：NotionalCcy=锁仓币（空=USDT 旧径）、
+	// NotionalAmt=锁仓币本位数量（BTC 额——泊行 btc_amount/对账锚）、
+	// NotionalSz=venue notionalSz 串（8dp 截断形——透传 dcdexec.Spec）、
+	// AnchorPx=开仓时守锚值（锚守实证载荷——strike≥anchor 裁定证）。
+	NotionalCcy string
+	NotionalAmt float64
+	NotionalSz  string
+	AnchorPx    float64
 	Strike      float64 // 接盘成本 USDT/BTC
 	Spot        float64 // 决策时现价
 	APR         float64
 	TermDays    float64
-	DistPct     float64 // (spot-strike)/spot 安全边际
+	DistPct     float64 // P 向=(spot-strike)/spot；C 向=(strike-spot)/spot OTM 距
 	WorstLoss   float64 // 被接盘全损界=notional（全额抵押买入，BTC→0 上界）
 }
 
@@ -106,9 +114,9 @@ func (w *Worker) tier2Yield(ctx context.Context) error {
 		return nil // 自动申购总闸同罩——停用中 tier2 不动钱
 	}
 	// 在途让位同 sweepIdle 律——fin_execution open<1h=钱在途不叠注
-	var inFlight int
-	if err := w.pool.QueryRow(ctx,
-		`SELECT count(*) FROM fin_execution WHERE state='open' AND created_at>now()-interval '1 hour'`).Scan(&inFlight); err != nil {
+	// （共享件=tier_btc.go tier2InFlight——BTC 臂同闸同件防口径漂移）。
+	inFlight, err := w.tier2InFlight(ctx)
+	if err != nil {
 		w.rej.Inc("tier2_read_fail")
 		return err
 	}
@@ -127,11 +135,16 @@ func (w *Worker) tier2Yield(ctx context.Context) error {
 		log.Printf("ALERT [earn] tier2 活期余额读败——本拍让位: %v", err)
 		return nil
 	}
-	committed, busyUly, err := w.tier2Committed(ctx)
+	book, err := w.tier2Committed(ctx)
 	if err != nil {
 		w.rej.Inc("tier2_read_fail")
 		return err
 	}
+	// O-70630 币种分桶消费：USDT 臂 committed=USD 稳定币+Other 保守
+	// 双边计；uly=USD 桶∪Other 桶（BTC 臂名义/uly 不挤占本臂——
+	// 跨臂同 underlying 并存=collar 结构非同币叠注）。
+	committed := book.USD + book.Other
+	busyUly := mergeUlySet(book.UlyUSD, book.UlyOther)
 	headroom := tier2Headroom(parked, committed, cfg)
 	if headroom <= 0 {
 		w.dgSkip("tier2_no_headroom")

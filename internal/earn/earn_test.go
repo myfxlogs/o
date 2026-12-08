@@ -20,6 +20,7 @@ type fakeAPI struct {
 	redeemErr, purchaseErr, transferErr, stateErr error
 	transferReject                                *okxexec.APIError // venue 业务终拒（T-0059：txFailed 直返禁仲裁）
 	transferState                                 string            // 非""=传输败后按 clTId 查得此态
+	btcFund, btcTrad                              float64           // O-70630：BTC 户可用余（funding/trading）
 	balance                                       float64
 	fundingAvail                                  float64
 	manualRedeem                                  bool // true=赎回到账由测试手工推进（异步部分到账桩）
@@ -72,15 +73,30 @@ func (f *fakeAPI) AssetTransferState(ctx context.Context, ccy, clTID string) (st
 	}
 	return f.transferState, nil
 }
-func (f *fakeAPI) FundingAvail(ctx context.Context, ccy string) (float64, error) {
-	return f.fundingAvail, nil
-}
 
 // settleRedeem 桩面异步到账推进（只用于 manualRedeem 测试——按批增量
 // 从 savings 落入 funding，模拟 OKX redemption 分批到账）。
 func (f *fakeAPI) settleRedeem(amt float64) {
 	f.balance -= amt
 	f.fundingAvail += amt
+}
+
+// O-70630/O-81783 VenueAPI 扩缝桩并集——BTC→btcFund（BTC臂备付现读），
+// USDT/USD→fundingAvail（赎回到账实读），余币恒零本测面不触。
+func (f *fakeAPI) FundingAvail(_ context.Context, ccy string) (float64, error) {
+	switch ccy {
+	case "BTC":
+		return f.btcFund, nil
+	case "USDT", "USD":
+		return f.fundingAvail, nil
+	}
+	return 0, nil
+}
+func (f *fakeAPI) TradingAvailBal(_ context.Context, ccy string) (float64, error) {
+	if ccy == "BTC" {
+		return f.btcTrad, nil
+	}
+	return 0, nil
 }
 
 // setupW 装配 worker（迁移+键播种+fake 注入）。
