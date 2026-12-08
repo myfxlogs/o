@@ -126,7 +126,7 @@ func TestFalsifiedEscalatesNoAutoUnban(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n := countRows(t, ctx, pool,
-		`seat='research/banrecheck' AND event='升件' AND esc_scope='TMPLBAN-dcd_put-okx/dcd'`); n != 1 {
+		`seat='research/banrecheck' AND event IN ('升件','候票','观测') AND esc_scope='TMPLBAN-dcd_put-okx/dcd'`); n != 1 {
 		t.Fatalf("升件去重败: %d 行", n)
 	}
 }

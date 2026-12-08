@@ -42,7 +42,7 @@ func TestGoalIdleEscCheck(t *testing.T) {
 	escN := func() int {
 		var n int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE esc_scope='goal_idle' AND event='升件'`).Scan(&n); err != nil {
+			WHERE esc_scope='goal_idle' AND event IN ('升件','候票','观测')`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -113,7 +113,7 @@ func TestBreedDryEscCheck(t *testing.T) {
 	fireN := func() int {
 		var n int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE esc_scope='breed_dry' AND event='升件'`).Scan(&n); err != nil {
+			WHERE esc_scope='breed_dry' AND event IN ('升件','候票','观测')`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -138,7 +138,7 @@ func TestBreedDryEscCheck(t *testing.T) {
 	}
 	var note string
 	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
-		WHERE esc_scope='breed_dry' AND event='升件'`).Scan(&note); err != nil ||
+		WHERE esc_scope='breed_dry' AND event IN ('升件','候票','观测')`).Scan(&note); err != nil ||
 		!strings.Contains(note, "1 个 proven") {
 		t.Fatalf("note 缺 proven 数: %q", note)
 	}

@@ -165,12 +165,12 @@ func TestSurveyFullPathEvidenceAndEscalation(t *testing.T) {
 	// ⑤升件行+拍行断言
 	var esc int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='venue上岗' AND esc_scope=$1`, venue).Scan(&esc); err != nil || esc != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='venue上岗' AND esc_scope=$1`, venue).Scan(&esc); err != nil || esc != 1 {
 		t.Fatalf("升件行缺: n=%d err=%v", esc, err)
 	}
 	var note string
 	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
-		WHERE event='升件' AND esc_scope=$1`, venue).Scan(&note); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope=$1`, venue).Scan(&note); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(note, "证件齐") || !strings.Contains(note, "4符") {

@@ -145,7 +145,7 @@ func TestDirTripFreezesDegradesFlattens(t *testing.T) {
 	}
 	var esc int
 	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='dir_loss_breaker'`).Scan(&esc); err != nil || esc != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='dir_loss_breaker'`).Scan(&esc); err != nil || esc != 1 {
 		t.Fatalf("熔断升件=%d（应=1）", esc)
 	}
 }
@@ -246,7 +246,7 @@ func TestDirBrokenLatchResume(t *testing.T) {
 	}
 	var esc int
 	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='dir_loss_breaker'`).Scan(&esc); err != nil || esc != 0 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='dir_loss_breaker'`).Scan(&esc); err != nil || esc != 0 {
 		t.Fatalf("latch 态重复升件=%d（应=0）", esc)
 	}
 }

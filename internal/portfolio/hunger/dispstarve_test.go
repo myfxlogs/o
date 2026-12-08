@@ -55,7 +55,7 @@ func seedDispTicket(t *testing.T, pool *pgxpool.Pool, level int, ageHours float6
 func dispEscRows(t *testing.T, pool *pgxpool.Pool) []string {
 	t.Helper()
 	rows, err := pool.Query(context.Background(),
-		`SELECT note FROM ops_event WHERE event='升件'
+		`SELECT note FROM ops_event WHERE event IN ('升件','候票','观测')
 		 AND esc_class='派发' AND esc_scope='dispatch_starved' ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)

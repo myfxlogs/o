@@ -26,7 +26,7 @@ func organEscFired(t *testing.T, ctx context.Context, svc coreService, scope str
 	t.Helper()
 	var n int
 	if err := svc.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='孤儿账' AND esc_scope=$1`, scope).
+		WHERE event IN ('升件','候票','观测') AND esc_class='孤儿账' AND esc_scope=$1`, scope).
 		Scan(&n); err != nil {
 		t.Fatalf("fired: %v", err)
 	}

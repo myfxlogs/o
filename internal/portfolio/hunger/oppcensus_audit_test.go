@@ -26,7 +26,7 @@ func TestAuditCensusDedupSharedOpportunity(t *testing.T) {
 	// 升件面：evalInst 同指 ZZZ-USDT-SWAP——全 funding 升件行恰=1。
 	var n int
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_class=$1
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_class=$1
 		 AND esc_scope LIKE 'ZZZ%:funding'`, censusEscClass).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestAuditCensusDedupSharedOpportunity(t *testing.T) {
 	// 升件行 scope 归 evalInst（ZZZ-USDT-SWAP:funding）非行 inst。
 	var hit int
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_class=$1
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_class=$1
 		 AND esc_scope='ZZZ-USDT-SWAP:funding'`, censusEscClass).Scan(&hit); err != nil {
 		t.Fatal(err)
 	}

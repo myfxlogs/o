@@ -55,7 +55,7 @@ func TestReplayTickFailIsolatedSelfReported(t *testing.T) {
 	r := &Runner{pool: pool, sensor: stub}
 	r.replayTick(ctx)
 	const esc = `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='LIFECYCLE-REPLAY' AND note LIKE 'replaytick 败%'`
+		WHERE event IN ('升件','候票','观测') AND esc_scope='LIFECYCLE-REPLAY' AND note LIKE 'replaytick 败%'`
 	var n int
 	if err := pool.QueryRow(ctx, esc).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("自报行缺: n=%d err=%v", n, err)

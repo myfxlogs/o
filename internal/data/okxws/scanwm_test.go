@@ -29,7 +29,7 @@ func escCount(t *testing.T, pool *pgxpool.Pool, scope string) int {
 	t.Helper()
 	var n int
 	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class=$1 AND esc_scope=$2`,
+		WHERE event IN ('升件','候票','观测') AND esc_class=$1 AND esc_scope=$2`,
 		scanwm.ClassMissing, scope).Scan(&n); err != nil {
 		t.Fatalf("升件行计数: %v", err)
 	}
@@ -41,7 +41,7 @@ func escClass(t *testing.T, pool *pgxpool.Pool, scope string) string {
 	t.Helper()
 	var cls string
 	if err := pool.QueryRow(context.Background(), `SELECT esc_class FROM ops_event
-		WHERE event='升件' AND esc_scope=$1 ORDER BY id DESC LIMIT 1`, scope).Scan(&cls); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope=$1 ORDER BY id DESC LIMIT 1`, scope).Scan(&cls); err != nil {
 		t.Fatalf("升件行读: %v", err)
 	}
 	return cls

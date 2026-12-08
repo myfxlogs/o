@@ -49,7 +49,7 @@ func idleGateCount(t *testing.T, pool *pgxpool.Pool) int {
 	var n int
 	if err := pool.QueryRow(context.Background(),
 		`SELECT count(*) FROM ops_event
-		 WHERE event='升件' AND esc_class='idle_verdict_gate'`).Scan(&n); err != nil {
+		 WHERE event IN ('升件','候票','观测') AND esc_class='idle_verdict_gate'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -69,7 +69,7 @@ func TestIdleVerdictGateFires(t *testing.T) {
 	var note string
 	if err := pool.QueryRow(context.Background(),
 		`SELECT note FROM ops_event
-		 WHERE event='升件' AND esc_class='idle_verdict_gate'`).Scan(&note); err != nil {
+		 WHERE event IN ('升件','候票','观测') AND esc_class='idle_verdict_gate'`).Scan(&note); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(note, "停泊基线") || !strings.Contains(note, "#"+fmt.Sprint(verdictID)) {
@@ -144,7 +144,7 @@ func TestIdleVerdictGateThreeFields(t *testing.T) {
 	var note string
 	if err := pool.QueryRow(context.Background(),
 		`SELECT note FROM ops_event
-		 WHERE event='升件' AND esc_class='idle_verdict_gate'`).Scan(&note); err != nil {
+		 WHERE event IN ('升件','候票','观测') AND esc_class='idle_verdict_gate'`).Scan(&note); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(note, "2 件判词") {
@@ -202,7 +202,7 @@ func TestParkBaselineCardSegment(t *testing.T) {
 	}
 	var note string
 	if err := pool.QueryRow(context.Background(),
-		`SELECT note FROM ops_event WHERE event='升件' AND esc_class='live_drought'`).Scan(&note); err != nil {
+		`SELECT note FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_class='live_drought'`).Scan(&note); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"停泊=Earn 9385.66USDT@", "%/yr(实收30d息13.64)",

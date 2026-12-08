@@ -954,7 +954,7 @@ func TestLoopProbeAttemptsEscalate(t *testing.T) {
 	}
 	var n int
 	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='守卫环' AND esc_scope='fin_guard_close'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='守卫环' AND esc_scope='fin_guard_close'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("守卫环升件行=1 期望，got %d err=%v", n, err)
 	}
 	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event WHERE event='开仓挂起'`).Scan(&n); err != nil || n != 1 {
@@ -987,7 +987,7 @@ func TestLoopProbeAttemptsEscalate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='守卫环'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='守卫环'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("同窗重拍升件应节流=1，got %d", n)
 	}
 	// 解冻唯一径=裁定席判词/业主令；解冻后开仓权恢复+解冻行落账。
@@ -1017,7 +1017,7 @@ func TestLoopProbeStaleEscalate(t *testing.T) {
 	}
 	var n int
 	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='守卫环'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='守卫环'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("滞留形升件行=1 期望，got %d err=%v", n, err)
 	}
 	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM fin_guard_suspend
@@ -1166,7 +1166,7 @@ func TestLegAnomalyClassified(t *testing.T) {
 	// 在案（探测薄壳律「疼须写成信号行」；dedup=未销抑，销后新事证重火）。
 	var escN int
 	if err := w.pool.QueryRow(ctx,
-		`SELECT count(*) FROM ops_event WHERE event='升件'
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测')
 		 AND esc_scope='guard_leg_anomaly' AND note ~ ('仓 #'||$1::text||'([^0-9]|$)')`,
 		strconv.FormatInt(posID, 10)).Scan(&escN); err != nil || escN != 1 {
 		t.Fatalf("腿形态异常应落 guard_leg_anomaly 升件一笔，got n=%d err=%v", escN, err)
@@ -1201,7 +1201,7 @@ func TestLegAnomalyTicketSuppress(t *testing.T) {
 	escCount := func() int {
 		var n int
 		if err := w.pool.QueryRow(ctx,
-			`SELECT count(*) FROM ops_event WHERE event='升件'
+			`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测')
 			 AND esc_scope='guard_leg_anomaly' AND note ~ ('仓 #'||$1::text||'([^0-9]|$)')`,
 			strconv.FormatInt(posID, 10)).Scan(&n); err != nil {
 			t.Fatal(err)
@@ -1213,7 +1213,7 @@ func TestLegAnomalyTicketSuppress(t *testing.T) {
 	}
 	var escID int64
 	if err := w.pool.QueryRow(ctx,
-		`SELECT id FROM ops_event WHERE event='升件' AND esc_scope='guard_leg_anomaly'
+		`SELECT id FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_scope='guard_leg_anomaly'
 		 AND note ~ ('仓 #'||$1::text||'([^0-9]|$)')`,
 		strconv.FormatInt(posID, 10)).Scan(&escID); err != nil {
 		t.Fatalf("首火应在案 err=%v", err)

@@ -68,7 +68,7 @@ func dsEscN(t *testing.T, ctx context.Context, svc coreService, class, scope str
 	t.Helper()
 	var n int
 	if err := svc.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class=$1 AND esc_scope=$2`, class, scope).Scan(&n); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_class=$1 AND esc_scope=$2`, class, scope).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -78,7 +78,7 @@ func dsNote(t *testing.T, ctx context.Context, svc coreService, class, scope str
 	t.Helper()
 	var n string
 	if err := svc.pool.QueryRow(ctx, `SELECT note FROM ops_event
-		WHERE event='升件' AND esc_class=$1 AND esc_scope=$2
+		WHERE event IN ('升件','候票','观测') AND esc_class=$1 AND esc_scope=$2
 		ORDER BY id DESC LIMIT 1`, class, scope).Scan(&n); err != nil {
 		t.Fatal(err)
 	}

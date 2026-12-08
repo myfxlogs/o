@@ -27,7 +27,7 @@ func escRows(t *testing.T, pool *pgxpool.Pool) int {
 	t.Helper()
 	var n int
 	if err := pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND ticket='cmc_consume_age'`).Scan(&n); err != nil {
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测') AND ticket='cmc_consume_age'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -81,7 +81,7 @@ func TestConsumeBeatEscalation(t *testing.T) {
 	}
 	var note string
 	if err := pool.QueryRow(ctx,
-		`SELECT note FROM ops_event WHERE event='升件' AND ticket='cmc_consume_age'`).Scan(&note); err != nil {
+		`SELECT note FROM ops_event WHERE event IN ('升件','候票','观测') AND ticket='cmc_consume_age'`).Scan(&note); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(note, "history") || !strings.Contains(note, "龄超阈") {

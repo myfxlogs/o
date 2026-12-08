@@ -60,7 +60,7 @@ func seedSnap(t *testing.T, pool *pgxpool.Pool, bot int64, ts time.Time, grid, f
 func escRows(t *testing.T, pool *pgxpool.Pool, class string) []string {
 	t.Helper()
 	rows, err := pool.Query(context.Background(),
-		`SELECT esc_scope FROM ops_event WHERE event='升件' AND esc_class=$1 ORDER BY id`, class)
+		`SELECT esc_scope FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_class=$1 ORDER BY id`, class)
 	if err != nil {
 		t.Fatal(err)
 	}

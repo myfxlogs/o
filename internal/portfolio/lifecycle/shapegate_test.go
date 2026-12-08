@@ -88,7 +88,7 @@ func TestShapeGateAdmitEscalate(t *testing.T) {
 		t.Fatalf("越线应拦留 fin_proposed: state=%s err=%v", st, err)
 	}
 	var n int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event WHERE esc_scope='shape_gate_principal' AND event='升件'`).Scan(&n); err != nil || n != 1 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event WHERE esc_scope='shape_gate_principal' AND event IN ('升件','候票','观测')`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("越本金线应落升件行归业主面: n=%d err=%v", n, err)
 	}
 }

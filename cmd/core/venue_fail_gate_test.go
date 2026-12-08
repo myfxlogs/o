@@ -25,7 +25,7 @@ func venueFailRows(t *testing.T, pool *pgxpool.Pool, scope string) (int, string)
 	var note string
 	if err := pool.QueryRow(context.Background(), `SELECT count(*),
 		COALESCE(max(note),'') FROM ops_event
-		WHERE seat='o-core' AND event='升件' AND esc_class='读败' AND esc_scope=$1`, scope).Scan(&n, &note); err != nil {
+		WHERE seat='o-core' AND event IN ('升件','候票','观测') AND esc_class='读败' AND esc_scope=$1`, scope).Scan(&n, &note); err != nil {
 		t.Fatal(err)
 	}
 	return n, note

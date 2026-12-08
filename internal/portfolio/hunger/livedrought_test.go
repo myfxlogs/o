@@ -57,7 +57,7 @@ func liveEscCount(t *testing.T, pool *pgxpool.Pool) int {
 	t.Helper()
 	var n int
 	if err := pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_class='live_drought'`).Scan(&n); err != nil {
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_class='live_drought'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -76,7 +76,7 @@ func TestLiveDroughtFires(t *testing.T) {
 	}
 	var note string
 	if err := pool.QueryRow(context.Background(),
-		`SELECT note FROM ops_event WHERE event='升件' AND esc_class='live_drought'`).Scan(&note); err != nil {
+		`SELECT note FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_class='live_drought'`).Scan(&note); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"live在册=0", "持续=", "eval7d=", "拒因top=net_apr",

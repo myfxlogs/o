@@ -373,14 +373,14 @@ func TestSweepStaleExecProceeds(t *testing.T) {
 	}
 	var n int
 	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='earn_stale_exec_open'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='earn_stale_exec_open'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("探针升件应火一次: n=%d err=%v", n, err)
 	}
 	if err := w.scan(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='earn_stale_exec_open'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='earn_stale_exec_open'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("未销同 scope 应抑: n=%d err=%v", n, err)
 	}
 }

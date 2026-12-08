@@ -70,7 +70,7 @@ func staleTnOf(t *testing.T, pool *pgxpool.Pool, deskID int64) string {
 func dispStaleEscRows(t *testing.T, pool *pgxpool.Pool) map[string][]string {
 	t.Helper()
 	rows, err := pool.Query(context.Background(),
-		`SELECT esc_scope, note FROM ops_event WHERE event='升件'
+		`SELECT esc_scope, note FROM ops_event WHERE event IN ('升件','候票','观测')
 		 AND esc_class='派发超龄' ORDER BY esc_scope, id`)
 	if err != nil {
 		t.Fatal(err)

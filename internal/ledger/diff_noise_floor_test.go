@@ -47,7 +47,7 @@ func escCount(t *testing.T, ctx context.Context, r *Runner) int {
 	t.Helper()
 	var n int
 	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='ledger_diff_okx_USDT'`).Scan(&n); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='ledger_diff_okx_USDT'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n

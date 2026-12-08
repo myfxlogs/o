@@ -183,7 +183,7 @@ func TestDirectiveProbeMismatchSignals(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n := dgCountRows(t, pool,
-		`event='升件' AND esc_class='业主指令' AND esc_scope='hedge.paused'`); n != 1 {
+		`event IN ('升件','候票','观测') AND esc_class='业主指令' AND esc_scope='hedge.paused'`); n != 1 {
 		t.Fatalf("对拍背离升件=%d want 1（指令在账闸未动=信号）", n)
 	}
 }

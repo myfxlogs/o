@@ -106,7 +106,7 @@ func TestNerveCensusPulse(t *testing.T) {
 	}
 	var n int
 	pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='神经坏死' AND esc_scope LIKE 'nerve_dead_crit/%'
+		WHERE event IN ('升件','候票','观测') AND esc_class='神经坏死' AND esc_scope LIKE 'nerve_dead_crit/%'
 		  AND note LIKE '%ut_critdead%'`).Scan(&n)
 	if n != 1 {
 		t.Fatalf("crit 升件行=%d want=1", n)
@@ -130,7 +130,7 @@ func TestNerveCensusPulse(t *testing.T) {
 		t.Fatal(err)
 	}
 	pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='神经坏死'`).Scan(&n)
+		WHERE event IN ('升件','候票','观测') AND esc_class='神经坏死'`).Scan(&n)
 	if n != 1 {
 		t.Fatalf("二拍 crit 升件=%d want=1（去重窗内不重落）", n)
 	}
@@ -228,7 +228,7 @@ func TestNerveFuncVital(t *testing.T) {
 	}
 	var n int
 	pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='神经坏死' AND esc_scope LIKE 'nerve_dead_crit/%'
+		WHERE event IN ('升件','候票','观测') AND esc_class='神经坏死' AND esc_scope LIKE 'nerve_dead_crit/%'
 		  AND note LIKE '%ut_func_absent%'`).Scan(&n)
 	if n != 1 {
 		t.Fatalf("fdead crit 升件行=%d want=1", n)
@@ -330,7 +330,7 @@ func TestNerveFreezeHeadlessClamp(t *testing.T) {
 		t.Fatal(err)
 	}
 	pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='神经坏死' AND note LIKE '%ut_frozen%'`).Scan(&n)
+		WHERE event IN ('升件','候票','观测') AND esc_class='神经坏死' AND note LIKE '%ut_frozen%'`).Scan(&n)
 	if n != 1 {
 		t.Fatalf("解冻后真死 crit 升件=%d want=1", n)
 	}

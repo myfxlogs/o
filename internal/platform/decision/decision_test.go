@@ -169,7 +169,7 @@ func TestLostEscDedup(t *testing.T) {
 	WriteEsc(ctx, pool, bad) // 同窗去重——至多一报
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='写败' AND esc_scope='ops_decision'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='写败' AND esc_scope='ops_decision'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("写败升件行缺/重复: %d %v", n, err)
 	}
 }

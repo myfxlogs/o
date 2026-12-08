@@ -78,7 +78,7 @@ func lesionRows(t *testing.T, pool *pgxpool.Pool) (silence, esc int) {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='观测盲'`).Scan(&esc); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲'`).Scan(&esc); err != nil {
 		t.Fatal(err)
 	}
 	return silence, esc
@@ -106,7 +106,7 @@ func TestProbeFamiliesLesionOnLiveSignalZeroEval(t *testing.T) {
 	}
 	var note, cls, scope string
 	if err := pool.QueryRow(ctx, `SELECT note,esc_class,esc_scope FROM ops_event
-		WHERE event='升件' AND esc_class='观测盲'`).Scan(&note, &cls, &scope); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲'`).Scan(&note, &cls, &scope); err != nil {
 		t.Fatal(err)
 	}
 	if scope != "xvenue-carry" {
@@ -245,7 +245,7 @@ func TestProbeFamiliesProdLandscapeZeroFalsePositive(t *testing.T) {
 	}
 	var scope string
 	if err := pool.QueryRow(ctx, `SELECT esc_scope FROM ops_event
-		WHERE event='升件' AND esc_class='观测盲'`).Scan(&scope); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲'`).Scan(&scope); err != nil {
 		t.Fatal(err)
 	}
 	if scope != "xvenue-carry" {

@@ -130,7 +130,7 @@ func TestReflexStallEscalates(t *testing.T) {
 	}
 	// 编译跑通后 stall 条件应消——跑一拍再核
 	svc.reflexCompileCheck(ctx, dead)
-	svc.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event WHERE event='升件'
+	svc.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测')
 		AND esc_class='反射'`).Scan(&uncompiled)
 	if uncompiled != 0 {
 		t.Fatalf("编译后仍升 stall 件: %d", uncompiled)

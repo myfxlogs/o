@@ -240,7 +240,7 @@ func TestHungerTickChainVerifySameSlot(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='LIFECYCLE-HUNGER' AND note LIKE 'hungertick opschain 败%'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='LIFECYCLE-HUNGER' AND note LIKE 'hungertick opschain 败%'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("验链败自报行缺: n=%d err=%v", n, err)
 	}
 }
@@ -378,7 +378,7 @@ func TestHungerTickDetectFailIsolatedSelfReported(t *testing.T) {
 		t.Fatalf("detect 败后 respond 误响: %d", stub.responds.Load())
 	}
 	const esc = `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='LIFECYCLE-HUNGER' AND note LIKE 'hungertick detect 败%'`
+		WHERE event IN ('升件','候票','观测') AND esc_scope='LIFECYCLE-HUNGER' AND note LIKE 'hungertick detect 败%'`
 	var n int
 	if err := pool.QueryRow(ctx, esc).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("自报行缺: n=%d err=%v", n, err)
@@ -406,7 +406,7 @@ func TestHungerTickProbeEveryBeat(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='LIFECYCLE-HUNGER' AND note LIKE 'hungertick silence_probe 败%'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='LIFECYCLE-HUNGER' AND note LIKE 'hungertick silence_probe 败%'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("探针败情自报行缺: n=%d err=%v", n, err)
 	}
 }
@@ -428,7 +428,7 @@ func TestHungerTickLegCoverEveryBeat(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='LIFECYCLE-HUNGER' AND note LIKE 'hungertick legcover_probe 败%'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='LIFECYCLE-HUNGER' AND note LIKE 'hungertick legcover_probe 败%'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("覆盖探针败情自报行缺: n=%d err=%v", n, err)
 	}
 }
@@ -447,7 +447,7 @@ func TestHungerTickRespondFailSelfReported(t *testing.T) {
 	r.hungerTick(ctx)
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='LIFECYCLE-HUNGER' AND note LIKE 'hungertick respond 败%'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='LIFECYCLE-HUNGER' AND note LIKE 'hungertick respond 败%'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("respond 自报行缺: n=%d err=%v", n, err)
 	}
 }
@@ -470,7 +470,7 @@ func TestHungerTickDeployWatchEveryBeat(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='LIFECYCLE-HUNGER' AND note LIKE 'hungertick deploywatch_probe 败%'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='LIFECYCLE-HUNGER' AND note LIKE 'hungertick deploywatch_probe 败%'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("看门狗败情自报行缺: n=%d err=%v", n, err)
 	}
 }
@@ -493,7 +493,7 @@ func TestHungerTickFeedStaleEveryBeat(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='LIFECYCLE-HUNGER' AND note LIKE 'hungertick feedstale_probe 败%'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='LIFECYCLE-HUNGER' AND note LIKE 'hungertick feedstale_probe 败%'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("feed死闸败情自报行缺: n=%d err=%v", n, err)
 	}
 }

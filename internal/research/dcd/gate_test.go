@@ -34,7 +34,7 @@ func TestRetirementRequiresMoreThanNFailuresAndSurvivesRestart(t *testing.T) {
 		t.Fatalf("persistent retirement request count=%d want 1", n)
 	}
 	if n := count(t, ctx, r, `SELECT count(*) FROM ops_event
-		WHERE ticket='T-0353' AND event='升件' AND seat='research/dcd'`); n != 1 {
+		WHERE ticket='T-0353' AND event IN ('升件','候票','观测') AND seat='research/dcd'`); n != 1 {
 		t.Fatalf("escalation event count=%d want 1", n)
 	}
 

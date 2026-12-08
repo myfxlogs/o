@@ -92,7 +92,7 @@ func TestTrackedExemptBreach(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='对账'
+		WHERE event IN ('升件','候票','观测') AND esc_class='对账'
 		AND esc_scope='residual_model_breach_tkv_TKC_earn_accrual_gap'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}

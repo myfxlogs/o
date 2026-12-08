@@ -65,7 +65,7 @@ func TestDesklifeDanglingFakeCloseReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_class='dangling_fakeclose' AND esc_scope=$1`,
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_class='dangling_fakeclose' AND esc_scope=$1`,
 		itoa(id)).Scan(&fakeN); err != nil {
 		t.Fatal(err)
 	}

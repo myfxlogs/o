@@ -62,7 +62,7 @@ func coverRows(t *testing.T, pool *pgxpool.Pool) (cover, esc int) {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='观测盲' AND ticket='T-0392'`).Scan(&esc); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲' AND ticket='T-0392'`).Scan(&esc); err != nil {
 		t.Fatal(err)
 	}
 	return cover, esc
@@ -92,7 +92,7 @@ func TestProbeLegCoverageBlindLeg(t *testing.T) {
 	}
 	var note, scope string
 	if err := pool.QueryRow(ctx, `SELECT note,esc_scope FROM ops_event
-		WHERE event='升件' AND esc_class='观测盲'`).Scan(&note, &scope); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲'`).Scan(&note, &scope); err != nil {
 		t.Fatal(err)
 	}
 	if scope != "BTC-USDT" {
@@ -281,7 +281,7 @@ func TestProbeLegCoverageSwapLegNewGrace(t *testing.T) {
 		t.Fatalf("宽限过仍盲未捕: 覆盖失明=%d 升件=%d", cover, esc)
 	}
 	rows, err := pool.Query(ctx, `SELECT esc_scope FROM ops_event
-		WHERE event='升件' AND esc_class='观测盲'`)
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲'`)
 	if err != nil {
 		t.Fatal(err)
 	}

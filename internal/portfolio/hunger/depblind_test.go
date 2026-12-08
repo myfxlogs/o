@@ -107,7 +107,7 @@ func depRows(t *testing.T, pool *pgxpool.Pool) (blind, esc int) {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='观测盲' AND ticket='T-0394'`).Scan(&esc); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲' AND ticket='T-0394'`).Scan(&esc); err != nil {
 		t.Fatal(err)
 	}
 	return blind, esc
@@ -153,7 +153,7 @@ func TestProbeDepsBlindPairs(t *testing.T) {
 			t.Fatalf("失明行缺/键错位 %s: n=%d err=%v", sig, n, err)
 		}
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE event='升件' AND esc_class='观测盲' AND esc_scope=$1`,
+			WHERE event IN ('升件','候票','观测') AND esc_class='观测盲' AND esc_scope=$1`,
 			sig).Scan(&n); err != nil || n != 1 {
 			t.Fatalf("升件缺/scope 错位 %s: n=%d err=%v", sig, n, err)
 		}
@@ -333,7 +333,7 @@ func TestProbeDepsSubreqStale(t *testing.T) {
 	for _, scope := range []string{"subreq:xvenue-carry:QQQ-USDT-SWAP",
 		"subreq:user_intent:TTT-USDT-SWAP"} { // T-0412 用户意图滞留同枚举面罩
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE event='升件' AND esc_class='观测盲'
+			WHERE event IN ('升件','候票','观测') AND esc_class='观测盲'
 			AND esc_scope=$1`, scope).Scan(&n); err != nil || n != 1 {
 			t.Fatalf("滞留升件缺/scope 错位 %s: n=%d err=%v", scope, n, err)
 		}
@@ -368,11 +368,11 @@ func TestProbeDepsLegSubreqOnlyYields(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='leg:XSUBONLY-USDT-SWAP'`).Scan(&n); err != nil || n != 0 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='leg:XSUBONLY-USDT-SWAP'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("提名独占腿误升: n=%d err=%v", n, err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='leg:XORGLIVE-USDT-SWAP'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='leg:XORGLIVE-USDT-SWAP'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("策略腿升件缺: n=%d err=%v", n, err)
 	}
 }
@@ -436,7 +436,7 @@ func TestProbeDepsTablePairPaperZeroFill(t *testing.T) {
 		t.Fatalf("③族失明行缺: n=%d err=%v", n, err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='观测盲' AND esc_scope='table:fin_strategy[paper]→fin_paper_fill'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲' AND esc_scope='table:fin_strategy[paper]→fin_paper_fill'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("③族升件缺: n=%d err=%v", n, err)
 	}
 }
@@ -489,7 +489,7 @@ func TestProbeDepsConfigOrphanDomain(t *testing.T) {
 		t.Fatalf("④族死键失明行缺: n=%d err=%v", n, err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='观测盲' AND esc_scope='config:zzdead→∅'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲' AND esc_scope='config:zzdead→∅'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("④族死键升件缺: n=%d err=%v", n, err)
 	}
 }
@@ -527,7 +527,7 @@ func TestProbeFaceDiffNewFaceRowNoEsc(t *testing.T) {
 	}
 	// C 批起新面不升件——只落「面清单新面」事实行（face:* 升件恒零）
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='观测盲' AND esc_scope LIKE 'face:%'`).Scan(&n); err != nil || n != 0 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲' AND esc_scope LIKE 'face:%'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("新面升件未撤: n=%d err=%v", n, err)
 	}
 	// 三拍谱稳：差集空零新增（同窗去重同吸）；快照批≤2
@@ -580,7 +580,7 @@ func TestProbeFaceDiffBaselineExempt(t *testing.T) {
 		t.Fatalf("册内新面行缺基线册理由键: n=%d err=%v", n, err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='face:service:whsvc'`).Scan(&n); err != nil || n != 0 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='face:service:whsvc'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("册内面升件未免: n=%d err=%v", n, err)
 	}
 	// 册外面对照：新面行在、无基线册标、升件=0（C 批起新面不升件——豁免语义=行上标不标）
@@ -589,7 +589,7 @@ func TestProbeFaceDiffBaselineExempt(t *testing.T) {
 		t.Fatalf("册外新面行缺或误带册标: n=%d err=%v", n, err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope LIKE 'face:%'`).Scan(&n); err != nil || n != 0 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope LIKE 'face:%'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("新面升件未撤: n=%d err=%v", n, err)
 	}
 }
@@ -647,7 +647,7 @@ func TestProbeDepsSignalFamilyRegistry(t *testing.T) {
 		t.Fatalf("basis_ann 域失明行误报: n=%d err=%v", n, err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope LIKE 'signal:basis_ann%'`).Scan(&n); err != nil || n != 0 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope LIKE 'signal:basis_ann%'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("basis_ann 域升件误报: n=%d err=%v", n, err)
 	}
 }
@@ -1099,7 +1099,7 @@ func TestProbeDepsRetiredFamilyExempt(t *testing.T) {
 	// 退役族对：失明行+升件行双零（豁免非升件）
 	for _, q := range []string{
 		`SELECT count(*) FROM ops_event WHERE event='依赖对失明' AND note LIKE '%key=signal:deadfam_k→ret-fam-x %'`,
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_scope='signal:deadfam_k→ret-fam-x'`,
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_scope='signal:deadfam_k→ret-fam-x'`,
 	} {
 		if err := pool.QueryRow(ctx, q).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("退役族对误报 n=%d err=%v", n, err)
@@ -1117,7 +1117,7 @@ func TestProbeDepsRetiredFamilyExempt(t *testing.T) {
 	// 活族对：失明+升件照报（族死闸不误吞活族失明）
 	for _, q := range []string{
 		`SELECT count(*) FROM ops_event WHERE event='依赖对失明' AND note LIKE '%key=signal:livefam_k→live-fam-y %'`,
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_class='观测盲' AND esc_scope='signal:livefam_k→live-fam-y'`,
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_class='观测盲' AND esc_scope='signal:livefam_k→live-fam-y'`,
 	} {
 		if err := pool.QueryRow(ctx, q).Scan(&n); err != nil || n != 1 {
 			t.Fatalf("活族失明未报 n=%d err=%v", n, err)

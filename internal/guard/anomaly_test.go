@@ -16,7 +16,7 @@ func anomalyEscCount(t *testing.T, ctx context.Context, w *Warden, posID int64) 
 	t.Helper()
 	var n int
 	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='guard_leg_anomaly'
+		WHERE event IN ('升件','候票','观测') AND esc_scope='guard_leg_anomaly'
 		AND note ~ ('仓 #'||$1::text||'([^0-9]|$)')`, strconv.FormatInt(posID, 10)).Scan(&n); err != nil {
 		t.Fatal(err)
 	}

@@ -291,9 +291,9 @@ func (r *Runner) hungerTick(ctx context.Context) {
 func (r *Runner) hungerEscalate(ctx context.Context, phase string, cause error) {
 	prefix := "hungertick " + phase + " 败"
 	if _, err := r.pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)
-		SELECT $1,'升件',$2,$3,'写败','LIFECYCLE-HUNGER'
+		SELECT $1,ops_triage_event('写败','LIFECYCLE-HUNGER',$3),$2,$3,'写败','LIFECYCLE-HUNGER'
 		WHERE NOT EXISTS (SELECT 1 FROM ops_event
-			WHERE event='升件' AND note LIKE $4 AND ts>now()-interval '24 hours')`,
+			WHERE event IN ('升件','候票','观测') AND note LIKE $4 AND ts>now()-interval '24 hours')`,
 		hungerSeat, hungerTicket, fmt.Sprintf("%s: %v", prefix, cause), prefix+"%"); err != nil {
 		log.Printf("[lifecycle] hungertick 自报行落败（结构性限度静默退）: %v（原败: %v）", err, cause)
 	}

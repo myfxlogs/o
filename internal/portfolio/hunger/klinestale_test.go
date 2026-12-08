@@ -52,7 +52,7 @@ func klineEsc(t *testing.T, pool *pgxpool.Pool, scope string) int {
 	t.Helper()
 	var n int
 	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='观测盲' AND esc_scope=$1`, scope).Scan(&n); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲' AND esc_scope=$1`, scope).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n

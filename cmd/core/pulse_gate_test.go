@@ -36,7 +36,7 @@ func pulseEscN(t *testing.T, ctx context.Context, pool *pgxpool.Pool, scope stri
 	t.Helper()
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='eval_pulse_stale' AND esc_scope=$1`, scope).Scan(&n); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_class='eval_pulse_stale' AND esc_scope=$1`, scope).Scan(&n); err != nil {
 		t.Fatalf("升件数读: %v", err)
 	}
 	return n

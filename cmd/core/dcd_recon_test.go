@@ -121,7 +121,7 @@ func TestDcdLiveAutoBaseline(t *testing.T) {
 	// 孤儿升件退役——自动补挂成功不产升件。
 	var esc int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='920001'`).Scan(&esc); err != nil || esc != 0 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='920001'`).Scan(&esc); err != nil || esc != 0 {
 		t.Fatalf("补挂成功误升件: n=%d", esc)
 	}
 	// 幂等：重放零增。
@@ -394,7 +394,7 @@ func TestDcdBaselineFailEsc(t *testing.T) {
 	dcdBaselineFailEsc(ctx, pool, od, context.DeadlineExceeded)
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='dcd_baseline_fail' AND esc_scope='920008'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='dcd_baseline_fail' AND esc_scope='920008'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("补挂败升件缺: n=%d err=%v", n, err)
 	}
 	dcdBaselineFailEsc(ctx, pool, od, context.DeadlineExceeded)

@@ -30,13 +30,13 @@ func newTestRunner(t *testing.T, ctx context.Context, pool *pgxpool.Pool) *Runne
 	return NewRunner(pool, config.New(pool)).AttachFin(pool)
 }
 
-// escCount 升件行计数（escpost.Insert 落 seat='探测席' event='升件'
+// escCount 升件行计数（escpost.Insert 落 seat='探测席' event IN ('升件','候票','观测')
 // esc_scope 列——断言面按 scope 精确键）。
 func escCount(t *testing.T, ctx context.Context, pool *pgxpool.Pool, scope string) int {
 	t.Helper()
 	var n int
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_scope=$1`,
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_scope=$1`,
 		scope).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
