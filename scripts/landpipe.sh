@@ -199,6 +199,15 @@ lp_run_check_all() { # $1=日志基名（check_all/check_all.resync）
 	done
 }
 
+lp_postmerge_bootstrap() { # $1=步名 $2=日志基名——merge 后 gen 面按合并树再生，防 verify 绑合并 sha 用支尖陈 gen
+	local step="$1" base="$2" dirty
+	( cd "$WT" && bash "$REPO/scripts/bootstrap_worktree.sh" ) >"$LOGDIR/$base.log" 2>&1 \
+		|| die "$step" "postmerge bootstrap_worktree 败——merge后gen再生缺则 verify 绑合并sha必假红 log=$LOGDIR/$base.log"
+	dirty=$(cd "$WT" && git status --porcelain 2>/dev/null | head -5 | paste -sd'|' -) # tolerate: git 败=空串→判净
+	[ -z "$dirty" ] \
+		|| die "$step" "postmerge bootstrap后工树脏（porcelain 非空：$dirty）——check_all 戳闸同判据拒盖戳，先清树再验"
+}
+
 # lp_digest —— 直部署径收口行自动消化拍（⑰）：
 #   候选=ops_event 收口绑定行（完工系事件词+席∉复审/落地件）每票
 #   最新一行，lane=direct 且支名/sha 齐者；逐票机械预检不过即跳
@@ -492,6 +501,7 @@ if ! git merge-base --is-ancestor origin/master "$SHA_IN" 2>/dev/null; then
 		M=$(git -C "$WT" rev-parse HEAD 2>/dev/null) # tolerate: 败=空串落下行判拒
 		[ -n "$M" ] && [ "$M" != "$SHA_IN" ] \
 			|| die sync "重并后 HEAD 不可解/未变(Already-up-to-date 竞动)"
+		lp_postmerge_bootstrap sync bootstrap.postmerge
 	else
 		( cd "$WT" && git merge --abort >/dev/null 2>&1 ) || true # tolerate: abort 败=本不在 merge 态
 		CONFL=$(cd "$WT" && git diff --name-only --diff-filter=U 2>/dev/null | paste -sd, -) # tolerate: 败=空串不阻
@@ -569,6 +579,7 @@ while :; do
 			M=$(git -C "$WT" rev-parse HEAD 2>/dev/null) # tolerate: 败=空串落下行判拒
 			[ -n "$M" ] && [ "$M" != "$OLD_M" ] \
 				|| die push "末刻resync后HEAD不可解/未变(Already-up-to-date竞动)"
+			lp_postmerge_bootstrap resync bootstrap.resync
 		else
 			( cd "$WT" && git merge --abort >/dev/null 2>&1 ) || true # tolerate: abort败=本不在merge态
 			bash "$REPO/scripts/cognition/escalate.sh" '探测席' '' '部署' \
