@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +29,9 @@ type mt5Acct struct {
 	Login   string
 	Equity  float64
 	Balance float64
+	// O-70760：roster venue token=券商域键（exness/xmglobal/mt5——钱卡
+	// 域树下行级券商标数据源；空=老桩件回退平台级显示不猜名）。
+	Venue string
 	// T-0327：venue 在持定单（残仓归属判定源——同会话捎读，零额外线）。
 	Orders    []mt5Ord
 	OrdersErr error
@@ -99,7 +101,8 @@ func mt5SummaryOnce(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client,
 		}
 		return ent.acct, ent.err
 	}
-	acct := mt5Acct{Login: fmt.Sprintf("%d", login), Equity: eq, Balance: bal}
+	acct := mt5Acct{Login: fmt.Sprintf("%d", login), Equity: eq, Balance: bal,
+		Venue: venueTok}
 	// T-0327：同会话捎读在持定单（残仓面枚举源——并发会话互踩返零坑在案，
 	// 故不另开线；单读败=ordersErr 显形不拖 summary 主读）。
 	if r, oerr := cl.MT5().OpenedOrders(cl.Authed(ctx),
@@ -198,24 +201,6 @@ func dcdLiveFor(okcli *okxexec.Client) func(context.Context) ([]okxexec.DcdOrder
 		ords, lastErr, at = o2, err, time.Now()
 		return ords, lastErr
 	}
-}
-
-// msStamp 毫秒时戳→RFC3339（dcd cTime 开仓时点展示位——空/解析败=now）。
-func msStamp(ms string) string {
-	v, err := strconv.ParseInt(ms, 10, 64)
-	if err != nil || v <= 0 {
-		return time.Now().UTC().Format(time.RFC3339)
-	}
-	return time.UnixMilli(v).UTC().Format(time.RFC3339)
-}
-
-// msDay 毫秒时戳→YYYY-MM-DD（dcd settleTime 展示位——空/解析败=原文返回）。
-func msDay(ms string) string {
-	v, err := strconv.ParseInt(ms, 10, 64)
-	if err != nil {
-		return ms
-	}
-	return time.UnixMilli(v).UTC().Format("2006-01-02")
 }
 
 // okxAvailFromEvents 交易户可用额=md_account_events 最新帧 details availBal

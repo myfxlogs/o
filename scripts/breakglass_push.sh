@@ -142,7 +142,13 @@ cmd_sha() { # $1=sha
 	# O_DEPLOY_ALLOW_UNPUSHED 只豁「不在 origin/master」不豁脏树）
 	[ -z "$("$BG_GIT" -C "$REPO" status --porcelain 2>/dev/null)" ] \
 		|| die "部署树脏——急诊直推不豁常态红线，先清树"
-	( cd "$REPO" && bash -c "$PUSH" origin "$sha:master" ) || die "git_push 败——回滚包已在案"
+	# O-83535 bash-c吞参根修：bash -c 的串后首参=$0 次参=$1——旧形
+	# 「bash -c "$PUSH" origin "$sha:master"」把 remote/refspec 吞成
+	# $0/$1，git_push.sh 实收零参=缺省 origin HEAD:master——急诊直推
+	# 推的是 HEAD 非授权 sha（门放行的靶与实推对象脱钩=授权语义破）。
+	# 修=命令串尾挂 "$@"、_ 占 $0——remote/refspec 经位置参原样透传，
+	# PUSH 值（空格分词命令行）与桩路径（单词）双形态兼容。
+	( cd "$REPO" && bash -c "$PUSH \"\$@\"" _ origin "$sha:master" ) || die "git_push 败——回滚包已在案"
 	bg_write_row '待审席' '急诊执行' "破门#$did 直推 sha=$sha→master 前态=$pre——check_all/复审/落账追补义务挂破门截时限；回滚包在案"
 	bg_kick_verify "$did"
 	say "直推落成 sha=${sha:0:12} master——追验已唤"
