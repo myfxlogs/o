@@ -71,7 +71,7 @@ func (r *Runner) WithMTM(fn func(ctx context.Context) (map[[2]string]float64, er
 
 func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
 	return &Runner{pool: pool, cfg: cfg,
-		rej: rejects.New("ledger", "diff_alert", "diff_noise_floor", "missing_param", "bal_missing", "write_err",
+		rej: rejects.New("ledger", "diff_alert", "diff_noise_floor", "diff_same_value", "missing_param", "bal_missing", "write_err",
 			"recon_probe_failed", "postmortem_anomaly", "diag_task_err",
 			"transit_suppressed", "transit_uncovered", "fee_dust"),
 		settleGrace: settleGraceDef, settleCap: settleCapDef,
