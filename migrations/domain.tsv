@@ -160,3 +160,6 @@ fin_grid_snap	fin
 fin_reflex_arc	fin
 fin_nerve_census	fin
 fin_esc_anatomy	fin
+fin_pipe_mv_state	fin
+fin_ticket_lifecycle_mv	fin
+fin_ticket_lifecycle_base	fin
