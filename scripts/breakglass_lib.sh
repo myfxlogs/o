@@ -205,15 +205,24 @@ bg_fact() {
 		VALUES('探测席','$1','','$n')" >/dev/null 2>&1 || true # tolerate: 事实行写败下拍补非静默吞
 }
 # bg_watchdog ——deploy_watch 每拍挂账（spec③留证探针）：
-#   ①使用频率探针：30d 破门数>3=滥用升温→esc 急诊频率（valence=70 种键在册）
+#   ①使用频率探针：30d 破门案数>3=滥用升温→esc 急诊频率（valence=70 种键在册）
 #   ②超时未追验：EXPIRED 破门无关闭行→esc 急诊/breakglass_unverified
 #     （valence=95 种键在册——最高规格被审计对象）
 #   ③未追验未启动：ACTIVE 破门无追验启动行→唤 breakglass_verify.sh
 bg_watchdog() {
 	[ -n "$BG_DSN" ] || return 0
 	local n30 nref opens oid otgt odl st on
-	n30=$(bg_q "SELECT count(*) FROM ops_event WHERE event='急诊破门'
-		AND ts > now() - interval '30 days'")
+	# O-84363 频率口径修：raw 行数→案数——同靶同小时窗内多行=一次破门
+	# 的写放大（授权面每行皆有效门，频率语义=使用次数非写次数）；实证
+	# =2026-12-08 手术刀令同靶 sha 4 行/80s→raw4>3 误报滥用升温，案数
+	# 口径=1 不越阈。GROUP BY(靶,小时桶)——异靶同小时多案仍各计，
+	# 同靶跨小时重开=新案照计（滥用面不收窄）。raw 行仍在 ops_event
+	# 供审计，量表行改标「案」字防口径误读。
+	n30=$(bg_q "SELECT count(*) FROM (
+		SELECT 1 FROM ops_event WHERE event='急诊破门'
+			AND ts > now() - interval '30 days'
+		GROUP BY substring(note from '靶=[^ ]+'), date_trunc('hour', ts)
+	) s")
 	case "$n30" in ''|*[!0-9]*) n30=0;; esac
 	# spec⑦滥用探针·反射侧：30d 反射烙痕>5=反射弧滥用升温（破门频率
 	# >3 同阈族——频率本身成探针，fin 量表行见下节流写）。
@@ -222,7 +231,7 @@ bg_watchdog() {
 	case "$nref" in ''|*[!0-9]*) nref=0;; esac
 	if [ "$n30" -gt 3 ]; then
 		bg_esc '急诊频率' 'breakglass_freq' \
-			"30d破门$n30>3——急诊门使用频率探针阈值越（滥用升温；逐条破门行在案供审计）"
+			"30d破门案$n30>3——急诊门使用频率探针阈值越（滥用升温；案数=同靶同时段窗合并，逐条破门行在案供审计）"
 	fi
 	if [ "$nref" -gt 5 ]; then
 		bg_esc '急诊频率' 'breakglass_reflex_freq' \
@@ -234,7 +243,7 @@ bg_watchdog() {
 	# 频率量表行（spec⑦「fin 量表行」——只述数不升件，1h 节流幂等）
 	bg_q "INSERT INTO ops_event(seat,event,ticket,note)
 		SELECT '探测席','量表','breakglass_gauge',
-		 '急诊频率: 破门30d='$n30' 反射30d='$nref' 在飞破门='$on
+		 '急诊频率: 破门案30d='$n30' 反射30d='$nref' 在飞破门='$on
 		||'——频率成探针只述数;阈值越升件见 ops_esc 急诊频率族'
 		WHERE NOT EXISTS (SELECT 1 FROM ops_event
 			WHERE ticket='breakglass_gauge' AND ts>now()-interval '1 hour')" >/dev/null 2>&1 || true # tolerate: 量表写败下拍补
