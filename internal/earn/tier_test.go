@@ -3,6 +3,7 @@ package earn
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 )
 
@@ -309,5 +310,42 @@ func TestTier2ClipGateCapClamp(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].NotionalUSD != 500 {
 		t.Fatalf("opens=%+v want notional=500（闸帽夹）", got)
+	}
+}
+
+// TestTier2FeedStaleDirectionScope O-70570：鲜度判域收窄 direction='P'——
+// C 向鲜行不得掩蔽 P 向断供（qDcd 缺臂实证形：C 流 P 冻 38 天报
+// no_product 非 stale_feed=断供信号失明）；P 向缺/C 鲜=陈、
+// P 向陈+C 鲜=陈、P 向鲜行落地=不陈。
+func TestTier2FeedStaleDirectionScope(t *testing.T) {
+	ctx, w, _ := setupW(t, &fakeAPI{balance: 8000}, tier2Keys())
+	// 包级共享表——先把 tstearn 域存量行全数老化（他测种子 P 行不残留
+	// 新鲜度，断言域=本测显式摆的行）。
+	if _, err := w.pool.Exec(ctx,
+		`UPDATE md_dcd_product SET ts=now()-interval '200 hours' WHERE venue=$1`, w.venue); err != nil {
+		t.Fatal(err)
+	}
+	var seq int
+	ins := func(dir, age string) {
+		t.Helper()
+		seq++
+		if _, err := w.pool.Exec(ctx, `INSERT INTO md_dcd_product(ts,venue,surface,uly,product_id,direction,
+			strike,expiry,annualized_yield,min_size,max_size,spot,raw)
+			VALUES(now()-$4::interval,$1,'dcd','BTC-USD',$2,$3,90000,now()+interval '10 days',0.5,10,5000,100000,
+			'{"notionalCcy":"USDT"}')`, w.venue, fmt.Sprintf("STALE-%d", seq), dir, age); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ins("C", "0 seconds")
+	if !w.tier2FeedStale(ctx) {
+		t.Fatal("P 向零行应判陈（C 向鲜行不得掩蔽——O-70570 回归锚）")
+	}
+	ins("P", "80 hours")
+	if !w.tier2FeedStale(ctx) {
+		t.Fatal("P 向 80h 陈行应判陈")
+	}
+	ins("P", "1 hours")
+	if w.tier2FeedStale(ctx) {
+		t.Fatal("P 向鲜行落地应不陈（max(ts) 取最新）")
 	}
 }

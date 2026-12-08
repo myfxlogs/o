@@ -88,11 +88,14 @@ func (w *Worker) tier2StrategyRef(ctx context.Context) (int64, bool) {
 
 // tier2FeedStale 产品快照新鲜度判（让位原因分流原料——陈 feed 与
 // 真无货分键：前者=桥投影断供须修数据面，后者=市道无货正常让位）。
-// 读败=false 按不陈处理（fail-open 于观测面——候选闸本身已 fail-closed）。
+// O-70570：鲜度域收窄 direction='P'——全方向 max(ts) 会被 C 向鲜行
+// 掩蔽 P 向断供（qDcd 谓词缺臂实证：C 流 P 冻 38 天报「no_product」
+// 非「stale_feed」——断供信号结构性失明）。读败=false 按不陈处理
+// （fail-open 于观测面——候选闸本身已 fail-closed）。
 func (w *Worker) tier2FeedStale(ctx context.Context) bool {
 	var ageH float64
 	if err := w.pool.QueryRow(ctx, `SELECT COALESCE(EXTRACT(EPOCH FROM (now()-max(ts)))/3600.0, 1e9)
-		FROM md_dcd_product WHERE venue=$1`, w.venue).Scan(&ageH); err != nil {
+		FROM md_dcd_product WHERE venue=$1 AND direction=$2`, w.venue, tier2Dir).Scan(&ageH); err != nil {
 		return false
 	}
 	return ageH > 72
