@@ -1,0 +1,13 @@
+[Unit]
+Description=o-canonhit.service canon 消费闸周级统计（零命中30d条目清单+量表行+环比升件——工单O-70790；纯观测面只记不拦）
+# ConditionPathExists：脚本未并前单元不跑——零空跑失败噪音（docker-prune/branchclean 同先例）。
+ConditionPathExists=/opt/o/scripts/canon_hit_stat.sh
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/o
+Environment=PATH=/home/mluser/.local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/bin/bash /opt/o/scripts/canon_hit_stat.sh
+NoNewPrivileges=true
+TimeoutStartSec=300
+TimeoutStopSec=30

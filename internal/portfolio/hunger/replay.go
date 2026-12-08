@@ -200,18 +200,19 @@ func (s *Sensor) replayDraft(ctx context.Context, verdict, tmpl string,
 		evs = append(evs, ev{v.PositionID, v.InstID, v.TriggerKind,
 			v.NetUSD, v.NetPct, v.HeldMin, replayCounterfactual(v)})
 	}
+	sig := fmt.Sprintf("replay:%s:%s", verdict, tmpl)
 	payload := map[string]any{
 		"window_days":    replayWindowDays,
 		"verdict":        verdict,
 		"template":       tmpl,
 		"counterfactual": replayCounterfactual(rows[0]),
 		"positions":      evs,
+		"scenes":         sigScenes(sig),
 	}
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return 0, fmt.Errorf("复盘载荷序列化: %w", err)
 	}
-	sig := fmt.Sprintf("replay:%s:%s", verdict, tmpl)
 	var id int64
 	err = s.pool.QueryRow(ctx, `INSERT INTO fin_eng_lesson(signature,cluster_n,verify_state,numbers)
 		VALUES($1,$2,'ai_evaluated',$3::jsonb) RETURNING id`,

@@ -30,13 +30,35 @@ type minerPayload struct {
 	TargetSkill    string   `json:"target_skill,omitempty"`
 	LesionAnchor   string   `json:"lesion_anchor,omitempty"`
 	PatchDraft     string   `json:"patch_draft,omitempty"`
+	Scenes         []string `json:"scenes,omitempty"`
+}
+
+// sigScenes 签名→场景键（O-70790①教训落库带场景键——canon 消费闸
+// 「同场景」对拍键；纯机械抽取零臆测）：升件=esc_class 域键
+// （资金闸/部署/断流…与 canon scenes 词表同族）、手感=slug 域键、
+// 订单归因=reason_code、replay=复盘管线域；其余签名形（类:票/席）
+// 无域键可抽=空列（消费侧归「未分类」桶，不硬塞票号冒充场景）。
+func sigScenes(sig string) []string {
+	parts := strings.SplitN(sig, ":", 3)
+	if len(parts) < 2 || parts[1] == "" {
+		return nil
+	}
+	switch parts[0] {
+	case "升件", "手感":
+		return []string{parts[1]}
+	case "订单归因":
+		return []string{"订单归因:" + parts[1]}
+	case "replay":
+		return []string{"replay"}
+	}
+	return nil
 }
 
 // minerDraft pending 行落库（verify_state=ai_evaluated——机器聚类稿带实证
 // 锚非 unverified；同拍 ops_event 教训矿工行留账=自主≠无账，行不在矿工
 // 签名集内零自指）。
 func (s *Sensor) minerDraft(ctx context.Context, c *mineCluster, target, skill string, hits []skillHit) error {
-	p := minerPayload{Event: c.rows[0].lessonClass(), Target: target}
+	p := minerPayload{Event: c.rows[0].lessonClass(), Target: target, Scenes: sigScenes(c.sig)}
 	tset := map[string]bool{}
 	for _, r := range c.rows {
 		p.EvidenceIDs = append(p.EvidenceIDs, r.id)
