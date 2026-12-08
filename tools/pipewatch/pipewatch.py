@@ -593,7 +593,20 @@ def render(st,w):
     elif not mvage.isdigit():
         out.append(f"── {R}⚠投影状态不可读——staleness未知,票态行存疑{Z}")
     elif int(mvage)>600:
-        out.append(f"── {R}⚠投影陈旧{int(mvage)//60}分——MV刷新器失联{Z}")
+        # 真失联判据(业主令12-08):探针有新事未追=真陈旧;无新事age涨≠陈旧——
+        # 探针SQL从刷新器正本提取(单一事实源,防双写漂移)
+        try:
+            import re as _re
+            _src=open('/opt/o/scripts/pipe_mv_refresh.sh').read()
+            _pq=_re.search(r'PROBE_SQL="([^"]+)"',_src).group(1)
+            _curp=psql(_pq)
+            _storedp=psql("SELECT probe FROM fin_pipe_mv_state WHERE id=1")
+            _pend=_curp.strip().isdigit() and _storedp.strip().isdigit() and int(_curp)>int(_storedp)
+        except Exception: _pend=True  # 探针不可算=保守按陈旧报
+        if _pend and int(mvage)>180:
+            out.append(f"── {R}⚠投影陈旧{int(mvage)//60}分(有新事未刷)——MV刷新器失联{Z}")
+        elif int(mvage)>1500:
+            out.append(f"── {R}⚠投影龄{int(mvage)//60}分超20min回落线——刷新器保险失效{Z}")
     # ══ 物理活性证据
     evidence=set()
     for wt in w['verify']:
