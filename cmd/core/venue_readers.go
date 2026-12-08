@@ -30,11 +30,22 @@ func attachVenueReaders(riskGate *risk.Gate, wd *guard.Warden, ledgerR *ledger.R
 		log.Printf("WARN: venue 现读件未挂接（okx 凭据缺席）——risk equity/dd 硬线/对账 fail-closed 让位")
 		return
 	}
-	// O-70660 币量本位判据面（业主令 2026-12-08）：dd 硬线+riskGate
-	// okx 权益分母=稳定币数量合计（okxStableQtyNAV——USD 折算价噪
-	// 结构性出局；在途划转挂账回加=瞬盲归零）。升件#9802④ 同口径
-	// 纪律沿用：两挂点共享同一闭包。
-	okxQty := func(ctx context.Context) (float64, error) {
+	// O-70660 币量本位判据面（业主令 2026-12-08+驳回#83781 裁决 Q1=B）：
+	// dd 硬线 equity=成本本位 proxy（okxQtyProxy——全币种向量×成本
+	// 结转，换仓 proxy 不动无假回撤、价噪免疫）；riskGate okx 分母=
+	// 稳定币量合计（okxStableQtyNAV——五分母口径 Q2 确认）。在途
+	// 划转挂账回加两径共用。升件#9802④ 同口径纪律：各挂点独立闭包
+	// 报 vg（读败计数同源）。
+	okxProxy := func(ctx context.Context) (float64, error) {
+		eq, err := okxQtyProxy(ctx, pool, okcli)
+		if err != nil {
+			vg.fail(ctx, "okx", err)
+		} else {
+			vg.ok("okx")
+		}
+		return eq, err
+	}
+	okxStable := func(ctx context.Context) (float64, error) {
 		eq, err := okxStableQtyNAV(ctx, pool, okcli)
 		if err != nil {
 			vg.fail(ctx, "okx", err)
@@ -51,7 +62,7 @@ func attachVenueReaders(riskGate *risk.Gate, wd *guard.Warden, ledgerR *ledger.R
 	// 结构自闭,不再有幸存硬编码面。
 	riskGate.WithEquity(func(ctx context.Context, venue string) (float64, error) {
 		if venue == "okx" {
-			return okxQty(ctx)
+			return okxStable(ctx)
 		}
 		if mt5.IsCfdProtoVenue(ctx, pool, venue) {
 			if openMt5For == nil {
@@ -67,7 +78,7 @@ func attachVenueReaders(riskGate *risk.Gate, wd *guard.Warden, ledgerR *ledger.R
 		}
 		return 0, fmt.Errorf("venue 无权益件: %s", venue)
 	})
-	wd.AttachEquity(okxQty)
+	wd.AttachEquity(okxProxy)
 	// T-0055：savings 累计收益读件（利息事件化入账源——earnings 字段真源）。
 	ledgerR.WithEarnEarnings(func(ctx context.Context) (map[string]float64, error) {
 		out := map[string]float64{}

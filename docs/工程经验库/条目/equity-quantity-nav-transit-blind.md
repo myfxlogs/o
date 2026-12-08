@@ -26,28 +26,43 @@ AssetTransfer 受理→对端落账间在途额三分量同缺。ddline 设计�
 **②USD 折算污染判决**：BTC 持仓市价 ±5% → USD 权益同幅波动 → dd
 判据把价格噪声当回撤（收租/对冲簿 BTC 敞口大时 3% 线随时误触）。
 
-## 处置（O-70660）
+## 处置（O-70660——复审驳回#83781 业主裁决重写，Q1=B 成本本位 proxy-dd）
 
-- **币量本位 NAV**：`okxStableQtyNAV`（cmd/core/venue_qty.go）=稳定
-  币（USDT/USDC/USD）数量合计——交易户 tradingFundMap 原生币量
-  （cashBal+stgyEq）+fundSaveBalances usd=false 原币量+在途挂账回加。
-  dd 硬线 AttachEquity 与 riskGate okx 支共享同闭包（#9802④ 纪律沿用），
-  判据柱序列 src='guard_dd_qty'（旧 guard_dd_bar=USD 折算退役判读面，
-  历史行保留）。BTC±5% 价噪对 dd 结构性零影响（币量不变）。
-- **在途挂账**：`fin_transit_hold`（fin_0371）——写入方（dcdexec
-  摆渡/earn mover）划转受理后 INSERT(ccy,amt,until=now()+120s)，
-  TTL 自过期不落 delete；读面 `until>now()` 未到期额回加=在途钱仍
-  属己。漏挂/漏删=漏判向非误杀向。
-- **消费方对账**（venue_qty.go 头注全谱）：dd 硬线+riskGate okx 支
-  =本票迁移；md_equity_curve ccy='NAV' USD 聚合=nav_gate.go:40 钦定
-  「USD 聚合读面续供——按币簿记行另载」（业主令 2026-11-09 按币
-  数量行本已供判据原料），annualized/shapegate/riskcap/ops 面标量
-  判据消费方逐件迁移列后续；mt5 CFD 支=venue 原生 USD 权益不动。
+- **权益向量**：`okxQtyNAV`（cmd/core/venue_qty.go）={ccy:qty} 全币种
+  数量映射——驳回裁决：只计稳定币=假币量本位（BTC/OKB 数量必入向量）。
+  三分量=交易户 tradingFundMap 原生币量（cashBal+stgyEq）+
+  fundSaveBalances usd=false 原币量+fin_transit_hold 在途按 ccy 回加。
+- **dd 判据=成本本位 proxy**（`okxQtyProxy`/`qtyProxyOf`）：
+  proxy=Σ稳定币量+Σ非稳定币 min(venueQty,腿账covered)×avgCost——
+  USDT→BTC 换仓 stable−X 与 BTC_cost+X 同额对冲 proxy 不动=无假回撤；
+  低卖=proxy 降=真损经成本结转捕获；持仓市价波动不动数量不动成本=
+  价噪结构性免疫（BTC±5% dd 不动）。成本引擎 `spotCostBasis`=
+  fin_order_leg venue='okx' filled 现货腿（两段式 BASE-QUOTE）均价法
+  回放——qty_base=venue 实填唯一真源，sz_unit 未消歧/缺 px 腿禁猜跳腿
+  （fin_0047 消费面 fail-closed 同律；成本欠记=proxy 偏低=dd 偏高=
+  fail-safe 向）；零成本币贡献 0（业主裁 Q3）；腿账外 venue 数量不计
+  成本（covered 封顶）。持仓成本表落库与否=回放单源零双写漂移取径
+  （§7.2「新表或快照 DDL 待设计」裁量面——回放即正本无需快照）。
+  判据柱序列 src='guard_dd_qty' ccy='USDT'（proxy 单位=稳定币面值）。
+- **在途挂账**：`fin_transit_hold`（fin_0371）语义不变沿用——
+  until>now() 未到期额按 ccy 回加进向量，proxy 与各币数量同步回加。
+- **五分母迁稳定币量**（业主裁 Q2 全确认）：riskGate okx 支=
+  `okxStableQtyNAV`（向量稳定币种和——USDT 保证金本位）；
+  dirline/shapegate/riskcap/annualJudgment/riskcap_book(rcpNAV)=
+  md_equity_curve ledger|report_daily 按币簿记行稳定币种和
+  （ccy∈USDT/USDC/USD，48h 鲜窗——nav_gate.go:40 钦定「USD 聚合
+  读面续供——按币簿记行另载」同源）。ccy='NAV' USD 聚合退居展示面
+  （books_beat/ops_face/selfstate 等对账展示消费不动）；mt5 CFD 支=
+  venue 原生 USD 权益不动（域外）。
+- **配套索引**：fin_0373 fin_order_leg_costbasis_idx——(ts,id) 部分
+  索引 WHERE venue='okx' AND state='filled'，谓词全字面量 IMMUTABLE，
+  供每拍回放有界。
 
 ## 判据
 
-- 摆渡在途窗采样→零 >1% 假柱（挂账回加后稳定币量连续）；
-- BTC±5% 价动→dd 测量不变（判据输入无价字段，结构性免疫）。
+- 摆渡在途窗采样→零 >1% 假柱（挂账回加后 proxy 连续）；
+- BTC±5% 价动→dd 测量不变（判据输入无价字段，结构性免疫）；
+- 换仓 USDT→BTC→proxy 不动（qtyProxyOf 对冲锚）；低卖→proxy 降=真损。
 
 ## 教训
 

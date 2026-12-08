@@ -166,12 +166,17 @@ func (e *E) Eval(ctx context.Context, in In) Out {
 	return out
 }
 
-// nav NAV 现值（md_equity_curve 48h 鲜窗——shapeGateNav 同径口径）。
+// nav 分母权益（md_equity_curve 稳定币量 48h 鲜窗——shapeGateNav 同径口径）。
 func (e *E) nav(ctx context.Context) float64 {
 	var nav float64
-	if err := e.pool.QueryRow(ctx, `SELECT equity FROM md_equity_curve
-		WHERE ccy='NAV' AND ts>now()-interval '48 hours'
-		ORDER BY ts DESC LIMIT 1`).Scan(&nav); err != nil {
+	// O-70660：判决分母=稳定币量（业主裁 Q2）——ledger|report_daily
+	// 按币簿记行稳定币种和；ccy='NAV' USD 聚合退居展示面。
+	if err := e.pool.QueryRow(ctx, `SELECT COALESCE(sum(eq),0) FROM (
+		SELECT DISTINCT ON (ccy) equity AS eq FROM md_equity_curve
+		WHERE venue='ledger' AND src='report_daily'
+		  AND ccy IN ('USDT','USDC','USD')
+		  AND ts>now()-interval '48 hours'
+		ORDER BY ccy, ts DESC) t`).Scan(&nav); err != nil {
 		return 0
 	}
 	return nav
