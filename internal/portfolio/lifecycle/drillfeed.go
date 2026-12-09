@@ -40,10 +40,13 @@ type drillJob struct {
 }
 
 // drillFeedCandidates 缺凭据 probe 候选集（execDrillPass 同窗同真源：
-// 窗内无任何 drill 行=drilled=false——fail 凭据在案者不重钻，病灶修复
-// 后凭据面自解归闸语义不动）。simdrill% ephemeral 行排除（演习产物
-// 非真策略）。Drillable 谓词 Go 侧滤（SQL 不可达 LegShapeOf 单源）。
-func drillFeedCandidates(ctx context.Context, pool *pgxpool.Pool) ([]drillJob, error) {
+// 窗内无任何 drill 行=drilled=false）。O-97417 根修：pass 凭据=毕业/免重钻
+// 封门照旧；fail 凭据仅冷却期内封门（闸拒/病面是环境事实非策略证伪——
+// 永封=probe→live 断流实证 #288659/#288755），failCooldown 过期放行重钻；
+// 陈 fail（窗外）本不算数。simdrill% ephemeral 行排除（演习产物非真策略）。
+// Drillable 谓词 Go 侧滤（SQL 不可达 LegShapeOf 单源）。
+func drillFeedCandidates(ctx context.Context, pool *pgxpool.Pool, failCooldown time.Duration) ([]drillJob, error) {
+	failCutoff := time.Now().Add(-failCooldown)
 	rows, err := pool.Query(ctx, `SELECT s.id, s.inst_id, s.template_ref
 		FROM fin_strategy s
 		WHERE s.state='probe'
@@ -51,9 +54,10 @@ func drillFeedCandidates(ctx context.Context, pool *pgxpool.Pool) ([]drillJob, e
 		  AND NOT EXISTS (
 			SELECT 1 FROM fin_exec_drill d
 			WHERE d.strategy_ref = s.id
-			  AND d.ts >= s.entered_at - interval '2 days')
+			  AND d.ts >= s.entered_at - interval '2 days'
+			  AND (d.verdict IS DISTINCT FROM 'fail' OR d.ts >= $1))
 		ORDER BY s.id
-		LIMIT 50`)
+		LIMIT 50`, failCutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +83,13 @@ func (r *Runner) drillFeedKick(ctx context.Context) {
 	if r.drillFn == nil {
 		return // 缝缺席=产线让位（AttachDrillFeed 未注——o-research 等非 cmd/core 宿主天然关）
 	}
-	cands, err := drillFeedCandidates(ctx, r.pool)
+	// O-97417：fail 凭据冷却期（闸拒/病面非策略证伪——永封=断流实证）；
+	// 键 lifecycle.drill_fail_cooldown_h 小时缺省 24（既有 config 模式接入）。
+	failCD := 24 * time.Hour
+	if v, err := r.cfg.GetFloat("lifecycle.drill_fail_cooldown_h"); err == nil && v > 0 {
+		failCD = time.Duration(v * float64(time.Hour))
+	}
+	cands, err := drillFeedCandidates(ctx, r.pool, failCD)
 	if err != nil {
 		log.Printf("[lifecycle] 演习凭据候选扫败（产线让位下踢自补）: %v", err)
 		return
