@@ -48,6 +48,7 @@ cat > "$T/send_stub.sh" <<'EOF'
 #!/bin/bash
 # 败注不落账——与真 seat_send「拒发不记投递」同语义，防假阳性
 [ "${COS_SCAN_SEND_FAIL:-0}" = "1" ] && exit 1
+echo "SENDENV|SEAT=${SEAT_NAME:-unset}|TMUX=${TMUX:-unset}" >> "$COS_SCAN_SEND_LOG"
 echo "SEND|$*" >> "$COS_SCAN_SEND_LOG"
 exit 0
 EOF
@@ -74,6 +75,11 @@ for tk in O-T001 O-T003 O-T004 O-T008 O-T009; do
 done
 grep -q 'deployed 待 CTO 分类终检' "$COS_SCAN_SEND_LOG" && ok "deployed 聚合件(CTO口径)" || bad "deployed 聚合缺/口径旧"
 ! grep -q 'deployed 待 COS 终检' "$COS_SCAN_SEND_LOG" && ok "旧COS压迫标题绝迹" || bad "旧口径残留"
+# O-99610补scope：自动件信封归因——TMUX 上下文（本测即 tmux 内跑）下
+# 亦须 SEAT=machine+TMUX 剥离，不得把宿主席名（Dev2 实证）冒充真源
+envlines=$(grep -c '^SENDENV|' "$COS_SCAN_SEND_LOG" 2>/dev/null || echo 0)
+badenv=$(grep '^SENDENV|' "$COS_SCAN_SEND_LOG" | grep -vc 'SEAT=machine|TMUX=unset' || true) # tolerate: 计数回退非失败面
+[ "$envlines" = "$sends" ] && [ "$badenv" = 0 ] && ok "投递恒标 machine 真源(TMUX免疫)" || bad "信封归因面污染 envlines=$envlines badenv=$badenv"
 grep -q 'landpipe deploy=fail' "$COS_SCAN_SEND_LOG" && ok "landpipe-fail fired" || bad "landpipe-fail 缺"
 grep -q 'O-T006\|O-T007' "$COS_SCAN_SEND_LOG" && bad "静默件误报" || ok "未超时/终态静默"
 [ -f "$COS_SCAN_STATE_DIR/state.tsv" ] && ok "state.tsv 落账" || bad "state 未落"

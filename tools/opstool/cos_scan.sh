@@ -297,15 +297,12 @@ if [ "$MODE" = "--dry-run" ]; then
 fi
 
 notify_cos() { # <dst> <标题> <正文> —— rc 透传（0=已达）
-  # tmux 径 src 自动=宿主席（env -u 防 SEAT_NAME 串座冲突拒发）；
-  # cron/裸壳径 SEAT_NAME=machine 白名单位
+  # 自动件恒标 machine 真源（O-99610 补scope）：TMUX 上下文里 seat_send
+  # src=#S 会把宿主席名冒充扫描器来源（Dev2 实证 22:16Z 误显）——
+  # env -u TMUX 走白名单位；投递径 send-keys -t 席名 不依赖 TMUX 变量。
   local dst="$1" msg="[COS扫描] $2
 $3"
-  if [ -n "${TMUX:-}" ]; then
-    env -u SEAT_NAME bash "$SEND" "$dst" "$msg" >>"$STATE_DIR/send.log" 2>&1
-  else
-    SEAT_NAME=machine bash "$SEND" "$dst" "$msg" >>"$STATE_DIR/send.log" 2>&1
-  fi
+  env -u TMUX SEAT_NAME=machine bash "$SEND" "$dst" "$msg" >>"$STATE_DIR/send.log" 2>&1
 }
 
 # 注字面治理（seat_send 注字三败实证：~2KB 多行消息被 TUI 折叠成
