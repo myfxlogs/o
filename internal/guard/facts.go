@@ -61,6 +61,19 @@ func (w *Warden) nextFunding(ctx context.Context, inst string) (float64, bool) {
 //	跨拍=不可逆证据（单拍毛刺/venue 读抖/外部瞬时态不杀——79253 误杀
 //	止血同哲学：guard杀仓须 irreversible证据）。重启 breach 图清零
 //	重计=保守向（证据链断即重新取证）。
+//
+// O-82061 灾难绝对闸（复审#82804 驳回根修）：②与③之间插入播种前
+// 绝对闸——diffBps≥guard.drift_catastrophic_bps（缺省 9000=单腿
+// relLoss 差分 90%，「venue 实读量接近零/缺失且另一腿仍在」的等效
+// diffBps 判据）直通滞回确认链杀。闸位在播种/band_eff 之前：
+// 灾难值永不入 drift_open_bps、band_eff/噪声自适应/任何播种值一律
+// 不覆盖（spec 钦定——宽赦期腿全损跨期后首拍 diff=10000 被无上限
+// 播种→band_eff=20000 永不触发=腿损盲实证案）。配套基线上限
+// guard.drift_seed_max_bps（缺省 1000bps=生理基差噪声上界）：
+// 播种写 min(diff,seed_max)；band_eff 再钳 mult×seed_max——存量
+// 污染基线（部署窗已落大值）同被上限归一，持续超带宽照杀。
+// 取舍=「播种前绝对闸」主径+基线/带宽上限兜底（spec 二选一取前者，
+// 上限件为 spec②「基线播种必须有上限」独立要求的同链兑现）。
 func (w *Warden) driftKill(ctx context.Context, posID int64, opened time.Time, diffBps, bandBps float64) bool {
 	// 幼仓宽赦前置（O-70650）：age<drift_min_age_min（缺省 30min——腿
 	// venue 到账/结算沉降窗）整段跳判——基线也不播：开仓瞬时量不对称
@@ -75,11 +88,30 @@ func (w *Warden) driftKill(ctx context.Context, posID int64, opened time.Time, d
 	if w.clock().Sub(opened) < time.Duration(minAge*float64(time.Minute)) {
 		return false
 	}
+	catBps := 9000.0
+	if v, err := w.getF("guard.drift_catastrophic_bps"); err == nil && v > 0 {
+		catBps = v
+	}
+	seedMax := 1000.0
+	if v, err := w.getF("guard.drift_seed_max_bps"); err == nil && v > 0 {
+		seedMax = v
+	}
+	// ②灾难绝对闸（O-82061）：diff≥cat=单腿近全损实锤域——播种前判，
+	// 灾难值永不入基线；滞回确认同链（不可逆腿量证据哲学不变——
+	// ge=true 等值亦越界，spec「达到/高于灾难阈杀」）。
+	if diffBps >= catBps {
+		return w.driftSustain(posID, diffBps, catBps, true)
+	}
 	var open *float64
 	if err := w.pool.QueryRow(ctx,
 		"SELECT drift_open_bps FROM fin_position WHERE id=$1", posID).Scan(&open); err != nil || open == nil {
+		seed := diffBps
+		if seed > seedMax {
+			seed = seedMax // 基线上限：只承认生理噪声上界内值——超界残差
+			// 由 band_eff=mult×seed_max 兜住走正常判死链，不入基线。
+		}
 		if _, err := w.pool.Exec(ctx,
-			"UPDATE fin_position SET drift_open_bps=$2 WHERE id=$1 AND drift_open_bps IS NULL", posID, diffBps); err != nil {
+			"UPDATE fin_position SET drift_open_bps=$2 WHERE id=$1 AND drift_open_bps IS NULL", posID, seed); err != nil {
 			w.rej.Inc("write_err")
 		}
 		return false // 基线播种拍零杀
@@ -92,8 +124,25 @@ func (w *Warden) driftKill(ctx context.Context, posID int64, opened time.Time, d
 	if m := mult * math.Abs(*open); m > bandEff {
 		bandEff = m
 	}
+	if ceil := mult * seedMax; bandEff > ceil {
+		bandEff = ceil // 绝对兜底：band_eff 永不超「最大合法基线×mult」——
+		// 存量污染基线/未来配置漂移均被归一，持续超带宽照走判死链。
+	}
+	return w.driftSustain(posID, diffBps, bandEff, false)
+}
+
+// driftSustain 滞回确认公共尾（O-82061 自 driftKill 拆出——灾难闸与
+// band_eff 两判据共用同一 breach 计时面）：diff 越界首见记时，
+// 须持续 guard.drift_confirm_s（缺省 300s）跨拍=不可逆证据→杀；
+// 回落清位=证据链断重新取证。ge=true 灾难闸口径（diff≥limit 越界
+// 等值亦杀）；ge=false band 口径（diff>limit 越界，等值=带内）。
+func (w *Warden) driftSustain(posID int64, diffBps, limit float64, ge bool) bool {
 	now := w.clock()
-	if diffBps <= bandEff {
+	over := diffBps > limit
+	if ge {
+		over = diffBps >= limit
+	}
+	if !over {
 		delete(w.drift.breach, posID) // 回带内=证据链断——确认计时清零
 		return false
 	}
