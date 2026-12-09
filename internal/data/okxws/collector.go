@@ -24,6 +24,8 @@ const (
 	PublicURL  = "wss://ws.okx.com:443/ws/v5/public"
 	pingEvery  = 20 * time.Second
 	dataIdle   = 75 * time.Second // 业务帧看门狗（ack≠存活——帧时戳前移才证活）
+	chanIdle   = 45 * time.Second // O-78593：分频道看门狗须给 60s 鲜度验收留重连余量
+	stableConn = 2 * time.Minute  // O-78593：稳定连接存活阈——过线后重连退避归零防陈退避造盲窗
 	backoffMin = 2 * time.Second
 	backoffMax = 60 * time.Second
 	symbolsKey = "okx.symbols"
@@ -73,6 +75,8 @@ type Collector struct {
 	ctvAt        time.Time
 	ctvReloading bool                 // T-0191：后台重载飞行中闸（≤1 次/60s 节流——帧频防 venue 打爆）
 	depth5At     map[string]time.Time // per-inst 蒸馏写节流（特征值 5s 鲜度足够）
+	chanMu       sync.Mutex           // O-78593：分频道活性戳互斥（读环×看门狗）
+	chanLast     map[string]time.Time // 分频道末业务帧——全局帧戳不掩单频道死
 
 	// O-32540 期权链采集面（covered-call 研究数据前置——加法件：
 	// nil=期权面缺席既有径零扰；opt-summary 族键订阅+活跃子集
@@ -102,6 +106,7 @@ func NewCollector(pool *pgxpool.Pool, cfg *config.Client) *Collector {
 		queue:     make(chan rowItem, 1024),
 		refuseSub: map[string]bool{},
 		passAt:    make(map[string]time.Time),
+		chanLast:  make(map[string]time.Time),
 		Stats:     nil,
 	}
 }
@@ -139,10 +144,12 @@ func (c *Collector) Run(ctx context.Context, errc chan<- error) {
 		}
 		c.depth5Syms = c.depth5Symbols(ctx) // 桥面深度集热启（重连拍刷新）
 		fp := subscriptionFingerprint(syms, c.depth5Syms)
+		dialAt := time.Now()
 		err = c.dialLoop(ctx, syms, fp)
 		if ctx.Err() != nil {
 			return
 		}
+		backoff = retryBackoff(backoff, time.Since(dialAt))
 		log.Printf("[okxws] 连接终：%v——%s 后重连", err, backoff)
 		select {
 		case <-ctx.Done():
@@ -151,6 +158,16 @@ func (c *Collector) Run(ctx context.Context, errc chan<- error) {
 		}
 		backoff = min(backoff*2, backoffMax)
 	}
+}
+
+// retryBackoff O-78593：退避只对连败/连败式重订风暴收缩；连接已稳定
+// 存活过阈即证明 venue/链路恢复，旧退避必须归零——否则一次历史连败
+// 会把数日后的普通断线也拖进 60s 盲窗。
+func retryBackoff(cur time.Duration, alive time.Duration) time.Duration {
+	if alive >= stableConn {
+		return backoffMin
+	}
+	return cur
 }
 
 // dialLoop 单连接生命周期：dial→订阅→读循环+ping+看门狗+订阅面指纹探针。
@@ -207,6 +224,9 @@ func (c *Collector) dialLoop(ctx context.Context, syms []string, fp string) erro
 	syncActive() // 连接建立即加订当前活跃集
 	// 看门狗起表（T-0050 根修——订阅成功即起表消盲区：75s 无帧判死重连）。
 	c.lastFrame.Store(time.Now().UnixNano())
+	for _, ch := range c.expectedFastChannels(syms, subTick) {
+		c.armChannel(ch)
+	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -243,6 +263,9 @@ func (c *Collector) dialLoop(ctx context.Context, syms []string, fp string) erro
 		case <-actTick.C:
 			syncActive() // 活跃集变化→增删订阅帧
 		case <-watch.C:
+			if dead := c.deadFastChannels(syms, subTick, chanIdle); len(dead) > 0 {
+				return fmt.Errorf("频道帧静默 %v > %s（部分订阅死≠连接死——分频道看门狗重连）", dead, chanIdle)
+			}
 			if idle := time.Since(time.Unix(0, c.lastFrame.Load())); c.lastFrame.Load() != 0 && idle > dataIdle {
 				return fmt.Errorf("业务帧静默 %s > %s（ack≠存活——看门狗判死重连）", idle.Round(time.Second), dataIdle)
 			}
