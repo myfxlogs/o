@@ -66,6 +66,7 @@ type econWin struct {
 	beats    int
 	moves    int
 	aboveThr int
+	attempts int
 	skips    map[string]int
 	idle     float64
 	fund     float64
@@ -106,10 +107,27 @@ func (w *Worker) dgEnsure() {
 func (w *Worker) dgBeat() {
 	w.dgMu.Lock()
 	w.dgEnsure()
+	w.dgFoldRejLocked()
 	w.dg.beats++
 	due := time.Since(w.dg.start) >= digestEvery
+	bootDue := w.dgBootFlush
+	if bootDue {
+		w.dgBootFlush = false
+	}
+	cpDue := time.Since(w.dgCpAt) >= 30*time.Second
+	if cpDue {
+		w.dgCpAt = time.Now()
+	}
+	win := w.dg
+	win.skips = make(map[string]int, len(w.dg.skips))
+	for k, v := range w.dg.skips {
+		win.skips[k] = v
+	}
 	w.dgMu.Unlock()
-	if due {
+	if cpDue {
+		w.dgCheckpoint(context.Background(), win)
+	}
+	if due || bootDue {
 		w.dgFlush(context.Background())
 	}
 }
@@ -202,38 +220,20 @@ func (w *Worker) dgMove() {
 // 窗界防无限膨胀，写败由 rej write_err 差分显形）。
 func (w *Worker) dgFlush(ctx context.Context) {
 	w.dgMu.Lock()
+	w.dgEnsure()
+	w.dgFoldRejLocked()
 	win := w.dg
 	w.dg = newEconWin(w.rej.Snapshot())
 	w.dgMu.Unlock()
 	if win.beats == 0 {
+		w.dgCheckpoint(ctx, w.dgSnapshot())
 		return // 空窗不落行（启动间隙/测试面）
 	}
-	// skips = 显式记账 + rej 快照差分（显式键集排除——裸键名不混
-	// intent:*/below_line:* 语义前缀）。
-	skips := make(map[string]int, len(win.skips)+16)
+	skips := make(map[string]int, len(win.skips))
 	for k, v := range win.skips {
 		skips[k] = v
 	}
-	cur := w.rej.Snapshot()
-	for k, v := range cur {
-		name := strings.TrimPrefix(k, "earn/")
-		if dgExplicitKeys[name] {
-			continue
-		}
-		if d := int(v - win.rejBase[k]); d > 0 {
-			if _, ok := skips[name]; !ok && len(skips) >= digestCap {
-				skips["_other"] += d
-				continue
-			}
-			skips[name] += d
-		}
-	}
-	attempts := 0
-	for _, k := range dgAttemptKeys {
-		if d := int(cur["earn/"+k] - win.rejBase["earn/"+k]); d > 0 {
-			attempts += d
-		}
-	}
+	attempts := win.attempts
 	d := econDigest{
 		V: 1, WindowS: int(time.Since(win.start).Seconds()), Beats: win.beats,
 		Moves: win.moves, Attempts: attempts, AboveThr: win.aboveThr,
@@ -249,6 +249,7 @@ func (w *Worker) dgFlush(ctx context.Context) {
 		earnDigestTicket, string(note)); err != nil {
 		log.Printf("[earn] digest 落行败: %v", err)
 	}
+	w.dgCheckpoint(ctx, w.dgSnapshot())
 }
 
 // dgVerdict 三态机读判词（纯函数——digest_test 锚）。

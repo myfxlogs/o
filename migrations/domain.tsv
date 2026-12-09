@@ -14,6 +14,7 @@
 app_config	bridge
 app_secrets	fin
 config_generation_seq	fin
+fin_econ_digest_state	fin
 fin_employee_registry	fin
 md_ticks	bridge
 md_books5	md

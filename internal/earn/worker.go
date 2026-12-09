@@ -114,8 +114,10 @@ type Worker struct {
 	tier2FailAt map[string]time.Time
 	// dg/dgMu 决策上下文聚合窗（O-69400 件②——拍聚合 digest 落
 	// ops_event 量表；独立锁因 afterMove 走 w.mu 持锁执行径跨径竞）。
-	dgMu sync.Mutex
-	dg   econWin
+	dgMu        sync.Mutex
+	dg          econWin
+	dgCpAt      time.Time
+	dgBootFlush bool
 }
 
 // NewWorker 装配（api 未挂接=现率采集岗；AttachVenue 后停泊钱动上岗）。
@@ -167,6 +169,8 @@ func (w *Worker) Run(ctx context.Context, errc chan<- error) {
 		return
 	}
 	go roster.BeatLoop(ctx, w.pool, "配管", 30*time.Second, errc)
+	w.dgBootFlush = !w.dgRestore(ctx)
+	defer func() { w.dgFlush(context.Background()) }()
 	if err := w.refreshParkingSnapshot(ctx, parkingSrcBoot); err != nil {
 		log.Printf("[earn] boot 停泊快照缺席（凭据落位后移动时自愈）: %v", err)
 	}

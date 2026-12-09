@@ -115,6 +115,85 @@ func TestDigestFlushRow(t *testing.T) {
 	}
 }
 
+// TestDigestCheckpointRestore 重启恢复锚：检查点落库→新 Worker 恢复
+// beats/skips/attempts/start，rejBase 改挂新进程快照不双计。
+func TestDigestCheckpointRestore(t *testing.T) {
+	ctx, w, _ := setupW(t, &fakeAPI{}, map[string]string{"earn.sweep_min_usd": "100"})
+	w.dgBeat()
+	w.dgSkip("below_line:threshold")
+	w.rej.Inc("rate_fetch_failed")
+	w.rej.Inc("deposit_failed")
+	w.dgBeat() // fold rej 差分入窗
+	w.dgMu.Lock()
+	start := time.Now().Add(-42 * time.Minute)
+	w.dg.start = start
+	w.dgMu.Unlock()
+	w.dgCheckpoint(ctx, w.dgSnapshot())
+
+	w2 := NewWorker(w.pool, w.cfg)
+	w2.dgRestore(ctx)
+	w2.dgMu.Lock()
+	got := w2.dg
+	w2.dgMu.Unlock()
+	if !got.start.Equal(start) || got.beats != 2 {
+		t.Fatalf("恢复窗锚错: start=%v want=%v beats=%d", got.start, start, got.beats)
+	}
+	if got.skips["below_line:threshold"] != 1 || got.skips["rate_fetch_failed"] != 1 || got.skips["deposit_failed"] != 1 {
+		t.Fatalf("恢复 skips 错: %v", got.skips)
+	}
+	if got.attempts != 1 {
+		t.Fatalf("恢复 attempts=%d want=1", got.attempts)
+	}
+	w2.dgFlush(ctx)
+	var note string
+	if err := w2.pool.QueryRow(ctx,
+		`SELECT note FROM ops_event WHERE event='量表' AND ticket='earn_sweep'
+		 ORDER BY id DESC LIMIT 1`).Scan(&note); err != nil {
+		t.Fatalf("恢复后冲刷行缺席: %v", err)
+	}
+	var d econDigest
+	if err := json.Unmarshal([]byte(note), &d); err != nil {
+		t.Fatalf("恢复后 digest 非 JSON: %v", err)
+	}
+	if d.Verdict != "action_fail" || d.Attempts != 1 || d.WindowS < 2500 {
+		t.Fatalf("恢复后判词错: verdict=%s attempts=%d window=%d", d.Verdict, d.Attempts, d.WindowS)
+	}
+}
+
+// TestDigestPartialWindowFlush 短窗冲刷锚：优雅退出径 dgFlush 不等满 1h，
+// <1h 窗也产新鲜 digest 行（重启<1h census 不判 digest 陈）。
+func TestDigestPartialWindowFlush(t *testing.T) {
+	ctx, w, _ := setupW(t, &fakeAPI{}, nil)
+	before := 0
+	if err := w.pool.QueryRow(ctx,
+		`SELECT count(*) FROM ops_event WHERE ticket='earn_sweep'`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	w.dgBeat()
+	w.dgFlush(ctx)
+	var note string
+	if err := w.pool.QueryRow(ctx,
+		`SELECT note FROM ops_event WHERE event='量表' AND ticket='earn_sweep'
+		 ORDER BY id DESC LIMIT 1`).Scan(&note); err != nil {
+		t.Fatalf("短窗 digest 行缺席: %v", err)
+	}
+	var d econDigest
+	if err := json.Unmarshal([]byte(note), &d); err != nil {
+		t.Fatalf("短窗 digest 非 JSON: %v", err)
+	}
+	if d.WindowS >= 3600 || d.Beats != 1 || d.Verdict != "warrant" {
+		t.Fatalf("短窗帧错: window=%d beats=%d verdict=%s", d.WindowS, d.Beats, d.Verdict)
+	}
+	var after int
+	if err := w.pool.QueryRow(ctx,
+		`SELECT count(*) FROM ops_event WHERE ticket='earn_sweep'`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after != before+1 {
+		t.Fatalf("短窗行数 before=%d after=%d", before, after)
+	}
+}
+
 // TestDigestFlushEmptyWindow 空窗不落行（beats=0 早退——启动间隙/
 // 测试面不产噪声行）。
 func TestDigestFlushEmptyWindow(t *testing.T) {
@@ -128,5 +207,24 @@ func TestDigestFlushEmptyWindow(t *testing.T) {
 		`SELECT count(*) FROM ops_event WHERE ticket='earn_sweep'`).Scan(&after)
 	if after != before {
 		t.Fatalf("空窗不应落行：before=%d after=%d", before, after)
+	}
+}
+
+// TestDigestCheckpointAbsentAndNilPool 无 checkpoint 首启+写败不 panic
+// 锚（O-70990 spec④补件）：dgRestore 空表=false（首启径 dgBootFlush
+// 语义不受影响）；pool=nil 写/读两径早退不 panic——checkpoint 是
+// 增强件非判据，账面缺席让位不虚构。
+func TestDigestCheckpointAbsentAndNilPool(t *testing.T) {
+	ctx, w, _ := setupW(t, &fakeAPI{}, nil)
+	if _, err := w.pool.Exec(ctx, `DELETE FROM fin_econ_digest_state`); err != nil {
+		t.Fatal(err)
+	}
+	if w.dgRestore(ctx) {
+		t.Fatal("无 checkpoint 行 restore 应=false（首启径）")
+	}
+	wn := &Worker{} // pool=nil——写败/读败双径不 panic
+	wn.dgCheckpoint(ctx, econWin{start: time.Now()})
+	if wn.dgRestore(ctx) {
+		t.Fatal("nil pool restore 应=false")
 	}
 }
