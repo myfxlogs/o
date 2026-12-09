@@ -75,6 +75,9 @@ const (
 	subBonusReclamOut = "292" // type1 Trading bonus reclamation transfer out
 	// type1 划转双腿——残差守恒排外域：内部划转现金由 withdrawal/deposit
 	// 终证扫描径记账（withdraw 案行钦定「划转行禁记账」），bill 侧补记=双计。
+	// O-70690 注：funding↔trading 对腿实由 /asset/bills acctTransferPair
+	// 对家腿覆盖（sub11/12 raw.from/to 实证方向可推断但双源同簿=双计，
+	// 排外维持）；earn↔trading 直转形 asset bills 不可见仍走镜像径。
 	subTransferIn  = "11" // type1 Transfer in
 	subTransferOut = "12" // type1 Transfer out
 	maxPages       = 5    // 单次事件拉取上限页（100/页——常规结算拍远不及）
@@ -159,13 +162,20 @@ func (i *Ingester) record(ctx context.Context, b Bill) (int, error) {
 		b.BillID, occurred, b.InstID, b.InstType, b.Ccy, b.Type, b.SubType,
 		b.BalChg, b.Fee, b.Pnl, b.Sz, b.Px, rawOrEmpty(b.Raw)).Scan(&srcID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil // 冲突零行=已记过（幂等切面）——cashflow 不再写
+		// O-70850：幂等键已占≠已投影——黑洞伤重放径（审计#85597）：
+		// 源行在册查子行，缺=事务重投影补写，有=真已记零写。
+		return i.replayBill(ctx, b, occurred)
 	}
 	if err != nil {
 		return 0, err // 上抛（写败≠已记过）
 	}
-	// O-34287「各币各域」：ccy 闭集开闸——venue 原生币按本域入账零换算
-	// （BTC/DOGE/TRX 腿不再只留档）；垃圾串形闸 CcyOK 外=源行已留档弃记。
+	return i.projectBillTx(ctx, b, srcID, occurred, false)
+}
+
+// projectBill 账单→cashflow 投影分派（record 落源行后段抽出——O-70820
+// 对账核销环重投影复用同一分派律：黑洞伤=源行已落 cashflow 未写，
+// 重投影走同一函数保证口径零漂移）。ccy 闭集外弃记留源行语义不变。
+func (i *Ingester) projectBill(ctx context.Context, q qer, b Bill, srcID int64, occurred time.Time) (int, error) {
 	ccy := b.Ccy
 	if ccy == "" {
 		ccy = "USDT"
@@ -180,16 +190,16 @@ func (i *Ingester) record(ctx context.Context, b Bill) (int, error) {
 		if amt == 0 {
 			amt = b.Pnl // 个性口径兜底：资金费行 balChg 空→pnl 查询总额口径（官方口径注）
 		}
-		return 1, i.post(ctx, "funding_settle", amt, b, ccy, srcID, occurred)
+		return 1, i.post(ctx, q, "funding_settle", amt, b, ccy, srcID, occurred)
 	case subEasyConvertIn:
-		return 1, i.post(ctx, "dust_in", b.BalChg, b, ccy, srcID, occurred)
+		return 1, i.post(ctx, q, "dust_in", b.BalChg, b, ccy, srcID, occurred)
 	case subEasyConvertOut:
-		return 1, i.post(ctx, "dust_out", b.BalChg, b, ccy, srcID, occurred)
+		return 1, i.post(ctx, q, "dust_out", b.BalChg, b, ccy, srcID, occurred)
 	case subEarnInterest, subEarnStaking, subEarnBonus:
-		return 1, i.post(ctx, "supply_income", b.BalChg, b, ccy, srcID, occurred)
+		return 1, i.post(ctx, q, "supply_income", b.BalChg, b, ccy, srcID, occurred)
 	case subBotAirdropIn, subBotAirdropOut, subAirdropReclIn, subAirdropReclOut,
 		subTradingBonusIn, subBonusReclamOut:
-		return 1, i.post(ctx, "airdrop", b.BalChg, b, ccy, srcID, occurred)
+		return 1, i.post(ctx, q, "airdrop", b.BalChg, b, ccy, srcID, occurred)
 	default:
 		// O-34287：SPOT/MARGIN 原生币腿=type2 成交双腿之基币侧——OKX 每币
 		// 独立 bill 行（subType 1=credit/2=debit），balChg=sz+fee 净额
@@ -200,14 +210,14 @@ func (i *Ingester) record(ctx context.Context, b Bill) (int, error) {
 		spotLike := b.InstType == "SPOT" || b.InstType == "MARGIN"
 		if spotLike && (b.SubType == "1" || b.SubType == "2") {
 			if native {
-				return i.spotNative(ctx, b, ccy, srcID, occurred)
+				return i.spotNative(ctx, q, b, ccy, srcID, occurred)
 			}
-			return i.spotQuote(ctx, b, ccy, srcID, occurred)
+			return i.spotQuote(ctx, q, b, ccy, srcID, occurred)
 		}
 		n := 0
 		covered := 0.0
 		if b.Fee != 0 && !spotLike { // 交易费/返佣（衍生品开平仓 taker 费入 fee kind）
-			if err := i.post(ctx, "fee", b.Fee, b, ccy, srcID, occurred); err != nil {
+			if err := i.post(ctx, q, "fee", b.Fee, b, ccy, srcID, occurred); err != nil {
 				return n, err
 			}
 			covered += b.Fee
@@ -219,7 +229,7 @@ func (i *Ingester) record(ctx context.Context, b Bill) (int, error) {
 		// 无产者即此洞）。SPOT/MARGIN 现货腿走 legCash 毛额对称径，
 		// bill 补记=双计——本支只钉衍生品型谱。
 		if b.Pnl != 0 && (b.InstType == "SWAP" || b.InstType == "FUTURES" || b.InstType == "OPTION") {
-			if err := i.post(ctx, "trade_pnl", b.Pnl, b, ccy, srcID, occurred); err != nil {
+			if err := i.post(ctx, q, "trade_pnl", b.Pnl, b, ccy, srcID, occurred); err != nil {
 				return n, err
 			}
 			covered += b.Pnl
@@ -228,11 +238,12 @@ func (i *Ingester) record(ctx context.Context, b Bill) (int, error) {
 		// 升件#14671：现金守恒兜底——未映射子型 balChg 未被 fee/pnl 分量
 		// 覆盖部分落 unmapped_bill（adjustment 待归因；静默零覆盖=对账
 		// phantom diff 源）。衍生品行 covered=balChg 零残差不产行；
-		// 划转双腿排外——现金已由 withdrawal/deposit 终证扫描径记账。
+		// 划转双腿排外——funding↔trading 对腿由 /asset/bills
+		// acctTransferPair 对家腿覆盖（O-70690），勿双源同簿。
 		if rem := b.BalChg - covered; !spotLike &&
 			b.SubType != subTransferIn && b.SubType != subTransferOut &&
 			(rem > 1e-9 || rem < -1e-9) {
-			if err := i.post(ctx, "unmapped_bill", rem, b, ccy, srcID, occurred); err != nil {
+			if err := i.post(ctx, q, "unmapped_bill", rem, b, ccy, srcID, occurred); err != nil {
 				return n, err
 			}
 			n++
@@ -245,18 +256,18 @@ func (i *Ingester) record(ctx context.Context, b Bill) (int, error) {
 // inst_id+时窗归仓（开仓≤结算时<平仓；无归仓=NULL 记账不丢）；O-34287：
 // 原生币腿 position_ref=NULL——仓结算求和域=USDT/USD 报价币，基币量混入
 // 会产单位错配（BTC 数加 USDT 数=假盈亏）。
-func (i *Ingester) post(ctx context.Context, kind string, amt float64, b Bill, ccy string, srcID int64, occurred time.Time) error {
+func (i *Ingester) post(ctx context.Context, q qer, kind string, amt float64, b Bill, ccy string, srcID int64, occurred time.Time) error {
 	var posRef *int64
 	if ccy == "USDT" || ccy == "USD" {
 		var pid int64
-		err := i.pool.QueryRow(ctx, `SELECT id FROM fin_position
+		err := q.QueryRow(ctx, `SELECT id FROM fin_position
 			WHERE inst_id=$1 AND opened_at<=$2 AND (state<>'closed' OR closed_at>=$2)
 			ORDER BY id DESC LIMIT 1`, b.InstID, occurred).Scan(&pid)
 		if err == nil {
 			posRef = &pid
 		} // 归仓失败=无匹配仓（独立户流水等）——不拦入账
 	}
-	_, err := i.pool.Exec(ctx, `INSERT INTO fin_cashflow
+	_, err := q.Exec(ctx, `INSERT INTO fin_cashflow
 		(kind,venue,ccy,amount,position_ref,source_ref,source_table,occurred_at)
 		VALUES($1,'okx',$2,$3,$4,$5,'fin_venue_bill',$6)`,
 		kind, ccy, amt, posRef, srcID, occurred)

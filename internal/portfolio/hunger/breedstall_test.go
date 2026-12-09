@@ -80,7 +80,7 @@ func breedEscCount(t *testing.T, pool *pgxpool.Pool, scope string) int {
 	var n int
 	if err := pool.QueryRow(context.Background(),
 		`SELECT count(*) FROM ops_event
-		 WHERE event='升件' AND esc_class='breed_stall' AND esc_scope=$1`,
+		 WHERE event IN ('升件','候票','观测') AND esc_class='breed_stall' AND esc_scope=$1`,
 		scope).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestBreedStallFires(t *testing.T) {
 	var note, class, scope string
 	if err := pool.QueryRow(ctx,
 		`SELECT note,esc_class,esc_scope FROM ops_event
-		 WHERE event='升件' AND esc_class='breed_stall'`).Scan(&note, &class, &scope); err != nil {
+		 WHERE event IN ('升件','候票','观测') AND esc_class='breed_stall'`).Scan(&note, &class, &scope); err != nil {
 		t.Fatal(err)
 	}
 	if scope != "stall_card_a" || class != "breed_stall" {

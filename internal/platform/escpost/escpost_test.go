@@ -15,7 +15,7 @@ func countEsc(t *testing.T, ctx context.Context, pool *pgxpool.Pool, scope strin
 	t.Helper()
 	var n int
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_scope=$1`,
+		`SELECT count(*) FROM ops_event WHERE event='候票' AND esc_scope=$1`,
 		scope).Scan(&n); err != nil {
 		t.Fatalf("count esc: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestInsertLandsNoTicket(t *testing.T) {
 	}
 	var class, scope string
 	if err := pool.QueryRow(ctx,
-		`SELECT esc_class,esc_scope FROM ops_event WHERE event='升件' AND esc_scope='escpost-t1'`,
+		`SELECT esc_class,esc_scope FROM ops_event WHERE event='候票' AND esc_scope='escpost-t1'`,
 	).Scan(&class, &scope); err != nil || class != "escpost对账" || scope != "escpost-t1" {
 		t.Fatalf("row class=%q scope=%q err=%v", class, scope, err)
 	}
@@ -91,7 +91,7 @@ func TestInsertDedupWindowSameClassScope(t *testing.T) {
 	}
 	var eid int64
 	if err := pool.QueryRow(ctx,
-		`SELECT id FROM ops_event WHERE event='升件' AND esc_scope='escpost-t3' ORDER BY id DESC LIMIT 1`,
+		`SELECT id FROM ops_event WHERE event='候票' AND esc_scope='escpost-t3' ORDER BY id DESC LIMIT 1`,
 	).Scan(&eid); err != nil {
 		t.Fatalf("esc id: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestUndamagedExistsOtherClass(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_scope='escpost-t4'`,
+		`SELECT count(*) FROM ops_event WHERE event='候票' AND esc_scope='escpost-t4'`,
 	).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("行数=%d want 2 err=%v", n, err)
 	}
@@ -174,7 +174,7 @@ func TestEscGateCooldown(t *testing.T) {
 	// 销案后复发放行——取首升件 id 落引证行
 	var eid int64
 	if err := pool.QueryRow(ctx, `SELECT id FROM ops_event
-		WHERE event='升件' AND esc_class=$1 AND esc_scope='escpost-cd1'`,
+		WHERE event='候票' AND esc_class=$1 AND esc_scope='escpost-cd1'`,
 		cls).Scan(&eid); err != nil {
 		t.Fatalf("esc id: %v", err)
 	}
@@ -245,5 +245,39 @@ func TestEscGateDigestScope(t *testing.T) {
 		if err != nil || !ins {
 			t.Fatalf("digest Insert %d: ins=%v err=%v——'*'档冷却应豁免", i, ins, err)
 		}
+	}
+}
+
+// TestInsertTriageBuckets O-70750 分诊三桶（fin_0380 ops_triage_event
+// 单源）：业主桶=物理动作词→升件照现径；机器桶=经济循环族→观测静默；
+// 工程桶=默认→候票。三桶皆不丢行——只分流不丢告警。
+func TestInsertTriageBuckets(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if ins, err := Insert(ctx, pool, "condreq", "tri-owner", "凭据待业主提供", 0); err != nil || !ins {
+		t.Fatalf("owner Insert: ins=%v err=%v", ins, err)
+	}
+	if ins, err := Insert(ctx, pool, "新闻黑天鹅", "新闻黑天鹅/exploit", "黑天鹅帧", 0); err != nil || !ins {
+		t.Fatalf("machine Insert: ins=%v err=%v", ins, err)
+	}
+	if ins, err := Insert(ctx, pool, "unit_state_drift", "tri-eng", "工程缺陷", 0); err != nil || !ins {
+		t.Fatalf("eng Insert: ins=%v err=%v", ins, err)
+	}
+	assertEvent := func(scope, want string) {
+		t.Helper()
+		var ev string
+		if err := pool.QueryRow(ctx,
+			`SELECT event FROM ops_event WHERE esc_scope=$1 ORDER BY id DESC LIMIT 1`,
+			scope).Scan(&ev); err != nil || ev != want {
+			t.Fatalf("scope=%s event=%q want %q err=%v", scope, ev, want, err)
+		}
+	}
+	assertEvent("tri-owner", "升件")
+	assertEvent("新闻黑天鹅/exploit", "观测")
+	assertEvent("tri-eng", "候票")
+	// 机器桶窗内去重：同 class+scope 24h 内第二件静默让位
+	ins, err := Insert(ctx, pool, "新闻黑天鹅", "新闻黑天鹅/exploit", "黑天鹅帧2", 0)
+	if err != nil || ins {
+		t.Fatalf("machine dedup: ins=%v err=%v——窗内已录应静默", ins, err)
 	}
 }

@@ -58,7 +58,7 @@ func TestOwnerModelReaskDenied(t *testing.T) {
 	gapRow(t, ctx, svc, "pending") // 同键 pending+2否史=重复问已否
 	svc.ownerModelBeat(ctx, map[string]time.Time{})
 	var n int
-	svc.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event WHERE event='升件'
+	svc.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测')
 		AND esc_class='懂你' AND esc_scope='reask_denied'`).Scan(&n)
 	if n != 0 {
 		t.Fatalf("降级件竟升件: %d", n)
@@ -74,7 +74,7 @@ func TestOwnerModelNoDenialNoEsc(t *testing.T) {
 	gapRow(t, ctx, svc, "pending") // 零否史 pending 不死
 	svc.ownerModelBeat(ctx, map[string]time.Time{})
 	var n int
-	svc.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event WHERE event='升件'
+	svc.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测')
 		AND esc_class='懂你'`).Scan(&n)
 	if n != 0 {
 		t.Fatalf("零否史竟升件: %d", n)

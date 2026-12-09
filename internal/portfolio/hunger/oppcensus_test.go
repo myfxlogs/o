@@ -148,7 +148,7 @@ func TestCensusThreeVerdicts(t *testing.T) {
 	// 双 scope 如实各升——scope=inst:mechanism 键面）。
 	var esc int
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_class=$1`,
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_class=$1`,
 		censusEscClass).Scan(&esc); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestCensusEvalSuppressed(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_class=$1
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_class=$1
 		 AND esc_scope LIKE 'JJJ%'`, censusEscClass).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestCensusIdempotentAndGate(t *testing.T) {
 	}
 	var esc int
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_class=$1`,
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_class=$1`,
 		censusEscClass).Scan(&esc); err != nil {
 		t.Fatal(err)
 	}

@@ -38,16 +38,20 @@ var transitOpWin = map[string]time.Duration{
 // transitIntent 在途 intent 投影行（fin_transit_intent——逐笔键
 // decision_id；src/dst_acct=登记时物化的 account_id 防读面漂移）。
 type transitIntent struct {
-	id          int64
-	decisionID  int64
-	venue, ccy  string
-	amt         float64
-	srcAcct     string
-	dstAcct     string
-	initiatedAt time.Time
-	deadline    time.Time
-	srcSettled  float64
-	dstSettled  float64
+	id             int64
+	decisionID     int64
+	op             string
+	venue, ccy     string
+	amt            float64
+	srcAcct        string
+	dstAcct        string
+	initiatedAt    time.Time
+	deadline       time.Time
+	srcSettled     float64
+	dstSettled     float64
+	state          string
+	evidence       []byte
+	lastEvidenceAt *time.Time
 }
 
 // transitIntentBeat 在途 intent 生命周期拍上半（mirrorBucketTransfers
@@ -56,6 +60,8 @@ type transitIntent struct {
 // 当拍到期边界的完成腿不误升）。
 func (r *Runner) transitIntentBeat(ctx context.Context, accts []AccountRow) []transitIntent {
 	r.registerTransitIntents(ctx, accts)
+	open := r.openTransitIntents(ctx)
+	r.settleTransitVenueEvidence(ctx, open, 0.01)
 	return r.openTransitIntents(ctx)
 }
 
@@ -159,9 +165,9 @@ func (r *Runner) registerTransitIntents(ctx context.Context, accts []AccountRow)
 // openTransitIntents 当前 open 集（登记后/结算后各拍重载——结算额
 // 以库为准不吃内存态，重启零丢）。
 func (r *Runner) openTransitIntents(ctx context.Context) []transitIntent {
-	rows, err := r.pool.Query(ctx, `SELECT id,decision_id,venue,ccy,amt,
-		src_acct,dst_acct,initiated_at,deadline,src_settled,dst_settled
-		FROM fin_transit_intent WHERE state='open' ORDER BY initiated_at`)
+	rows, err := r.pool.Query(ctx, `SELECT id,decision_id,op,venue,ccy,amt,
+		src_acct,dst_acct,initiated_at,deadline,src_settled,dst_settled,state,evidence,last_evidence_at
+		FROM fin_transit_intent WHERE state IN ('open','partial','stuck') ORDER BY initiated_at`)
 	if err != nil {
 		r.rej.Inc("recon_probe_failed")
 		log.Printf("WARN [ledger] 在途 intent 开账读败——本拍按空集: %v", err)
@@ -171,9 +177,9 @@ func (r *Runner) openTransitIntents(ctx context.Context) []transitIntent {
 	var out []transitIntent
 	for rows.Next() {
 		var it transitIntent
-		if err := rows.Scan(&it.id, &it.decisionID, &it.venue, &it.ccy, &it.amt,
+		if err := rows.Scan(&it.id, &it.decisionID, &it.op, &it.venue, &it.ccy, &it.amt,
 			&it.srcAcct, &it.dstAcct, &it.initiatedAt, &it.deadline,
-			&it.srcSettled, &it.dstSettled); err != nil {
+			&it.srcSettled, &it.dstSettled, &it.state, &it.evidence, &it.lastEvidenceAt); err != nil {
 			continue
 		}
 		out = append(out, it)
@@ -200,7 +206,7 @@ func transitCover(open []transitIntent, acct, venue, ccy string,
 	if delta < 0 {
 		var cover float64
 		for _, it := range open {
-			if it.srcAcct == acct && it.venue == venue && it.ccy == ccy &&
+			if it.state != "stuck" && it.srcAcct == acct && it.venue == venue && it.ccy == ccy &&
 				now.Before(it.deadline) {
 				cover += it.amt - it.srcSettled
 			}
@@ -212,7 +218,7 @@ func transitCover(open []transitIntent, acct, venue, ccy string,
 	}
 	for i := range open {
 		it := &open[i]
-		if it.dstAcct != acct || it.venue != venue || it.ccy != ccy ||
+		if it.state == "stuck" || it.dstAcct != acct || it.venue != venue || it.ccy != ccy ||
 			!now.Before(it.deadline) {
 			continue
 		}

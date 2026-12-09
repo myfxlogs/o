@@ -92,7 +92,7 @@ func TestTrackedExemptBreach(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='对账'
+		WHERE event IN ('升件','候票','观测') AND esc_class='对账'
 		AND esc_scope='residual_model_breach_tkv_TKC_earn_accrual_gap'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func seedCash(t *testing.T, pool *pgxpool.Pool, venue, ccy, kind string, amt flo
 	t.Helper()
 	if _, err := pool.Exec(context.Background(),
 		`INSERT INTO fin_cashflow(venue,ccy,kind,amount,source_ref,source_table,ts,occurred_at)
-		 VALUES($1,$2,$3,$4,1,'test',now(),now())`, venue, ccy, kind, amt); err != nil {
+		 VALUES($1,$2,$3,$4,1,'md_account_events',now(),now())`, venue, ccy, kind, amt); err != nil {
 		t.Fatal(err)
 	}
 }

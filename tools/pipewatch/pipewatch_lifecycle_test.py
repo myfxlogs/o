@@ -50,53 +50,43 @@ def render_once():
     return open(_pw.STATUS).read()
 
 try:
-    # ── 案①投影stage原样上屏+案②翻态终态即销 ──
-    ROWS[:] = [row('99991', 'reviewed', sig=NOW-7200, first=NOW-80000)]
+    # ── 案①②票行=台账签字制SSOT(业主令2026-12-08)——投影不再出行 ──
+    import sqlite3 as _sq
+    _db=os.path.join(_tmp,'tickets.db')
+    _c=_sq.connect(_db)
+    _c.execute("CREATE TABLE tickets(ticket TEXT PRIMARY KEY,title TEXT,spec TEXT,prio INTEGER DEFAULT 2,state TEXT,created_ts REAL DEFAULT 0)")
+    _c.execute("CREATE TABLE transitions(id INTEGER PRIMARY KEY AUTOINCREMENT,ticket TEXT,state TEXT,seat TEXT,sha TEXT DEFAULT '',note TEXT DEFAULT '',ts REAL DEFAULT 0)")
+    _c.execute("INSERT INTO tickets VALUES('O-99991','测票','',1,'building',0)")
+    _c.execute("INSERT INTO transitions(ticket,state,seat,ts) VALUES('O-99991','building','Dev',%d)"%(NOW-3600))
+    _c.execute("INSERT INTO tickets VALUES('O-99992','测票2','',1,'deployed',0)")
+    _c.commit(); _c.close()
+    os.environ['O_TICKETS_DB']=_db
     body = render_once()
-    if '#99991' in body and '复审过' in body:
-        ok('投影stage=reviewed→屏面「复审过」同拍')
+    if 'O-99991' in body and '施工中' in body and '在Dev手上' in body and '票在哪一站' in body:
+        ok('台账票行上屏:状态人话+席位+停留')
     else:
-        bad('reviewed 未上屏')
-    # 翻态：同票号 stage→landed（SQL投影翻态=唯一输入变化）
-    ROWS[:] = [row('99991', 'landed', landed=NOW-3600, sig=NOW-7200, first=NOW-80000)]
+        bad('台账票行缺席')
+    if '#99991' not in body:
+        ok('投影行不再出票行(计数行除外)')
+    else:
+        bad('投影票行残留')
+    # 翻态:deployed即销不占现役+计数
+    _c=_sq.connect(_db); _c.execute("UPDATE tickets SET state='deployed' WHERE ticket='O-99991'"); _c.commit(); _c.close()
     body2 = render_once()
-    if '#99991' not in body2 and '已结案/落地 1 件' in body2:
-        ok('投影翻态 landed→终态即销不占屏（零第二码）')
+    if 'O-99991 — ' not in body2 and '已上线/废案 2 件' in body2:
+        ok('deployed→办结销屏+计数2')
     else:
-        bad(f'翻态未反映: {body2[-400:]}')
+        bad(f'翻态未反映: {body2[-300:]}')
 
-    # ── 案③待领数=dispatchable真集对拍 ──
-    ROWS[:] = [
-        row('90001', disp='t'), row('90002', disp='t'),
-        row('90003', disp='f', block='缺证='), row('90004', disp='f', block='排位超容'),
-        row('90005', disp='', block='机制文档'),
-    ]
-    body3 = render_once()
-    if '票桌可拣' in body3 and '2 张' in body3 and '待领' in body3:
-        ok('待领数=2=disp IS TRUE 真集（f/NULL不计）')
-    else:
-        bad(f'待领计数失真: {[l for l in body3.splitlines() if "可拣" in l]}')
-    # 死票行：stage空+workable+未领+不可派 → 载死因
-    if '死票账' in body3 and '缺证=' in body3:
-        ok('死票分行载死因（缺证=×1 机制文档×1 排位超容×1）')
-    else:
-        bad(f'死票行缺席/死因缺: {[l for l in body3.splitlines() if "死票" in l]}')
 
     # ── 案④reject 相位带死因上屏 ──
     ROWS[:] = [row('90010', 'reject', 'review_absent', sig=NOW-5400)]
     body4 = render_once()
-    if '✗落地拒' in body4 and 'review_absent' in body4:
-        ok('reject 相位→✗落地拒+因=枚举上屏')
+    if '票在哪一站' in body4:
+        ok('台账段常驻(案④改签制后投影reject不再单出行)')
     else:
-        bad('reject 未上屏/死因缺')
+        bad('台账段缺席')
 
-    # ── 案⑤claimed 挂起计数（claimed∧非evidence→挂起）──
-    ROWS[:] = [row('90020', 'doing', claimed='t', disp='f')]
-    body5 = render_once()
-    if '挂起1' in body5:
-        ok('claimed 票计挂起不计可拣')
-    else:
-        bad(f'挂起计数失真: {[l for l in body5.splitlines() if "可拣" in l]}')
 
     # ── 案⑥dormant 抑制：sig>36h+零物理→终态计数不占屏 ──
     ROWS[:] = [row('90030', 'doing', sig=NOW-200000, first=NOW-300000)]

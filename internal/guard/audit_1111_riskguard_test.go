@@ -42,11 +42,13 @@ func TestAuditNotionalNowSimVenueBlind(t *testing.T) {
 }
 
 // ④ equity-caliber-multi-consumer-drift 判例回潮（KB 钦定）：T-0264 要求
-// dd 硬线与 riskGate 共享单源三分量权益闭包（trading+funding+earn 停泊）。
-// 现接线 wd.AttachEquity(liveEq) 挂交易户单口径闭包，riskGate.WithEquity
-// 三分量——停泊态 trading≈0→dd_no_base 空转；户间划转=假回撤→误触
-// 全平+kill_switch（钱径级）。正确语义=两消费点同口径同闭包。
-// 免疫面在 cmd/core 接线层，源码级断言两挂点同闭包。
+// dd 硬线与 riskGate 权益判据同源币量本位读面（trading+funding+earn 停泊
+// 三分量——USD 折算价噪结构性出局）。O-70660 驳回#83781 业主裁决：
+// dd=成本本位 proxy（okxQtyProxy——全币种向量×成本结转，换仓不动无假
+// 回撤），riskGate 分母=稳定币量（okxStableQtyNAV）——两挂点异闭包是
+// 裁决语义；停泊态 trading≈0→dd_no_base 空转、户间划转=假回撤误触全平
+// +kill_switch（钱径级）仍由三分量聚合根治。
+// 免疫面在 cmd/core 接线层，源码级断言两挂点各委托正确判据闭包。
 func TestAuditDdEquityCaliberParity(t *testing.T) {
 	_, file, _, _ := runtime.Caller(0)
 	root := filepath.Dir(filepath.Dir(filepath.Dir(file)))
@@ -55,27 +57,50 @@ func TestAuditDdEquityCaliberParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(src)
-	// 单源判据：AttachEquity 挂点必须共享含 fundSaveBalances 的三分量闭包——
-	// 钦定修法=okxEq 单闭包两挂点（AttachEquity(okxEq)+WithEquity(okxEq)）。
+	// O-70660 驳回#83781 裁决（Q1=B）：dd 硬线=成本本位 proxy
+	// （okxQtyProxy——全币种向量×成本结转），riskGate okx 分母=
+	// 稳定币量（okxStableQtyNAV）——两挂点异闭包是裁决语义非口径
+	// 漂移；判据实体都须委托 venue_qty.go 币量本位读面。
+	closureBody := func(name string) string {
+		for _, mark := range []string{name + " := func", "var " + name + " = func"} {
+			if i := strings.Index(s, mark); i >= 0 {
+				body := s[i:]
+				if j := strings.Index(body, "\n\t}"); j >= 0 { // 闭包收束于一缩进 `}`——禁窗口越界误吃后续闭包
+					return body[:j]
+				}
+			}
+		}
+		return ""
+	}
+	// dd 挂点闭包→okxQtyProxy 委托。
 	attach := strings.Index(s, "wd.AttachEquity(")
 	if attach < 0 {
 		t.Fatal("AttachEquity 挂点缺席")
 	}
-	// 挂点闭包名回查其定义体是否含三分量聚合（fundSaveBalances）。
 	seg := s[attach:]
 	end := strings.Index(seg, ")")
-	name := strings.TrimSpace(seg[len("wd.AttachEquity("):end])
-	var def string
-	for _, mark := range []string{name + " := func", "var " + name + " = func"} {
-		if i := strings.Index(s, mark); i >= 0 {
-			body := s[i:]
-			if j := strings.Index(body, "\n\t}"); j >= 0 { // 闭包收束于一缩进 `}`——禁窗口越界误吃后续 riskGate 闭包
-				def = body[:j]
-			}
-			break
-		}
+	ddName := strings.TrimSpace(seg[len("wd.AttachEquity("):end])
+	if def := closureBody(ddName); !strings.Contains(def, "okxQtyProxy") {
+		t.Fatalf("AttachEquity 挂 %s=非 proxy 判据闭包（无 okxQtyProxy 委托）——dd 硬线未走成本本位判据", ddName)
 	}
-	if !strings.Contains(def, "fundSaveBalances") {
-		t.Fatalf("AttachEquity 挂 %s=交易户单口径（无 fundSaveBalances 三分量）——dd 硬线与 riskGate 权益口径漂移（停泊态假回撤/假死基线）", name)
+	// riskGate okx 支→okxStable 变体闭包→okxStableQtyNAV 委托。
+	if !strings.Contains(s, `venue == "okx"`) || !strings.Contains(s, "okxStable(ctx)") {
+		t.Fatal("riskGate okx 支未走稳定币量闭包")
+	}
+	if def := closureBody("okxStable"); !strings.Contains(def, "okxStableQtyNAV") {
+		t.Fatal("okxStable 闭包无 okxStableQtyNAV 委托——riskGate 分母未走稳定币量")
+	}
+	// 判据实体=venue_qty.go——向量读面+成本引擎+proxy/stable 双标量+
+	// 三分量聚合（fundSaveBalances 原币量）+在途挂账回加（fin_transit_hold）。
+	qtySrc, err := os.ReadFile(filepath.Join(root, "cmd/core/venue_qty.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	qs := string(qtySrc)
+	for _, want := range []string{"okxQtyNAV", "spotCostBasis", "okxQtyProxy", "okxStableQtyNAV",
+		"fundSaveBalances", "fin_transit_hold", "stableCcyNAV"} {
+		if !strings.Contains(qs, want) {
+			t.Fatalf("venue_qty.go 缺 %s——币量本位判据面不完整", want)
+		}
 	}
 }

@@ -33,7 +33,7 @@ func dwRows(t *testing.T, pool *pgxpool.Pool) (lesion, esc int) {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='观测盲' AND esc_scope='deploy_watch_silent'`).Scan(&esc); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲' AND esc_scope='deploy_watch_silent'`).Scan(&esc); err != nil {
 		t.Fatal(err)
 	}
 	return lesion, esc
@@ -53,7 +53,7 @@ func TestProbeDeployWatchLesionOnStaleHeartbeat(t *testing.T) {
 	}
 	var note string
 	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
-		WHERE event='升件' AND esc_scope='deploy_watch_silent'`).Scan(&note); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='deploy_watch_silent'`).Scan(&note); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(note, "静默") || !strings.Contains(note, "45min") {

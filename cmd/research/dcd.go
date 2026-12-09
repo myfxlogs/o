@@ -33,6 +33,7 @@ import (
 	"o/internal/research/hypothesis"
 	"o/internal/research/oppsurface"
 	"o/internal/research/ossfam"
+	"o/internal/research/qtywatch"
 	"o/internal/research/regime"
 	"o/internal/research/researcher"
 	"o/internal/research/scout"
@@ -82,7 +83,12 @@ func researchArms(ctx context.Context, errc chan<- error, pool *pgxpool.Pool,
 	}
 	go gapscan.NewRunner(pool, cfg).AttachProbe(gapProbeFor(okcli)).AttachAlerter(alerter).Run(ctx, errc)
 	go oppsurface.NewRunner(pool, cfg).AttachFin(finPool).AttachAlerter(alerter).Run(ctx, errc) // O-49732 机会面五面量表臂（纯观测零处置——enabled 热启闸在臂内）
-	hr := hypothesis.NewRunner(pool, cfg).AttachFin(finPool)                                    // T-0408 影域呈批径 fin 池
+	// O-70700 币量守成观测臂（O-70660 裁 Q4 件——venue 全币种快照 vs
+	// 账本{ccy:qty}向量对拍+成本缺失币异动告警；纯观测零闸零处置，
+	// enabled 热启闸在臂内；okcli=authGetter 同形满足 Getter 窄面）。
+	go qtywatch.NewRunner(pool, cfg).AttachFin(finPool).AttachAlerter(alerter).
+		AttachVenue(okcli).Run(ctx, errc)
+	hr := hypothesis.NewRunner(pool, cfg).AttachFin(finPool) // T-0408 影域呈批径 fin 池
 	hr.AttachAlerter(alerter)
 	hr.AttachSignals(hypoSignalReader(pool)) // T-0140 信号读闸接线（sig 域→hypothesis 域投影）
 	// T-0416 提名 catalog 闸：宇宙扩件同一供给件（venue 目录实读+TTL 缓存）

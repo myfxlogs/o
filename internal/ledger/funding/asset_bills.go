@@ -10,16 +10,16 @@
 // 机器判据只认 type）：
 //   - 1=Deposit/2=Withdrawal → 显式跳过（deposit.go/withdraw.go 专属径
 //     已簿外部注资/出金——bill 行留档防双计）；
-//   - 75=Simple Earn subscription/76=Simple Earn redemption → acct_transfer
-//     （funding→earn 扣款/earn→funding 回款——earn_in/out net 排除面
-//     外不可用，account 归户=okx:funding 显式直通）；
-//   - 130=Received from trading/131=Transferred to trading → acct_transfer
-//     （trading↔funding 内部划转——/account/bills sub11/12 对腿在 ingest
-//     排外域由 withdraw/deposit 终证径口径，本面补 funding 户侧）；
+//   - 75=Simple Earn subscription/76=Simple Earn redemption ↔ okx:earn、
+//     130=Received from trading/131=Transferred to trading ↔ okx:trading：
+//     acctTransferPair 双边同簿（O-70690——funding 户腿+对家户腿镜像反向；
+//     earn_in/out net 排除面外不可用故对家腿仍走 acct_transfer counted）；
 //   - 160-163=Dual Investment 产品腿 → bill 源行留档但零现金行
 //     （工单#68901：申购/回款现金腿由 dcdrecon 按订单凭据显式归
 //     okx:funding；本面若同写=同一现金移动双计）；
-//   - 未识别 type → unmapped_bill 留档（残差守恒同律——不吞不猜）。
+//   - 未识别 type → unmapped_bill 留档（残差守恒同律——不吞不猜；
+//     对家方向不可推断故单边落 okx:legacy，禁进 funding/trading 任何
+//     活跃户——O-70690「未载型禁进 funding」钉死）；
 //   - earn 利息腿：/asset/bills 无独立 interest type 实测——earn 收益由
 //     md_account_events 高水位径簿 kind='interest'（okx:earn 户），
 //     redemption balChg 含息全额按 acct_transfer 守恒入 funding 户净额，
@@ -65,11 +65,26 @@ const assetBillPrefix = "ab-"
 // CASE 不识本 kind 兜底 okx:trading 故必显式）。
 const acctTransferKind = "acct_transfer"
 
-// acctTransferTypes 映射入账 type 集（实测枚举——1/2 专属径排除、
-// 160-163 DCD 留档排外、未识别→unmapped_bill 兜底）。
-var acctTransferTypes = map[string]bool{
-	"75": true, "76": true, // Simple Earn subscription/redemption
-	"130": true, "131": true, // Received from/Transferred to trading account
+// acctTransferPair /asset/bills 划转型→对家账户映射（O-70690 type 词典
+// 对账定案——2026-12-08 prod 全量枚举+venue 双账单流 from/to 实证）：
+//
+//	75=Simple Earn subscription（funding→earn 扣款）/76=redemption
+//	  （earn→funding 回款）→对家 okx:earn；
+//	130=Received from trading（trading→funding）/131=Transferred to
+//	  trading（funding→trading）→对家 okx:trading。
+//
+// 对家腿额=-bal_chg（funding 户腿镜像反向——venue 实读双边守恒）。
+// 病灶：单边 funding 记账→对家户腿缺位→mirrorBucketTransfers 三桶
+// 守恒闸拒（组和≠0——DCD 等桶外流已破守恒）→phantom diff 常驻
+// （#83711 升件：earn +1192.95/trading +158.02 实测）。
+// /account/bills type=1 sub11/12 对腿在 ingest 排外域（划转行禁记账
+// 旧裁——方向不可推断前提已被 raw.from/to 实证推翻但本面径已覆盖，
+// 双源同簿=双计禁；排外维持）。
+var acctTransferPair = map[string]string{
+	"75":  "okx:earn",
+	"76":  "okx:earn",
+	"130": "okx:trading",
+	"131": "okx:trading",
 }
 
 // dcdBillTypes Dual Investment 产品腿源行留档集——现金入账归 dcdrecon
@@ -159,41 +174,55 @@ func (i *AssetBillIngester) record(ctx context.Context, b AssetBill, baseline ti
 		assetBillPrefix+b.BillID, occurred, ccy, b.Type, b.BalChg,
 		rawOrEmpty(b.Raw)).Scan(&srcID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, nil // 冲突零行=已记过（幂等切面）——cashflow 不再写
+		// O-70850：幂等键已占≠已投影——黑洞伤重放径（审计#85597 同根）：
+		// 子行缺=事务重投影补写，有=真已记零写。
+		n, rerr := i.replayAssetBill(ctx, b, occurred)
+		return n, false, rerr
 	}
 	if err != nil {
 		return 0, false, err // 上抛（写败≠已记过）
 	}
-	// O-34287 同律：ccy 闭集外弃记留源行（杂币不入账不碍幂等切面）。
-	if !fundCcyOK(ccy) {
-		i.rej.Inc("bad_asset_ccy")
-		return 0, true, nil
+	// O-70850：分派全腿组单事务原子落（postPair 双腿/unmapped 单腿
+	// 同生共死——半截投影=永久黑洞温床绝迹）；守卫判定收进
+	// projectAssetBill 与重放/日扫径共用防口径漂移。
+	n, perr := i.assetBillTx(ctx, b, ccy, srcID, occurred, false)
+	if perr != nil {
+		return 0, true, perr
 	}
-	if b.BalChg == 0 {
-		return 0, true, nil // 零余额变动=无现金移动——源行留档不产现金行
+	return n, true, nil
+}
+
+// postPair 划转双腿入账（O-70690——funding 户腿 amount=bal_chg
+// +对家户腿 amount=-bal_chg 镜像反向；O-70850 起原子性由调用方
+// assetBillTx 事务壳供给——本函数只走事务内执行器不自开事务；
+// source_ref 同指源表行=双边镜像同一 venue 事件的两腿，账本复账
+// 口径成立）。
+func (i *AssetBillIngester) postPair(ctx context.Context, q qer, balChg float64,
+	ccy string, srcID int64, occurred time.Time, cpAcct string) error {
+	for _, leg := range []struct {
+		acct string
+		amt  float64
+	}{{"okx:funding", balChg}, {cpAcct, -balChg}} {
+		if _, err := q.Exec(ctx, `INSERT INTO fin_cashflow
+			(kind,venue,ccy,amount,source_ref,source_table,occurred_at,account_id)
+			VALUES($1,'okx',$2,$3,$4,'fin_venue_bill',$5,$6)`,
+			acctTransferKind, ccy, leg.amt, srcID, occurred, leg.acct); err != nil {
+			return err
+		}
 	}
-	switch {
-	case b.Type == "1" || b.Type == "2":
-		return 0, true, nil // deposit/withdraw 专属径已簿——bill 行留档防双计
-	case acctTransferTypes[b.Type]:
-		return 1, true, i.post(ctx, acctTransferKind, b.BalChg, ccy, srcID, occurred, "okx:funding")
-	case dcdBillTypes[b.Type]:
-		return 0, true, nil // DCD 现金腿归 dcdrecon 订单凭据径——bill 源行留档防双计
-	default:
-		return 1, true, i.post(ctx, "unmapped_bill", b.BalChg, ccy, srcID, occurred, "")
-	}
+	return nil
 }
 
 // post 入账（source_ref=源表行禁推断；acct="" →account_id NULL 交触发器
 // 注册表归户——unmapped_bill→okx:legacy 同 ingest 径；acct_transfer 显式
 // okx:funding 直通——触发器 CASE 不识本 kind 兜底 okx:trading 必须显式）。
-func (i *AssetBillIngester) post(ctx context.Context, kind string, amt float64,
+func (i *AssetBillIngester) post(ctx context.Context, q qer, kind string, amt float64,
 	ccy string, srcID int64, occurred time.Time, acct string) error {
 	var acctArg any
 	if acct != "" {
 		acctArg = acct
 	}
-	_, err := i.pool.Exec(ctx, `INSERT INTO fin_cashflow
+	_, err := q.Exec(ctx, `INSERT INTO fin_cashflow
 		(kind,venue,ccy,amount,source_ref,source_table,occurred_at,account_id)
 		VALUES($1,'okx',$2,$3,$4,'fin_venue_bill',$5,$6)`,
 		kind, ccy, amt, srcID, occurred, acctArg)

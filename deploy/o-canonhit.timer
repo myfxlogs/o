@@ -1,0 +1,10 @@
+[Unit]
+Description=o-canonhit.timer canon 消费闸周级统计拍（周一 09:00——零命中30d canon 条目清单，O-70790）
+
+[Timer]
+OnCalendar=Mon *-*-* 09:00:00
+Persistent=true
+Unit=o-canonhit.service
+
+[Install]
+WantedBy=timers.target

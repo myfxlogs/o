@@ -20,8 +20,7 @@ import (
 // hungerSensor 饥饿感知缝（T-0378——签名对形 hunger.Sensor；桩测覆写锚）。
 // T-0384：ProbeFamilies 族级沉默探针同缝入拍（Detect 同槽省协程）。
 // T-0385：MineLessons 教训矿工同缝——独立 minerLoop 12h 慢拍槽。
-// T-0392：ProbeLegCoverage 腿-行情覆盖探针同缝——探针族同槽入拍。
-// T-0394：ProbeDeps 依赖对活性枚举探针同缝——探针族同槽入拍。
+// T-0392/T-0394：ProbeLegCoverage 腿-行情覆盖+ProbeDeps 依赖对活性枚举探针同缝——探针族同槽入拍。
 // T-0410：ProbeFeedStale 日历 feed 死闸同缝——探针族同槽入拍。
 // 工单#25803：ProbeDeployWatch deploy_watch 心跳看门狗同缝——同款隔离位。
 type hungerSensor interface {
@@ -54,6 +53,7 @@ type hungerSensor interface {
 	ProbeIntakeCap(ctx context.Context) error          // O-68300：WIP帽背压探针（在飞支>3→intake_freeze信号行——15min独立槽非本拍）
 	ProbeBtcResumeWatch(ctx context.Context) error     // O-70350：BTC决策点阈值升件探针（hedge.paused∧触价→升件——5min独立槽非本拍）
 	MineLessons(ctx context.Context) (int, error)
+	ReplayOrders(ctx context.Context) (*hunger.ReplayReport, error) // O-70780：历史单复盘（判错→教训 pending——24h 独立槽非本拍）
 }
 
 // opsChainVerifier 验链缝（T-0386——ops_event 防篡改账验链拍挂饥饿同槽；
@@ -255,8 +255,9 @@ func (r *Runner) hungerTick(ctx context.Context) {
 		log.Printf("[lifecycle] hungertick 派发超龄哨探针败: %v", err)
 		r.hungerEscalate(ctx, "dispstale_probe", err)
 	}
-	// 工单O-70600 订单归因守望同槽（同款败情隔离位——cutoff后开/平侧
-	// 归因缺席→reason_missing升件；「落地≠生效」机械验收，前史豁免不追溯）。
+	// 工单O-70600 订单归因守望同槽（同款败情隔离位——fin_position
+	// cutoff后开/平侧归因缺席→reason_missing升件归唤知；「落地≠
+	// 生效」验收机械化，前史豁免不追溯）。
 	if err := r.sensor.ProbePositionAttr(ctx); err != nil {
 		log.Printf("[lifecycle] hungertick 归因守望探针败: %v", err)
 		r.hungerEscalate(ctx, "posattr_probe", err)
@@ -290,9 +291,9 @@ func (r *Runner) hungerTick(ctx context.Context) {
 func (r *Runner) hungerEscalate(ctx context.Context, phase string, cause error) {
 	prefix := "hungertick " + phase + " 败"
 	if _, err := r.pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)
-		SELECT $1,'升件',$2,$3,'写败','LIFECYCLE-HUNGER'
+		SELECT $1,ops_triage_event('写败','LIFECYCLE-HUNGER',$3),$2,$3,'写败','LIFECYCLE-HUNGER'
 		WHERE NOT EXISTS (SELECT 1 FROM ops_event
-			WHERE event='升件' AND note LIKE $4 AND ts>now()-interval '24 hours')`,
+			WHERE event IN ('升件','候票','观测') AND note LIKE $4 AND ts>now()-interval '24 hours')`,
 		hungerSeat, hungerTicket, fmt.Sprintf("%s: %v", prefix, cause), prefix+"%"); err != nil {
 		log.Printf("[lifecycle] hungertick 自报行落败（结构性限度静默退）: %v（原败: %v）", err, cause)
 	}

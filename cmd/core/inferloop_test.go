@@ -82,7 +82,7 @@ func TestLessonConsumeCanonWait(t *testing.T) {
 	c.lessonConsume(ctx, dead)
 	var n int
 	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='learn_canon'
+		WHERE event IN ('升件','候票','观测') AND esc_class='learn_canon'
 		AND esc_scope='lesson:升件:断流:蒸馏 testdead'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestLessonConsumeStale(t *testing.T) {
 	c.lessonConsume(ctx, map[string]time.Time{})
 	var n int
 	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='learn_stale'
+		WHERE event IN ('升件','候票','观测') AND esc_class='learn_stale'
 		AND esc_scope='lesson:手感:oldslug'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestLessonConsumeStale(t *testing.T) {
 	c.lessonConsume(ctx, map[string]time.Time{})
 	var n2 int
 	_ = c.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='learn_stale'
+		WHERE event IN ('升件','候票','观测') AND esc_class='learn_stale'
 		AND esc_scope='lesson:手感:freshslug'`).Scan(&n2)
 	if n2 != 0 {
 		t.Fatalf("新鲜行不应 stale got %d", n2)

@@ -66,7 +66,7 @@ func TestAllocShadowBeatSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO md_equity_curve
-		(ts,venue,ccy,equity,src) VALUES($1,'okx','NAV',10000,'test')`,
+		(ts,venue,ccy,equity,src) VALUES($1,'ledger','USDT',10000,'report_daily')`,
 		day0); err != nil {
 		t.Fatal(err)
 	}

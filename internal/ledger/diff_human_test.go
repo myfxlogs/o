@@ -160,7 +160,7 @@ func TestEscalationNoteHeadIsHuman(t *testing.T) {
 	r.alertLedgerDiff(ctx, "", "okx", "USDT", 9477.46, 9544.69, 0.50, 70.92, 67.23, true, 0, 0, incidentParts(), nil)
 	var note string
 	if err := pool.QueryRow(ctx,
-		`SELECT note FROM ops_event WHERE event='升件' AND esc_scope='ledger_diff_okx_USDT'
+		`SELECT note FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_scope='ledger_diff_okx_USDT'
 		 ORDER BY id DESC LIMIT 1`).Scan(&note); err != nil {
 		t.Fatal(err)
 	}

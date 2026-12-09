@@ -62,7 +62,7 @@ func desklifeEscCount(t *testing.T, pool *pgxpool.Pool, class, scope string) int
 	t.Helper()
 	var n int
 	if err := pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_class=$1 AND esc_scope=$2`,
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_class=$1 AND esc_scope=$2`,
 		class, scope).Scan(&n); err != nil {
 		t.Fatal(err)
 	}

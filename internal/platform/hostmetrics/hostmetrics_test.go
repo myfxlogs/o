@@ -109,7 +109,7 @@ func TestRunUpsertFailEscalation(t *testing.T) {
 	defer cancel()
 	go Run(ctx, func() DB { return failHostDB{real: pool} }, "sg", "/", 5*time.Millisecond)
 	if !waitRow(t, pool, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='观测盲' AND esc_scope='HOSTMETRICS-SG'
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲' AND esc_scope='HOSTMETRICS-SG'
 		AND note LIKE '%连败%'`) {
 		t.Fatal("连败升件行未落——静默死病灶复现")
 	}
@@ -143,7 +143,7 @@ func TestProbeStaleEscalationOnRolledBackTs(t *testing.T) {
 	assertEscRows(t, pool, 1, "回拨停拍升件行未落")
 	var note string
 	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
-		WHERE event='升件' AND esc_scope='HOSTMETRICS-SG'`).Scan(&note); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='HOSTMETRICS-SG'`).Scan(&note); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(note, "停拍") || !strings.Contains(note, "ts=") {
@@ -163,7 +163,7 @@ func TestProbeStaleEscalationOnRolledBackTs(t *testing.T) {
 	}
 	assertEscRows(t, pool, 2, "零行史升件行未落")
 	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
-		WHERE event='升件' AND esc_scope='HOSTMETRICS-DEV'
+		WHERE event IN ('升件','候票','观测') AND esc_scope='HOSTMETRICS-DEV'
 		AND note LIKE '%零行史%'`).Scan(&note); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func assertEscRows(t *testing.T, pool *pgxpool.Pool, want int, msg string) {
 	t.Helper()
 	var n int
 	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope LIKE 'HOSTMETRICS-%'`).Scan(&n); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope LIKE 'HOSTMETRICS-%'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != want {

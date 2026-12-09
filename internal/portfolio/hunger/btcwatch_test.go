@@ -75,7 +75,7 @@ func btcEscRows(t *testing.T, pool *pgxpool.Pool) int {
 	t.Helper()
 	var n int
 	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='hedge.resume_watch'`).Scan(&n); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='hedge.resume_watch'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -132,7 +132,7 @@ func TestBtcWatchCrossUp(t *testing.T) {
 	}
 	var note string
 	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
-		WHERE event='升件' AND esc_scope='hedge.resume_watch'`).Scan(&note); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='hedge.resume_watch'`).Scan(&note); err != nil {
 		t.Fatal(err)
 	}
 	for _, frag := range []string{"上行触价", "60100", "60000", "裁决"} {
@@ -224,7 +224,7 @@ func TestBtcWatchDownCross(t *testing.T) {
 	}
 	var note string
 	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
-		WHERE event='升件' AND esc_scope='hedge.resume_watch' ORDER BY id DESC LIMIT 1`).Scan(&note); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='hedge.resume_watch' ORDER BY id DESC LIMIT 1`).Scan(&note); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(note, "下行破价") {
@@ -272,7 +272,7 @@ func TestBtcWatchSpotFallback(t *testing.T) {
 	}
 	var note string
 	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
-		WHERE event='升件' AND esc_scope='hedge.resume_watch'`).Scan(&note); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='hedge.resume_watch'`).Scan(&note); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(note, "inst=BTC-USDT ") {

@@ -450,7 +450,7 @@ func TestMatrixDeathGradientQuiet(t *testing.T) {
 	}
 	var escN int
 	if err := m.Pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='执行径演习' AND note LIKE '%'||$1||'%'`,
+		WHERE event IN ('升件','候票','观测') AND esc_class='执行径演习' AND note LIKE '%'||$1||'%'`,
 		res.CellKey).Scan(&escN); err != nil || escN != 0 {
 		t.Fatalf("death_gradient 闸活性拒误升件=%d want 0（抑音缺=病灶回潮） err=%v", escN, err)
 	}
@@ -473,7 +473,7 @@ func TestMatrixDeathGradientQuiet(t *testing.T) {
 		t.Fatalf("kill_switch 期演习应 fail+kill_switch 拒: %+v", res2)
 	}
 	if err := m.Pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='执行径演习' AND note LIKE '%'||$1||'%'`,
+		WHERE event IN ('升件','候票','观测') AND esc_class='执行径演习' AND note LIKE '%'||$1||'%'`,
 		res2.CellKey).Scan(&escN); err != nil || escN != 1 {
 		t.Fatalf("kill_switch 真病灶拒应升件=%d want 1（抑音误伤对照） err=%v", escN, err)
 	}

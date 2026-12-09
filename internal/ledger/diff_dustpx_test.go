@@ -56,7 +56,7 @@ func escNote(t *testing.T, ctx context.Context, pool *pgxpool.Pool, scope string
 	t.Helper()
 	var note string
 	err := pool.QueryRow(ctx, `SELECT note FROM ops_event
-		WHERE event='升件' AND esc_scope=$1 ORDER BY id DESC LIMIT 1`, scope).Scan(&note)
+		WHERE event IN ('升件','候票','观测') AND esc_scope=$1 ORDER BY id DESC LIMIT 1`, scope).Scan(&note)
 	if err != nil {
 		return ""
 	}

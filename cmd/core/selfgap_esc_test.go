@@ -30,7 +30,7 @@ func TestLearnGapEscCheck(t *testing.T) {
 	fireN := func() int {
 		var n int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE esc_scope='learn_gap' AND event='升件'`).Scan(&n); err != nil {
+			WHERE esc_scope='learn_gap' AND event IN ('升件','候票','观测')`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -112,7 +112,7 @@ func TestLearnGapEscCheckHot(t *testing.T) {
 	svc.learnGapEscCheck(ctx, deadSince)
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE esc_scope='learn_gap' AND event='升件'`).Scan(&n); err != nil || n != 1 {
+		WHERE esc_scope='learn_gap' AND event IN ('升件','候票','观测')`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("热带票未升件: n=%d err=%v", n, err)
 	}
 	if m := selfEscMeter.counts["唤知/learn_gap"]; m != 0 {
@@ -159,7 +159,7 @@ func TestLearnGapEscCheckTicketN(t *testing.T) {
 	svc.learnGapEscCheck(ctx, deadSince)
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE esc_scope='learn_gap' AND event='升件'`).Scan(&n); err != nil || n != 1 {
+		WHERE esc_scope='learn_gap' AND event IN ('升件','候票','观测')`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("滞票过阈未升件: n=%d err=%v", n, err)
 	}
 	if m := selfEscMeter.counts["唤知/learn_gap"]; m != 0 {
@@ -250,7 +250,7 @@ func TestLearnGapEscCheckActCloseSource(t *testing.T) {
 	svc.learnGapEscCheck(ctx, deadSince)
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE esc_scope='learn_gap' AND event='升件'`).Scan(&n); err != nil || n != 0 {
+		WHERE esc_scope='learn_gap' AND event IN ('升件','候票','观测')`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("五闭票误升件: n=%d err=%v", n, err)
 	}
 	if m := selfEscMeter.counts["唤知/learn_gap"]; m != 0 {
@@ -265,7 +265,7 @@ func TestLearnGapEscCheckActCloseSource(t *testing.T) {
 	}
 	svc.learnGapEscCheck(ctx, deadSince)
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE esc_scope='learn_gap' AND event='升件'`).Scan(&n); err != nil || n != 1 {
+		WHERE esc_scope='learn_gap' AND event IN ('升件','候票','观测')`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("真滞票漏检: n=%d err=%v", n, err)
 	}
 }

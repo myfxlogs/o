@@ -21,13 +21,13 @@ import (
 // clOrdId 缺载=无判别键保守跳过+rej 显形——漏记>双计（禁线：判别失败
 // 侧宁可漏记不可裸放）。判别读败上抛（与全 ingest 同律——源行已落档，
 // 重放 billId 幂等切面不重复写 cashflow=漏记方向安全）。
-func (i *Ingester) spotQuote(ctx context.Context, b Bill, ccy string, srcID int64, occurred time.Time) (int, error) {
+func (i *Ingester) spotQuote(ctx context.Context, q qer, b Bill, ccy string, srcID int64, occurred time.Time) (int, error) {
 	if b.ClOrdID == "" {
 		i.rej.Inc("clordid_missing")
 		return 0, nil
 	}
 	var covered bool
-	if err := i.pool.QueryRow(ctx, `SELECT EXISTS(
+	if err := q.QueryRow(ctx, `SELECT EXISTS(
 		SELECT 1 FROM fin_order_leg l
 		JOIN fin_cashflow c ON c.source_table='fin_order_leg' AND c.source_ref=l.id
 		WHERE l.venue='okx' AND l.cl_ord_id=$1)
@@ -37,7 +37,7 @@ func (i *Ingester) spotQuote(ctx context.Context, b Bill, ccy string, srcID int6
 	}
 	feeCovered := false
 	if b.Fee != 0 {
-		if err := i.pool.QueryRow(ctx, `SELECT EXISTS(
+		if err := q.QueryRow(ctx, `SELECT EXISTS(
 			SELECT 1 FROM fin_order_leg l
 			JOIN fin_cashflow c ON c.source_table='fin_order_leg' AND c.source_ref=l.id
 				AND c.kind='fee'
@@ -53,20 +53,22 @@ func (i *Ingester) spotQuote(ctx context.Context, b Bill, ccy string, srcID int6
 	n := 0
 	if !covered {
 		if kind != "" && gross != 0 {
-			if err := i.post(ctx, kind, gross, b, ccy, srcID, occurred); err != nil {
+			if err := i.post(ctx, q, kind, gross, b, ccy, srcID, occurred); err != nil {
 				return n, err
 			}
 			n++
 		}
-		if kind == "" { // 币对解不出=残差守恒兜底（净额真值不丢）
-			if err := i.post(ctx, "unmapped_bill", b.BalChg, b, ccy, srcID, occurred); err != nil {
+		if kind == "" && gross != 0 { // 币对解不出=残差守恒兜底——unmapped 只载
+			// 非费分量(gross);fee 腿独立判别入账,落全额 balChg=费双扣
+			// (O-81783 追加锚同根;covered=false⇒feeCovered 恒 false⇒fee 必补记)
+			if err := i.post(ctx, q, "unmapped_bill", gross, b, ccy, srcID, occurred); err != nil {
 				return n, err
 			}
 			n++
 		}
 	}
 	if b.Fee != 0 && !feeCovered { // 费腿独立判别——扣款币原生口径同 spotNative
-		if err := i.post(ctx, "fee", b.Fee, b, ccy, srcID, occurred); err != nil {
+		if err := i.post(ctx, q, "fee", b.Fee, b, ccy, srcID, occurred); err != nil {
 			return n, err
 		}
 		n++

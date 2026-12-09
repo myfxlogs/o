@@ -247,6 +247,16 @@ func (r *Runner) alertLedgerDiff(ctx context.Context, acct, venue, ccy string,
 	// 豁免小额——毙 visibility 治噪声=治聋）。幅度从史行 note「账实差
 	// $x.xx」机读段解析（新旧行同构——human/tail 双段同值首配即中）；
 	// 解析不出（非本位键异形/史行缺）=不带入带——fail-open 照火不静默。
+	// O-70820 同值差 24h 一火闸（重复告警设计病根修——同币种同值差
+	// ±1% 容差窗内只升一次，值变化才再升：静态疤不再每拍复烧唤知；
+	// 与 noiseFloor 滞回正交——滞回管「销案后带内振荡」、本闸管
+	// 「处置后同值复火」，OKB $24.90 连发实证案）。机读幅度同
+	// noiseFloorAmtRx 解析口径；解析不出=不带闸照火 fail-open。
+	if r.sameValueSuppress(ctx, scope, diffUSD) {
+		r.rej.Inc("diff_same_value")
+		log.Printf("[ledger] 对账差同值闸 %s diff=$%.2f 24h内同值已火——压火计数（值变才再升）", scope, diffUSD)
+		return
+	}
 	if r.noiseFloorSuppress(ctx, scope, diffUSD, tol) {
 		r.rej.Inc("diff_noise_floor")
 		log.Printf("[ledger] 对账差噪声滞回 %s/%s diff=$%.2f 未越史带——压火计数（增长越带才升）", venue, ccy, diffUSD)

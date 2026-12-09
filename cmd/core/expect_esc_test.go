@@ -29,7 +29,7 @@ func TestExpectProdEsc(t *testing.T) {
 
 	svc.expectProdEscCheck(ctx, deadSince)
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='预期产出' AND esc_scope='expect_self_state'`).Scan(&n); err != nil || n != 0 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='预期产出' AND esc_scope='expect_self_state'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("降级件竟升件 n=%d err=%v", n, err)
 	}
 	if selfEscMeter.counts["预期产出/expect_self_state"] != 1 {
@@ -84,7 +84,7 @@ func TestExpectProdDeployGrace(t *testing.T) {
 		t.Fatalf("宽免撤后真断供未计: %v", selfEscMeter.counts)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='预期产出'`).Scan(&n); err != nil || n != 0 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='预期产出'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("降级件竟升件 n=%d err=%v", n, err)
 	}
 }
@@ -110,7 +110,7 @@ func TestExpectProdHealthy(t *testing.T) {
 	svc.expectProdEscCheck(ctx, map[string]time.Time{})
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='预期产出'`).Scan(&n); err != nil || n != 0 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='预期产出'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("健康面假火 n=%d err=%v", n, err)
 	}
 	for k, v := range selfEscMeter.counts {

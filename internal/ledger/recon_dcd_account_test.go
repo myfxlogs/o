@@ -89,7 +89,7 @@ func TestReconDcdLockedAssetAccountSplit(t *testing.T) {
 	}
 	var escN int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='ledger_diff_okx_BTC'`).Scan(&escN); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='ledger_diff_okx_BTC'`).Scan(&escN); err != nil {
 		t.Fatal(err)
 	}
 	if escN != 0 {
@@ -110,7 +110,7 @@ func TestReconDcdLockedAssetAccountSplit(t *testing.T) {
 		t.Fatal("funding 挪走 0.0001BTC 阴测未报警——锁仓分量吞真差")
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='ledger_diff_okx_BTC'`).Scan(&escN); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='ledger_diff_okx_BTC'`).Scan(&escN); err != nil {
 		t.Fatal(err)
 	}
 	if escN == 0 {

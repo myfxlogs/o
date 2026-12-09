@@ -31,7 +31,7 @@ func closeoutEscCount(t *testing.T, pool *pgxpool.Pool) int {
 	t.Helper()
 	var n int
 	if err := pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND esc_scope=$1`,
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_scope=$1`,
 		closeoutEscScope).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestCloseoutProbeFires(t *testing.T) {
 	}
 	var note, cls string
 	if err := pool.QueryRow(context.Background(),
-		`SELECT note,esc_class FROM ops_event WHERE event='升件' AND esc_scope=$1`,
+		`SELECT note,esc_class FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_scope=$1`,
 		closeoutEscScope).Scan(&note, &cls); err != nil {
 		t.Fatal(err)
 	}

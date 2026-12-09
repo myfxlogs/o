@@ -220,15 +220,10 @@ func (h hedgeOpener) marginBookOpen(ctx context.Context, spec lifecycle.OpenSpec
 		return 0, err
 	}
 	defer tx.Rollback(ctx)
-	var execID int64
-	if err := tx.QueryRow(ctx, `INSERT INTO fin_execution(strategy_ref,decision_id,inst_id,notional_usd,state)
-		VALUES($1,$2,$3,$4,'legged') RETURNING id`,
-		spec.StrategyRef, decisionID, spotInst, notional).Scan(&execID); err != nil {
-		return 0, fmt.Errorf("execution 簿记: %w", err)
-	}
 	var posID int64
 	// O-70530 订单归因：开仓信号族码+入场判据载荷（margin-short 域补
 	// ccy/qty 判据件；读败降级 unattributed——归因面不阻钱径）。
+	// O-70600R：同码双写——fin_execution order 层+fin_position 仓层同源。
 	acode, akv, aerr := posreason.OpenAttribution(ctx, tx,
 		spec.StrategyRef, decisionID,
 		map[string]any{"direction": spec.Direction, "margin_ccy": ccy,
@@ -237,6 +232,12 @@ func (h hedgeOpener) marginBookOpen(ctx context.Context, spec lifecycle.OpenSpec
 		log.Printf("WARN [margin] 仓归因装配读败（降级 unattributed）: %v", aerr)
 	}
 	akvb, _ := json.Marshal(akv)
+	var execID int64
+	if err := tx.QueryRow(ctx, `INSERT INTO fin_execution(strategy_ref,decision_id,inst_id,notional_usd,state,reason_code,reason_kv)
+		VALUES($1,$2,$3,$4,'legged',$5,$6::jsonb) RETURNING id`,
+		spec.StrategyRef, decisionID, spotInst, notional, acode, string(akvb)).Scan(&execID); err != nil {
+		return 0, fmt.Errorf("execution 簿记: %w", err)
+	}
 	if err := tx.QueryRow(ctx, `INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,delta_neutral,reason_code,reason_kv)
 		VALUES($1,$2,$3,$4,false,$5,$6::jsonb) RETURNING id`,
 		execID, spec.StrategyRef, spotInst, notional, acode, string(akvb)).Scan(&posID); err != nil {

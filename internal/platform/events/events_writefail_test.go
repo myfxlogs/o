@@ -59,7 +59,7 @@ func TestListenLoopChanBeatFailEscalates(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='写败' AND esc_scope=$1`,
+		WHERE event IN ('升件','候票','观测') AND esc_class='写败' AND esc_scope=$1`,
 		"EVENT-BEAT/"+name).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestListenLoopChanBeatFailNoPoolSilent(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope=$1`, "EVENT-BEAT/"+name).Scan(&n); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope=$1`, "EVENT-BEAT/"+name).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {

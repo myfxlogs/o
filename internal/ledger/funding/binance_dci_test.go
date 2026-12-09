@@ -289,7 +289,7 @@ func TestDCISettleStuckEsc(t *testing.T) {
 	}
 	var esc int
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='dci_settle_stuck'
+		WHERE event IN ('升件','候票','观测') AND esc_class='dci_settle_stuck'
 		AND esc_scope='bnd-dci-18550001'`).Scan(&esc)
 	if esc != 1 {
 		t.Fatalf("滞留>24h 应升件恰一次: %d", esc)
@@ -298,7 +298,7 @@ func TestDCISettleStuckEsc(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='dci_settle_stuck'
+		WHERE event IN ('升件','候票','观测') AND esc_class='dci_settle_stuck'
 		AND esc_scope='bnd-dci-18550001'`).Scan(&esc)
 	if esc != 1 {
 		t.Fatalf("同 scope 未销不重升: %d", esc)

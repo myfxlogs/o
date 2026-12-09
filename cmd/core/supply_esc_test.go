@@ -32,7 +32,7 @@ func TestTicketScopeSuppress(t *testing.T) {
 	cnt := func() int {
 		var n int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE event='升件' AND esc_scope='t_sup_scope'`).Scan(&n); err != nil {
+			WHERE event IN ('升件','候票','观测') AND esc_scope='t_sup_scope'`).Scan(&n); err != nil {
 			t.Fatalf("cnt: %v", err)
 		}
 		return n
@@ -40,7 +40,7 @@ func TestTicketScopeSuppress(t *testing.T) {
 	closeEsc := func() {
 		var id int64
 		if err := pool.QueryRow(ctx, `SELECT max(id) FROM ops_event
-			WHERE event='升件' AND esc_scope='t_sup_scope'`).Scan(&id); err != nil {
+			WHERE event IN ('升件','候票','观测') AND esc_scope='t_sup_scope'`).Scan(&id); err != nil {
 			t.Fatalf("esc id: %v", err)
 		}
 		if _, err := pool.Exec(ctx, `INSERT INTO ops_event(seat,event,note)
@@ -120,7 +120,7 @@ func TestTicketScopeCitationNotClose(t *testing.T) {
 	cnt := func() int {
 		var n int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE event='升件' AND esc_scope='t_cite'`).Scan(&n); err != nil {
+			WHERE event IN ('升件','候票','观测') AND esc_scope='t_cite'`).Scan(&n); err != nil {
 			t.Fatalf("cnt: %v", err)
 		}
 		return n
@@ -189,7 +189,7 @@ func TestLessonBacklogEsc(t *testing.T) {
 	}
 	svc.lessonBacklogEscCheck(ctx, deadSince)
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='唤知' AND esc_scope='lesson_backlog'`).Scan(&n); err != nil || n != 0 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='唤知' AND esc_scope='lesson_backlog'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("降级件竟升件 n=%d err=%v", n, err)
 	}
 	if selfEscMeter.counts["唤知/lesson_backlog"] != 1 {

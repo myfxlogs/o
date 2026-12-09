@@ -67,7 +67,7 @@ func seedPosAttr(t *testing.T, pool *pgxpool.Pool, inst string, openedAt time.Ti
 func posAttrEscRows(t *testing.T, pool *pgxpool.Pool) []string {
 	t.Helper()
 	rows, err := pool.Query(context.Background(),
-		`SELECT note FROM ops_event WHERE event='升件'
+		`SELECT note FROM ops_event WHERE event IN ('升件','候票','观测')
 		 AND esc_class='订单归因' AND esc_scope='reason_missing' ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)

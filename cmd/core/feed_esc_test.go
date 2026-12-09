@@ -27,12 +27,12 @@ func TestFeedEscLifecycle(t *testing.T) {
 	svc.escalateUnresolved(ctx, "断流", "t_dead", "", "面断流 t_dead：零行——超阈。t_fix")
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='断流' AND esc_scope='t_dead'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='断流' AND esc_scope='t_dead'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("升件 n=%d err=%v", n, err)
 	}
 	svc.escalateUnresolved(ctx, "断流", "t_dead", "", "重报") // 未销重报不暴
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='t_dead'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='t_dead'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("去重 n=%d err=%v", n, err)
 	}
 	svc.recoverNote(ctx, "断流", "t_dead", time.Now().Add(-10*time.Minute))
@@ -68,7 +68,7 @@ func TestEscRefractory(t *testing.T) {
 	escN := func(scope string) int {
 		var n int
 		_ = pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE event='升件' AND esc_class='断流' AND esc_scope=$1`, scope).Scan(&n)
+			WHERE event IN ('升件','候票','观测') AND esc_class='断流' AND esc_scope=$1`, scope).Scan(&n)
 		return n
 	}
 	cite := func(scope string) { // 恢复行携升件#id 引证=销案语义（抑撤复验触发面）
@@ -125,7 +125,7 @@ func TestFeedEscDeployGrace(t *testing.T) {
 	escN := func() int {
 		var n int
 		_ = pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE event='升件' AND esc_class='断流' AND esc_scope='MT5 桥行情'`).Scan(&n)
+			WHERE event IN ('升件','候票','观测') AND esc_class='断流' AND esc_scope='MT5 桥行情'`).Scan(&n)
 		return n
 	}
 	// 窗内部署（3min 前 rc=0 < 10min grace）→本拍不判不升。
@@ -168,7 +168,7 @@ func TestEscValueFingerprint(t *testing.T) {
 	cnt := func() int {
 		var n int
 		_ = pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE event='升件' AND esc_scope='t_fp'`).Scan(&n)
+			WHERE event IN ('升件','候票','观测') AND esc_scope='t_fp'`).Scan(&n)
 		return n
 	}
 	svc.escalateUnresolved(ctx, "计量", "t_fp", "28", "利用率28%")
@@ -227,7 +227,7 @@ func TestReconEscAmbiguousLegs(t *testing.T) {
 	svc.reconEscCheck(ctx, deadSince)
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='对账' AND esc_scope='ambiguous_legs'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='对账' AND esc_scope='ambiguous_legs'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("升件 n=%d err=%v", n, err)
 	}
 	var escID int64
@@ -266,7 +266,7 @@ func TestReconEscAmbiguousLegs(t *testing.T) {
 	}
 	svc.reconEscCheck(ctx, deadSince)
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='ambiguous_legs'`).Scan(&n); err != nil || n != 2 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='ambiguous_legs'`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("新批重升 n=%d", n)
 	}
 }
@@ -292,7 +292,7 @@ func TestCognitionEsc(t *testing.T) {
 	svc.cognitionEscCheck(ctx, deadSince, nil)
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='唤知' AND esc_scope='cognition_dead'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='唤知' AND esc_scope='cognition_dead'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("唤知死升件 n=%d err=%v", n, err)
 	}
 	// 处置行落地→唤知面复绿（t_open 未决仍在,恢复语义只看处置行新鲜度）
@@ -331,7 +331,7 @@ func TestDataGapEsc(t *testing.T) {
 	svc.dataGapEscCheck(ctx, deadSince)
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='数据缺' AND esc_scope='data_gap_t_missing'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='数据缺' AND esc_scope='data_gap_t_missing'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("升件 n=%d err=%v", n, err)
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM fin_opp_eval WHERE inst_id LIKE 'T-GAP%'`); err != nil {
@@ -786,7 +786,7 @@ func TestFeedEscCluster(t *testing.T) {
 	escN := func(scope string) int {
 		var n int
 		_ = pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE event='升件' AND esc_class='断流' AND esc_scope=$1`, scope).Scan(&n)
+			WHERE event IN ('升件','候票','观测') AND esc_class='断流' AND esc_scope=$1`, scope).Scan(&n)
 		return n
 	}
 	stale := func() {
@@ -824,7 +824,7 @@ func TestFeedEscCluster(t *testing.T) {
 	}
 	var note string
 	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
-		WHERE event='升件' AND esc_scope='OKX公共WS簇'`).Scan(&note); err != nil ||
+		WHERE event IN ('升件','候票','观测') AND esc_scope='OKX公共WS簇'`).Scan(&note); err != nil ||
 		!strings.Contains(note, "同死面 2/4") || !strings.Contains(note, "okxws WS 行情") ||
 		!strings.Contains(note, "买五档 depth5") {
 		t.Fatalf("簇升件 note 缺同死面载: %q err=%v", note, err)
@@ -838,7 +838,7 @@ func TestFeedEscCluster(t *testing.T) {
 	fresh()
 	var escID int64
 	_ = pool.QueryRow(ctx, `SELECT id FROM ops_event
-		WHERE event='升件' AND esc_scope='OKX公共WS簇'`).Scan(&escID)
+		WHERE event IN ('升件','候票','观测') AND esc_scope='OKX公共WS簇'`).Scan(&escID)
 	svc.feedEscCheck(ctx, deadSince)
 	var rec string
 	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
@@ -893,7 +893,7 @@ func TestFeedEscMT5ProfitFlat(t *testing.T) {
 	escN := func() int {
 		var n int
 		_ = pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE event='升件' AND esc_class='断流' AND esc_scope='MT5 利润流'`).Scan(&n)
+			WHERE event IN ('升件','候票','观测') AND esc_class='断流' AND esc_scope='MT5 利润流'`).Scan(&n)
 		return n
 	}
 	// 产线形 upsert（collector 同键 ON CONFLICT 径—— venue+channel+ccy+inst_id

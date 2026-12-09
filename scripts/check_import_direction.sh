@@ -422,6 +422,17 @@ internal/research/newsguard -> internal/platform/escpost
 # ops_event 事实账——同键幂等 upsert+60d 保留窗，平台层单源）。
 internal/research/eventcal -> internal/platform/probeinfo
 internal/research/newsguard -> internal/platform/probeinfo
+# O-70700：币量守成观测臂——venue快照vs账本{ccy:qty}对拍+成本缺失币
+# 异动告警。escpost 唯一升件写径（mktstruct/newsguard 同钦定单源）；
+# ledger 边=ReconSets 三组件（parked/dcdBase/nativeBase）同源消费
+# 禁第二副本漂移——反向枚举观测面读账不改账，非钱径环入。
+internal/research/qtywatch -> internal/platform/config
+internal/research/qtywatch -> internal/platform/notify
+internal/research/qtywatch -> internal/platform/rejects
+internal/research/qtywatch -> internal/platform/roster
+internal/research/qtywatch -> internal/platform/escpost
+internal/research/qtywatch -> internal/platform/legset
+internal/research/qtywatch -> internal/ledger
 EOF
 )
 

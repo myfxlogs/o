@@ -199,6 +199,10 @@ bg_watchdog >/dev/null 2>&1
 grep -q "breakglass_freq" "$T/esc.log" && grep -q "breakglass_reflex_freq" "$T/esc.log" \
   && ok "频率双探针升件" || bad "频率探针缺"
 grep -q "breakglass_gauge" "$T/inserts.log" && ok "频率量表行落账" || bad "量表行缺"
+# O-84363 口径锚：频率探针=案数合并非 raw 行数——n30 查询须含
+# GROUP BY(靶,小时桶)（raw count 回退=同靶写放大误报滥用复发）
+grep -q "GROUP BY substring(note from '靶=" "$HERE/breakglass_lib.sh" \
+  && ok "频率案数口径锚" || bad "频率探针回退 raw count"
 
 echo "== ⑤ push 授权链 =="
 door 401 待审席 "$NOW" "sha:bbbb" "直推,戳" "$DUR"
@@ -212,7 +216,10 @@ door 403 待审席 "$NOW" "sha:$SHA" "直推,戳" "$DUR"
 ( cd "$T" && bash "$HERE/breakglass_push.sh" sha "$SHA" ) >/dev/null 2>&1
 grep -q "急诊回滚包" "$T/inserts.log" && grep -q "急诊执行" "$T/inserts.log" \
   && ok "sha径回滚包+执行行在案" || bad "sha径落账缺"
-grep -q "gitpush" "$T/push.log" && ok "直推执行" || bad "直推未执行"
+# O-83535 吞参锚：推送命令实收参必须=origin + <授权sha>:master——
+# bash -c 吞参回退则桩实收零参（缺省 HEAD:master=推错对象）
+grep -q "gitpush origin $SHA:master" "$T/push.log" \
+  && ok "直推执行(授权sha refspec实达)" || bad "直推未执行/吞参回退"
 grep -q "403" "$T/verify.log" 2>/dev/null && ok "verify 唤起" || bad "verify 未唤"
 cat > "$T/pack.txt" <<PK
 破门#403 回滚包 kind=sha 靶=sha:$SHA 前态=aaaabbbbccccddddeeeeffff0000111122223333——回滚径=ssh stub-sg 'cd /opt/o && docker compose up -d o-core'

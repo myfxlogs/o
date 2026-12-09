@@ -33,14 +33,19 @@ const (
 	shapeGateTicket = ""
 )
 
-// shapeGateNav 本金总额线读面（md_equity_curve NAV 现值——48h 鲜度窗同
+// shapeGateNav 本金总额线读面（md_equity_curve 稳定币量分母——48h 鲜度窗同
 // guard.dirline 口径；读败/无行/非正=0 返——判据缺 fail-closed 由判词
 // 件裁，断供病灶归 nav_stale 探不在本闸职）。
 func (r *Runner) shapeGateNav(ctx context.Context) float64 {
 	var nav float64
-	if err := r.pool.QueryRow(ctx, `SELECT equity FROM md_equity_curve
-		WHERE ccy='NAV' AND ts>now()-interval '48 hours'
-		ORDER BY ts DESC LIMIT 1`).Scan(&nav); err != nil {
+	// O-70660：判决分母=稳定币量（业主裁 Q2）——ledger|report_daily
+	// 按币簿记行稳定币种和；ccy='NAV' USD 聚合退居展示面。
+	if err := r.pool.QueryRow(ctx, `SELECT COALESCE(sum(eq),0) FROM (
+		SELECT DISTINCT ON (ccy) equity AS eq FROM md_equity_curve
+		WHERE venue='ledger' AND src='report_daily'
+		  AND ccy IN ('USDT','USDC','USD')
+		  AND ts>now()-interval '48 hours'
+		ORDER BY ccy, ts DESC) t`).Scan(&nav); err != nil {
 		return 0
 	}
 	return nav

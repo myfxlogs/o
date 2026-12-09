@@ -24,6 +24,7 @@ git init -q "$T/repo" && cd "$T/repo"
 git remote add origin "$T/origin.git"
 mkdir -p scripts/cognition scripts deploy docs
 echo '#!/usr/bin/env bash
+echo "BOOTSTRAP $(git rev-parse HEAD)" >> "${BOOTSTRAP_LOG:-/dev/null}"
 [ "${LP_BOOTSTRAP_DIRTY:-0}" = "1" ] && echo leftover > bootstrap_leftover.txt
 exit 0' > scripts/bootstrap_worktree.sh
 # O-70550⑯验前预检面——夹具须带判官同构件：check_immune 桩（LP_IMMUNE_FAIL
@@ -43,6 +44,7 @@ esac
 cd "$LP_REPO_DIR" && git push origin "$2"' > scripts/lp_push_stub.sh
 echo '#!/usr/bin/env bash
 echo "DEPLOY $1" >> "${DEPLOY_LOG:-/dev/null}"
+[ "${LP_DEPLOY_CLEAN:-0}" = "1" ] && echo "[deploy_image] 谱系证空——镜像面零重建 sha=$1（桩）"
 exit ${LP_DEPLOY_RC:-0}' > scripts/lp_deploy_stub.sh
 echo '态势页 base' > docs/态势.md
 echo base > f.txt && git add -A && git commit -qm base
@@ -148,14 +150,14 @@ chmod +x "$T/bin/lsremote_stub.sh"
 run_lp() { # → 全链 env 注入跑 landpipe（参数=$1票 $2sha 余参直通；--digest 亦走此径）
 	LP_BIND="${LP_BIND:-}" LP_REVIEW="${LP_REVIEW:-}" \
 	LP_CA_MODE="${LP_CA_MODE:-stamp}" LP_PUSH_MODE="${LP_PUSH_MODE:-real}" \
-	LP_DEPLOY_RC="${LP_DEPLOY_RC:-0}" LP_REPO_DIR="$T/repo" \
+	LP_DEPLOY_RC="${LP_DEPLOY_RC:-0}" LP_DEPLOY_CLEAN="${LP_DEPLOY_CLEAN:-0}" LP_REPO_DIR="$T/repo" \
 	LP_TICKET="$LP_TICKET" LP_CA_DRIFT="${LP_CA_DRIFT:-}" \
 	LP_CA_DRIFT_FILE="${LP_CA_DRIFT_FILE:-}" \
 	LP_BOOTSTRAP_DIRTY="${LP_BOOTSTRAP_DIRTY:-0}" LP_IMMUNE_FAIL="${LP_IMMUNE_FAIL:-0}" \
 	LP_DIGEST_CAND="${LP_DIGEST_CAND:-}" LP_DIGEST_ATT="${LP_DIGEST_ATT:-0|0}" \
 	LP_DIGEST_LAST="${LP_DIGEST_LAST:-}" LP_DIGEST_REVIEW="${LP_DIGEST_REVIEW:-}" \
 	PSQL_LOG="$T/psql.log" PSQL_INSERTS="$T/inserts.log" \
-	PUSH_LOG="$T/push.log" DEPLOY_LOG="$T/deploy.log" CA_LOG="$T/ca.log" \
+	PUSH_LOG="$T/push.log" DEPLOY_LOG="$T/deploy.log" CA_LOG="$T/ca.log" BOOTSTRAP_LOG="$T/bootstrap.log" \
 	DRIFT_LOG="$T/drift.log" \
 	ESC_LOG="$T/esc.log" SSH_STUB_RESP="$T/ssh.resp" \
 	REPORT_ENV_FILE="$T/env" OPS_ESC_ENV_FILE="$T/env" \
@@ -200,6 +202,20 @@ grep -q "落成 支=$BR 尖=$SHA merge=$SHA" "$T/inserts.log" && ok "落成行�
 grep -q "DEPLOY $SHA" "$T/deploy.log" && ok "deploy_at_sha 显式 sha 实参" || { bad "deploy 实参缺"; cat "$T/deploy.log"; }
 for s in bind sync verify review push book deploy; do res | grep -q "step=$s state=ok" && ok "分步行 $s" || bad "分步行 $s 缺"; done
 res | grep -q 'step=start' && ok "result 起手行在案(状态物化)" || bad "result 起手缺"
+
+# ══ 案②b O-70730 证空跳径——deploy_image 谱系证空→deploy=clean-skip 不冒充换件 ══
+LP_TICKET=O-90043; BR=fix/90043-cleanskip; SHA=$(mk_branch "$BR" w43.txt branch43)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"
+printf 'o-core:%s|healthy\n' "deadbeef0000" > "$T/ssh.resp" # 谱系证空径不该消费对拍——错值也过=跳验证实
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"
+OUT=$(LP_DEPLOY_CLEAN=1 run_lp "$LP_TICKET" "$SHA")
+RC=$?
+[ "$RC" = 0 ] && ok "证空跳径 rc0" || { bad "证空跳径 rc=$RC"; echo "$OUT"; }
+res | grep -q 'verdict=landed.*deploy=clean-skip' && ok "终态 deploy=clean-skip 如实" || { bad "终态缺 clean-skip"; res; }
+res | grep -q 'step=deploy state=clean-skip' && ok "分步行 deploy clean-skip" || bad "分步行 clean-skip 缺"
+# O-70730 合批：deploy 实参=origin/master 最新尖（本案与上案分叉→M=merge
+# commit 非收口sha——实参应=推后 master_of 而非 SHA_IN）
+grep -q "DEPLOY $(master_of)" "$T/deploy.log" && ok "deploy_at_sha 实参=master尖" || { bad "deploy 实参缺/非尖"; cat "$T/deploy.log"; }
 
 # ══ 案③ WOUND① .mode-only 假戳→拒合零推送零簿记 ══
 LP_TICKET=O-90042; BR=fix/90042-fakestamp; SHA=$(mk_branch "$BR" w42.txt branch42)
@@ -477,6 +493,32 @@ OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
 	&& ok "免疫trailer预检秒拒 rc=$RC" || { bad "免疫未预检拦"; echo "$OUT"; res; }
 [ ! -s "$T/ca.log" ] && ok "免疫缺零 check_all 白烧" || { bad "免疫缺仍烧验证"; cat "$T/ca.log"; }
 LP_IMMUNE_FAIL=0
+
+# ══ 案㉓a O-84361 postmerge gen stale——初 sync 合并后重生 bootstrap ══
+# 支尖 BASE 落后 origin/master，初 sync 必产 merge commit；bootstrap 面
+# 首跑须钉支尖 SHA、次跑须钉合并尖 M——缺次跑则 verify 用支尖陈 gen。
+LP_TICKET=O-90065; BR=fix/90065-postmerge-gen; SHA=$(mk_branch "$BR" w65.txt branch65)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_CA_MODE=stamp; LP_PUSH_MODE=real
+LP_CA_DRIFT=; LP_CA_DRIFT_FILE=
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/ca.log"; : > "$T/bootstrap.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA" --no-deploy); RC=$?
+M65=$(res | sed -n 's/.*verdict=landed sha=[0-9a-f]* merge=\([0-9a-f]*\).*/\1/p')
+[ "$RC" = 0 ] && [ -n "$M65" ] && [ "$M65" != "$SHA" ] && ok "postmerge 初sync落成 M65=${M65:0:9}" || { bad "postmerge 初sync链败 rc=$RC M65=$M65"; echo "$OUT"; res; }
+[ "$(grep -c '^BOOTSTRAP ' "$T/bootstrap.log")" = "2" ] && ok "初sync后bootstrap重生=2跑" || { bad "初sync bootstrap跑数≠2"; cat "$T/bootstrap.log"; }
+[ "$(sed -n '1s/^BOOTSTRAP //p' "$T/bootstrap.log")" = "$SHA" ] && ok "bootstrap首跑钉支尖" || bad "bootstrap首跑sha错"
+[ "$(sed -n '2s/^BOOTSTRAP //p' "$T/bootstrap.log")" = "$M65" ] && ok "bootstrap次跑钉合并尖" || { bad "bootstrap次跑未钉M"; cat "$T/bootstrap.log"; }
+
+# ══ 案㉓b O-84361 postmerge gen stale——末刻resync 合并后亦重生 bootstrap ══
+LP_TICKET=O-90066; BR=fix/90066-resync-gen; SHA=$(mk_branch "$BR" w66.txt branch66)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_CA_MODE=stamp; LP_PUSH_MODE=real
+LP_CA_DRIFT=code LP_CA_DRIFT_FILE=drift_code_84361.go
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/ca.log"; : > "$T/bootstrap.log"; : > "$T/drift.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA" --no-deploy); RC=$?
+M66=$(res | sed -n 's/.*verdict=landed sha=[0-9a-f]* merge=\([0-9a-f]*\).*/\1/p')
+[ "$RC" = 0 ] && [ -n "$M66" ] && ok "postmerge resync落成 M66=${M66:0:9}" || { bad "postmerge resync链败 rc=$RC M66=$M66"; echo "$OUT"; res; }
+[ "$(grep -c '^BOOTSTRAP ' "$T/bootstrap.log")" = "3" ] && ok "resync后bootstrap重生=3跑" || { bad "resync bootstrap跑数≠3"; cat "$T/bootstrap.log"; }
+[ "$(sed -n '3s/^BOOTSTRAP //p' "$T/bootstrap.log")" = "$M66" ] && ok "bootstrap末跑钉resync合并尖" || { bad "bootstrap末跑未钉M"; cat "$T/bootstrap.log"; }
+LP_CA_DRIFT=; LP_CA_DRIFT_FILE=
 
 # ══ 案㉓ O-70550⑰ digest·dry-run——候选齐但不落地不写 spawn ══
 LP_TICKET=""; LP_BIND=""; LP_REVIEW=""

@@ -156,7 +156,7 @@ func TestMacroRemindPushFailRetries(t *testing.T) {
 		t.Fatalf("推败不应落提醒锚（送达才记账）: %d", n)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='NOTIFY-MACRO-REMIND'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='NOTIFY-MACRO-REMIND'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("推败自报升件行应=1: %d", n)
 	}
 	// 败愈重拍=补推+落锚

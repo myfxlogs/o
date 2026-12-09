@@ -93,7 +93,7 @@ func TestBooksEscFingerprintLegDiff(t *testing.T) {
 		t.Helper()
 		var n int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE event='升件' AND esc_scope='nav_residual'`).Scan(&n); err != nil || n != want {
+			WHERE event IN ('升件','候票','观测') AND esc_scope='nav_residual'`).Scan(&n); err != nil || n != want {
 			t.Fatalf("%s 升件数=%d err=%v 期 %d", tag, n, err, want)
 		}
 	}
@@ -104,7 +104,7 @@ func TestBooksEscFingerprintLegDiff(t *testing.T) {
 	var fp1 string
 	var escID int64
 	if err := pool.QueryRow(ctx, `SELECT id,note FROM ops_event
-		WHERE event='升件' AND esc_scope='nav_residual' ORDER BY id DESC LIMIT 1`).
+		WHERE event IN ('升件','候票','观测') AND esc_scope='nav_residual' ORDER BY id DESC LIMIT 1`).
 		Scan(&escID, &fp1); err != nil || !strings.HasPrefix(fp1, "v=legs:-okx/USDT ") {
 		t.Fatalf("指纹应=腿差签名 note=%.80q err=%v", fp1, err)
 	}

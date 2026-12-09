@@ -56,6 +56,12 @@ type VenueAPI interface {
 	SavingsBalance(ctx context.Context) (json.RawMessage, error)
 	AssetTransfer(ctx context.Context, ccy string, amt float64, from, to string) (clTID, transID string, err error)
 	AssetTransferState(ctx context.Context, ccy, clTID string) (string, error)
+	// O-70630 BTC 臂备付现读缝（funding/trading 户逐币可用余——
+	// okxexec.Client 同签名实现直挂；crypto 锁仓币无 Savings 面
+	// 备付判据只能走户余额）。FundingAvail 兼作 O-81783 赎回到账
+	// 实读（OKX /asset/balances 适配）。
+	FundingAvail(ctx context.Context, ccy string) (float64, error)
+	TradingAvailBal(ctx context.Context, ccy string) (float64, error)
 }
 
 // Worker 配管在岗体（rateFn 可注入=测试面；api 缺席=仅现率采集在岗；
@@ -98,6 +104,10 @@ type Worker struct {
 	// 全局时点制——轮换后同因键退避失效，venue 负载上限独立成立）。
 	t2open          func(ctx context.Context, s Tier2Spec) (int64, error)
 	lastTier2FailAt time.Time
+	// redeemSettleWait/redeemSettlePoll 赎回到账轮询窗（生产默认 90s/500ms；
+	// 测试注入短窗——异步部分到账不得按发起额盲转）。
+	redeemSettleWait time.Duration
+	redeemSettlePoll time.Duration
 	// O-70570 tier2 开仓败产品冷却表（productID→败时点）——确定性挑选
 	// 首个可行者语义下，venue 恒拒产品（52927 无报价等）占位首候选
 	// 空转饿死其余可报价候选；败后冷却窗内滤出候选让位次优。
@@ -111,7 +121,8 @@ type Worker struct {
 // NewWorker 装配（api 未挂接=现率采集岗；AttachVenue 后停泊钱动上岗）。
 func NewWorker(pool *pgxpool.Pool, cfg *config.Client) *Worker {
 	return &Worker{pool: pool, cfg: cfg, venue: defaultVenue, ccy: defaultCcy,
-		haltStaleAfter: 24 * time.Hour,
+		haltStaleAfter:   24 * time.Hour,
+		redeemSettleWait: 90 * time.Second, redeemSettlePoll: 500 * time.Millisecond,
 		rej: rejects.New("earn", "rate_fetch_failed", "rate_parse_failed", "missing_param",
 			"idle_missing", "idle_fund_missing", "sweep_skip_inflight", "sweep_busy", "sweep_backoff", "venue_absent",
 			"deposit_failed", "transfer_ambiguous", "compensation_failed", "auto_purchase_off",
@@ -122,7 +133,9 @@ func NewWorker(pool *pgxpool.Pool, cfg *config.Client) *Worker {
 			"sweep_position_cover", "cover_read_fail",
 			"clearer_absent", "gross_fallback",
 			"tier2_disabled", "tier2_config_missing", "tier2_balance_read_fail",
-			"tier2_read_fail", "tier2_backoff", "tier2_open_failed"),
+			"tier2_read_fail", "tier2_backoff", "tier2_open_failed",
+			"tier2_btc_disabled", "tier2_btc_config_missing", "tier2_btc_balance_read_fail",
+			"tier2_btc_read_fail", "tier2_btc_spot_missing", "redeem_inflight"),
 		rateFn: func(ctx context.Context) (okxexec.RateSummary, error) {
 			return okxexec.LendingRateSummary(ctx, defaultCcy)
 		}}
@@ -174,7 +187,10 @@ func (w *Worker) scan(ctx context.Context) error {
 	if err := w.sweepResidual(ctx); err != nil {
 		return err
 	}
-	return w.tier2Yield(ctx) // O-70470：分层停泊 tier2 收益层末拍（让位不连坐）
+	if err := w.tier2Yield(ctx); err != nil { // O-70470：分层停泊 tier2 收益层末拍（让位不连坐）
+		return err
+	}
+	return w.tier2BtcYield(ctx) // O-70630：BTC 本位 tier2-C 臂末拍（同让位律）
 }
 
 // pollRate 现率采样→md_earn_rate 事实行（append-only；采不到=计数不入假值）。

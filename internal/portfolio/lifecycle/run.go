@@ -25,8 +25,7 @@ var critKeys = []string{
 	"invest.paper.notional_usd",
 }
 
-// Runner 命官岗：提案→paper 开户→虚拟结算→判据晋升→live 开仓消费（T-0050）
-// +饥饿感知拍（T-0378——T-0376 自治环末件入岗）。
+// Runner 命官岗：提案→paper 开户→虚拟结算→判据晋升→live 开仓消费（T-0050）+饥饿感知拍（T-0378——T-0376 自治环末件入岗）。
 type Runner struct {
 	pool          *pgxpool.Pool
 	denyAt        map[int64]time.Time // T-0136 ③拒放冷窗（策略→最近拒放戳）
@@ -67,6 +66,7 @@ func (r *Runner) Run(ctx context.Context, errc chan<- error) {
 	go roster.BeatLoop(ctx, r.pool, "命官", 30*time.Second, errc)
 	go r.hungerLoop(ctx)         // T-0378：饥饿感知拍（BeatLoop 同款 ctx 界内协程——非野径）
 	go r.minerLoop(ctx)          // T-0385：教训矿工拍（同正径——12h 慢拍独立槽）
+	go r.replayLoop(ctx)         // O-70780：历史单复盘拍（同正径——24h 日级慢拍独立槽）
 	go r.paramIntakeLoop(ctx)    // #23296：裁定参数包进气道拍（同正径——5min 慢拍独立槽）
 	go r.riskunitShadowLoop(ctx) // O-54602：风险单位 shadow 旁路拍（同正径——60min 慢拍独立槽）
 	go r.intakeCapLoop(ctx)      // O-68300：WIP帽背压探针拍（同正径——15min 慢拍独立槽）

@@ -35,7 +35,7 @@ func escNote(t *testing.T, pool *pgxpool.Pool, like string) string {
 	t.Helper()
 	var n string
 	if err := pool.QueryRow(context.Background(),
-		`SELECT note FROM ops_event WHERE event='升件' AND note LIKE $1
+		`SELECT note FROM ops_event WHERE event IN ('升件','候票','观测') AND note LIKE $1
 		 ORDER BY id DESC LIMIT 1`, like).Scan(&n); err != nil {
 		return ""
 	}
@@ -61,7 +61,7 @@ func TestCanaryPlantsSeed(t *testing.T) {
 	}
 	var cls, scope string
 	if err := pool.QueryRow(ctx,
-		`SELECT esc_class,esc_scope FROM ops_event WHERE event='升件'
+		`SELECT esc_class,esc_scope FROM ops_event WHERE event IN ('升件','候票','观测')
 		 AND note LIKE '%ref=AC-%' ORDER BY id DESC LIMIT 1`).Scan(&cls, &scope); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestCanaryVerifyTrueGoesReal(t *testing.T) {
 	}
 	var scope string
 	if err := pool.QueryRow(ctx,
-		`SELECT esc_scope FROM ops_event WHERE event='升件' AND note LIKE '%REAL%'`).Scan(&scope); err != nil {
+		`SELECT esc_scope FROM ops_event WHERE event IN ('升件','候票','观测') AND note LIKE '%REAL%'`).Scan(&scope); err != nil {
 		t.Fatal(err)
 	}
 	if scope != "t_real" {
@@ -112,7 +112,7 @@ func TestCanaryCatchWithVerifyWords(t *testing.T) {
 	}
 	var seedID int64
 	if err := pool.QueryRow(ctx,
-		`SELECT id FROM ops_event WHERE event='升件' AND note LIKE '%ref=AC-%'`).Scan(&seedID); err != nil {
+		`SELECT id FROM ops_event WHERE event IN ('升件','候票','观测') AND note LIKE '%ref=AC-%'`).Scan(&seedID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx,
@@ -152,7 +152,7 @@ func TestCanaryRubberStamp(t *testing.T) {
 	}
 	var seedID int64
 	if err := pool.QueryRow(ctx,
-		`SELECT id FROM ops_event WHERE event='升件' AND note LIKE '%ref=AC-%'`).Scan(&seedID); err != nil {
+		`SELECT id FROM ops_event WHERE event IN ('升件','候票','观测') AND note LIKE '%ref=AC-%'`).Scan(&seedID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx,
@@ -185,7 +185,7 @@ func TestCanaryNoDoubleSeed(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM ops_event WHERE event='升件' AND note LIKE '%ref=AC-%'`).Scan(&n); err != nil {
+		`SELECT count(*) FROM ops_event WHERE event IN ('升件','候票','观测') AND note LIKE '%ref=AC-%'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {

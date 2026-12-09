@@ -54,7 +54,7 @@ func TestMinerTickFailIsolatedSelfReported(t *testing.T) {
 	r := &Runner{pool: pool, sensor: stub}
 	r.minerTick(ctx)
 	const esc = `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='LIFECYCLE-MINER' AND note LIKE 'minertick 败%'`
+		WHERE event IN ('升件','候票','观测') AND esc_scope='LIFECYCLE-MINER' AND note LIKE 'minertick 败%'`
 	var n int
 	if err := pool.QueryRow(ctx, esc).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("自报行缺: n=%d err=%v", n, err)

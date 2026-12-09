@@ -276,7 +276,7 @@ func TestFireDiscipline(t *testing.T) {
 		t.Helper()
 		var n int
 		if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE esc_class='market_structure' AND esc_scope='*' AND event='升件'`).Scan(&n); err != nil {
+			WHERE esc_class='market_structure' AND esc_scope='*' AND event IN ('升件','候票','观测')`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n

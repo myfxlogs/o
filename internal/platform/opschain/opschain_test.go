@@ -159,7 +159,7 @@ func TestTamperDetectedAndReported(t *testing.T) {
 		t.Fatalf("账链断行: n=%d err=%v", n, err)
 	}
 	if err := v.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='账链断' AND esc_scope='ops_event'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='账链断' AND esc_scope='ops_event'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("升件行: n=%d err=%v", n, err)
 	}
 	// 同窗 24h 去重——断链未修复持续检出亦不爆量。

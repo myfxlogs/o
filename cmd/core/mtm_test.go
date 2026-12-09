@@ -129,6 +129,72 @@ func TestMTMReaderExcludesSimdrillLegs(t *testing.T) {
 	}
 }
 
+// O-70640 锚：bill 原生币腿已入账的 O 自执行腿 mtm 让位防双计——
+// spotNative 对每币 bill 无条件落 cashflow（O 单不判别），open 仓
+// 镜像再叠 qty_base=幻影 2x（exec1739 OKB-USDT 实证）。覆盖判别=
+// bill.raw clOrdId+基币 ccy 须有 fin_cashflow 实证行；bill 未落地/
+// 仅 bill 行无 cashflow/仅计价币 cashflow=照计单账不错账。
+func TestMTMReaderSkipsBillCoveredLegs(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	mkLeg := func(clOrdID string) {
+		var xid int64
+		if err := pool.QueryRow(ctx, `INSERT INTO fin_execution(inst_id,notional_usd,state)
+			VALUES('ETH-USDT',25,'open') RETURNING id`).Scan(&xid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO fin_position(execution_id,inst_id,notional_usd)
+			VALUES($1,'ETH-USDT',25)`, xid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO fin_order_leg(execution_id,leg_no,cl_ord_id,venue,side,inst_id,sz,px,state,sz_unit,qty_base)
+			VALUES($1,1,$2,'okx','buy','ETH-USDT',0.01,2000,'filled','base',0.01)`,
+			xid, clOrdID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mkLeg("cl-covered")   // bill+cashflow 已落地 → mtm 让位
+	mkLeg("cl-uncovered") // 无 bill → mtm 照计
+	mkLeg("cl-billonly")  // bill 行在册无 cashflow → 照计（覆盖须 cashflow 实证）
+	mkLeg("cl-quoteonly") // 仅计价币 cashflow → 不误标基币覆盖，照计
+	var billCov, billOnly, billQuote int64
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_venue_bill(bill_id,ts,inst_id,inst_type,ccy,type,sub_type,bal_chg,fee,raw)
+		VALUES('b-cov',now(),'ETH-USDT','SPOT','ETH','2','1',0.01,0,'{"clOrdId":"cl-covered"}') RETURNING id`).Scan(&billCov); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_venue_bill(bill_id,ts,inst_id,inst_type,ccy,type,sub_type,bal_chg,fee,raw)
+		VALUES('b-only',now(),'ETH-USDT','SPOT','ETH','2','1',0.01,0,'{"clOrdId":"cl-billonly"}') RETURNING id`).Scan(&billOnly); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_venue_bill(bill_id,ts,inst_id,inst_type,ccy,type,sub_type,bal_chg,fee,raw)
+		VALUES('b-quote',now(),'ETH-USDT','SPOT','USDT','2','2',-20,0,'{"clOrdId":"cl-quoteonly"}') RETURNING id`).Scan(&billQuote); err != nil {
+		t.Fatal(err)
+	}
+	// cashflow 实证：covered 腿基币行 + quoteonly 腿计价币行；billonly 无 cashflow
+	for _, cf := range []struct {
+		ref  int64
+		ccy  string
+		kind string
+		amt  float64
+	}{{billCov, "ETH", "spot_buy", 0.01}, {billQuote, "USDT", "spot_sell", -20}} {
+		if _, err := pool.Exec(ctx, `INSERT INTO fin_cashflow(kind,venue,ccy,amount,source_ref,source_table,occurred_at)
+			VALUES($4,'okx',$2,$3,$1,'fin_venue_bill',now())`, cf.ref, cf.ccy, cf.amt, cf.kind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mv, err := mtmReader(pool)(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 仅 uncovered+billonly+quoteonly 三腿入偏移=+0.03；covered 腿让位。
+	if d := mv[[2]string{"okx", "ETH"}]; d != 0.03 {
+		t.Fatalf("ETH 偏移=%v 应 0.03（covered 腿已让位，三未覆盖腿照计）", d)
+	}
+}
+
 // 工单#58664 退役钉：手动仓 fin_venue_position 在仓行 upl 发射全割——
 // 现金基对拍下 upl 两侧同不入对账（#53748 鲜 mark 重算链被本票吸收
 // 取代——upl 永不入对账=测量错位绝根）；fin_venue_position 行在册

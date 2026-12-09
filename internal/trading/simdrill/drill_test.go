@@ -242,7 +242,7 @@ func TestDrillResidueEscalation(t *testing.T) {
 	}
 	var n int
 	if err := d.Pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='执行径演习' AND ticket='T-0426'
+		WHERE event IN ('升件','候票','观测') AND esc_class='执行径演习' AND ticket='T-0426'
 		AND note LIKE '演习 %残袋非零%'`).Scan(&n); err != nil || n == 0 {
 		t.Fatalf("升件行缺（禁静默红）: n=%d err=%v", n, err)
 	}

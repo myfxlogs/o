@@ -10,7 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"strconv"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"o/internal/ledger"
 	"o/internal/trading/okxexec"
@@ -31,7 +34,10 @@ const (
 )
 
 // RedeemToTrading 开仓前置赎回：Earn 灵活赎回 usdAmt*(1+buffer bps) 回拢交易户。
-// 赎回/划转败=fail-closed 上抛（执行链不开仓）；buffer 键缺=fail-closed。
+// OKX 赎回为异步到账（先落 funding，可分批/滞后）——O-81783 根修：
+// 赎回受理后按 savings balance 降额+funding 可动增量双证据追实际可动额，
+// 分批到账分批划转；禁按发起额盲转。划转败/到账超时=fail-closed 上抛；
+// 已分批动成的部分仍写 transfer 留痕（partial=true+moved_amt），账证不吞。
 func (w *Worker) RedeemToTrading(ctx context.Context, usdAmt float64) error {
 	if w.api == nil {
 		w.rej.Inc("venue_absent")
@@ -45,28 +51,50 @@ func (w *Worker) RedeemToTrading(ctx context.Context, usdAmt float64) error {
 	amt := usdAmt * (1 + bps/1e4)
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.redeemInFlight(ctx) {
+		w.rej.Inc("redeem_inflight")
+		return fmt.Errorf("earn redeem 在途 intent 未闭环——禁重发防双动")
+	}
+	startSav, err := w.savingsBalanceAmt(ctx)
+	if err != nil {
+		return fmt.Errorf("earn redeem 前 savings 基线读败: %w", err)
+	}
+	startFund, err := w.api.FundingAvail(ctx, w.ccy)
+	if err != nil {
+		return fmt.Errorf("earn redeem 前 funding 基线读败: %w", err)
+	}
 	if err := w.api.SavingsRedeem(ctx, w.ccy, amt); err != nil {
 		return fmt.Errorf("earn redeem %.4f: %w", amt, err) // 钱未动——fail-closed
 	}
-	out, terr := w.transfer(ctx, w.ccy, amt, okxexec.AcctFunding, okxexec.AcctTrading)
-	if out == txMoved {
-		w.afterMove(ctx, "earn_redeem", w.ccy, amt, "earn_in", amt,
+	moved, transfers, arrived, ambiguous, terr := w.moveRedeemedBatches(ctx, amt, startSav, startFund)
+	meta := map[string]any{"requested_amt": amt, "moved_amt": moved,
+		"partial": moved+1e-8 < amt, "arrived_amt": arrived, "transfers": transfers}
+	if moved+1e-8 >= amt {
+		w.afterMoveMeta(ctx, "earn_redeem", w.ccy, amt, "earn_in", amt,
 			"earn", "trading",
-			fmt.Sprintf("开仓前赎回 %.4f USDT 回拢交易户（notional %.4f+buffer %.1f bps）", amt, usdAmt, bps))
+			fmt.Sprintf("开仓前赎回 %.4f USDT 回拢交易户（notional %.4f+buffer %.1f bps，分批 %d 笔）", amt, usdAmt, bps, len(transfers)), meta)
 		return nil
 	}
-	if out == txFailed {
-		// 赎回款滞 funding 户——补偿回停恢复停泊态（确认未动才补偿）
-		if perr := w.api.SavingsPurchase(ctx, w.ccy, amt); perr != nil {
-			w.rej.Inc("compensation_failed")
-			log.Printf("ALERT [earn] 赎回后划转败且回停补偿败——%.4f USDT 滞 funding 户: %v", amt, perr)
-		}
-		return fmt.Errorf("earn redeem 划转败: %w", terr)
+	if moved > 0 {
+		w.afterMoveMeta(ctx, "earn_redeem", w.ccy, amt, "earn_in", moved,
+			"earn", "trading",
+			fmt.Sprintf("开仓前赎回 %.4f USDT 仅 %.4f 已回拢交易户（partial——余量按 venue 凭据追）", amt, moved), meta)
 	}
-	w.rej.Inc("transfer_ambiguous")
-	w.al.Alert(ctx, "transfer_ambiguous", "划转歧态势——禁补偿中止")
-	log.Printf("ALERT [earn] 赎回款 %.4f 在途/态不可知——禁补偿（双动险），开仓 fail-closed 中止", amt)
-	return fmt.Errorf("earn redeem 划转在途: %w", terr)
+	if terr == nil {
+		terr = fmt.Errorf("赎回 %.4f 到账/划转超时：arrived=%.4f moved=%.4f", amt, arrived, moved)
+	}
+	if moved == 0 && !ambiguous {
+		// 未动成且已到账部分可补偿回停；未到账余量禁补偿（赎回仍在 venue 在途）。
+		// ambiguous=划转态不可知——钱可能已在途，补偿=双动险禁补（T-0059 分型律同判）。
+		comp := math.Min(amt, arrived)
+		if comp > 1e-8 {
+			if perr := w.api.SavingsPurchase(ctx, w.ccy, comp); perr != nil {
+				w.rej.Inc("compensation_failed")
+				log.Printf("ALERT [earn] 赎回未划转且回停补偿败——%.4f USDT 滞 funding 户: %v", comp, perr)
+			}
+		}
+	}
+	return fmt.Errorf("earn redeem 异步到账未闭环: %w", terr)
 }
 
 // depositIdle 闲余回存停泊：摆渡 funding 户→申购 Earn。败=计数+ALERT+同因 5min 退避（T-0059）。
@@ -105,6 +133,7 @@ func (w *Worker) transfer(ctx context.Context, ccy string, amt float64, from, to
 		if transID != "" {
 			log.Printf("[earn] transfer 成 clTId=%s transId=%s amt=%.8f", clTID, transID, amt)
 		}
+		holdTransit(ctx, w.pool, ccy, amt, "earn_"+from+"_"+to)
 		return txMoved, nil
 	}
 	var ae *okxexec.APIError
@@ -115,6 +144,7 @@ func (w *Worker) transfer(ctx context.Context, ccy string, amt float64, from, to
 	state, serr := w.api.AssetTransferState(ctx, ccy, clTID)
 	switch {
 	case serr == nil && state == transferTxSuccess:
+		holdTransit(ctx, w.pool, ccy, amt, "earn_"+from+"_"+to+"_arb")
 		return txMoved, nil // 传输名败实成——定真态放行
 	case serr == nil && state == transferTxFailed:
 		return txFailed, fmt.Errorf("transfer state=failed（clTId=%s）: %w", clTID, err)
@@ -134,10 +164,20 @@ func (w *Worker) transfer(ctx context.Context, ccy string, amt float64, from, to
 // （residual_park 等零换手归口——登记面 fail-closed 不收）。
 // 留痕写败不回滚钱动（ALERT+计数；对账环差即报兜底）。
 func (w *Worker) afterMove(ctx context.Context, op, ccy string, amt float64, kind string, cashAmount float64, src, dst, msg string) {
+	w.afterMoveMeta(ctx, op, ccy, amt, kind, cashAmount, src, dst, msg, nil)
+}
+
+// afterMoveMeta 同 afterMove，附加 venue 执行证据进 intent JSON（partial/moved/transfers——
+// O-81783 赎回异步闭环凭据；nil=原语义零差异）。
+func (w *Worker) afterMoveMeta(ctx context.Context, op, ccy string, amt float64, kind string, cashAmount float64, src, dst, msg string, meta map[string]any) {
 	w.dgMove() // O-69400 件②：钱动=digest action 证据（全径共用此漏斗）
-	intent, _ := json.Marshal(map[string]any{
+	j := map[string]any{
 		"kind": "transfer", "op": op, "venue": w.venue, "ccy": ccy, "amt": amt,
-		"src": src, "dst": dst})
+		"src": src, "dst": dst}
+	for k, v := range meta {
+		j[k] = v
+	}
+	intent, _ := json.Marshal(j)
 	var dID int64
 	if err := w.pool.QueryRow(ctx, `INSERT INTO fin_risk_decision(intent,decision,reason,config_gen)
 		VALUES($1,'allow','transfer',$2) RETURNING id`, intent, w.cfg.Generation()).Scan(&dID); err != nil {
@@ -210,4 +250,21 @@ func parseAmt(s string) float64 {
 	}
 	f, _ := strconv.ParseFloat(s, 64)
 	return f
+}
+
+// holdTransit O-70660 在途划转挂账（fin_transit_hold）——币量本位
+// NAV 权益读面回加源：划转受理→对端落账间三分量非原子读瞬盲结构性
+// 归零。TTL 自过期+写入方顺带清场（until<now()-1d 摊销 DELETE）——漏判向非误杀向（O-70650 同哲学）。
+func holdTransit(ctx context.Context, pool *pgxpool.Pool, ccy string, amt float64, note string) {
+	if pool == nil || amt <= 0 {
+		return
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_transit_hold(ccy,amt,until,note)
+		VALUES($1,$2,now()+interval '120 seconds',$3)`, ccy, amt, note); err != nil {
+		log.Printf("WARN [earn] 在途挂账写败 %s %.4f: %v", ccy, amt, err)
+		return
+	}
+	// 终态径（fin_surface_lifecycle 登记）：过期行顺带清场——低频
+	// 划转摊销 DELETE，活窗行率=并发在途数≈个位。
+	_, _ = pool.Exec(ctx, `DELETE FROM fin_transit_hold WHERE until < now()-interval '1 day'`)
 }

@@ -107,7 +107,7 @@ func TestCognitionDeadForeignSeatMask(t *testing.T) {
 	}
 	svc.cognitionEscCheck(ctx, deadSince, nil)
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='唤知' AND esc_scope='cognition_dead'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='唤知' AND esc_scope='cognition_dead'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("他席处置遮蔽唤知死 n=%d err=%v——活性锚混入非自主产出", n, err)
 	}
 
@@ -248,7 +248,7 @@ func TestDeployEscStaleNav(t *testing.T) {
 	svc.deployEscCheck(ctx, deadSince)
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='cap_hit'`).Scan(&n); err != nil || n != 0 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='cap_hit'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("陈 NAV 假证据升件 n=%d err=%v——陈值读件缺应让位不判", n, err)
 	}
 }
@@ -268,7 +268,7 @@ func TestEscCitationRangeResolves(t *testing.T) {
 	unresolved := func(id int64) int {
 		var n int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event e
-			WHERE e.event='升件' AND e.id=$1
+			WHERE e.event IN ('升件','候票','观测') AND e.id=$1
 			AND NOT EXISTS (SELECT 1 FROM ops_event x WHERE x.ts>e.ts
 				AND (x.note ~ ('升件#'||e.id::text||'([^0-9]|$)')
 					OR EXISTS (SELECT 1 FROM regexp_matches(x.note,'升件#(\d+)-(\d+)','g') AS m(mm)

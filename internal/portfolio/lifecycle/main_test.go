@@ -69,12 +69,12 @@ func TestMain(m *testing.M) {
 			"fin_strategy",
 		},
 		NoTrigger: []string{"ops_event", "ops_event_act"}, // act=工单#53449 直写禁闸触发器——种子还原 INSERT 须同旁路
-		// #26436 判例#1形态闸：本金总额线=md_equity_curve NAV 现值（48h 鲜度窗）
+		// #26436 判例#1形态闸：本金总额线=md_equity_curve 稳定币量分母（O-70660 币量本位——ledger|report_daily 按币簿记行，48h 鲜度窗）
 		// ——空表=判据缺 fail-closed 拒 leveraged/funded 族，存量闸径测试须
 		// ambient 本金在册；SeedSQL 快照入基线逐测还原（闸本体测可删行复现
 		// 判据缺态）。
 		SeedSQL: []string{
-			"INSERT INTO md_equity_curve(ccy,equity,src) VALUES('NAV',100000,'testutil_seed')",
+			"INSERT INTO md_equity_curve(venue,ccy,equity,src) VALUES('ledger','USDT',100000,'report_daily')",
 		},
 	})
 }

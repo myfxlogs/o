@@ -92,7 +92,7 @@ func TestStallTriageDialectGap(t *testing.T) {
 	var n int
 	var note string
 	if err := pool.QueryRow(ctx, `SELECT count(*), COALESCE(max(note),'') FROM ops_event
-		WHERE event='升件' AND esc_scope='venue_dialect_gap'`).Scan(&n, &note); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='venue_dialect_gap'`).Scan(&n, &note); err != nil || n != 1 {
 		t.Fatalf("方言缺口升件 n=%d err=%v（应 1——函件窗去重不重行）", n, err)
 	}
 	for _, want := range []string{"venue=dialx", "dialx.paper"} {
@@ -127,7 +127,7 @@ func TestStallTriageRecognizedCred(t *testing.T) {
 		t.Fatalf("已识凭据不应落 gap n=%d", n)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='venue_dialect_gap' AND note LIKE '%mt5ok%'`).Scan(&n); err != nil || n != 0 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='venue_dialect_gap' AND note LIKE '%mt5ok%'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("已识凭据不应落方言升件 n=%d", n)
 	}
 }

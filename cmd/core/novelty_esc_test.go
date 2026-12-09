@@ -31,7 +31,7 @@ func TestNoveltyEscCheck(t *testing.T) {
 	fireN := func() int {
 		var n int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE esc_class='novelty' AND event='升件'`).Scan(&n); err != nil {
+			WHERE esc_class='novelty' AND event IN ('升件','候票','观测')`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -73,7 +73,7 @@ func TestNoveltyEscCheck(t *testing.T) {
 	// 销后同卡不重火(fp=卡id 销案行同纹抑)——处置行销案再拍
 	if _, err := pool.Exec(ctx, `INSERT INTO ops_event(seat,event,note)
 		SELECT '处置席','处置','升件#'||id||' 卡已裁adopt' FROM ops_event
-		WHERE esc_class='novelty' AND event='升件'`); err != nil {
+		WHERE esc_class='novelty' AND event IN ('升件','候票','观测')`); err != nil {
 		t.Fatal(err)
 	}
 	svc.noveltyEscCheck(ctx, deadSince)

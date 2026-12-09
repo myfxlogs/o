@@ -37,16 +37,17 @@ func TestAssetBillsTypeMapping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Ingest 败: %v", err)
 	}
-	// cashflow 行=75/76/130/131 四笔 acct_transfer + 999 一笔 unmapped=5
-	if n != 5 {
-		t.Fatalf("首拉应记 5 现金行 got=%d", n)
+	// cashflow 行=75/76/130/131 四票双腿 acct_transfer(8) + 999 一笔
+	// unmapped=9（O-70690 对家腿同簿）
+	if n != 9 {
+		t.Fatalf("首拉应记 9 现金行 got=%d", n)
 	}
 	// 幂等重放零新记
 	n, err = ing.Ingest(ctx)
 	if err != nil || n != 0 {
 		t.Fatalf("重放应 0 新记 got=%d err=%v", n, err)
 	}
-	// 断言：acct_transfer 四行全归 okx:funding+class=transfer+ab- 源行
+	// 断言：acct_transfer funding 户腿四行+对家户腿四行（O-70690 双边同簿）
 	var cnt int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow c
 		JOIN fin_venue_bill b ON c.source_ref=b.id
@@ -56,6 +57,30 @@ func TestAssetBillsTypeMapping(t *testing.T) {
 	}
 	if cnt != 4 {
 		t.Fatalf("acct_transfer@okx:funding 应 4 行 got=%d", cnt)
+	}
+	// 对家腿：75/76→okx:earn（-bal_chg 反向）、130/131→okx:trading
+	for acct, want := range map[string]int{"okx:earn": 2, "okx:trading": 2} {
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow c
+			JOIN fin_venue_bill b ON c.source_ref=b.id
+			WHERE c.kind='acct_transfer' AND c.account_id=$1 AND b.bill_id LIKE 'ab-%'`,
+			acct).Scan(&cnt); err != nil {
+			t.Fatal(err)
+		}
+		if cnt != want {
+			t.Fatalf("acct_transfer@%s 应 %d 行 got=%d", acct, want, cnt)
+		}
+	}
+	// 双腿镜像守恒：每票 funding+对家 Σ=0 且同 source_ref 配对
+	var bad int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM (
+		SELECT c.source_ref FROM fin_cashflow c
+		JOIN fin_venue_bill b ON c.source_ref=b.id
+		WHERE c.kind='acct_transfer' AND b.bill_id LIKE 'ab-%'
+		GROUP BY c.source_ref HAVING abs(sum(c.amount))>1e-9) t`).Scan(&bad); err != nil {
+		t.Fatal(err)
+	}
+	if bad != 0 {
+		t.Fatalf("划转双腿应镜像守恒（Σ=0）违例票=%d", bad)
 	}
 	// 排除面：type1/2 零现金行（bill 源行在）
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow c
@@ -110,8 +135,8 @@ func TestAssetBillsPreBaselineSkip(t *testing.T) {
 		{BillID: "new1", Ccy: "USDT", TsMs: newMs, BalChg: -50, Type: "131", Raw: []byte(`{}`)},
 	}}})
 	n, err := ing.Ingest(ctx)
-	if err != nil || n != 1 {
-		t.Fatalf("基线前应跳过仅新行入账 got=%d err=%v", n, err)
+	if err != nil || n != 2 {
+		t.Fatalf("基线前应跳过仅新行入账（双腿）got=%d err=%v", n, err)
 	}
 	var cnt int
 	pool.QueryRow(ctx, `SELECT count(*) FROM fin_venue_bill WHERE bill_id='ab-old1'`).Scan(&cnt)
@@ -142,8 +167,8 @@ func TestAssetBillsRebaseAnchorSkip(t *testing.T) {
 		{BillID: "rb-post", Ccy: "USDT", TsMs: postMs, BalChg: -50, Type: "131", Raw: []byte(`{}`)},
 	}}})
 	n, err := ing.Ingest(ctx)
-	if err != nil || n != 1 {
-		t.Fatalf("rebase锚前应跳过仅锚后行入账 got=%d err=%v", n, err)
+	if err != nil || n != 2 {
+		t.Fatalf("rebase锚前应跳过仅锚后行入账（双腿）got=%d err=%v", n, err)
 	}
 	var cnt int
 	pool.QueryRow(ctx, `SELECT count(*) FROM fin_venue_bill WHERE bill_id='ab-rb-pre'`).Scan(&cnt)
@@ -172,7 +197,7 @@ func TestAssetBillsPagination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("分页 Ingest 败: %v", err)
 	}
-	if n != 101 {
-		t.Fatalf("两页应记 101 现金行 got=%d", n)
+	if n != 202 {
+		t.Fatalf("两页应记 202 现金行（101 票×双腿）got=%d", n)
 	}
 }

@@ -33,12 +33,12 @@ func TestCalendarFetchFailEscalates(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='读败' AND esc_scope='CALENDAR-FEED'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_class='读败' AND esc_scope='CALENDAR-FEED'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("拉取败升件行应=1: %d err=%v", n, err)
 	}
 	var note string
 	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
-		WHERE event='升件' AND esc_scope='CALENDAR-FEED'`).Scan(&note); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='CALENDAR-FEED'`).Scan(&note); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(note, "拉取") {
@@ -50,7 +50,7 @@ func TestCalendarFetchFailEscalates(t *testing.T) {
 	c.mu.Unlock()
 	_ = c.Scan(ctx)
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='CALENDAR-FEED'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='CALENDAR-FEED'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("升件同窗应去重仍=1: %d", n)
 	}
 }
@@ -75,7 +75,7 @@ func TestCalendarHTTPFailEscalates(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='CALENDAR-FEED'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='CALENDAR-FEED'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("非200升件行应=1: %d", n)
 	}
 }
@@ -101,7 +101,7 @@ func TestCalendarEmptyFeedEscalates(t *testing.T) {
 	var n int
 	var note string
 	if err := pool.QueryRow(ctx, `SELECT count(*),COALESCE(max(note),'') FROM ops_event
-		WHERE event='升件' AND esc_scope='CALENDAR-FEED'`).Scan(&n, &note); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='CALENDAR-FEED'`).Scan(&n, &note); err != nil || n != 1 {
 		t.Fatalf("空返升件行应=1: %d err=%v", n, err)
 	}
 	if !strings.Contains(note, "空返") {
@@ -129,7 +129,7 @@ func TestCalendarDecodeFailEscalates(t *testing.T) {
 	var n int
 	var note string
 	if err := pool.QueryRow(ctx, `SELECT count(*),COALESCE(max(note),'') FROM ops_event
-		WHERE event='升件' AND esc_scope='CALENDAR-FEED'`).Scan(&n, &note); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='CALENDAR-FEED'`).Scan(&n, &note); err != nil || n != 1 {
 		t.Fatalf("解包败升件行应=1: %d err=%v", n, err)
 	}
 	if !strings.Contains(note, "解包") {

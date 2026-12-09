@@ -135,13 +135,18 @@ func (r *Runner) qtyExempt(ctx context.Context, venue, ccy, acct string) (float6
 // resolveEarnGap earn_accrual_gap：Earn 应计时基差=应计累计（账本
 // kind='interest' 已入账 accrual 总量——venue amt 面只认实现额，未实现
 // 应计=恒差增生源，earn-accrual-vs-venue-read-residual 条目机制定案）。
+// O-70850 审计#85598 源口径钉死：kind='interest' 是收入类公用 kind——
+// DCD 息腿同 kind 但 source_table=fin_risk_decision/account=okx:funding
+// （fin_0348 钦定），结构化产品收益混入会把 Earn 豁免额吹大吞真差；
+// 豁免只聚合 md_account_events Earn 高水位应计源行。
 // 已知盲区：利息实现入 amt（复利/派发/赎回息差）无现金流事件可读——
 // 现值=累计应计上界，破带护栏兜实现后虚高。
 func resolveEarnGap(ctx context.Context, r *Runner,
 	venue, ccy string, _ []string) (float64, error) {
 	var s float64
 	if err := r.pool.QueryRow(ctx, `SELECT COALESCE(sum(amount),0) FROM fin_cashflow
-		WHERE venue=$1 AND ccy=$2 AND kind='interest'`, venue, ccy).Scan(&s); err != nil {
+		WHERE venue=$1 AND ccy=$2 AND kind='interest'
+		  AND source_table='md_account_events'`, venue, ccy).Scan(&s); err != nil {
 		return 0, fmt.Errorf("interest 应计累计读败: %w", err)
 	}
 	return s, nil

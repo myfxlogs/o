@@ -21,6 +21,7 @@
 #    黑户神经也是病。改期距/增删神经先改登记册再镜像本表。）──
 #
 # ── cmd 入口（12 件——cmd/ 现盘全量，逐件定类）──────────────────────
+cmd/billrecon|cmd入口|日拍cron+手动|SG o-core镜像|账实核销环日级对账探——fin_venue_bill未投影源行重投影核销+日报落账+缺口升件（O-70820，宿主cron壳=scripts/bill_recon.sh）
 cmd/cmcweb|cmd入口|常驻|SG o-cmcweb容器|CMC 浏览器采集中继——无头Chrome跑真platform，CDP旁录app WS帧→:8080本地中继喂o-core WsClient
 cmd/collector|cmd入口|常驻|OCI o-collecto|采集面外置蒸馏件——OKX全宇宙WS+MT5桥→md_*直写盒本机PG-md；sigdist五族血统/鲜度闸；BTC链上入金盯（esplora零凭据→ops_event证据链 O-47513）
 cmd/core|cmd入口|常驻|SG o-core容器|O单二进制钱径本体——ConnectRPC+健康端点+钱径全谱+30s roster beat（1号员工）
@@ -34,7 +35,7 @@ cmd/simdrill|cmd入口|日拍cron+手动|SG o-core镜像|执行径演习臂—�
 cmd/sweeper|cmd入口|常驻（日拍+30s beat）|OCI o-sweeper|PG-md清道夫——分库保留账日拍+采集臂修复环+roster beat（清道夫-md）
 cmd/trxpolldiag|cmd入口|按需一次性|dev/OCI|流水零行诊断件——TxsCollector单次Poll全链取证，只读链上+真账回填
 #
-# ── deploy 单元件（20 件——deploy/**/*.service 全量）─────────────────
+# ── deploy 单元件（24 件——deploy/**/*.service 全量）─────────────────
 # 长驻单元（Type≠oneshot，Restart=always/simple）
 o-eventbus|oci单元|常驻|OCI|事件总线OCI用户级单元——%h/o-research/bin/eventbus裸二进制，绑127.0.0.1:15436
 o-feishu-bridge|oci单元|常驻|dev(models)|飞书交互端dev用户级单元——go run ./cmd/feishubridge随/opt/o merge自取新码
@@ -47,35 +48,31 @@ o-research|oci单元|常驻|OCI|研究域节点OCI用户级单元——/opt/o-re
 o-collecto/tunnel|oci单元|常驻|dev(models)|collector隧道dev:5544→SG:15433——ssh -L，tunnel@ restrict+permitopen无壳键
 # 定时拍壳单元（Type=oneshot，timer/path 事件驱）
 o-audit-dispatch|oci单元|6h(03/09/15/21:30)|dev(models)|审计机触发拍壳——→scripts/audit/dispatch.sh唤审计会话，域册轮换
-o-cognition-dispatch|oci单元|15min|dev(models)|唤知机触发拍壳——→scripts/cognition/dispatch.sh扫信号面达阈唤会话
 o-deploy-watch|oci单元|15min|dev(models)|部署自醒守望拍壳——→scripts/deploy_watch.sh master滞差即部署/升件
 o-land-queue|oci单元|15min|dev(models)|落地队列拍壳——→scripts/land_queue.sh复审过支→master机械合+D-0048簿记
-o-landpipe-digest|oci单元|5min|dev(models)|直部署径消化拍壳——→scripts/landpipe.sh --digest扫lane=direct收口行→预检后串行唤起同件全链（O-70550收口无人接力自转）
+o-landpipe-digest|oci单元|5min|dev(models)|直部署径消化拍壳——→scripts/landpipe.sh --digest扫lane=direct收口行→预检后串行唤起同件全链（O-70550建/O-70830改制令复活——合并链不系会话命）
 o-mirror-push|oci单元|15min+绿戳path事件|dev(models)|镜面推拍壳——→scripts/mirror_push.sh推已绿sha非HEAD；o-green-stamp.path事件驱+timer兜底
 o-branchclean|oci单元|30min|dev(models)|支树卫生清扫拍壳——→scripts/branchclean.sh ancestor-of-master支删+worktree三断言拆（工单O-70190，deploypipe清理面独立宿主）
 o-docker-prune|oci单元|1h|dev(models)|buildkit cache封顶剪枝拍壳——→scripts/docker_prune.sh builder prune --max-used-space LRU（工单O-70250，deploy_image尾步同件共用）
+o-canonhit|oci单元|周级|dev(models)|canon消费闸统计拍壳——→scripts/canon_hit_stat.sh 零命中30d条目清单+量表行+环比升件（工单O-70790，观测先行不硬闸）
 o-ops-relay|oci单元|15min(:8错峰)|dev(models)|RSI工作面摆渡拍壳——→scripts/ops_relay.sh收口/审计行→业主屏
 o-ops-relay-urgent|oci单元|1min|dev(models)|RSI急件摆渡拍壳——→scripts/ops_relay.sh urgent，P1/环死/部署升件即发
 o-overwatch|oci单元|6h|dev(models)|外监工哨拍壳——→tools/overwatch监账扫+飞书活卡原刷（部署前工具未落=静默退）
 o-pipewatchdog|oci单元|1min|dev(models)|pipewatch运行面reconcile拍壳——→scripts/pipewatch_reconcile.sh runtime/unit/gen/show/stale五面收敛（O-70160，旧黑箱pipeup/watchdog退役）
 o-research-dispatch|oci单元|15min|dev(models)|研究机触发拍壳——→scripts/cognition/dispatch_research.sh五触发唤研究席会话
-o-review-dispatch|oci单元|15min|dev(models)|复审机触发拍壳——→scripts/cognition/dispatch_review.sh候审集（landq候选域∩有回执∧无独立复审过∧未落地）唤复审席会话（工单O-70370）
 o-unit-watch|oci单元|5min|dev(models)|建制单元本机查件拍壳——→scripts/unit_watch.sh systemctl实查差分落账
-o-worker-dispatch|oci单元|15min|dev(models)|施工机触发拍壳——→scripts/cognition/dispatch_worker.sh OPEN工单唤施工席会话
 o-wakebus|oci单元|常驻(事件驱ev_work+漏唤timer兜底)|dev(models)|工作面唤醒总线——LISTEN ev_work攒批窗→按行(event,note)路由踹o-*-dispatch/o-land-queue单元，派发器幂等自闸（工单O-32300，tools/wakebus+deploy/o-wakebus.service）
 #
-# ── 定时脚本 payload（11 件——deploy oneshot ExecStart scripts/*.sh）──
+# ── 定时脚本 payload（12 件——deploy oneshot ExecStart scripts/*.sh）──
 scripts/audit/dispatch.sh|定时脚本|6h|dev(models)|审计机触发拍本体——域册轮换唤审计会话（o-audit-dispatch.service ExecStart）
-scripts/cognition/dispatch.sh|定时脚本|15min|dev(models)|唤知机触发拍本体——扫信号面达阈→systemd-run单飞唤知会话（o-cognition-dispatch.service ExecStart）
 scripts/cognition/dispatch_research.sh|定时脚本|15min|dev(models)|研究机触发拍本体——五触发（intake_dry/breed_dry/求知票/venue推荐/venue新品新类vcenclass日闸）唤研究席（o-research-dispatch.service ExecStart）
-scripts/cognition/dispatch_review.sh|定时脚本|15min|dev(models)|复审机触发拍本体——landq候选域候审集判（needs_review镜像review_ok+landed_closed剔已落地）→systemd-run单飞唤复审席会话（o-review-dispatch.service ExecStart，工单O-70370）
-scripts/cognition/dispatch_worker.sh|定时脚本|15min|dev(models)|施工机触发拍本体——OPEN工单在案唤施工席会话+亡unit收口壳兜底（o-worker-dispatch.service ExecStart）
 scripts/deploy_watch.sh|定时脚本|15min|dev(models)|部署自醒守望本体——master HEAD vs产线镜像滞差→自动部署/升件+o-core-clean水位（o-deploy-watch.service ExecStart）
 scripts/land_queue.sh|定时脚本|15min|dev(models)|落地队列本体——复审过支→master机械合+merge簿记+D-0048分席闸+在制死亡判官拍（O-69700 constarvebeat自闸~6h）+落地配对祖先拍（O-70300 desklifebeat每拍，同函数hunger探针族）（o-land-queue.service ExecStart）
-scripts/landpipe.sh|定时脚本|按票+digest拍|dev(models)|落地管道本体——收口sha→worktree→同步→check_all→复审→ff推→簿记→deploy+SG对拍；--digest=直部署径收口行自动消化（o-landpipe-digest.service ExecStart；会话手动径同件，O-70550）
+scripts/landpipe.sh|定时脚本|按票+digest拍|dev(models)|落地管道本体——收口sha→worktree→同步→check_all→复审→ff推→簿记→deploy+SG对拍；--digest=直部署径收口行自动消化（o-landpipe-digest.service ExecStart；会话手动径同件，O-70550建/O-70830复活）
 scripts/mirror_push.sh|定时脚本|15min+事件|dev(models)|镜面推本体——推已绿sha非HEAD（o-mirror-push.service ExecStart+o-green-stamp.path触发）
 scripts/branchclean.sh|定时脚本|30min|dev(models)|支树/worktree卫生清扫本体——远端+本地祖先支删（非祖先绝不碰）+worktree三断言（/proc无活+status净+HEAD祖先）拆；每动一件落簿记行（o-branchclean.service ExecStart，O-70190）
 scripts/docker_prune.sh|定时脚本|1h|dev(models)|buildkit cache封顶剪枝本体——docker builder prune -af --max-used-space=30gb LRU逐出（只剪build cache禁volumes/镜像本体/容器；回收>0落簿记行；o-docker-prune.service ExecStart+deploy_image尾步共用，O-70250）
 scripts/ops_relay.sh|定时脚本|15min/1min|dev(models)|RSI摆渡本体——收口/审计行→飞书业主屏；urgent档=P1急件即发（o-ops-relay/.urgent.service ExecStart）
 scripts/unit_watch.sh|定时脚本|5min|dev(models)|建制单元查件本体——ops.unit_registry期望×systemctl实查差分落账+beat覆写（o-unit-watch.service ExecStart）
 scripts/pipewatch_reconcile.sh|定时脚本|1min|dev(models)|pipewatch运行面reconcile本体——artifact/unit/gen/show/stale五面收敛+簿记（o-pipewatchdog.service ExecStart）
+scripts/canon_hit_stat.sh|定时脚本|周级|dev(models)|canon消费闸统计本体——双库条目×canon消费回执+git隐式引用三径命中聚合→量表行+零命中30d清单JSON+环比升件（o-canonhit.service ExecStart，O-70790 观测先行不硬闸）

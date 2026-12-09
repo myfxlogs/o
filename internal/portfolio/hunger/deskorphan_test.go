@@ -67,7 +67,7 @@ func deskOrphanEscRows(t *testing.T, pool *pgxpool.Pool) []struct {
 } {
 	t.Helper()
 	rows, err := pool.Query(context.Background(), `SELECT id,note FROM ops_event
-		WHERE event='升件' AND esc_scope=$1 ORDER BY id`, deskOrphanEscScope)
+		WHERE event IN ('升件','候票','观测') AND esc_scope=$1 ORDER BY id`, deskOrphanEscScope)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -26,126 +26,33 @@ func attachVenueReaders(riskGate *risk.Gate, wd *guard.Warden, ledgerR *ledger.R
 	pool *pgxpool.Pool, okcli *okxexec.Client,
 	openMt5For func(venue string) func(context.Context) (*mt5.Client, error)) {
 	vg := newVenueFailGate(pool) // T-0352 venue 读败连败升件闸（观测面——不改读径）
-	// frameVals 事件帧现读（okx 交易户同源读，REST 非判据源——帧龄不判陈）。
-	frameVals := func(ctx context.Context) (eq, avail float64, err error) {
-		if pool == nil {
-			return 0, 0, fmt.Errorf("pool 缺")
-		}
-		// account 帧=details[] per-ccy（eqUsd/availBal）；balance_and_position 帧=顶字段。
-		var ch string
-		var data json.RawMessage
-		err = pool.QueryRow(ctx, `SELECT channel,data FROM md_account_events
-			WHERE channel IN ('account','balance_and_position') ORDER BY ts DESC LIMIT 1`).Scan(&ch, &data)
-		if err != nil {
-			return 0, 0, err
-		}
-		if ch == "account" {
-			var top struct {
-				Details []struct {
-					EqUsd    string `json:"eqUsd"`
-					AvailBal string `json:"availBal"`
-					Ccy      string `json:"ccy"`
-				} `json:"details"`
-			}
-			if jerr := json.Unmarshal(data, &top); jerr == nil && len(top.Details) > 0 {
-				for _, d := range top.Details {
-					eq += parseNum(d.EqUsd) // 全币行求和=交易户总 USD 权益（持仓含现货值）
-					if d.Ccy == "USDT" {
-						avail = parseNum(d.AvailBal)
-					}
-				}
-				return eq, avail, nil
-			}
-		}
-		var top2 struct {
-			EqUsd    string `json:"eqUsd"`
-			AvailBal string `json:"availBal"`
-			Details  []struct {
-				EqUsd    string `json:"eqUsd"`
-				AvailBal string `json:"availBal"`
-				Ccy      string `json:"ccy"`
-			} `json:"details"`
-		}
-		_ = json.Unmarshal(data, &top2)
-		if len(top2.Details) > 0 {
-			for _, d := range top2.Details {
-				eq += parseNum(d.EqUsd) // 全币行求和=总 USD 权益
-				if d.Ccy == "USDT" {
-					avail = parseNum(d.AvailBal)
-				}
-			}
-			return eq, avail, nil
-		}
-		return parseNum(top2.EqUsd), parseNum(top2.AvailBal), nil
+	if okcli == nil {
+		log.Printf("WARN: venue 现读件未挂接（okx 凭据缺席）——risk equity/dd 硬线/对账 fail-closed 让位")
+		return
 	}
-	// tradingVals 帧先 REST 兜底读件（T-0058 根修+T-0071 全币求和——帧败/
-	// eq=0→/account/balance 兜底；兜底再败=err 上抛 fail-closed 禁部分聚合）。
-	tradingValsRaw := func(ctx context.Context) (eq, avail float64, err error) {
-		if eq, avail, err = frameVals(ctx); err == nil && eq != 0 {
-			return eq, avail, nil
-		}
-		raw, rerr := okcli.Get(ctx, "/api/v5/account/balance")
-		if rerr != nil {
-			return 0, 0, fmt.Errorf("帧缺+REST 兜底败: %w", rerr)
-		}
-		var rows []struct {
-			Details []struct {
-				Ccy      string `json:"ccy"`
-				EqUsd    string `json:"eqUsd"`
-				AvailBal string `json:"availBal"`
-			} `json:"details"`
-		}
-		if uerr := json.Unmarshal(raw, &rows); uerr != nil || len(rows) == 0 {
-			return 0, 0, fmt.Errorf("balance parse: %v", uerr)
-		}
-		for _, d := range rows[0].Details {
-			eq += parseNum(d.EqUsd) // 全币行求和=总 USD 权益（REST 兜底同口径）
-			if d.Ccy == "USDT" {
-				avail = parseNum(d.AvailBal)
-			}
-		}
-		if eq == 0 {
-			return 0, 0, fmt.Errorf("details 缺席")
-		}
-		return eq, avail, nil
-	}
-	// T-0352 闸接线：okx 权益读面（risk 硬线+wd 守卫共享源——venue 级跨面计数）。
-	tradingVals := func(ctx context.Context) (float64, float64, error) {
-		eq, avail, err := tradingValsRaw(ctx)
+	// O-70660 币量本位判据面（业主令 2026-12-08+驳回#83781 裁决 Q1=B）：
+	// dd 硬线 equity=成本本位 proxy（okxQtyProxy——全币种向量×成本
+	// 结转，换仓 proxy 不动无假回撤、价噪免疫）；riskGate okx 分母=
+	// 稳定币量合计（okxStableQtyNAV——五分母口径 Q2 确认）。在途
+	// 划转挂账回加两径共用。升件#9802④ 同口径纪律：各挂点独立闭包
+	// 报 vg（读败计数同源）。
+	okxProxy := func(ctx context.Context) (float64, error) {
+		eq, err := okxQtyProxy(ctx, pool, okcli)
 		if err != nil {
 			vg.fail(ctx, "okx", err)
 		} else {
 			vg.ok("okx")
 		}
-		return eq, avail, err
+		return eq, err
 	}
-	if okcli == nil {
-		log.Printf("WARN: venue 现读件未挂接（okx 凭据缺席）——risk equity/dd 硬线/对账 fail-closed 让位")
-		return
-	}
-	// okx 权益=帧先 REST 兜底现读（T-0058：帧龄不判陈但帧缺必兜底）。
-	// 升件#9802④：okxEq 三分量单闭包两挂点共享——dd 硬线（AttachEquity）与
-	// riskGate 集中度闸同口径同闭包（T-0264 钦定/KB equity-caliber-multi-
-	// consumer-drift 判例：交易户单口径挂 dd=停泊态假回撤/假死基线误杀面）。
-	okxEq := func(ctx context.Context) (float64, error) {
-		// T-0050 停泊态口径：venue 权益=交易户+funding 户+Earn 停泊（D-0006
-		// 资本可及面——闲资默认停 Earn，只读交易户 eq=停泊态下集中度闸永拒）。
-		// T-0058 根修：三分量任一读败=err 上抛 fail-closed（静默跳腿=假差病灶）。
-		// T-0100：usd=true 非本位停泊币按估值入权益求和（币量≠USD 禁混）。
-		eq, _, err := tradingVals(ctx)
+	okxStable := func(ctx context.Context) (float64, error) {
+		eq, err := okxStableQtyNAV(ctx, pool, okcli)
 		if err != nil {
-			return 0, err
+			vg.fail(ctx, "okx", err)
+		} else {
+			vg.ok("okx")
 		}
-		fs := map[[2]string]float64{}
-		if err := fundSaveBalances(ctx, pool, okcli, fs, true, nil); err != nil {
-			vg.fail(ctx, "okx", err) // T-0352：风控权益面 funding/savings/dcd 读败入闸（与对账面同源计数）
-			return 0, err
-		}
-		vg.ok("okx")
-		for _, v := range fs {
-			eq += v
-		}
-		return eq, nil
+		return eq, err
 	}
 	// 升件#52098 根修：cfd 户 equity 派件名册驱动——原闭包硬编码 exness 支
 	// （exness 已 disabled=死支空挂）而名册唯一 active+execute 户 xmglobal
@@ -155,7 +62,7 @@ func attachVenueReaders(riskGate *risk.Gate, wd *guard.Warden, ledgerR *ledger.R
 	// 结构自闭,不再有幸存硬编码面。
 	riskGate.WithEquity(func(ctx context.Context, venue string) (float64, error) {
 		if venue == "okx" {
-			return okxEq(ctx)
+			return okxStable(ctx)
 		}
 		if mt5.IsCfdProtoVenue(ctx, pool, venue) {
 			if openMt5For == nil {
@@ -171,7 +78,7 @@ func attachVenueReaders(riskGate *risk.Gate, wd *guard.Warden, ledgerR *ledger.R
 		}
 		return 0, fmt.Errorf("venue 无权益件: %s", venue)
 	})
-	wd.AttachEquity(okxEq)
+	wd.AttachEquity(okxProxy)
 	// T-0055：savings 累计收益读件（利息事件化入账源——earnings 字段真源）。
 	ledgerR.WithEarnEarnings(func(ctx context.Context) (map[string]float64, error) {
 		out := map[string]float64{}

@@ -37,7 +37,7 @@ func TestRiskcapBeatSmoke(t *testing.T) {
 
 	// ── NAV+okx 簿日权益：NAV 最新帧 + okx|USDT 逐日末（corr 组件）。
 	if _, err := pool.Exec(ctx, `INSERT INTO md_equity_curve(ts,venue,ccy,equity,src)
-		VALUES($1,'ledger','NAV',120000,'test')`, day0); err != nil {
+		VALUES($1,'ledger','USDT',120000,'report_daily')`, day0); err != nil {
 		t.Fatal(err)
 	}
 	for i := 14; i >= 0; i-- {

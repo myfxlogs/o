@@ -38,7 +38,7 @@ func TicketSuppressed(ctx context.Context, pool *pgxpool.Pool, scope string) boo
 func UndamagedExists(ctx context.Context, pool *pgxpool.Pool, class, scope string, window time.Duration) (bool, error) {
 	var open int
 	err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event e
-		WHERE e.event='升件' AND e.esc_class=$1 AND e.esc_scope=$2
+		WHERE e.event IN ('升件','候票') AND e.esc_class=$1 AND e.esc_scope=$2
 		AND e.ts>now()-make_interval(secs=>$3)
 		AND NOT EXISTS (SELECT 1 FROM ops_event x2 WHERE x2.ts>e.ts
 			AND x2.note LIKE '%升件#%'
@@ -87,7 +87,7 @@ func EscGate(ctx context.Context, pool *pgxpool.Pool, class, scope string) strin
 		if cd := escCfgFloat(ctx, pool, "esc.cooldown_seconds."+class); cd > 0 {
 			var hit int
 			if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event e
-				WHERE e.event='升件' AND e.esc_class=$1 AND e.esc_scope=$2
+				WHERE e.event IN ('升件','候票') AND e.esc_class=$1 AND e.esc_scope=$2
 				  AND e.ts>now()-make_interval(secs=>$3)
 				  AND NOT EXISTS (SELECT 1 FROM ops_event x2 WHERE x2.ts>e.ts
 					AND x2.note LIKE '%升件#%'
@@ -102,7 +102,7 @@ func EscGate(ctx context.Context, pool *pgxpool.Pool, class, scope string) strin
 	if b := escCfgFloat(ctx, pool, "esc.budget."+class); b > 0 {
 		var n int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-			WHERE event='升件' AND esc_class=$1
+			WHERE event IN ('升件','候票') AND esc_class=$1
 			  AND ts>=date_trunc('day',now())`, class).Scan(&n); err == nil && float64(n) >= b {
 			return "日预算超支"
 		}
@@ -131,11 +131,32 @@ func Insert(ctx context.Context, pool *pgxpool.Pool, class, scope, note string, 
 		Observe(ctx, pool, class, scope, note+"〔esc-gate:"+reason+"〕")
 		return false, nil
 	}
-	_, err := pool.Exec(ctx,
-		`INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)
-		VALUES('探测席','升件','',$1,$2,$3)`,
-		note, class, scope)
-	return err == nil, err
+	// O-70750 分诊路由（fin_0380 单源 ops_triage_event）：业主桶→升件
+	// 照现径入 ops_esc_pending；工程桶→候票（候选票面可查不入业主
+	// 待办）；机器桶→观测静默记录。分诊读败=fail-open 回落升件原径
+	// （升件优先于抑同律——宁可错列桶不可丢告警）。
+	var evt string
+	if err := pool.QueryRow(ctx,
+		`SELECT ops_triage_event($1,$2,$3)`, class, scope, note).Scan(&evt); err != nil {
+		evt = "升件"
+	}
+	switch evt {
+	case "升件", "候票":
+		_, err := pool.Exec(ctx,
+			`INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)
+			VALUES('探测席',$4,'',$1,$2,$3)`,
+			note, class, scope, evt)
+		// 候票行 ticket 列同空串——候选票非正式票号。
+		return err == nil, err
+	default: // 观测=机器桶
+		var dup int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+			WHERE event='观测' AND esc_class=$1 AND esc_scope=$2
+			  AND ts>now()-interval '24 hours'`, class, scope).Scan(&dup); err == nil && dup > 0 {
+			return false, nil // 机器桶窗内已录=静默去重（防周期信号刷屏）
+		}
+		return Observe(ctx, pool, class, scope, note)
+	}
 }
 
 // Observe 观测档落账径（O-60830 探针火力纪律——信息档不入待决）：

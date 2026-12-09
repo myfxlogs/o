@@ -52,7 +52,7 @@ func staleRows(t *testing.T, pool *pgxpool.Pool, scope string) (lesion, esc int)
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_class='观测盲' AND esc_scope=$1`, scope).Scan(&esc); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲' AND esc_scope=$1`, scope).Scan(&esc); err != nil {
 		t.Fatal(err)
 	}
 	return lesion, esc
@@ -80,7 +80,7 @@ func TestProbeStaleLesionOnStaleRow(t *testing.T) {
 	}
 	var note string
 	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
-		WHERE event='升件' AND esc_scope='CTX-FRED'`).Scan(&note); err != nil {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='CTX-FRED'`).Scan(&note); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(note, "断供") || !strings.Contains(note, "received_ts") {

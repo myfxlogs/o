@@ -60,8 +60,10 @@ func dcdRejectFixture(t *testing.T, productID string, stub stubDcdVenue) (contex
 	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO md_dcd_product(ts,venue,surface,uly,product_id,direction,raw)
-		VALUES(now(),'okx','dcd','BTC-USDT',$1,'C','{"notionalCcy":"BTC"}')`, productID); err != nil {
+	// O-70630：BTC 锁仓币 notionalSz 须 spot 折算——夹具补 spot 列
+	// （缺 spot=折算 fail-closed 会先于 quote 拒因断言拦截，非本桩面标的）。
+	if _, err := pool.Exec(ctx, `INSERT INTO md_dcd_product(ts,venue,surface,uly,product_id,direction,spot,raw)
+		VALUES(now(),'okx','dcd','BTC-USDT',$1,'C',100000,'{"notionalCcy":"BTC"}')`, productID); err != nil {
 		t.Fatal(err)
 	}
 	// T-0355：迁移种子 dcd_baseline（BTC）入闸须有价——BTC-USDT tick fixture

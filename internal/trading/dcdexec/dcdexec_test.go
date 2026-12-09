@@ -30,6 +30,9 @@ type stubVenue struct {
 	tradErr     error
 	availFn     func(call int) (float64, error)
 	availCalls  int
+	availCcy    []string // O-70630：FundingAvail 调用币种序（币种化闸桩证）
+	quoteSz     []string // O-70630：DcdQuote notionalSz 实参录（币本位锚）
+	quoteCcy    []string
 	transfers   []transferCall
 	transferErr error
 	tradeCalls  int
@@ -44,7 +47,9 @@ type transferCall struct {
 	amt           float64
 }
 
-func (s *stubVenue) DcdQuote(context.Context, string, string, string) (string, error) {
+func (s *stubVenue) DcdQuote(_ context.Context, _, notionalSz, notionalCcy string) (string, error) {
+	s.quoteSz = append(s.quoteSz, notionalSz)
+	s.quoteCcy = append(s.quoteCcy, notionalCcy)
 	return "Q1", nil
 }
 func (s *stubVenue) DcdTrade(context.Context, string) (json.RawMessage, error) {
@@ -65,8 +70,9 @@ func (s *stubVenue) DcdOrderStatus(context.Context, string) (json.RawMessage, er
 	}
 	return json.RawMessage(`[{"state":"` + st + `"}]`), nil
 }
-func (s *stubVenue) FundingAvail(context.Context, string) (float64, error) {
+func (s *stubVenue) FundingAvail(_ context.Context, ccy string) (float64, error) {
 	s.availCalls++
+	s.availCcy = append(s.availCcy, ccy)
 	if s.availFn != nil {
 		return s.availFn(s.availCalls)
 	}
@@ -251,6 +257,13 @@ func TestDcdExecTradingSelfSufficientSkipsRedeem(t *testing.T) {
 	}
 	if v.tradeCalls != 1 {
 		t.Fatalf("DcdTrade 应被调一次: %d", v.tradeCalls)
+	}
+	// O-70660：摆渡受理→在途挂账落 fin_transit_hold（币量 NAV 读面
+	// 回加源——瞬盲归零件；until>now() 未到期=在途窗覆盖）。
+	var holds int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_transit_hold
+		WHERE ccy='USDT' AND amt=70.01 AND until>now()`).Scan(&holds); err != nil || holds != 1 {
+		t.Fatalf("在途挂账应恰 1 行未到期: holds=%d err=%v", holds, err)
 	}
 }
 

@@ -123,7 +123,7 @@ func TestPriceAlertPushFailKeepsActive(t *testing.T) {
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='NOTIFY-PRICE-ALERT'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='NOTIFY-PRICE-ALERT'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("自报升件行应=1: %d", n)
 	}
 	// 同窗去重：再败不再落升件行
@@ -131,7 +131,7 @@ func TestPriceAlertPushFailKeepsActive(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
-		WHERE event='升件' AND esc_scope='NOTIFY-PRICE-ALERT'`).Scan(&n); err != nil || n != 1 {
+		WHERE event IN ('升件','候票','观测') AND esc_scope='NOTIFY-PRICE-ALERT'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("升件同窗应去重仍=1: %d", n)
 	}
 	// 败愈（换好桩重拍）=补推+fired 翻位

@@ -174,7 +174,7 @@ func (c coreService) escalateUnresolved(ctx context.Context, class, scope, fp, n
 		var lastID int64
 		var last string
 		if err := c.pool.QueryRow(ctx, `SELECT e.id, e.note FROM ops_event e
-			WHERE e.event='升件' AND e.esc_class=$1 AND e.esc_scope=$2
+			WHERE e.event IN ('升件','候票','观测') AND e.esc_class=$1 AND e.esc_scope=$2
 			AND e.ts>now()-interval '30 days'
 			ORDER BY e.id DESC LIMIT 1`, class, scope).
 			Scan(&lastID, &last); err == nil && strings.HasPrefix(last, "v="+fp+" ") {
@@ -206,7 +206,7 @@ func (c coreService) escalateUnresolved(ctx context.Context, class, scope, fp, n
 	if d, ok := escRefractory[class+"/"+scope]; ok && d > 0 {
 		var lastTS time.Time
 		if err := c.pool.QueryRow(ctx, `SELECT max(ts) FROM ops_event
-			WHERE event='升件' AND esc_class=$1 AND esc_scope=$2`,
+			WHERE event IN ('升件','候票','观测') AND esc_class=$1 AND esc_scope=$2`,
 			class, scope).Scan(&lastTS); err == nil && !lastTS.IsZero() && time.Since(lastTS) < d {
 			return
 		}
@@ -215,7 +215,7 @@ func (c coreService) escalateUnresolved(ctx context.Context, class, scope, fp, n
 	// x 先 LIKE 剪非引用行再 regex（SG CPU 烧实证——无剪=逐 x 行
 	// 全价 regex 求值,引件行远少于全表）。
 	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event e
-		WHERE e.event='升件' AND e.esc_class=$1 AND e.esc_scope=$2
+		WHERE e.event IN ('升件','候票','观测') AND e.esc_class=$1 AND e.esc_scope=$2
 		AND e.ts>now()-make_interval(hours=>$3)
 		AND NOT EXISTS (SELECT 1 FROM ops_event x WHERE x.ts>e.ts
 			AND x.note LIKE '%升件#%'
@@ -254,7 +254,7 @@ func (c coreService) escInsert(ctx context.Context, class, scope, note string) {
 func (c coreService) recoverNote(ctx context.Context, class, scope string, since time.Time) {
 	var id int64
 	if err := c.pool.QueryRow(ctx, `SELECT e.id FROM ops_event e
-		WHERE e.event='升件' AND e.esc_class=$1 AND e.esc_scope=$2
+		WHERE e.event IN ('升件','候票','观测') AND e.esc_class=$1 AND e.esc_scope=$2
 		AND e.ts>now()-make_interval(hours=>$3)
 		AND NOT EXISTS (SELECT 1 FROM ops_event x WHERE x.ts>e.ts
 			AND x.note LIKE '%升件#%'
