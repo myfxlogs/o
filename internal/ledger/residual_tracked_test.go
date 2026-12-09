@@ -125,7 +125,7 @@ func seedCash(t *testing.T, pool *pgxpool.Pool, venue, ccy, kind string, amt flo
 	t.Helper()
 	if _, err := pool.Exec(context.Background(),
 		`INSERT INTO fin_cashflow(venue,ccy,kind,amount,source_ref,source_table,ts,occurred_at)
-		 VALUES($1,$2,$3,$4,1,'test',now(),now())`, venue, ccy, kind, amt); err != nil {
+		 VALUES($1,$2,$3,$4,1,'md_account_events',now(),now())`, venue, ccy, kind, amt); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -127,7 +127,7 @@ func (i *Ingester) ReprojectMissing(ctx context.Context,
 			st.ByCcy[ccy+":covered"]++
 			continue
 		}
-		n, perr := i.projectBill(ctx, b, r.ID, r.Ts)
+		n, perr := i.projectBillTx(ctx, b, r.ID, r.Ts, true)
 		if perr != nil {
 			st.Failed++
 			continue

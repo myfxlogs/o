@@ -49,6 +49,20 @@ func run(window time.Duration) error {
 	if err != nil {
 		return err
 	}
+	// O-70850：/asset/bills 双径同构补扫（ab- 前缀源行——审计#85597
+	// 双径同根，acct 单扫留 asset 黑洞域）。
+	aing := legfunding.NewAssetBillIngester(pool, nil)
+	ast, aerr := aing.ReprojectMissingAsset(ctx, time.Now().Add(-window))
+	if aerr != nil {
+		return fmt.Errorf("asset bills 重投影扫: %w", aerr)
+	}
+	st.Scanned += ast.Scanned
+	st.Healed += ast.Healed
+	st.Empty += ast.Empty
+	st.Failed += ast.Failed
+	for k, v := range ast.ByCcy {
+		st.ByCcy[k+":asset"] += v
+	}
 	payload, _ := json.Marshal(st)
 	// 日报行——心跳面（每日本拍一行，healed=0=窗内无疤如实零）。
 	if _, err := pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note)

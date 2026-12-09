@@ -174,67 +174,55 @@ func (i *AssetBillIngester) record(ctx context.Context, b AssetBill, baseline ti
 		assetBillPrefix+b.BillID, occurred, ccy, b.Type, b.BalChg,
 		rawOrEmpty(b.Raw)).Scan(&srcID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, nil // 冲突零行=已记过（幂等切面）——cashflow 不再写
+		// O-70850：幂等键已占≠已投影——黑洞伤重放径（审计#85597 同根）：
+		// 子行缺=事务重投影补写，有=真已记零写。
+		n, rerr := i.replayAssetBill(ctx, b, occurred)
+		return n, false, rerr
 	}
 	if err != nil {
 		return 0, false, err // 上抛（写败≠已记过）
 	}
-	// O-34287 同律：ccy 闭集外弃记留源行（杂币不入账不碍幂等切面）。
-	if !fundCcyOK(ccy) {
-		i.rej.Inc("bad_asset_ccy")
-		return 0, true, nil
+	// O-70850：分派全腿组单事务原子落（postPair 双腿/unmapped 单腿
+	// 同生共死——半截投影=永久黑洞温床绝迹）；守卫判定收进
+	// projectAssetBill 与重放/日扫径共用防口径漂移。
+	n, perr := i.assetBillTx(ctx, b, ccy, srcID, occurred, false)
+	if perr != nil {
+		return 0, true, perr
 	}
-	if b.BalChg == 0 {
-		return 0, true, nil // 零余额变动=无现金移动——源行留档不产现金行
-	}
-	switch {
-	case b.Type == "1" || b.Type == "2":
-		return 0, true, nil // deposit/withdraw 专属径已簿——bill 行留档防双计
-	case acctTransferPair[b.Type] != "":
-		return 2, true, i.postPair(ctx, b.BalChg, ccy, srcID, occurred,
-			acctTransferPair[b.Type])
-	case dcdBillTypes[b.Type]:
-		return 0, true, nil // DCD 现金腿归 dcdrecon 订单凭据径——bill 源行留档防双计
-	default:
-		return 1, true, i.post(ctx, "unmapped_bill", b.BalChg, ccy, srcID, occurred, "")
-	}
+	return n, true, nil
 }
 
-// postPair 划转双腿同事务入账（O-70690——funding 户腿 amount=bal_chg
-// +对家户腿 amount=-bal_chg 镜像反向；同事务=单边落账不可达，守恒
-// 闭合是硬约束非最佳努力；source_ref 同指源表行=双边镜像同一 venue
-// 事件的两腿，账本复账口径成立）。
-func (i *AssetBillIngester) postPair(ctx context.Context, balChg float64,
+// postPair 划转双腿入账（O-70690——funding 户腿 amount=bal_chg
+// +对家户腿 amount=-bal_chg 镜像反向；O-70850 起原子性由调用方
+// assetBillTx 事务壳供给——本函数只走事务内执行器不自开事务；
+// source_ref 同指源表行=双边镜像同一 venue 事件的两腿，账本复账
+// 口径成立）。
+func (i *AssetBillIngester) postPair(ctx context.Context, q qer, balChg float64,
 	ccy string, srcID int64, occurred time.Time, cpAcct string) error {
-	tx, err := i.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
 	for _, leg := range []struct {
 		acct string
 		amt  float64
 	}{{"okx:funding", balChg}, {cpAcct, -balChg}} {
-		if _, err := tx.Exec(ctx, `INSERT INTO fin_cashflow
+		if _, err := q.Exec(ctx, `INSERT INTO fin_cashflow
 			(kind,venue,ccy,amount,source_ref,source_table,occurred_at,account_id)
 			VALUES($1,'okx',$2,$3,$4,'fin_venue_bill',$5,$6)`,
 			acctTransferKind, ccy, leg.amt, srcID, occurred, leg.acct); err != nil {
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // post 入账（source_ref=源表行禁推断；acct="" →account_id NULL 交触发器
 // 注册表归户——unmapped_bill→okx:legacy 同 ingest 径；acct_transfer 显式
 // okx:funding 直通——触发器 CASE 不识本 kind 兜底 okx:trading 必须显式）。
-func (i *AssetBillIngester) post(ctx context.Context, kind string, amt float64,
+func (i *AssetBillIngester) post(ctx context.Context, q qer, kind string, amt float64,
 	ccy string, srcID int64, occurred time.Time, acct string) error {
 	var acctArg any
 	if acct != "" {
 		acctArg = acct
 	}
-	_, err := i.pool.Exec(ctx, `INSERT INTO fin_cashflow
+	_, err := q.Exec(ctx, `INSERT INTO fin_cashflow
 		(kind,venue,ccy,amount,source_ref,source_table,occurred_at,account_id)
 		VALUES($1,'okx',$2,$3,$4,'fin_venue_bill',$5,$6)`,
 		kind, ccy, amt, srcID, occurred, acctArg)

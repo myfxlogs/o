@@ -28,18 +28,18 @@ func spotLegKind(instID, ccy string, gross float64) string {
 // 独立行=对称两腿之基币侧——毛额腿（balChg−fee=sz 域）+fee 腿各记本币。
 // kind=spot_buy/spot_sell 按币角色定向（inst BASE-QUOTE：基币入=买/出=卖，
 // 计价币入=卖/出=买）；币对不上双段=unmapped_bill 残差如实落。
-func (i *Ingester) spotNative(ctx context.Context, b Bill, ccy string, srcID int64, occurred time.Time) (int, error) {
+func (i *Ingester) spotNative(ctx context.Context, q qer, b Bill, ccy string, srcID int64, occurred time.Time) (int, error) {
 	gross := b.BalChg - b.Fee // balChg=sz+fee 净额实测定案——毛额=净−费
 	kind := spotLegKind(b.InstID, ccy, gross)
 	n := 0
 	if kind != "" && gross != 0 {
-		if err := i.post(ctx, kind, gross, b, ccy, srcID, occurred); err != nil {
+		if err := i.post(ctx, q, kind, gross, b, ccy, srcID, occurred); err != nil {
 			return n, err
 		}
 		n++
 	}
 	if b.Fee != 0 { // 手续费腿按扣款币（bill.cyc=费币——嵌于 balChg 内拆出不双计）
-		if err := i.post(ctx, "fee", b.Fee, b, ccy, srcID, occurred); err != nil {
+		if err := i.post(ctx, q, "fee", b.Fee, b, ccy, srcID, occurred); err != nil {
 			return n, err
 		}
 		n++
@@ -47,7 +47,7 @@ func (i *Ingester) spotNative(ctx context.Context, b Bill, ccy string, srcID int
 	if kind == "" { // 币对解不出=残差守恒兜底——unmapped 只载非费分量(gross),
 		// fee 腿已独立入账;落全额 balChg=费随净额+独立行双扣(O-81783 追加锚同根)
 		if gross != 0 {
-			if err := i.post(ctx, "unmapped_bill", gross, b, ccy, srcID, occurred); err != nil {
+			if err := i.post(ctx, q, "unmapped_bill", gross, b, ccy, srcID, occurred); err != nil {
 				return n, err
 			}
 			n++
