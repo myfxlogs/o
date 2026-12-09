@@ -27,9 +27,24 @@ type transitEvidenceSet struct {
 	Dst []int64 `json:"dst"`
 }
 
-// settleTransitVenueEvidence 按 fin_venue_bill 追 open/partial/stuck 未闭环
-// intent 的源/目的侧凭据。stuck 也参与补证——若原 stuck 是净额互抵假账，
-// 双侧凭据齐后 closeTransitIntents 仍可闭环；escalated 历史行不删除。
+// settleTransitVenueEvidence 按 fin_venue_bill 全局两阶段匹配追
+// open/partial/stuck 未闭环 intent 的源/目的侧凭据（O-71140 根修——
+// 旧径按 intent 发起时序先到先得+部分额吞证：最老 stuck intent 在
+// 24h 窗内把新 intent 的精确同额 bill 当部分凭据消费，#49 抢 #61
+// type75 实证）。新径=凭据中心全局匹配：
+//
+//	阶段一 精确/近精确——bill |bal_chg|≈intent.amt（≤tol）且时序
+//	  距离 |bill.ts−initiated_at| 最近者优先（并列 bill.id→intent.id
+//	  定序）；一 bill 一户一证、一 intent 侧一证即满；
+//	阶段二 剩余缺口部分额 FIFO——无更精确候选时才按旧 allocate
+//	  语义（abs>need+0.5 跳/0.5 尘埃界/窗双界）补证；
+//	重归因——open/partial/stuck 凭据每拍全量重算（closed/超龄
+//	  stuck/无凭据型 intent 的已存证据=冻结锁定不参竞），错配
+//	  随拍自愈；id 集变化落 ops_event transit_reattr 审计锚，
+//	  不静默 UPDATE 成看似从未错误。
+//
+// 本件只做归因不另写 cashflow（记账仍归 mirror/bills 既有分工），
+// evidence 落 bill id 防同一凭据跨 intent 复用。
 func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []transitIntent, tol float64) {
 	if len(intents) == 0 {
 		return
@@ -65,16 +80,17 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 	}
 	defer rows.Close()
 	var bills []transitEvidenceRow
+	billTs := map[int64]time.Time{}
 	for rows.Next() {
 		var b transitEvidenceRow
 		if err := rows.Scan(&b.id, &b.billID, &b.ts, &b.typ, &b.balChg); err == nil {
 			bills = append(bills, b)
+			billTs[b.id] = b.ts
 		}
 	}
 	if len(bills) == 0 {
 		return
 	}
-	used := map[int64]bool{}
 	ownEv := map[int64]transitEvidenceSet{}
 	evRows, err := r.pool.Query(ctx, `SELECT id,evidence FROM fin_transit_intent WHERE evidence<>'{}'::jsonb`)
 	if err == nil {
@@ -84,13 +100,18 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 			var ev transitEvidenceSet
 			if err := evRows.Scan(&iid, &raw); err == nil && json.Unmarshal(raw, &ev) == nil {
 				ownEv[iid] = ev
-				for _, id := range append(append([]int64{}, ev.Src...), ev.Dst...) {
-					used[id] = true
-				}
 			}
 		}
 		evRows.Close()
 	}
+
+	// ── 分区：可重归因集 vs 冻结集 ──
+	// eligible=窗内且凭据型可解的 intent（open/partial/stuck——stuck
+	// 在 72h 证据界内仍参证，closeTransitIntents 双侧齐可闭环）；
+	// 其余 intent（closed/超龄 stuck/op 表外）的已存证据=冻结锁定，
+	// bill 永不参竞；eligible 集旧证据只作审计基线——错配必须能释放。
+	var items []transitWorkItem
+	eligibleIDs := map[int64]bool{}
 	for i := range intents {
 		it := &intents[i]
 		if it.state == "stuck" && time.Since(it.initiatedAt) > stuckEvidenceHorizon {
@@ -100,10 +121,45 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 		if srcType == "" {
 			continue
 		}
-		ev := ownEv[it.id]
-		srcSum, srcIDs, srcLast := allocateTransitEvidence(*it, bills, used, ev.Src, srcType, srcPos, it.amt, tol)
-		dstSum, dstIDs, dstLast := allocateTransitEvidence(*it, bills, used, ev.Dst, dstType, dstPos, it.amt, tol)
-		if same {
+		items = append(items, transitWorkItem{it: it,
+			src: transitSideSpec{srcType, srcPos},
+			dst: transitSideSpec{dstType, dstPos}, same: same})
+		eligibleIDs[it.id] = true
+	}
+	if len(items) == 0 {
+		return
+	}
+	locked := map[int64]bool{}
+	for iid, ev := range ownEv {
+		if eligibleIDs[iid] {
+			continue
+		}
+		for _, id := range append(append([]int64{}, ev.Src...), ev.Dst...) {
+			locked[id] = true
+		}
+	}
+
+	// ── 阶段一：精确/近精确全局匹配（matchTransitExact——候选对
+	// 时距→bill.id→intent.id 定序贪心分配，产出 exactIDs+takenBill）──
+	exactIDs, takenBill := matchTransitExact(items, bills, locked, tol)
+
+	// ── 阶段二+落账：剩余缺口部分额 FIFO（allocate 旧语义原样——
+	// used=冻结∪阶段一已配∪本拍已耗，跨 intent 不复用硬约束不变）──
+	used := map[int64]bool{}
+	for id := range locked {
+		used[id] = true
+	}
+	for id := range takenBill {
+		used[id] = true
+	}
+	for ii := range items {
+		w := &items[ii]
+		it := w.it
+		srcSum, srcIDs, _ := allocateTransitEvidence(*it, bills, used,
+			exactIDs[ii][0], w.src.typ, w.src.pos, it.amt, tol)
+		dstSum, dstIDs, _ := allocateTransitEvidence(*it, bills, used,
+			exactIDs[ii][1], w.dst.typ, w.dst.pos, it.amt, tol)
+		if w.same {
 			// funding→earn 申购 type75 一账同证源/目的两侧：同 bill 可双归，
 			// 但跨 intent 仍不得复用。
 			for _, id := range srcIDs {
@@ -112,13 +168,8 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 				}
 			}
 			dstSum = math.Max(dstSum, srcSum)
-			if dstLast == nil || (srcLast != nil && srcLast.After(*dstLast)) {
-				dstLast = srcLast
-			}
 		}
-		if len(srcIDs) == len(ev.Src) && len(dstIDs) == len(ev.Dst) {
-			continue // 无新凭据
-		}
+		old := ownEv[it.id]
 		newSrc := math.Max(it.srcSettled, srcSum)
 		newDst := math.Max(it.dstSettled, dstSum)
 		state := it.state
@@ -128,12 +179,25 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 				state = "partial"
 			}
 		}
+		// last_evidence_at=已归因凭据最新 bill.ts——阶段一精确件不
+		// 经 allocate 的 last 回传，须按最终 id 集全量取 ts（stuck
+		// 宽限锚=凭据新鲜度，精确归因迟到也要续命）。
 		last := it.lastEvidenceAt
-		for _, cand := range []*time.Time{srcLast, dstLast} {
-			if cand != nil && (last == nil || cand.After(*last)) {
-				v := *cand
+		for _, id := range append(append([]int64{}, srcIDs...), dstIDs...) {
+			ts, ok := billTs[id]
+			if !ok {
+				continue
+			}
+			if last == nil || ts.After(*last) {
+				v := ts
 				last = &v
 			}
+		}
+		// 内容级比对——旧径只比 ids 长度，同长异 id 错配永不重写。
+		if idSetEq(old.Src, srcIDs) && idSetEq(old.Dst, dstIDs) &&
+			newSrc == it.srcSettled && newDst == it.dstSettled &&
+			state == it.state {
+			continue // 无新凭据无重归因
 		}
 		blob, _ := json.Marshal(transitEvidenceSet{Src: srcIDs, Dst: dstIDs})
 		if _, err := r.pool.Exec(ctx, `UPDATE fin_transit_intent
@@ -143,90 +207,13 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 			log.Printf("WARN [ledger] transit venue 凭据归因写败 #%d: %v", it.id, err)
 			continue
 		}
+		// 审计锚（O-71140 spec③）：已归因 bill 被释/换手=重归因事件——
+		// old⊄new（有旧凭据落出新集）才落 ops_event 量表行；纯增量
+		// 补证（old⊆new）与首归因（old 空）非错配不审，不刷行。
+		if idsReleased(old.Src, srcIDs) || idsReleased(old.Dst, dstIDs) {
+			r.auditTransitReattr(ctx, *it, old, srcIDs, dstIDs, newSrc, newDst, state)
+		}
 		it.srcSettled, it.dstSettled, it.state, it.evidence, it.lastEvidenceAt = newSrc, newDst, state, blob, last
 		log.Printf("[ledger] 在途 intent #%d venue凭据结清 src=%.4f dst=%.4f state=%s", it.id, newSrc, newDst, state)
 	}
-}
-
-// transitEvidenceTypes op→源/目的侧 venue bill type+符号判据。OKX
-// funding 账单 bal_chg 恒为 funding 户视角：76=Simple Earn redemption
-// 正额（earn→funding）；131=Transferred to trading 负额（funding→
-// trading）；130=Received from trading 正额；75=Simple Earn
-// subscription 负额（funding→earn）。src 侧凭据=证明源户付出的那笔
-// bill——常规径源付出在 funding 视角呈正额（对家到账），唯 funding
-// 直购 earn 时源= funding 自身付出=75 负额，srcPos 须随 same 翻负；
-// same=funding 直购时 75 一账同证源/目的两侧（dst 侧同 bill 镜像）。
-func transitEvidenceTypes(it transitIntent) (srcType string, srcPos bool, dstType string, dstPos bool, same bool) {
-	if it.op == "earn_redeem" {
-		return "76", true, "131", false, false
-	}
-	if it.op != "earn_deposit" {
-		return "", false, "", false, false
-	}
-	if it.srcAcct == "okx:funding" {
-		return "75", false, "75", false, true
-	}
-	return "130", true, "75", false, false
-}
-
-// allocateTransitEvidence 从未消费 bill 中按时序认领一侧凭据。金额不得
-// 明显超余量（利息/尘埃容差 0.5 内允许，超额行宁缺毋滥防噪声吞并）。
-// 凭据时窗双界：下界=发起前 2min（登记滞后容差），上界=发起+24h——
-// earn 赎回/划转异步到账以小时计，24h 外的同型 bill 属新一轮事件；
-// 无上界时最老 intent 会向未来越界抢新 intent 的 bill 顶名闭环
-// （stuck 复活径与在途 intent 的错配防线）。
-func allocateTransitEvidence(it transitIntent, bills []transitEvidenceRow, used map[int64]bool,
-	prior []int64, typ string, positive bool, amt, tol float64) (float64, []int64, *time.Time) {
-	ids := append([]int64{}, prior...)
-	seen := map[int64]bool{}
-	var sum float64
-	for _, id := range prior {
-		seen[id] = true
-		for _, b := range bills {
-			if b.id == id {
-				sum += math.Abs(b.balChg)
-			}
-		}
-	}
-	if sum > amt {
-		sum = amt
-	}
-	var last *time.Time
-	for _, b := range bills {
-		if b.typ != typ || seen[b.id] || used[b.id] ||
-			b.ts.Before(it.initiatedAt.Add(-2*time.Minute)) ||
-			b.ts.After(it.initiatedAt.Add(24*time.Hour)) {
-			continue
-		}
-		if positive && b.balChg <= 0 || !positive && b.balChg >= 0 {
-			continue
-		}
-		need := amt - sum
-		if need <= tol {
-			break
-		}
-		abs := math.Abs(b.balChg)
-		if abs > need+0.5 {
-			continue
-		}
-		use := math.Min(abs, need)
-		sum += use
-		ids = append(ids, b.id)
-		seen[b.id] = true
-		used[b.id] = true
-		v := b.ts
-		if last == nil || v.After(*last) {
-			last = &v
-		}
-	}
-	return math.Min(sum, amt), ids, last
-}
-
-func containsI64(xs []int64, x int64) bool {
-	for _, v := range xs {
-		if v == x {
-			return true
-		}
-	}
-	return false
 }
