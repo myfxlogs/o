@@ -104,7 +104,7 @@ SELECT '"'"'LANDFAIL|'"'"'||n||'"'"'|'"'"'||mx FROM
   (SELECT count(*) n, COALESCE(max(id),0) mx FROM ops_event
    WHERE event='"'"'落地'"'"' AND note ~ '"'"'deploy=fail'"'"'
      AND ts>now()-interval '"'"'24 hours'"'"') x;
-SELECT '"'"'INTAKE|'"'"'||open_n|'"'"'|'"'"'||p1|'"'"'|'"'"'||tmo|'"'"'|'"'"'||blk|'"'"'|'"'"'||maxage_h FROM
+SELECT concat_ws('"'"'|'"'"','"'"'INTAKE'"'"',open_n,p1,tmo,blk,maxage_h) FROM
   (SELECT count(*) FILTER (WHERE state NOT IN ('"'"'closed'"'"','"'"'promoted'"'"')) open_n,
           count(*) FILTER (WHERE prio=1 AND state NOT IN ('"'"'closed'"'"','"'"'promoted'"'"')) p1,
           count(*) FILTER (WHERE timeout_ts<now() AND state NOT IN ('"'"'closed'"'"','"'"'promoted'"'"')) tmo,
@@ -114,7 +114,10 @@ SELECT '"'"'INTAKE|'"'"'||open_n|'"'"'|'"'"'||p1|'"'"'|'"'"'||tmo|'"'"'|'"'"'||b
 
 collect_pg_rows() {
   if [ -z "${COS_SCAN_PSQL:-}" ]; then
-    printf '%s\n' "$PGSQL" | ssh sg "docker exec -i o-postgres psql -U o -d o -qAt" 2>/dev/null
+    # O-99600：pg stderr 不再吞——SQL 错（如类型错）静默丢 finding 实证
+    # （INTAKE text||bigint 整批断供门铃永不响）；stderr 直通脚本面
+    # cron 落 /tmp/cos_scan.log、手动跑即见 ERROR 行。
+    printf '%s\n' "$PGSQL" | ssh sg "docker exec -i o-postgres psql -U o -d o -qAt"
   else
     printf '%s\n' "$PGSQL" | bash "$COS_SCAN_PSQL"
   fi

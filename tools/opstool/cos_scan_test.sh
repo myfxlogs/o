@@ -244,5 +244,28 @@ sends=$(grep -c '^SEND|' "$COS_SCAN_SEND_LOG" 2>/dev/null); sends=${sends:-0}
 [ "$sends" = 0 ] && ok "空intake不响" || bad "空intake误报 sends=$sends"
 export COS_SCAN_STATE_DIR="$T/state"
 
+# ── 案10：O-99600 INTAKE SQL 形闸——concat_ws 拼接（text||bigint
+# 类型错静默吞 finding 实证根修）；捕获真发 PG 的 SQL 断言形状 ──
+rm -rf "$T/stateJ"; export COS_SCAN_STATE_DIR="$T/stateJ"
+cat > "$T/psql_stub.sh" <<'EOF'
+#!/bin/bash
+cat > "$COS_SCAN_SQL_CAPTURE"
+printf '%s\n' "ESC|0|-|-|-|-|0
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|0|0
+INTAKE|0|0|0|0|0"
+EOF
+chmod +x "$T/psql_stub.sh"
+export COS_SCAN_SQL_CAPTURE="$T/sql.txt"
+bash "$SCAN" >/dev/null 2>&1
+grep -q "concat_ws('|','INTAKE',open_n,p1,tmo,blk,maxage_h)" "$T/sql.txt" \
+  && ok "INTAKE SQL concat_ws 形（类型错根修锚）" || bad "INTAKE SQL 形漂移"
+# 反向锚：旧病灶形（字段间单竖线拼接）不得复活
+! grep -q "open_n|'|'" "$T/sql.txt" \
+  && ok "INTAKE 无单竖线病灶形" || bad "INTAKE 单竖线病灶复活"
+unset COS_SCAN_SQL_CAPTURE
+export COS_SCAN_STATE_DIR="$T/state"
+
 echo "== cos_scan_test: $PASS ok / $FAIL fail =="
 [ "$FAIL" = 0 ]
