@@ -326,6 +326,16 @@ if [ -f scripts/opstool_reconcile.sh ]; then
 		esc "deploy_opstool_sync_fail" "部署/deploy_opstool_sync_fail: opstool reconcile rc=$OTRC（master=$SHORT）尾=$(echo "$OTOUT" | tail -2 | tr '\n' ' ' | utf8_clip 160)——总工办脚本运行面未按仓内正本收敛，归唤知会话查 systemd/拷贝径"
 	fi
 fi
+# ── 工单O-99396 canonhit 常驻闭环 reconcile（与 opstool 同位：master
+# 收敛后即跑——resident_units 登记+deploy 件在仓≠systemd 已装启用
+# 实证坑；仓缺件=旧树兼容空转，落地后正本在仓即生效）──
+if [ -f scripts/canonhit_reconcile.sh ]; then
+	CHOUT=$(bash scripts/canonhit_reconcile.sh 2>&1); CHRC=$?
+	echo "$CHOUT" | tail -2 | while read -r l; do say "$l"; done
+	if [ $CHRC -ne 0 ]; then
+		esc "deploy_canonhit_sync_fail" "部署/deploy_canonhit_sync_fail: canonhit reconcile rc=$CHRC（master=$SHORT）尾=$(echo "$CHOUT" | tail -2 | tr '\n' ' ' | utf8_clip 160)——canonhit 常驻面未按仓内正本收敛，归唤知会话查 systemd 径"
+	fi
+fi
 # ── 工单#25903 脏树连拍升件（拒部 esc_row 与滞差探并行不替）：deploy-gate
 # 脏树拒* 行 45min(3拍窗)≥2→deploy_blocked 载 stray——连拍阈防瞬时脏
 # （单拍即升被否）；行计数唤起面无关，每拍必经段置（早退径全覆）。

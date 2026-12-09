@@ -5,8 +5,10 @@
 # 零真账写）+git init 真提交体隐式引用径。
 # 验：scenes flow/block/缺席三形解析、lookup 命中/零命中两态、
 # 聚合三径（回执应用+git 隐式+真零命中）、grace 新条分桶、
-# zero.json 清单内容、量表行 kv、环比升件（升/平两态）、
-# receipts_ok=0 读败抑升不误吵。
+# 覆盖四字段（with_scenes/sceneless/zero_with_scenes/zero_sceneless
+# ——O-99396 sceneless≠可消费零命中分列）、zero.json 清单内容、
+# 量表行 kv、环比升件按 zero_with_scenes（升/平/sceneless 噪声不
+# 误升三态）、receipts_ok=0 读败抑升不误吵。
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d /tmp/canonhit-test-XXXXXX)
@@ -87,6 +89,7 @@ CANON_HIT_PSQL="$T/psql_stub.sh" CANON_HIT_SHARE_DIR="$T/share" \
 rc=$?
 chk "stat rc=0" "[ $rc -eq 0 ]"
 chk "stat 输出含 zero=2" "grep -q 'zero=2' '$T/stat.out'"
+chk "stat 输出含覆盖四字段" "grep -q 'with_scenes=2' '$T/stat.out' && grep -q 'sceneless=2' '$T/stat.out' && grep -q 'zero=2(with_scenes=1 sceneless=1' '$T/stat.out'"
 
 # zero.json：两零命中在册、一命中不在、grace 分桶
 grep -q '"id":"zero-hit-entry"' "$T/share/canon_hit_zero.json"
@@ -96,33 +99,44 @@ chk "zero.json 含 grace 新条" "[ $? -eq 0 ]"
 chk "zero.json 不含回执命中条" "! grep -q 'receipt-hit-entry' '$T/share/canon_hit_zero.json'"
 chk "zero.json 不含隐式命中条" "! grep -q 'implicit-hit-entry' '$T/share/canon_hit_zero.json'"
 chk "zero.json grace 标记正确" "grep -q '\"grace\":1.*zero-new-entry\|zero-new-entry.*\"grace\":1' '$T/share/canon_hit_zero.json' || grep -A0 'zero-new-entry' '$T/share/canon_hit_zero.json' | grep -q '\"grace\":1'"
+chk "zero.json 头载覆盖四字段" "grep -q '\"entries_with_scenes\":2' '$T/share/canon_hit_zero.json' && grep -q '\"zero_with_scenes\":1' '$T/share/canon_hit_zero.json' && grep -q '\"zero_sceneless\":1' '$T/share/canon_hit_zero.json'"
 
 # 量表行：receipts=2 scene_veto=1 implicit_ids≥1 zero_hit=2
 chk "量表行落账" "[ -s '$CANON_FIX_SQLLOG' ]"
 grep -q "ticket','canon_hit'" "$CANON_FIX_SQLLOG" 2>/dev/null || grep -q "canon_hit" "$CANON_FIX_SQLLOG"
 chk "量表行 receipts_ok=1" "grep -q 'receipts_ok=1' '$CANON_FIX_SQLLOG'"
-chk "量表行 implicit_ok=1 prev_ok=1" "grep -q 'implicit_ok=1' '$CANON_FIX_SQLLOG' && grep -q 'prev_ok=1' '$CANON_FIX_SQLLOG'"
+chk "量表行 implicit_ok=1" "grep -q 'implicit_ok=1' '$CANON_FIX_SQLLOG'"
 chk "量表行 receipts=2" "grep -q 'receipts=2' '$CANON_FIX_SQLLOG'"
 chk "量表行 scene_veto=1" "grep -q 'scene_veto=1' '$CANON_FIX_SQLLOG'"
 chk "量表行 implicit_ids>=1" "grep -qE 'implicit_ids=[1-9]' '$CANON_FIX_SQLLOG'"
 chk "量表行 zero_hit=2" "grep -q 'zero_hit=2' '$CANON_FIX_SQLLOG'"
+chk "量表行 zero_with_scenes=1 zero_sceneless=1" "grep -q 'zero_with_scenes=1' '$CANON_FIX_SQLLOG' && grep -q 'zero_sceneless=1' '$CANON_FIX_SQLLOG'"
+chk "量表行 entries_with_scenes=2 sceneless=2" "grep -q 'entries_with_scenes=2' '$CANON_FIX_SQLLOG' && grep -q 'sceneless=2' '$CANON_FIX_SQLLOG'"
 chk "量表行 zero_exposed=1" "grep -q 'zero_exposed=1' '$CANON_FIX_SQLLOG'"
 chk "量表行 zero_new=1" "grep -q 'zero_new=1' '$CANON_FIX_SQLLOG'"
 
-# 首跑 prev=0<2 → 升件应发（canon/hit_zero）
-chk "首跑升件发" "[ -s '$CANON_FIX_ESCLOG' ]"
-grep -q "canon','hit_zero'" "$CANON_FIX_ESCLOG" 2>/dev/null || grep -q "hit_zero" "$CANON_FIX_ESCLOG"
-# 升件 detail 为 SQL 拼接串——分段词面核（零命中canon环比升= 与 '2' 邻接不可直取）
-chk "升件含环比词面" "grep -q '零命中canon环比升=' '$CANON_FIX_ESCLOG'"
-chk "升件含本期数 2" "grep -q \"'||'2'||\" '$CANON_FIX_ESCLOG'"
+# 首跑 prev 无 zero_with_scenes 字段（旧格式基线）→ prev_ok=0 抑升不虚报
+chk "首跑旧基线 prev_ok=0" "grep -q 'prev_ok=0' '$CANON_FIX_SQLLOG'"
+chk "首跑升件抑制（无可比基线）" "[ ! -s '$CANON_FIX_ESCLOG' ]"
 
-# ── ③ 平局不升（prev=2=zero_n）─────────────────────────────────
+# ── ②b 可比基线 prev_zw=0<1 → 升件应发（新口径词面）────────────
 : > "$CANON_FIX_ESCLOG"; : > "$CANON_FIX_SQLLOG"
-export CANON_FIX_PREV_ZERO="2"
+export CANON_FIX_PREV_ZERO="0"
+CANON_HIT_PSQL="$T/psql_stub.sh" CANON_HIT_SHARE_DIR="$T/share" \
+	bash "$T/scripts/canon_hit_stat.sh" >/dev/null 2>&1
+chk "可比基线升件发" "[ -s '$CANON_FIX_ESCLOG' ]"
+chk "升件含新口径词面" "grep -q '可消费零命中环比升=' '$CANON_FIX_ESCLOG'"
+chk "升件载 zero_with_scenes=1" "grep -q \"'||'1'||\" '$CANON_FIX_ESCLOG'"
+
+# ── ③ 平局不升+sceneless 噪声不误升（prev_zw=1=本期；
+#    旧口径 zero_hit=2>1 本会误升——新口径结构性免疫）──────────
+: > "$CANON_FIX_ESCLOG"; : > "$CANON_FIX_SQLLOG"
+export CANON_FIX_PREV_ZERO="1"
 CANON_HIT_PSQL="$T/psql_stub.sh" CANON_HIT_SHARE_DIR="$T/share" \
 	bash "$T/scripts/canon_hit_stat.sh" >/dev/null 2>&1
 chk "平局不重复升件" "[ ! -s '$CANON_FIX_ESCLOG' ]"
 chk "平局量表行仍落" "[ -s '$CANON_FIX_SQLLOG' ]"
+chk "平局量表行 prev_ok=1" "grep -q 'prev_ok=1' '$CANON_FIX_SQLLOG'"
 
 # ── ④ receipts 读败=抑升不误吵 ──────────────────────────────────
 cat > "$T/psql_fail.sh" <<'EOF'

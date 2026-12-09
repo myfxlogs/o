@@ -107,12 +107,17 @@ while read -r cnt iid; do
 done < "$WORK/implicit.txt"
 
 # ── ④ 聚合+零命中清单 ──────────────────────────────────────────
+# 覆盖四字段（O-99396）：scenes 空=无场景键→显式消费面结构性不可达，
+# 与「有 scenes 但零消费」分列——量表须能区分两类零命中，升件只按
+# zero_with_scenes 环比（sceneless 噪声不驱动升件虚报）。
 now_ts=$(date +%s)
 : > "$WORK/zero.jsonl"
 zero_n=0; zero_exposed=0; zero_new=0; top_n=0
+with_scenes_n=0; sceneless_n=0; zero_ws_n=0; zero_sl_n=0
 top_zero=""
 while IFS=$'\t' read -r id fs scenes; do
 	[ -n "$id" ] || continue
+	if [ -n "$scenes" ]; then with_scenes_n=$((with_scenes_n + 1)); else sceneless_n=$((sceneless_n + 1)); fi
 	hits=$(( ${APPLY[$id]:-0} + ${VETO[$id]:-0} + ${REF[$id]:-0} + ${IMP[$id]:-0} ))
 	if [ "$hits" -eq 0 ]; then
 		age_d=-1; grace=0
@@ -122,6 +127,7 @@ while IFS=$'\t' read -r id fs scenes; do
 			[ "$age_d" -lt "$GRACE_D" ] && grace=1
 		fi
 		zero_n=$((zero_n + 1))
+		if [ -n "$scenes" ]; then zero_ws_n=$((zero_ws_n + 1)); else zero_sl_n=$((zero_sl_n + 1)); fi
 		if [ "$grace" -eq 1 ]; then zero_new=$((zero_new + 1)); else zero_exposed=$((zero_exposed + 1)); fi
 		# JSON 串字段消毒（引号/反斜杠剥除——canon_lib 键形已控，双保险）
 		js_id="${id//[\"\\]/}"; js_fs="${fs//[\"\\]/}"; js_sc="${scenes//[\"\\]/}"
@@ -136,8 +142,8 @@ done < "$WORK/entries.tsv"
 mkdir -p "$SHARE_DIR"
 zero_file="$SHARE_DIR/canon_hit_zero.json"
 {
-	printf '{"window_d":%s,"generated_at":"%s","zero_hit":%s,"entries":[\n' \
-		"$WINDOW_D" "$(date -u +%FT%TZ)" "$zero_n"
+	printf '{"window_d":%s,"generated_at":"%s","zero_hit":%s,"entries_with_scenes":%s,"sceneless":%s,"zero_with_scenes":%s,"zero_sceneless":%s,"entries":[\n' \
+		"$WINDOW_D" "$(date -u +%FT%TZ)" "$zero_n" "$with_scenes_n" "$sceneless_n" "$zero_ws_n" "$zero_sl_n"
 	first=1
 	while IFS= read -r row; do
 		[ -n "$row" ] || continue
@@ -149,35 +155,39 @@ zero_file="$SHARE_DIR/canon_hit_zero.json"
 } > "$zero_file"
 
 # ── ⑤ 环比基线先取（须在本拍量表行落账前——否则自读自比恒等；
-#    读败=prev_ok=0 载旗标，升件闸同抑——无基线不称「环比升」）─────
+#    读败=prev_ok=0 载旗标，升件闸同抑——无基线不称「环比升」。
+#    O-99396：比对键切 zero_with_scenes——sceneless 条目结构性不可
+#    显式消费，其零命中是覆盖缺口非消费失职，混入环比=噪声虚报；
+#    上期量表行无该字段（旧格式）=基线不可判→prev_ok=0 抑一拍自愈）──
 prev_ok=1
 $PSQL 2>/dev/null > "$WORK/prev.txt" <<'SQL' || prev_ok=0
-SELECT substring(note from 'zero_hit=([0-9]+)')
+SELECT substring(note from 'zero_with_scenes=([0-9]+)')
 FROM ops_event WHERE event='量表' AND ticket='canon_hit'
 ORDER BY id DESC LIMIT 1;
 SQL
-prev_zero="$(cat "$WORK/prev.txt")"
-[[ "$prev_zero" =~ ^[0-9]+$ ]] || prev_zero=0
+prev_zw="$(cat "$WORK/prev.txt")"
+if [[ "$prev_zw" =~ ^[0-9]+$ ]]; then prev_zw=$((10#$prev_zw)); else prev_zw=0; prev_ok=0; fi
 
 # ── ⑥ 量表行恒落（kv 摘要）────────────────────────────────────
-note="window_d=${WINDOW_D} entries=${entries_n} receipts_ok=${receipts_ok} receipts=${receipts_n} implicit_ok=${implicit_ok} implicit_ids=${implicit_ids} prev_ok=${prev_ok} scene_veto=${scene_veto_n} zero_hit=${zero_n} zero_exposed=${zero_exposed} zero_new=${zero_new} top_zero=[${top_zero}] list=${zero_file}"
+note="window_d=${WINDOW_D} entries=${entries_n} entries_with_scenes=${with_scenes_n} sceneless=${sceneless_n} receipts_ok=${receipts_ok} receipts=${receipts_n} implicit_ok=${implicit_ok} implicit_ids=${implicit_ids} prev_ok=${prev_ok} scene_veto=${scene_veto_n} zero_hit=${zero_n} zero_with_scenes=${zero_ws_n} zero_sceneless=${zero_sl_n} zero_exposed=${zero_exposed} zero_new=${zero_new} top_zero=[${top_zero}] list=${zero_file}"
 sql_note="${note//\'/\'\'}"
 $PSQL 2>/dev/null <<SQL
 INSERT INTO ops_event(seat,event,ticket,note)
 VALUES('canonstat','量表','canon_hit','${sql_note}');
 SQL
 
-# ── ⑦ 环比升件（zero_hit 较上期升=新死知识面增，才吵；
-#    三读面任一败=命中数不可信不升——虚高零命中禁吵；
-#    升件写败=esc_state=fail 载尾行自报不炸本体——量表已落）───────
+# ── ⑦ 环比升件（zero_with_scenes 较上期升=可消费条目零命中新增，
+#    才吵——sceneless 覆盖缺口不入比；三读面任一败=命中数不可信
+#    不升——虚高零命中禁吵；升件写败=esc_state=fail 载尾行自报
+#    不炸本体——量表已落）──────────────────────────────────────
 esc_state=skip
 if [ "$receipts_ok" -eq 1 ] && [ "$prev_ok" -eq 1 ] && [ "$implicit_ok" -eq 1 ] \
-	&& [ "$zero_n" -gt "$prev_zero" ]; then
+	&& [ "$zero_ws_n" -gt "$prev_zw" ]; then
 	esc_state=sent
 	$PSQL 2>/dev/null <<SQL || esc_state=fail
 SELECT ops_esc('canonstat','canon_hit','canon','hit_zero','canon_hit_zero:',
- '零命中canon环比升='||'${zero_n}'||'（上期='||'${prev_zero}'||' exposed='||'${zero_exposed}'||' new='||'${zero_new}'||'）清单='||'${zero_file}');
+ '可消费零命中环比升='||'${zero_ws_n}'||'（上期='||'${prev_zw}'||' zero_hit='||'${zero_n}'||' sceneless='||'${sceneless_n}'||' exposed='||'${zero_exposed}'||' new='||'${zero_new}'||'）清单='||'${zero_file}');
 SQL
 fi
 
-echo "canon_hit_stat: entries=${entries_n} receipts=${receipts_n} implicit=${implicit_ids} zero=${zero_n}(exposed=${zero_exposed} new=${zero_new}) prev=${prev_zero} esc=${esc_state} list=${zero_file}"
+echo "canon_hit_stat: entries=${entries_n} with_scenes=${with_scenes_n} sceneless=${sceneless_n} receipts=${receipts_n} implicit=${implicit_ids} zero=${zero_n}(with_scenes=${zero_ws_n} sceneless=${zero_sl_n} exposed=${zero_exposed} new=${zero_new}) prev_zw=${prev_zw} esc=${esc_state} list=${zero_file}"
