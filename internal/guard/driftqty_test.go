@@ -282,3 +282,130 @@ func TestDriftSpotSellBadKey(t *testing.T) {
 		t.Fatal("现货空腿键弃判失效被误杀")
 	}
 }
+
+// driftCfg 键值直写+热载（driftFastConfirm 同款——app_config 播种）。
+func driftCfg(t *testing.T, ctx context.Context, w *Warden, key, val string) {
+	t.Helper()
+	if _, err := w.pool.Exec(ctx,
+		`INSERT INTO app_config(key,value) VALUES($1,$2)
+		 ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, key, val); err != nil {
+		t.Fatal(err)
+	}
+	reloadCfg(t, ctx, w)
+}
+
+// O-82061 主锚⑧：灾难性腿损绝对闸——宽赦后首拍 diff=10000bps（perp
+// 腿 venue 全损实锤）绝不播种为基线：播种前绝对闸直通滞回确认链，
+// 第二拍必杀且 drift_open_bps 永 NULL（复审#82804 驳回案反演——
+// 旧码 seeded=10000→band_eff=20000→永不触发）。
+func TestDriftCatastrophicNeverSeeded(t *testing.T) {
+	ctx, w, fx := setup(t)
+	driftFastConfirm(t, ctx, w)
+	attachDriftVenue(t, ctx, w, fakeSizer{avail: 1.0, posDir: 0}) // 腿损态——宽赦后首拍即灾难
+	posID := mkDriftPos(t, ctx, w, time.Now().Add(-31*time.Minute), 1.0, 100)
+	if err := w.scanOnce(ctx); err != nil { // 灾难首拍——绝对闸 breach 起计
+		t.Fatal(err)
+	}
+	scanGap()
+	if err := w.scanOnce(ctx); err != nil { // 确认窗跨过=不可逆腿量证据
+		t.Fatal(err)
+	}
+	_, state, trig := posClosed(t, ctx, w, posID)
+	if state != "closed" || trig != "delta_drift" {
+		t.Fatalf("灾难腿损第二拍应 closed/delta_drift，got %s/%s calls=%d", state, trig, len(fx.calls))
+	}
+	var seeded *float64
+	if err := w.pool.QueryRow(ctx,
+		"SELECT drift_open_bps FROM fin_position WHERE id=$1", posID).Scan(&seeded); err != nil || seeded != nil {
+		t.Fatalf("灾难值绝不入基线（drift_open_bps 应 NULL）: %v err=%v", seeded, err)
+	}
+}
+
+// O-82061 主锚⑨：污染基线绝对兜底——drift_open_bps 被人为写成
+// 10000（O-70650 部署窗存量污染形）时 band_eff 受 mult×seed_max
+// 上限钳制，持续 diff=3000bps 超钳后带宽照杀——播种值不再能把
+// band_eff 撑成永不触发。
+func TestDriftPollutedBaselineAbsoluteFloor(t *testing.T) {
+	ctx, w, fx := setup(t)
+	driftFastConfirm(t, ctx, w)
+	attachDriftVenue(t, ctx, w, fakeSizer{avail: 1.0, posDir: -70}) // perp 腿损 30%→diff=3000bps
+	posID := mkDriftPos(t, ctx, w, time.Now().Add(-time.Hour), 1.0, 100)
+	if _, err := w.pool.Exec(ctx,
+		"UPDATE fin_position SET drift_open_bps=10000 WHERE id=$1", posID); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.scanOnce(ctx); err != nil { // breach 首见（band_eff 钳后=2000）
+		t.Fatal(err)
+	}
+	scanGap()
+	if err := w.scanOnce(ctx); err != nil { // 确认窗跨过
+		t.Fatal(err)
+	}
+	_, state, trig := posClosed(t, ctx, w, posID)
+	if state != "closed" || trig != "delta_drift" {
+		t.Fatalf("污染基线下持续超带应杀: %s/%s calls=%d", state, trig, len(fx.calls))
+	}
+}
+
+// O-82061 主锚⑩：灾难阈边界——seed_max 配置上调使 band_eff 合法
+// 达 9000bps：diff=8950（阈下）带内不杀；diff=9000 等值绝对闸优先
+// 于 band_eff 内判（等值本属带内）照杀——闸不被任何 band 覆盖。
+func TestDriftCatastrophicBoundary(t *testing.T) {
+	ctx, w, fx := setup(t)
+	driftFastConfirm(t, ctx, w)
+	driftCfg(t, ctx, w, "guard.drift_seed_max_bps", "5000")
+	attachDriftVenue(t, ctx, w, fakeSizer{avail: 1.0, posDir: -55}) // rl=0.45→diff=4500 播种
+	posID := mkDriftPos(t, ctx, w, time.Now().Add(-time.Hour), 1.0, 100)
+	if err := w.scanOnce(ctx); err != nil { // 播种拍 seed=4500→band_eff=9000
+		t.Fatal(err)
+	}
+	var seeded *float64
+	if err := w.pool.QueryRow(ctx,
+		"SELECT drift_open_bps FROM fin_position WHERE id=$1", posID).Scan(&seeded); err != nil || seeded == nil || *seeded < 4400 || *seeded > 4600 {
+		t.Fatalf("残差基线应≈4500bps 落列: %v err=%v", seeded, err)
+	}
+	// 阈下：perp venue -0.105→rl=0.895→diff=8950<9000 且 ≤band_eff=9000 带内。
+	w.drift.venue = nil
+	w.AttachSizer(fakeSizer{avail: 1.0, posDir: -10.5})
+	if err := w.scanOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, state, _ := posClosed(t, ctx, w, posID); state == "closed" {
+		t.Fatal("diff=8950 阈下带内被误杀")
+	}
+	// 阈等值：perp venue -0.10→rl=0.90→diff=9000=cat 阈=band_eff——
+	// 绝对闸优先：等值属带内亦照杀（闸不被 band_eff 覆盖实证）。
+	w.drift.venue = nil
+	w.AttachSizer(fakeSizer{avail: 1.0, posDir: -10})
+	if err := w.scanOnce(ctx); err != nil { // cat breach 起计
+		t.Fatal(err)
+	}
+	scanGap()
+	if err := w.scanOnce(ctx); err != nil { // 确认窗跨过
+		t.Fatal(err)
+	}
+	_, state, trig := posClosed(t, ctx, w, posID)
+	if state != "closed" || trig != "delta_drift" {
+		t.Fatalf("diff=9000 达灾难阈应杀（绝对闸优先于带内判）: %s/%s calls=%d", state, trig, len(fx.calls))
+	}
+}
+
+// O-82061 主锚⑪：接近全损同闸——perp 腿 venue 仅余 5%（rl=0.95→
+// diff=9500bps）宽赦后首拍即灾难域，第二拍必杀。
+func TestDriftNearTotalLossKills(t *testing.T) {
+	ctx, w, fx := setup(t)
+	driftFastConfirm(t, ctx, w)
+	attachDriftVenue(t, ctx, w, fakeSizer{avail: 1.0, posDir: -5}) // perp 腿余 5%
+	posID := mkDriftPos(t, ctx, w, time.Now().Add(-31*time.Minute), 1.0, 100)
+	if err := w.scanOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	scanGap()
+	if err := w.scanOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, state, trig := posClosed(t, ctx, w, posID)
+	if state != "closed" || trig != "delta_drift" {
+		t.Fatalf("接近全损腿损应杀: %s/%s calls=%d", state, trig, len(fx.calls))
+	}
+}

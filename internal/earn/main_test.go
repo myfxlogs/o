@@ -42,6 +42,7 @@ func TestMain(m *testing.M) {
 			"ops_precedent",
 			"ops_event",
 			"ops_state_row",
+			"fin_econ_digest_state",
 			"md_account_events",
 			"md_earn_rate",
 			"md_ticks",

@@ -82,9 +82,6 @@ type Worker struct {
 	idleFund func(ctx context.Context) (float64, error)
 	// coins 交易户逐币可动余量现读件（残币处置判据源；nil=处置让位）。
 	coins func(ctx context.Context) (map[string]float64, error)
-	// clr 杂币清仓执行缝（T-0439——产线=execution.OkxExecutor；nil=清仓径
-	// 让位，检出升件照发）。
-	clr Clearer
 	// liab venue 负债现读件（O-40829 意向豁免判据④——nil=源缺席降级）。
 	liab   func(ctx context.Context) (bool, error)
 	rateFn func(ctx context.Context) (okxexec.RateSummary, error)
@@ -114,8 +111,10 @@ type Worker struct {
 	tier2FailAt map[string]time.Time
 	// dg/dgMu 决策上下文聚合窗（O-69400 件②——拍聚合 digest 落
 	// ops_event 量表；独立锁因 afterMove 走 w.mu 持锁执行径跨径竞）。
-	dgMu sync.Mutex
-	dg   econWin
+	dgMu        sync.Mutex
+	dg          econWin
+	dgCpAt      time.Time
+	dgBootFlush bool
 }
 
 // NewWorker 装配（api 未挂接=现率采集岗；AttachVenue 后停泊钱动上岗）。
@@ -167,6 +166,8 @@ func (w *Worker) Run(ctx context.Context, errc chan<- error) {
 		return
 	}
 	go roster.BeatLoop(ctx, w.pool, "配管", 30*time.Second, errc)
+	w.dgBootFlush = !w.dgRestore(ctx)
+	defer func() { w.dgFlush(context.Background()) }()
 	if err := w.refreshParkingSnapshot(ctx, parkingSrcBoot); err != nil {
 		log.Printf("[earn] boot 停泊快照缺席（凭据落位后移动时自愈）: %v", err)
 	}

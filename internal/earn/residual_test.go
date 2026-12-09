@@ -1,15 +1,16 @@
-// residual_test.go —— 残币处置面桩测（T-0439 验收锚）：
+// residual_test.go —— 残币处置面桩测（O-71060 验收锚——自动清仓钱径
+// 已物理下线，本面只读检测+白名单停泊）：
 //   - 白名单币停泊旧径零回归（摆渡+申购；拒=回摆+托管标）；
-//   - 白名单外阈上=执行径市价清 USDT+首检升件行+spot_sell 现金流行；
+//   - 白名单外阈上/无价=「杂币敞口」升件（请业主人工核实/手动处理），
+//     零 venue 写零 Place/Resolve/市价卖零 decision/cashflow 留痕；
 //   - 粉尘阈下=托管如实标；豁免册在册=双径跳过；
-//   - 清仓败/歧态=升件不补单同键节流；终拒不可卖=豁免册落行；
-//   - 在持腿币不误动；白名单外零 Earn 钱动（扫袋面闸死）。
+//   - 判据源缺席/读败/键缺/在飞窗=fail-closed 不动钱（复扫幂等）。
 package earn
 
 import (
 	"context"
 	"errors"
-	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,36 +19,6 @@ import (
 
 // residualKeys 处置面判据键播种集（粉尘阈必播——缺键 fail-closed 处置让位）。
 var residualKeys = map[string]string{"earn.residual_clear_min_usd": "1"}
-
-// fakeClearer 可控清仓执行缝（调用记录+定真态注入——钱动锚全走此件）。
-type fakeClearer struct {
-	res        ClearResult
-	err        error // Place 传输/装配败注入
-	resolveRes ClearResult
-	resolveErr error
-	places     []ClearLeg
-	resolves   int
-}
-
-func (f *fakeClearer) Place(_ context.Context, leg ClearLeg, clOrdID string) (ClearResult, error) {
-	f.places = append(f.places, leg)
-	if f.err != nil {
-		return ClearResult{ClOrdID: clOrdID, State: "unknown"}, f.err
-	}
-	r := f.res
-	r.ClOrdID = clOrdID
-	return r, nil
-}
-
-func (f *fakeClearer) Resolve(_ context.Context, leg ClearLeg, clOrdID string) (ClearResult, error) {
-	f.resolves++
-	if f.resolveErr != nil {
-		return ClearResult{ClOrdID: clOrdID, State: "unknown"}, f.resolveErr
-	}
-	r := f.resolveRes
-	r.ClOrdID = clOrdID
-	return r, nil
-}
 
 // seedWhitelist 播扫袋白名单 jsonb 数组键（setupW 标量播种只出 JSON 串——
 // 数组键须直插原生 jsonb）+热载。
@@ -97,16 +68,6 @@ func opsCount(t *testing.T, ctx context.Context, w *Worker, event, ccy string) i
 	if err := w.pool.QueryRow(ctx,
 		`SELECT count(*) FROM ops_event WHERE event=$1 AND note LIKE $2`,
 		event, w.venue+" "+ccy+" %").Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
-}
-
-func exemptCount(t *testing.T, ctx context.Context, w *Worker, ccy string) int {
-	t.Helper()
-	var n int
-	if err := w.pool.QueryRow(ctx,
-		`SELECT count(*) FROM fin_known_residual WHERE venue=$1 AND ccy=$2`, w.venue, ccy).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -172,55 +133,58 @@ func TestResidualWhitelistParkRejectCompensates(t *testing.T) {
 	}
 }
 
-// 锚③：白名单外阈上杂币=执行径市价清 USDT——Place 卖腿（CORE-USDT sell
-// Close=true）+首检升件行+decision/spot_sell 双留痕；Earn 扫袋零钱动。
-func TestResidualClearPath(t *testing.T) {
-	clr := &fakeClearer{res: ClearResult{State: "filled", FillPx: 0.0198, FillSz: 2000}}
+// 锚③（O-71060）：白名单外阈上杂币=只读升件——「杂币敞口」行载
+// 「请业主人工核实/手动处理」，零 venue 写零 decision/cashflow 零
+// 「杂币清仓」事件；复扫同键幂等。
+func TestResidualExposureManualOnly(t *testing.T) {
 	ctx, w, fake := setupW(t, &fakeAPI{}, residualKeys)
 	residualSetup(t, ctx, w.pool, w.venue)
-	w.AttachClearer(clr)
 	seedTick(t, ctx, w, "CORE-USDT", 0.02)
 	w.AttachCoins(func(context.Context) (map[string]float64, error) {
 		return map[string]float64{"CORE": 2000}, nil
 	})
-	if err := w.sweepResidual(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(clr.places) != 1 {
-		t.Fatalf("清仓应 Place 一次: %v", clr.places)
-	}
-	leg := clr.places[0]
-	if leg.InstID != "CORE-USDT" || leg.Side != "sell" || !leg.Close || leg.Sz != "2000" {
-		t.Fatalf("清仓腿契约破: %+v", leg)
+	for i := 0; i < 2; i++ {
+		if err := w.sweepResidual(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if opsCount(t, ctx, w, "杂币敞口", "CORE") != 1 {
-		t.Fatal("首检升件行未落")
+		t.Fatal("敞口升件行应幂等 1 行")
 	}
-	var op string
-	if err := w.pool.QueryRow(ctx, `SELECT intent->>'op' FROM fin_risk_decision
-		WHERE reason='transfer' ORDER BY id DESC LIMIT 1`).Scan(&op); err != nil || op != "residual_clear" {
-		t.Fatalf("清仓凭据 op=%s err=%v", op, err)
+	var note string
+	if err := w.pool.QueryRow(ctx, `SELECT note FROM ops_event
+		WHERE event='杂币敞口' AND note LIKE $1`, w.venue+" CORE %").Scan(&note); err != nil {
+		t.Fatal(err)
 	}
-	cf := cashflowOf(t, ctx, w, "spot_sell")
-	if len(cf) != 1 || fmt.Sprintf("%.2f", cf[0]) != "39.60" {
-		t.Fatalf("spot_sell 现金流行=%v（应 2000×0.0198=39.60）", cf)
+	if !strings.Contains(note, "请业主人工核实/手动处理") || strings.Contains(note, "清仓径处置中") {
+		t.Fatalf("升件文案须=人工处置非清仓径: %s", note)
+	}
+	if opsCount(t, ctx, w, "杂币清仓", "CORE") != 0 {
+		t.Fatal("自动清仓已下线——不得再产杂币清仓事件")
+	}
+	var n int
+	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM fin_risk_decision
+		WHERE intent->>'op'='residual_clear'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("不得再落 residual_clear 凭据: n=%d err=%v", n, err)
+	}
+	if cf := cashflowOf(t, ctx, w, "spot_sell"); len(cf) != 0 {
+		t.Fatalf("不得再落 spot_sell 现金流: %v", cf)
 	}
 	if len(fake.transfers) != 0 || len(fake.purchases) != 0 {
 		t.Fatalf("白名单外 Earn 扫袋须零钱动: %v %v", fake.transfers, fake.purchases)
 	}
 }
 
-// 锚④：粉尘/无价两岔钉死——有价阈下=托管如实标非清仓非升件（挂账待归并）；
-// 无价（usd=0）=敞口不可证小→升件+清仓径（保守侧——不可拿估值缺席当粉尘藏）。
+// 锚④：粉尘/无价两岔钉死——有价阈下=托管如实标非升件；无价（usd=0）=
+// 敞口不可证小→升件人工处置（保守侧——不可拿估值缺席当粉尘藏；O-71060
+// 后无价币同样只报不动钱）。
 func TestResidualDustCustody(t *testing.T) {
-	clr := &fakeClearer{res: ClearResult{State: "absent", VenueCode: "51120", VenueMsg: "too small"}}
 	ctx, w, fake := setupW(t, &fakeAPI{}, residualKeys)
 	residualSetup(t, ctx, w.pool, w.venue)
-	w.AttachClearer(clr)
 	seedTick(t, ctx, w, "DUSTY-USDT", 0.0001)
 	w.AttachCoins(func(context.Context) (map[string]float64, error) {
 		return map[string]float64{"DUSTY": 500, "DOGE": 5}, nil
-		// DUSTY=$0.05 有价阈下→托管标；DOGE 无 tick 无价→升件+清仓径
+		// DUSTY=$0.05 有价阈下→托管标；DOGE 无 tick 无价→升件人工处置
 	})
 	if err := w.sweepResidual(ctx); err != nil {
 		t.Fatal(err)
@@ -231,24 +195,21 @@ func TestResidualDustCustody(t *testing.T) {
 	if len(fake.transfers) != 0 || len(fake.purchases) != 0 {
 		t.Fatalf("杂币 Earn 扫袋须零钱动: %v %v", fake.transfers, fake.purchases)
 	}
-	if opsCount(t, ctx, w, "杂币敞口", "DUSTY") != 0 || len(clr.places) > 1 {
-		t.Fatal("有价粉尘不应升件不应清仓")
+	if opsCount(t, ctx, w, "杂币敞口", "DUSTY") != 0 {
+		t.Fatal("有价粉尘不应升件")
 	}
-	if opsCount(t, ctx, w, "杂币敞口", "DOGE") != 1 || len(clr.places) != 1 ||
-		clr.places[0].InstID != "DOGE-USDT" {
-		t.Fatal("无价敞口应升件+清仓径处置")
+	if opsCount(t, ctx, w, "杂币敞口", "DOGE") != 1 {
+		t.Fatal("无价敞口应升件（人工处置）")
 	}
-	if opsCount(t, ctx, w, "杂币清仓", "DOGE") != 1 {
-		t.Fatal("无价清仓拒=升件不补单")
+	if opsCount(t, ctx, w, "杂币清仓", "DOGE") != 0 {
+		t.Fatal("自动清仓已下线——不得再产杂币清仓事件")
 	}
 }
 
-// 锚⑤：豁免册在册=双径跳过（清仓/停泊/升件全静默）。
+// 锚⑤：豁免册在册=双径跳过（停泊/检测全静默）。
 func TestResidualExemptSkips(t *testing.T) {
-	clr := &fakeClearer{}
 	ctx, w, fake := setupW(t, &fakeAPI{}, residualKeys)
 	residualSetup(t, ctx, w.pool, w.venue)
-	w.AttachClearer(clr)
 	seedTick(t, ctx, w, "XEMX-USDT", 0.5)
 	if _, err := w.pool.Exec(ctx, `INSERT INTO fin_known_residual(venue,ccy,amount_usd,reason,ticket_ref,expires_at)
 		VALUES($1,'XEMX',100,'venue 不可卖残存','T-0439',now()+interval '30 days')`, w.venue); err != nil {
@@ -260,7 +221,7 @@ func TestResidualExemptSkips(t *testing.T) {
 	if err := w.sweepResidual(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(clr.places) != 0 || len(fake.transfers) != 0 || len(fake.purchases) != 0 {
+	if len(fake.transfers) != 0 || len(fake.purchases) != 0 {
 		t.Fatal("豁免册在册被误动")
 	}
 	if opsCount(t, ctx, w, "杂币敞口", "XEMX") != 0 || opsCount(t, ctx, w, "杂币清仓", "XEMX") != 0 {
@@ -268,101 +229,80 @@ func TestResidualExemptSkips(t *testing.T) {
 	}
 }
 
-// 锚⑥：清仓败（传输败→定真 absent）=「杂币清仓」升件行+不补单——复扫同键
-// 节流零重发零连鸣。
-func TestResidualClearFailEscalates(t *testing.T) {
-	clr := &fakeClearer{err: errors.New("conn reset"),
-		resolveRes: ClearResult{State: "absent", VenueCode: "51008", VenueMsg: "Insufficient balance"}}
-	ctx, w, _ := setupW(t, &fakeAPI{}, residualKeys)
+// 锚⑥⑦⑧（O-71060 合并）：fail-closed 不动钱四案——判据键缺/venue 读败/
+// 正常杂币/复扫，全谱零 venue 写零「杂币清仓」事件零 residual_clear
+// 凭据零 spot_sell；FundCcy 读败径同为早退（结构同 missing_param——
+// fundCcy err→return 先于一切写面，账本漏认由 coinInFlight 让位案覆盖）。
+func TestResidualFailClosedNoVenueWrite(t *testing.T) {
+	// 案A：判据键缺=missing_param 早退（处置面让位）。共享测试库键被
+	// 前序用例播种——显式删键+热载复现缺席态。
+	ctx, w, fake := setupW(t, &fakeAPI{}, map[string]string{})
 	residualSetup(t, ctx, w.pool, w.venue)
-	w.AttachClearer(clr)
-	seedTick(t, ctx, w, "CORE-USDT", 0.02)
+	if _, err := w.pool.Exec(ctx,
+		`DELETE FROM app_config WHERE key='earn.residual_clear_min_usd'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.cfg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
 	w.AttachCoins(func(context.Context) (map[string]float64, error) {
 		return map[string]float64{"CORE": 2000}, nil
 	})
-	if err := w.sweepResidual(ctx); err != nil {
-		t.Fatal(err)
+	if err := w.sweepResidual(ctx); err == nil {
+		t.Fatal("判据键缺须 fail-closed 返错")
 	}
-	if len(clr.places) != 1 || clr.resolves != 1 {
-		t.Fatalf("清仓应 Place+Resolve 各一次: places=%d resolves=%d", len(clr.places), clr.resolves)
+	if len(fake.transfers) != 0 || len(fake.purchases) != 0 ||
+		opsCount(t, ctx, w, "杂币敞口", "CORE") != 0 {
+		t.Fatal("判据键缺而处置面仍有动作")
 	}
-	if opsCount(t, ctx, w, "杂币清仓", "CORE") != 1 {
-		t.Fatal("清仓败升件行未落")
-	}
-	if err := w.sweepResidual(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(clr.places) != 1 {
-		t.Fatalf("已升件应同键节流不补单: places=%d", len(clr.places))
-	}
-	if opsCount(t, ctx, w, "杂币清仓", "CORE") != 1 || opsCount(t, ctx, w, "杂币敞口", "CORE") != 1 {
-		t.Fatal("复扫连鸣——升件行应幂等")
-	}
-}
 
-// 锚⑦：歧态势（传输败+查态亦败）=升件禁补单同键节流（双卖险）。
-func TestResidualClearAmbiguousEscalates(t *testing.T) {
-	clr := &fakeClearer{err: errors.New("timeout"), resolveErr: errors.New("state down")}
-	ctx, w, _ := setupW(t, &fakeAPI{}, residualKeys)
-	residualSetup(t, ctx, w.pool, w.venue)
-	w.AttachClearer(clr)
-	seedTick(t, ctx, w, "CORE-USDT", 0.02)
-	w.AttachCoins(func(context.Context) (map[string]float64, error) {
+	// 案B：venue 读败（coins 源 error）=让位 nil 返零动作。
+	ctx2, w2, fake2 := setupW(t, &fakeAPI{}, residualKeys)
+	residualSetup(t, ctx2, w2.pool, w2.venue)
+	w2.AttachCoins(func(context.Context) (map[string]float64, error) {
+		return nil, errors.New("venue read down")
+	})
+	if err := w2.sweepResidual(ctx2); err != nil {
+		t.Fatalf("读败应让位非返错: %v", err)
+	}
+	if len(fake2.transfers) != 0 || len(fake2.purchases) != 0 ||
+		opsCount(t, ctx2, w2, "杂币敞口", "CORE") != 0 {
+		t.Fatal("venue 读败而处置面仍有动作")
+	}
+
+	// 案C：正常杂币=只读升件（锚③同义——此处钉「任何币种态下零钱动」）。
+	ctx3, w3, fake3 := setupW(t, &fakeAPI{}, residualKeys)
+	residualSetup(t, ctx3, w3.pool, w3.venue)
+	seedTick(t, ctx3, w3, "CORE-USDT", 0.02)
+	w3.AttachCoins(func(context.Context) (map[string]float64, error) {
 		return map[string]float64{"CORE": 2000}, nil
 	})
-	if err := w.sweepResidual(ctx); err != nil {
-		t.Fatal(err)
+	for i := 0; i < 2; i++ {
+		if err := w3.sweepResidual(ctx3); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if opsCount(t, ctx, w, "杂币清仓", "CORE") != 1 {
-		t.Fatal("歧态势升件行未落")
+	if opsCount(t, ctx3, w3, "杂币敞口", "CORE") != 1 ||
+		opsCount(t, ctx3, w3, "杂币清仓", "CORE") != 0 {
+		t.Fatal("杂币处置语义破——应只升件一次零清仓事件")
 	}
-	if err := w.sweepResidual(ctx); err != nil {
-		t.Fatal(err)
+	var n int
+	if err := w3.pool.QueryRow(ctx3, `SELECT count(*) FROM fin_risk_decision
+		WHERE intent->>'op'='residual_clear'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("不得再落 residual_clear 凭据: n=%d err=%v", n, err)
 	}
-	if len(clr.places) != 1 {
-		t.Fatalf("歧态势禁补单——复扫应零重发: places=%d", len(clr.places))
+	if cf := cashflowOf(t, ctx3, w3, "spot_sell"); len(cf) != 0 {
+		t.Fatalf("不得再落 spot_sell 现金流: %v", cf)
 	}
-}
-
-// 锚⑧：venue 终拒（51001 标的不可交易）=不可卖残存入豁免册（30 天窗）——
-// 复扫双径跳过零重发；册行携拒码审计锚。
-func TestResidualTerminalExempts(t *testing.T) {
-	clr := &fakeClearer{res: ClearResult{State: "absent", VenueCode: "51001", VenueMsg: "Instrument ID doesn't exist"}}
-	ctx, w, _ := setupW(t, &fakeAPI{}, residualKeys)
-	residualSetup(t, ctx, w.pool, w.venue)
-	w.AttachClearer(clr)
-	seedTick(t, ctx, w, "SHIBX-USDT", 0.001)
-	w.AttachCoins(func(context.Context) (map[string]float64, error) {
-		return map[string]float64{"SHIBX": 5000}, nil
-	})
-	if err := w.sweepResidual(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if exemptCount(t, ctx, w, "SHIBX") != 1 {
-		t.Fatal("终拒不可卖须入豁免册")
-	}
-	var reason string
-	if err := w.pool.QueryRow(ctx, `SELECT reason FROM fin_known_residual
-		WHERE venue=$1 AND ccy='SHIBX'`, w.venue).Scan(&reason); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.sweepResidual(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(clr.places) != 1 {
-		t.Fatalf("豁免册在册复扫应零清仓: places=%d", len(clr.places))
-	}
-	if opsCount(t, ctx, w, "杂币清仓", "SHIBX") != 0 {
-		t.Fatal("终拒走豁免册非清仓升件")
+	if len(fake3.transfers) != 0 || len(fake3.purchases) != 0 {
+		t.Fatalf("杂币处置零 venue 写破: %v %v", fake3.transfers, fake3.purchases)
 	}
 }
 
-// 锚⑨：在持腿基币不误动（fund 集内——清仓/停泊/升件全静默）。
+// 锚⑨：在持腿基币不误动（fund 集内——停泊/检测全静默）。
 func TestResidualOpenLegNotSwept(t *testing.T) {
-	clr := &fakeClearer{}
 	ctx, w, fake := setupW(t, &fakeAPI{}, residualKeys)
 	residualSetup(t, ctx, w.pool, w.venue)
-	w.AttachClearer(clr)
 	seedTick(t, ctx, w, "ETH-USDT", 3000)
 	w.AttachCoins(func(context.Context) (map[string]float64, error) {
 		return map[string]float64{"ETH": 0.032}, nil
@@ -370,19 +310,16 @@ func TestResidualOpenLegNotSwept(t *testing.T) {
 	if err := w.sweepResidual(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(clr.places) != 0 || len(fake.transfers) != 0 || len(fake.purchases) != 0 ||
+	if len(fake.transfers) != 0 || len(fake.purchases) != 0 ||
 		custodyCount(t, ctx, w, "ETH") != 0 || opsCount(t, ctx, w, "杂币敞口", "ETH") != 0 {
 		t.Fatal("在持腿基币被误动（fund 集守恒破）")
 	}
 }
 
-// 锚⑩：首检升件幂等——同币两拍敞口行恰 1 行（周期复扫不连鸣；清仓成交留
-// 痕两拍各一——敞口再现=新处置非连鸣）。
+// 锚⑩：首检升件幂等——同币两拍敞口行恰 1 行（周期复扫不连鸣）。
 func TestResidualExposureEscalateOnce(t *testing.T) {
-	clr := &fakeClearer{res: ClearResult{State: "filled", FillPx: 0.02, FillSz: 2000}}
 	ctx, w, _ := setupW(t, &fakeAPI{}, residualKeys)
 	residualSetup(t, ctx, w.pool, w.venue)
-	w.AttachClearer(clr)
 	seedTick(t, ctx, w, "CORE-USDT", 0.02)
 	w.AttachCoins(func(context.Context) (map[string]float64, error) {
 		return map[string]float64{"CORE": 2000}, nil
@@ -399,12 +336,10 @@ func TestResidualExposureEscalateOnce(t *testing.T) {
 
 // 锚⑫：开仓提交窗内腿币禁扫（工单#21723 TOCTOU 根修，仓#86 VVV 实证形）——
 // exec open+腿 filled 而 fin_position 未落：venue 币已可动但 FundCcy 未含，
-// sweep 须零清仓零敞口升件零托管零摆渡；仓行落=FundCcy 收编仍零动；
-// 仓闭 exec closed=转杂币常规处置（清仓径放行）。
+// sweep 须零敞口升件零托管零摆渡；仓行落=FundCcy 收编仍零动；
+// 仓闭 exec closed=转杂币→敞口升件（O-71060 后只报人工处置）。
 func TestResidualInFlightLegNotSwept(t *testing.T) {
-	clr := &fakeClearer{res: ClearResult{State: "filled", FillPx: 20.24, FillSz: 1.19}}
 	ctx, w, fake := setupW(t, &fakeAPI{}, residualKeys)
-	w.AttachClearer(clr)
 	seedTick(t, ctx, w, "VVV-USDT", 20.26)
 	var xid int64
 	if err := w.pool.QueryRow(ctx, `INSERT INTO fin_execution(inst_id,notional_usd,state)
@@ -421,7 +356,7 @@ func TestResidualInFlightLegNotSwept(t *testing.T) {
 	if err := w.sweepResidual(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(clr.places) != 0 || opsCount(t, ctx, w, "杂币敞口", "VVV") != 0 ||
+	if opsCount(t, ctx, w, "杂币敞口", "VVV") != 0 ||
 		custodyCount(t, ctx, w, "VVV") != 0 || len(fake.transfers) != 0 || len(fake.purchases) != 0 {
 		t.Fatal("开仓提交窗内腿币被误扫（#21723 病灶复现）")
 	}
@@ -433,10 +368,10 @@ func TestResidualInFlightLegNotSwept(t *testing.T) {
 	if err := w.sweepResidual(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(clr.places) != 0 {
+	if opsCount(t, ctx, w, "杂币敞口", "VVV") != 0 {
 		t.Fatal("仓行落后 FundCcy 未收编在持腿币")
 	}
-	// 仓闭 exec closed→VVV 出在持集转杂币→敞口升件+清仓放行。
+	// 仓闭 exec closed→VVV 出在持集转杂币→敞口升件（人工处置）。
 	if _, err := w.pool.Exec(ctx, `UPDATE fin_position SET closed_at=now() WHERE execution_id=$1`, xid); err != nil {
 		t.Fatal(err)
 	}
@@ -446,29 +381,11 @@ func TestResidualInFlightLegNotSwept(t *testing.T) {
 	if err := w.sweepResidual(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(clr.places) != 1 || clr.places[0].InstID != "VVV-USDT" ||
-		opsCount(t, ctx, w, "杂币敞口", "VVV") != 1 {
-		t.Fatal("仓闭后杂币处置未放行")
+	if opsCount(t, ctx, w, "杂币敞口", "VVV") != 1 {
+		t.Fatal("仓闭后杂币敞口升件未落")
 	}
-}
-
-// 锚⑪：清仓缝未挂=检出升件照发+清仓径让位（clearer_absent 计数门）——
-// 敞口不因执行缝缺席而失声。
-func TestResidualNoClearer(t *testing.T) {
-	ctx, w, _ := setupW(t, &fakeAPI{}, residualKeys)
-	residualSetup(t, ctx, w.pool, w.venue)
-	seedTick(t, ctx, w, "CORE-USDT", 0.02)
-	w.AttachCoins(func(context.Context) (map[string]float64, error) {
-		return map[string]float64{"CORE": 2000}, nil
-	})
-	if err := w.sweepResidual(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if opsCount(t, ctx, w, "杂币敞口", "CORE") != 1 {
-		t.Fatal("执行缝缺席检出升件仍应落")
-	}
-	if w.rej.Snapshot()["earn/clearer_absent"] == 0 {
-		t.Fatal("clearer_absent 计数门未计")
+	if len(fake.transfers) != 0 || len(fake.purchases) != 0 {
+		t.Fatal("杂币处置零 venue 写破")
 	}
 }
 
@@ -476,7 +393,6 @@ func TestResidualNoClearer(t *testing.T) {
 // 决策零发：Place/停泊/升件/托管标全静默+residual_clear_halted
 // 计数门）；置位超阈=显形升件一行且同键节流幂等。
 func TestResidualHaltStopsAll(t *testing.T) {
-	clr := &fakeClearer{res: ClearResult{State: "filled", FillPx: 0.02, FillSz: 2000}}
 	ctx, w, fake := setupW(t, &fakeAPI{}, map[string]string{
 		"earn.residual_clear_min_usd": "1",
 		"earn.residual_clear_halted":  "true",
@@ -491,7 +407,6 @@ func TestResidualHaltStopsAll(t *testing.T) {
 		return n
 	}
 	residualSetup(t, ctx, w.pool, w.venue)
-	w.AttachClearer(clr)
 	seedTick(t, ctx, w, "CORE-USDT", 0.02)
 	w.AttachCoins(func(context.Context) (map[string]float64, error) {
 		return map[string]float64{"CORE": 2000}, nil
@@ -499,7 +414,7 @@ func TestResidualHaltStopsAll(t *testing.T) {
 	if err := w.sweepResidual(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(clr.places) != 0 || len(fake.transfers) != 0 || len(fake.purchases) != 0 ||
+	if len(fake.transfers) != 0 || len(fake.purchases) != 0 ||
 		opsCount(t, ctx, w, "杂币敞口", "CORE") != 0 || custodyCount(t, ctx, w, "CORE") != 0 {
 		t.Fatal("停摆键置位而处置面仍有动作——决策零发破")
 	}
