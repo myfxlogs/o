@@ -72,14 +72,16 @@ SVAL=$(printf '%s' "$ARC" | cut -d'|' -f2)
 SCORCH=$(rr_q "SELECT id FROM ops_event WHERE event='急诊反射' AND note LIKE '反射=$B %' ORDER BY id DESC LIMIT 1")
 [ -n "$SCORCH" ] || { echo "❌ [reflex-revive] 烙痕行缺席（bleed='$BLEED' 无「急诊反射」行——无可复活对象 fail-closed）" >&2; exit 3; }
 SID="$SCORCH"
-# ③复审证据行四断言（fresh=ts>烙痕 在 SQL 内判——epoch 浮点精度不外泄）
-EV=$(rr_q "SELECT seat, (ts > (SELECT ts FROM ops_event WHERE id=$SID))::text, COALESCE(note,'') FROM ops_event WHERE id=$EVID")
+# ③复审证据行四断言（fresh=ts>烙痕 在 SQL 内判——epoch 浮点精度不外泄；
+#   O-71110：bool 不 ::text——cast 后 psql 返 true/false 而断言认 t 恒拒；
+#   裸 bool -qAt 返 t/f，外壳断言兼容 t|true 双表征防渲染漂移）
+EV=$(rr_q "SELECT seat, (ts > (SELECT ts FROM ops_event WHERE id=$SID)), COALESCE(note,'') FROM ops_event WHERE id=$EVID")
 [ -n "$EV" ] || { echo "❌ [reflex-revive] 证据行 #$EVID 不在册——fail-closed" >&2; exit 3; }
 EVSEAT=$(printf '%s' "$EV" | cut -d'|' -f1)
 EVFRESH=$(printf '%s' "$EV" | cut -d'|' -f2)
 EVNOTE=$(printf '%s' "$EV" | cut -d'|' -f3-)
 [ "$EVSEAT" != "探测席" ] || { echo "❌ [reflex-revive] 证据席=$EVSEAT=反射席自审——独立性闸拒（breakglass 追验同律）" >&2; exit 3; }
-[ "$EVFRESH" = "t" ] || { echo "❌ [reflex-revive] 证据行 ts 未晚于烙痕 #$SID——判词不对本次事故拒" >&2; exit 3; }
+case "$EVFRESH" in t|true) ;; *) echo "❌ [reflex-revive] 证据行 ts 未晚于烙痕 #$SID（fresh='$EVFRESH'）——判词不对本次事故拒" >&2; exit 3;; esac
 case "$EVNOTE" in *"$BLEED"*|*急诊反射*|*反射=*) ;; *) echo "❌ [reflex-revive] 证据 note 未载 bleed/急诊反射字样——案证不绑定拒" >&2; exit 3;; esac
 # ④现值+翻回值
 CUR=$(rr_q "SELECT value#>>'{}' FROM app_config WHERE key='$(sqlq "$SKEY")'")

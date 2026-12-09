@@ -4,7 +4,8 @@
 #   注入，断言放行序与拒因分流。
 # 案：①全配放行（UPDATE+INSERT 同 -c 原子）②册行缺席拒 ③烙痕缺席拒
 #   ④证据不在册拒 ⑤反射席自审拒 ⑥证据陈于烙痕拒 ⑦证据案不绑定拒
-#   ⑧real 缺 rootfix 拒 ⑨false 带 rootfix 拒 ⑩词表外参数拒。
+#   ⑧real 缺 rootfix 拒 ⑨false 带 rootfix 拒 ⑩词表外参数拒
+#   ⑪false 放行 ⑫fresh 布尔表征矩阵 t/true/false/NULL/缺行（O-71110）。
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d /tmp/rr-test-XXXXXX)
@@ -107,6 +108,24 @@ run 密钥泄 false 90001
 [ $RC -eq 0 ] && ok "误触放行 rc=0" || bad "误触放行 rc=$RC out=$OUT"
 grep -q "判词=false" "$T/writes.log" && grep -q "rootfix=-" "$T/writes.log" \
 	&& ok "误触审计行无 rootfix" || bad "误触审计行形误"
+
+echo "== ⑫fresh 布尔表征矩阵（O-71110——::text 误判根修验收面）=="
+# 桩返真 psql -qAt 表征：裸 bool=t/f，::text=true/false，NULL=空字段，缺行=空件
+printf 'Land|true|密钥泄复审判复\n' > "$T/ev"
+run 密钥泄 false 90001
+[ $RC -eq 0 ] && ok "fresh=true 放行（双表征兼容）" || bad "fresh=true rc=$RC out=$OUT"
+printf 'Land|false|密钥泄复审判复\n' > "$T/ev"
+run 密钥泄 false 90001
+{ [ $RC -eq 3 ] && printf '%s' "$OUT" | grep -q 'fresh=.false.'; } \
+	&& ok "fresh=false 拒 rc=3+错误明细载值" || bad "fresh=false rc=$RC out=$OUT"
+printf 'Land||密钥泄复审判复\n' > "$T/ev"   # NULL→空字段（psql 忠实表征）
+run 密钥泄 false 90001
+{ [ $RC -eq 3 ] && printf '%s' "$OUT" | grep -q '未晚于烙痕'; } \
+	&& ok "fresh=NULL(空场)拒 rc=3 fail-closed" || bad "fresh=NULL rc=$RC out=$OUT"
+: > "$T/ev"                                  # 缺行
+run 密钥泄 false 90001
+[ $RC -eq 3 ] && ok "证据缺行拒 rc=3" || bad "证据缺行 rc=$RC"
+printf 'Land|t|密钥泄复审判复\n' > "$T/ev"    # 复位基线
 
 echo "──────────────────────────"
 echo "reflex_revive_test: PASS=$PASS FAIL=$FAILN"
