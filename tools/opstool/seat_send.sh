@@ -10,7 +10,7 @@
 # 来源判定 fail-closed:
 #   ①tmux内(TMUX非空且#S可查)=源席=#S;SEAT_NAME与之冲突→拒发,
 #     逃生SEAT_SEND_ALLOW_MISMATCH=1→放行但信封载 mismatch=1 declared=<SEAT_NAME>
-#   ②非tmux(cron/systemd/裸shell)=SEAT_NAME白名单必需(COS Dev Devin Land machine 立案环)
+#   ②非tmux(cron/systemd/裸shell)=SEAT_NAME白名单必需(COS CTO Dev Devin Land machine 立案环)
 # 审计: /opt/o-research/share/seat_send.log 每次调用(成败/拒发)一行,
 #   flock串行; ts|src|dst|rc|sha256(原正文)|原正文单行转义截断500字
 # 退出码: 0=投递成 1=投递败(注字/滞留) 2=用法 3=来源拒发 4=审计面故障
@@ -61,8 +61,8 @@ if [ -n "${TMUX:-}" ]; then
 fi
 if [ -z "$REJECT" ] && [ -z "$SRC" ]; then
   case "${SEAT_NAME:-}" in
-    COS|Dev|Devin|Land|machine|立案环) SRC="$SEAT_NAME";;
-    *) REJECT="非tmux且SEAT_NAME缺失/不在白名单(COS Dev Devin Land machine 立案环)";;
+    COS|CTO|Dev|Devin|Land|machine|立案环) SRC="$SEAT_NAME";;
+    *) REJECT="非tmux且SEAT_NAME缺失/不在白名单(COS CTO Dev Devin Land machine 立案环)";;
   esac
 fi
 if [ -n "$REJECT" ]; then

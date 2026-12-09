@@ -23,7 +23,7 @@ while IFS='|' read -r tk st asn ts; do
     reviewing)           who=Land;   thr=60;;
     landed)              who=Land;   thr=30;;
     rejected)            who="$asn"; thr=60;;
-    dispatched)          who=COS;    thr=90;;
+    dispatched)          who=CTO;    thr=90;;  # 编制令2026-12-09：派票责任归CTO
     *) continue;;
   esac
   [ -n "$who" ] || continue
