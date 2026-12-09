@@ -336,3 +336,65 @@ func TestDrillOpenRejectedLegReceipt(t *testing.T) {
 		t.Fatalf("拒码应入 leg 行 51005: %q err=%v", code, err)
 	}
 }
+
+// O-97417：单钻闸拒=策略/环境事实非机械败——落 fin_exec_drill
+// verdict=fail+detail 载拒词（matrix_exec death_gradient 同事件语义对齐），
+// 修前=error 无凭据→drillfeed 30min 空转永不重试终态黑洞。
+func TestDrillGateRejectFailCredential(t *testing.T) {
+	ctx, d := setup(t)
+	var stratID int64
+	if err := d.Pool.QueryRow(ctx,
+		`SELECT id FROM fin_strategy WHERE template_ref='simdrill-gate' LIMIT 1`).Scan(&stratID); err != nil {
+		t.Fatal(err)
+	}
+	// death_gradient 恒拒夹具（matrix_test.go:389 同构）：fac=0.1+敞口
+	// 20000≫maxExp*fac——open 恒拒，凭据照落不豁免。
+	if _, err := d.Pool.Exec(ctx,
+		`INSERT INTO app_config(key,value) VALUES('lifecycle.death_factor','0.1'::jsonb)
+		 ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = d.Pool.Exec(ctx, `DELETE FROM app_config WHERE key='lifecycle.death_factor'`)
+	}()
+	var sid, eid int64
+	if err := d.Pool.QueryRow(ctx,
+		`INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,venue)
+		 VALUES('EXPO-USDT-SWAP','exposure_stub','paper',20000,'okx') RETURNING id`).Scan(&sid); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Pool.QueryRow(ctx,
+		`INSERT INTO fin_execution(strategy_ref,inst_id,notional_usd,state)
+		 VALUES($1,'EXPO-USDT-SWAP',20000,'open') RETURNING id`, sid).Scan(&eid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Pool.Exec(ctx,
+		`INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd)
+		 VALUES($1,$2,'EXPO-USDT-SWAP',20000)`, eid, sid); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = d.Pool.Exec(ctx, `DELETE FROM fin_position WHERE execution_id=$1`, eid)
+		_, _ = d.Pool.Exec(ctx, `DELETE FROM fin_execution WHERE id=$1`, eid)
+		_, _ = d.Pool.Exec(ctx, `DELETE FROM fin_strategy WHERE id=$1`, sid)
+	}()
+	if err := d.Cfg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	res, err := d.Run(ctx, stratID)
+	if err != nil {
+		t.Fatalf("闸拒=环境事实非机械败——不应 error: %v", err)
+	}
+	if res.Verdict != "fail" || !strings.Contains(res.Detail, "演习开仓被闸拒") {
+		t.Fatalf("闸拒应 verdict=fail+拒词在案: %+v", res)
+	}
+	var verdict, detail string
+	if err := d.Pool.QueryRow(ctx,
+		`SELECT verdict,detail FROM fin_exec_drill WHERE strategy_ref=$1 ORDER BY id DESC LIMIT 1`,
+		stratID).Scan(&verdict, &detail); err != nil {
+		t.Fatalf("闸拒凭据未落 fin_exec_drill: %v", err)
+	}
+	if verdict != "fail" || !strings.Contains(detail, "演习开仓被闸拒") {
+		t.Fatalf("凭据: verdict=%s detail=%s", verdict, detail)
+	}
+}
