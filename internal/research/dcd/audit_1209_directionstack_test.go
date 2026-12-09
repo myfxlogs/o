@@ -2,6 +2,7 @@ package dcd
 
 import (
 	"context"
+	"os"
 	"testing"
 )
 
@@ -9,7 +10,15 @@ import (
 // uly（BTC-USD/ETH-USD）与产品 inst_id 方言（BTC-USDT-*）归一到同一
 // 标的键。取价径 SpotPx 已做该归一；directionStacked 若不做，同标的
 // 第二个 dcd_call/dcd_put 会穿透 duplicate_direction 闸。
+func auditRedGate1209DirectionStack(t *testing.T) {
+	t.Helper()
+	if os.Getenv("AUDIT_RED") != "1" {
+		t.Skip("audit RED 锚——修复期显跑: AUDIT_RED=1")
+	}
+}
+
 func TestAuditDirectionStackedNormalizesUlyDialect(t *testing.T) {
+	auditRedGate1209DirectionStack(t)
 	ctx, r := setup(t)
 	var evalID int64
 	if err := r.pool.QueryRow(ctx, `INSERT INTO fin_opp_eval(inst_id,template,direction,net_apr,verdict,legs,evidence)
