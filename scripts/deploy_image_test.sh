@@ -30,7 +30,9 @@ chmod +x "$T/bin/timeout"
 cat > "$T/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
 # ssh 桩：$SSH_MODE_FILE 内容=smart 才应答（③船运段桩测）；缺省 exit1
-# （①②径 ssh 不可达语义不变——锁段即败）。
+# （①②径 ssh 不可达语义不变——锁段即败）。全参留痕 SSH_ARGS——
+# O-71160 latest tag 源断言面（远端 docker tag 命令在 ssh "$SG" "..." 内）。
+echo "$*" >> "${SSH_ARGS:-/dev/null}"
 [ "$(cat "${SSH_MODE_FILE:-/dev/null}" 2>/dev/null)" = "smart" ] || exit 1
 case "$*" in
   *"State.Health"*) echo healthy; exit 0;;
@@ -56,13 +58,25 @@ case "$1" in
 esac
 EOF
 chmod +x "$T/bin/docker"
-# curl 桩（③）：registry API 面——/v2/ 活性、tags/list 表、manifests
-# HEAD 回 digest 头、DELETE 空应答（registry_gc 径走通）
+# curl 桩（③+O-71160）：registry API 面——/v2/ 活性、tags/list 表、
+# manifests HEAD 回 digest 头、DELETE 空应答。O-71160 升级：
+# ①manifests/* 校验 Accept 含 oci.image.index——缺则按真实 registry
+#   404 MANIFEST_UNKNOWN→curl -sf rc22（复刻 67dbd0c8/b25f9c56 病灶）；
+# ②CURL_MODE_FILE=headfail 时 manifests HEAD 恒 rc22（registry 故障
+#   注入——GC fail-closed 用例）；③全参留痕 CURL_ARGS（Accept/DELETE
+#   断言面）。
 cat > "$T/bin/curl" <<'EOF'
 #!/usr/bin/env bash
+echo "$*" >> "${CURL_ARGS:-/dev/null}"
 case "$*" in
   *tags/list*) printf '{"name":"o-core","tags":["latest","stubsha0000","oldsha1111"]}\n';;
-  *manifests/*) printf 'HTTP/1.1 200 OK\r\nDocker-Content-Digest: sha256:deadbeef\r\n\r\n';;
+  *manifests/*)
+    case "$*" in
+      *oci.image.index*) : ;;
+      *) exit 22;; # 缺 OCI index Accept=真实 registry MANIFEST_UNKNOWN→curl -f rc22
+    esac
+    [ "$(cat "${CURL_MODE_FILE:-/dev/null}" 2>/dev/null)" = "headfail" ] && exit 22
+    printf 'HTTP/1.1 200 OK\r\nDocker-Content-Digest: sha256:deadbeef\r\n\r\n';;
 esac
 exit 0
 EOF
@@ -93,6 +107,8 @@ new_repo() {
 run_di() {
 	( cd "$T/o" && env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" \
 		PSQL_ARGS="$T/args.log" SSH_MODE_FILE="$T/ssh_mode" \
+		SSH_ARGS="$T/ssh_args.log" CURL_ARGS="$T/curl_args.log" \
+		CURL_MODE_FILE="$T/curl_mode" \
 		O_STAGE_TIMING_LOG="$T/stage.jsonl" O_MD_MIGRATE_SKIP=1 \
 		O_SHIP_VIA_REGISTRY="$(cat "$T/reg_mode" 2>/dev/null || echo 1)" \
 		DOCKER_MODE_FILE="$T/docker_mode" \
@@ -133,6 +149,16 @@ grep -q '"stage":"_run".*"state":"ok"' "$STG" 2>/dev/null \
 	&& ok "_run ok 终态行" || bad "_run 缺/态坏"
 grep -q 'docker_save' "$STG" 2>/dev/null \
 	&& bad "registry 成径竟落 legacy 段" || ok "registry 成径零 legacy 段"
+# O-71160：latest tag 源=本拍已 pull 的 sha ref——旧径引用未 pull 的
+# .../o-core:latest ref 恒 No such image→registry 径恒回退 legacy 实证
+grep -qE 'docker tag 127\.0\.0\.1:[0-9]+/o-core:[0-9a-f]+ o-core:latest' "$T/ssh_args.log" 2>/dev/null \
+	&& ok "latest tag 源=已 pull sha ref" || bad "latest tag 源非已 pull sha ref（O-71160 病灶回归）"
+grep -qE 'docker tag 127\.0\.0\.1:[0-9]+/o-core:latest o-core:latest' "$T/ssh_args.log" 2>/dev/null \
+	&& bad "latest tag 竟引未 pull latest ref" || ok "无未 pull latest ref 引用"
+# O-71160：manifests HEAD Accept 含 OCI index 方言（桩已按缺则 rc22
+# 拒——本断言验 Accept 单源真在请求头里）
+grep 'manifests/' "$T/curl_args.log" 2>/dev/null | grep -q 'oci.image.index' \
+	&& ok "manifest HEAD Accept 含 OCI index" || bad "Accept 缺 OCI index 方言"
 
 # ═══ ④ O-71070 legacy 分段船运径（O_SHIP_VIA_REGISTRY=0 显式关）═══
 echo "== ④ legacy 分段船运径 =="
@@ -163,6 +189,24 @@ grep -q '"stage":"docker_save"' "$T/stage.jsonl" 2>/dev/null \
 	&& ok "push 败落回 legacy 段在账" || bad "fallback 未落 legacy"
 grep -q '"stage":"registry_push"' "$T/stage.jsonl" 2>/dev/null \
 	&& bad "push 败竟落 registry_push ok" || ok "push 败无 registry_push ok 行"
+
+# ═══ ⑥ O-71160 GC fail-closed（manifests HEAD rc22→脚本不死+
+#     keepd 空零 DELETE——防共享 digest 误删；stg 记 skip 不记 ok）═══
+echo "== ⑥ GC HEAD rc22 fail-closed =="
+new_repo
+rm -f "$T/reg_mode" "$T/stage.jsonl" "$T/curl_mode" "$T/curl_args.log" \
+	"$T/ssh_args.log" "$T/docker_mode"
+echo smart > "$T/ssh_mode"; echo headfail > "$T/curl_mode"
+run_di; rc=$?
+[ "$rc" = 0 ] && ok "HEAD rc22 全链 rc=0（curl 败不杀脚本）" || bad "HEAD rc22 全链 rc=$rc"
+grep -q '"stage":"registry_gc".*"state":"skip"' "$T/stage.jsonl" 2>/dev/null \
+	&& ok "GC fail-closed stg skip 在账" || bad "GC fail-closed stg 缺/态坏"
+grep -q '"stage":"registry_gc".*"state":"ok"' "$T/stage.jsonl" 2>/dev/null \
+	&& bad "keepd 不可读竟记 gc ok" || ok "keepd 空不记 gc ok"
+grep -q 'DELETE' "$T/curl_args.log" 2>/dev/null \
+	&& bad "keepd 不可读竟发 DELETE（共享 digest 误删险）" || ok "keepd 空零 DELETE fail-closed"
+grep -q '"stage":"_run".*"state":"ok"' "$T/stage.jsonl" 2>/dev/null \
+	&& ok "HEAD rc22 下 _run ok 终态" || bad "HEAD rc22 下 _run 终态缺"
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]

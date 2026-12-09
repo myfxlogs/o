@@ -48,3 +48,35 @@ evidence_refs:
   无碍——registry 存储与架构无关）。
 - **测试面**：deploy_image_test.sh 五段桩测——registry 径/legacy
   径/pushfail→fallback 三径全链+计时段在账断言（22 锚绿）。
+
+## 返修续案（O-71160——首轮实战双病灶）
+
+首轮真机部署即连炸两处，桩测全绿而生产语义坏——**桩与真 registry
+的方言差是漏检根**：
+
+- **病灶① latest tag 引用未 pull ref**：SG 侧只 `docker pull
+  127.0.0.1:$PORT/o-core:$SHA`，却 `docker tag
+  127.0.0.1:$PORT/o-core:latest o-core:latest`——latest ref 从未
+  pull 到 SG 本地→`No such image`→`&&` 链败→registry 径**恒回退
+  legacy**（每次部署白付整镜像传输税）。根修=tag 源改用本拍已
+  pull 的 sha ref（latest 与 sha 同 digest 本拍 push 齐运，语义
+  等价）。
+- **病灶② registry_gc curl Accept 缺 OCI index**：docker push
+  产 OCI index 形 manifest，HEAD Accept 头缺
+  `application/vnd.oci.image.index.v1+json`→registry 404
+  MANIFEST_UNKNOWN→`curl -sf` rc22→pipefail 下穿出命令替换→
+  `set -e` 杀脚本=**deploy rc=22 假阴性**（容器 healthy 正确 sha
+  但 deployed-sha 基线 regex 只认 rc=0 行→基线钉陈）。根修=
+  Accept 头单源常量 `REG_MANIFEST_ACCEPT`（四方言全含）+keepd/
+  dig 两处 HEAD 同引+`|| true` 内嵌局部 tolerate。
+- **fail-closed 律**：keepd 不可读=manifest 元数据不可证——此时
+  删任何 manifest 都无法证与 current 共享 digest（同 digest 连带
+  误删在用件），**整段跳过 GC**（stg 记 skip 不记 ok，rc=1 由
+  调用方 if 语境吞掉不翻部署 rc）。只补 `|| true` 是错误根修
+  （spec 明禁）——空 keepd 下旧逻辑会照删。
+- **桩测教训**：curl 桩原对所有 manifests 回 200 digest——不模拟
+  Accept 方言/HEAD 404/rc22，ssh/docker 桩不验「pull sha 后 tag
+  latest」语义。O-71160 桩升级：manifests/* 校验 Accept 含 OCI
+  index 缺则 rc22（真 registry 行为）、headfail 故障注入、全参
+  留痕断言 latest tag 源/DELETE 计数——30 锚绿含三条红锚
+  （病灶复现即红）。

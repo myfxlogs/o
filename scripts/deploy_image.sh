@@ -213,6 +213,11 @@ REG_ADDR="${O_REGISTRY_ADDR:-127.0.0.1:5000}"
 REG_REPO="${O_REGISTRY_REPO:-o-core}"
 REG_NAME="${O_REGISTRY_NAME:-o-registry}"
 REG_TUN_PORT="${O_REGISTRY_TUNNEL_PORT:-15500}"
+# O-71160：manifest HEAD Accept 单源——docker push 产 OCI index 形，
+# 缺 index 方言时 registry 回 404 MANIFEST_UNKNOWN→curl -sf rc22，
+# set -e 下杀脚本=deploy rc=22 假阴性（67dbd0c8/b25f9c56 实证）。
+# registry_gc keepd/dig 两处 HEAD 同引本常量，禁再各写一份。
+REG_MANIFEST_ACCEPT='application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.oci.image.manifest.v1+json'
 SHIP_REG_WHY=""
 TUN_PID=""
 
@@ -259,9 +264,13 @@ ship_registry() { # → rc0=registry 径成；rc1=败（SHIP_REG_WHY 载因由�
     kill "$TUN_PID" 2>/dev/null || true; TUN_PID="" # tolerate: 隧道子壳清场尽力——成败由 return/SHIP_REG_WHY 承载
     SHIP_REG_WHY="ssh -R 隧道未就绪（SG:$REG_TUN_PORT）"; return 1
   fi
+  # O-71160：latest tag 源=本拍已 pull 的 sha ref——旧径 tag 源写
+  # 127.0.0.1:$PORT/$REPO:latest 但该 ref 从未 pull 到 SG 本地
+  # （No such image 恒败→registry 径恒回退 legacy 实证）。latest
+  # 与 sha 同 digest 本拍 push 齐运，以 sha ref 为源语义等价。
   if ssh "$SG" "docker pull 127.0.0.1:$REG_TUN_PORT/$REG_REPO:$SHA \
       && docker tag 127.0.0.1:$REG_TUN_PORT/$REG_REPO:$SHA o-core:$SHA \
-      && docker tag 127.0.0.1:$REG_TUN_PORT/$REG_REPO:latest o-core:latest"; then
+      && docker tag 127.0.0.1:$REG_TUN_PORT/$REG_REPO:$SHA o-core:latest"; then
     stg_mark registry_pull ok "via=tunnel:$REG_TUN_PORT"
     kill "$TUN_PID" 2>/dev/null || true; TUN_PID="" # tolerate: 隧道子壳清场尽力——成败由 return/SHIP_REG_WHY 承载
     return 0
@@ -294,21 +303,32 @@ registry_gc() {
   local tags tag dig keepd
   tags=$(curl -sf --connect-timeout 3 "http://$REG_ADDR/v2/$REG_REPO/tags/list" 2>/dev/null \
     | tr ',' '\n' | sed -n 's/.*"\([^"]*\)".*/\1/p' || true) # tolerate: 表列败=空→下行空转
+  # O-71160：keepd/dig HEAD 单 curl 败局部 tolerate（|| true 内嵌——
+  # pipefail 下 curl rc22 会穿出命令替换杀全脚本=deploy rc=22 假阴性）。
   keepd=$(curl -sfI --connect-timeout 3 \
-    -H 'Accept: application/vnd.docker.distribution.manifest.v2+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json' \
+    -H "Accept: $REG_MANIFEST_ACCEPT" \
     "http://$REG_ADDR/v2/$REG_REPO/manifests/$SHA" 2>/dev/null | tr -d '\r' \
-    | awk 'tolower($1)=="docker-content-digest:"{print $2}')
+    | awk 'tolower($1)=="docker-content-digest:"{print $2}' || true) # tolerate: HEAD 败=keepd 空→下行 fail-closed 跳 GC 不删件
+  # fail-closed：keepd 空=manifest 元数据不可读——此时删任何 manifest
+  # 都无法证与 current 共享 digest（同 digest 连带误删在用件风险），
+  # 整段跳过 GC 留存待下轮；stg 段记 skip 不记 ok。
+  if [ -z "$keepd" ]; then
+    echo "⚠️  [deploy_image] registry_gc keepd 不可读——fail-closed 跳过 manifest 删除（防共享 digest 误删）" >&2
+    stg_mark registry_gc skip "keepd 不可读 fail-closed"
+    return 1
+  fi
   for tag in $tags; do
     [ "$tag" = "latest" ] && continue
     [ "$tag" = "$SHA" ] && continue
     dig=$(curl -sfI --connect-timeout 3 \
-      -H 'Accept: application/vnd.docker.distribution.manifest.v2+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json' \
+      -H "Accept: $REG_MANIFEST_ACCEPT" \
       "http://$REG_ADDR/v2/$REG_REPO/manifests/$tag" 2>/dev/null | tr -d '\r' \
-      | awk 'tolower($1)=="docker-content-digest:"{print $2}')
+      | awk 'tolower($1)=="docker-content-digest:"{print $2}' || true) # tolerate: HEAD 败=dig 空→[ -n ] 闸跳过该 tag 下轮再收
     [ -n "$dig" ] && [ "$dig" != "$keepd" ] \
       && curl -sf -X DELETE --connect-timeout 3 "http://$REG_ADDR/v2/$REG_REPO/manifests/$dig" >/dev/null 2>&1 || true # tolerate: 单删败=下件兜底
   done
   docker exec "$REG_NAME" garbage-collect -m >/dev/null 2>&1 || true # tolerate: GC 败=blob 残留下轮再收
+  return 0
 }
 
 echo "[deploy_image] 船运→SG（registry 首选/${O_SHIP_VIA_REGISTRY:-1}）"
@@ -423,8 +443,11 @@ stg_mark local_tail ok "tag_gc+docker_prune+tree_sync" # O-71070：本机保洁+
 # O-71080 registry 留存窗尾步——manifest 只留本 sha+latest+GC 收无引用
 # blob（registry 容器缺席=skip 如实；败不翻部署 rc）。
 if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$REG_NAME"; then
-  registry_gc
-  stg_mark registry_gc ok
+  # O-71160：registry_gc rc1=fail-closed 跳过（keepd 不可读）——函数内
+  # 已自记 stg skip，不叠 ok；败不翻部署 rc 由 if 条件语境承载。
+  if registry_gc; then
+    stg_mark registry_gc ok
+  fi
 else
   stg_mark registry_gc skip "registry 容器缺席"
 fi
