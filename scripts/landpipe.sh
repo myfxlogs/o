@@ -273,7 +273,9 @@ lp_digest() {
 		FROM (
 			SELECT DISTINCT ON (tn) tn, ts, note, id FROM (
 				SELECT e.id, e.ts, e.note,
-					COALESCE(substring(e.ticket from '^(?:O-|工单#)?([0-9]+)$'),
+					-- O-70960：ticket 列 O 号=归属键唯一（去尾锚收 O-tidR 变体归本票），
+					-- 非空他票/O形值不再落 note 链；空/非O形 ticket 才走机读头→工单#→自由文本 legacy 链。
+					COALESCE(substring(e.ticket from '^(?:O-|工单#)?([0-9]+)'),
 						substring(e.note from '\\[施工收口:O-([0-9]+)\\]'),
 						substring(e.note from '工单#([0-9]+)'),
 						substring(e.note from 'O-([0-9]+)([^0-9]|$)')) AS tn
@@ -423,9 +425,22 @@ fi
 
 # ── 1 绑定：票号→支名+收口sha+lane（ops_event 回执行机读——同
 #    review_diag 关联键族：ticket 列∨note 票号词）─────────────────
+# O-70960 票关联分层（#97575 劫持实证根修——ticket=O-70930 行叙事尾
+# 载 O-70870/O-70890 被 id 新者劫持 bind）：归属键优先级=
+#   ①ticket 列精确本票 > ②note 机读头（[施工收口:O-tid]/工单#tid）
+#   > ③note 自由文本 O-tid；②③仅当 ticket 列未显式属他票——
+#   COALESCE(substring O号,'')∈{'',本票}：空/非O形（self_state/工单
+#   等维度签）/同票变体（O-tidR）放行，他票 O 号拒。叙事引用合法
+#   但非归属键——机器关联不把它当归属。
 TID=${TICKET#O-}
-ASSOC="(ticket ~ '^(O-|工单#)?${TID}\$' OR note ~ 'O-${TID}([^0-9]|\$)'
-	OR note ~ '工单#${TID}([^0-9]|\$)')"
+# lp:bind:assoc —— 关联谓词+排序语义锚（landpipe_assoc_test 对拍本段）
+ASSOC_GUARD="(COALESCE(substring(ticket from '^(?:O-|工单#)?([0-9]+)'),'') IN ('','${TID}'))"
+ASSOC="(ticket ~ '^(O-|工单#)?${TID}\$'
+	OR ($ASSOC_GUARD AND (note ~ 'O-${TID}([^0-9]|\$)'
+	OR note ~ '工单#${TID}([^0-9]|\$)')))"
+ASSOC_ORD="CASE WHEN ticket ~ '^(O-|工单#)?${TID}\$' THEN 0
+	WHEN note ~ '施工收口:O-${TID}[]]' OR note ~ '工单#${TID}([^0-9]|\$)' THEN 1
+	ELSE 2 END"
 BIND=$(q "SELECT substring(note from '支=([A-Za-z0-9._/-]+)'),
 	COALESCE(substring(note from '@ sha=([0-9a-f]{40})'),
 		 substring(note from ' sha=([0-9a-f]{40})'),
@@ -436,7 +451,7 @@ BIND=$(q "SELECT substring(note from '支=([A-Za-z0-9._/-]+)'),
 	  AND (event ~ '完工|候审|施工收口|工单完工|回执'
 	       OR note ~ '^.{0,40}(完工回执|完工推支候审|候审回执|施工收口)')
 	  AND seat NOT IN ('复审席','落地件')
-	ORDER BY id DESC LIMIT 1")
+	ORDER BY $ASSOC_ORD, id DESC LIMIT 1")
 BR=$(printf '%s' "$BIND" | cut -d'|' -f1)
 BSHA=$(printf '%s' "$BIND" | cut -d'|' -f2)
 BLANE=$(printf '%s' "$BIND" | cut -d'|' -f3)

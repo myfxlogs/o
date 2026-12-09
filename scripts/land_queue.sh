@@ -344,9 +344,10 @@ landed_closed() { # $1=支名 [$2=tip全sha] → rc0=票已落地结案应跳支
 		      AND seat NOT IN ('复审席','落地件')
 		      AND note !~ '^复审过[[:space:]]*sha='))
 		AND (ticket ~ '^(O-|工单#)?${tid}\$'
-		     OR note ~ 'O-${tid}([^0-9]|\$)'
-		     OR note ~ '工单#${tid}([^0-9]|\$)'
-		     OR note ~ '${bre}([^0-9A-Za-z/_-]|\$)')
+		     OR (COALESCE(substring(ticket from '^(?:O-|工单#)?([0-9]+)'),'') IN ('','${tid}')
+		         AND (note ~ 'O-${tid}([^0-9]|\$)'
+		              OR note ~ '工单#${tid}([^0-9]|\$)'
+		              OR note ~ '${bre}([^0-9A-Za-z/_-]|\$)'))))
 		ORDER BY id DESC LIMIT 1")
 	[ -n "$row" ] || return 1
 	dts=${row%%|*}; note=${row#*|}
@@ -432,8 +433,14 @@ review_diag() { # $1=br $2=tip全sha $3=rc(3|4) → stdout="cause|evidence"
 	tid=$(printf '%s' "$br" | sed -n 's|^[a-z][a-z]*/\([0-9][0-9]*\)-.*|\1|p' | head -1) # tolerate: 无票号前缀=空
 	bre=$(printf '%s' "$br" | sed 's/[][\\.*^$()+?{}|]/\\&/g')
 	if printf '%s' "$tid" | grep -qE '^[0-9]+$'; then
-		assoc="(ticket ~ '^(O-|工单#)?${tid}\$' OR note ~ 'O-${tid}([^0-9]|\$)'
-			OR note ~ '工单#${tid}([^0-9]|\$)' OR note ~ '${bre}([^0-9A-Za-z/_-]|\$)')"
+		# O-70960 票关联分层（同 landpipe lp:bind:assoc 判据）：ticket 列
+		# 精确本票恒关联；note 票号词/支名词叙事引用仅当 ticket 列未显式
+		# 属他票（O号∈{'',本票}）——他票行叙事不再反向劫持关联集。
+		assoc="(ticket ~ '^(O-|工单#)?${tid}\$'
+			OR (COALESCE(substring(ticket from '^(?:O-|工单#)?([0-9]+)'),'') IN ('','${tid}')
+				AND (note ~ 'O-${tid}([^0-9]|\$)'
+				     OR note ~ '工单#${tid}([^0-9]|\$)'
+				     OR note ~ '${bre}([^0-9A-Za-z/_-]|\$)'))))"
 	else
 		assoc="(note ~ '${bre}([^0-9A-Za-z/_-]|\$)')"
 	fi
@@ -844,9 +851,11 @@ if [ -n "$STRANDED" ] && [ -n "$DSN" ]; then
 			rw=$(q "WITH rj AS (
 				SELECT max(ts) ts FROM ops_event WHERE event='处置'
 					AND note ~ '打回复修|复审拒' AND note ~ '工单#${tid}([^0-9]|\$)'
+					AND COALESCE(substring(ticket from '^(?:O-|工单#)?([0-9]+)'),'') IN ('','${tid}')
 			), cl AS (
 				SELECT max(ts) ts FROM ops_event WHERE event='认领'
 					AND note ~ '工单#${tid}([^0-9]|\$)'
+					AND COALESCE(substring(ticket from '^(?:O-|工单#)?([0-9]+)'),'') IN ('','${tid}')
 			) SELECT CASE WHEN (SELECT ts FROM rj) IS NOT NULL
 				AND (SELECT ts FROM cl) > (SELECT ts FROM rj)
 				AND (SELECT ts FROM cl) > now() - interval '6 hours'
@@ -882,7 +891,7 @@ if [ -n "$STRANDED" ]; then
 		if [ "$charsetok" = 1 ] && [ -n "$DSN" ] && [ -n "$btip" ]; then
 			tid=$(printf '%s' "$bn" | sed -n 's|^[a-z][a-z]*/\([0-9][0-9]*\)-.*|\1|p' | head -1)
 			tidpred=""
-			printf '%s' "$tid" | grep -qE '^[0-9]+$' 				&& tidpred="(SELECT count(*) FROM ops_event WHERE event='认领' AND note ~ '工单#${tid}([^0-9]|\$)' AND ts > now()-interval '24 hours')"
+			printf '%s' "$tid" | grep -qE '^[0-9]+$' 				&& tidpred="(SELECT count(*) FROM ops_event WHERE event='认领' AND note ~ '工单#${tid}([^0-9]|\$)' AND COALESCE(substring(ticket from '^(?:O-|工单#)?([0-9]+)'),'') IN ('','${tid}') AND ts > now()-interval '24 hours')"
 			[ -n "$tidpred" ] || tidpred="0"
 			read -r rcpt6 rcptall claim24 <<EOF_INFL
 $(q "SELECT (SELECT count(*) FROM ops_event WHERE event='处置' AND note LIKE '%完工回执%' AND (note LIKE '%${bn}%' OR note LIKE '%${tip9}%') AND ts > now()-interval '6 hours') , (SELECT count(*) FROM ops_event WHERE event='处置' AND note LIKE '%完工回执%' AND (note LIKE '%${bn}%' OR note LIKE '%${tip9}%')) , ${tidpred}" 2>/dev/null | tr '|' ' ')

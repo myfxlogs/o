@@ -102,12 +102,16 @@ type Drill struct {
 func (d *Drill) Run(ctx context.Context, strategyRef int64) (Result, error) {
 	sweepStaleEphemeral(ctx, d.Pool)
 	res := Result{StrategyRef: strategyRef, Verdict: "pass"}
-	// ① 策略型事实（inst/notional/template——演习对型跑）。
-	var inst, templateRef string
+	// ① 策略型事实（inst/notional/template/direction——演习对型跑；
+	// direction=本行本体值——O-71010/audit-1207 RED 根修：凭据须证
+	// strategyRef 自身方向腿，禁回查同 inst+template 最新行被异向
+	// 并存策略偷换——direction 随型事实一并带出，子径禁再自查）。
+	var inst, templateRef, direction string
 	var notional float64
 	if err := d.Pool.QueryRow(ctx,
-		`SELECT inst_id,notional_usd,template_ref FROM fin_strategy WHERE id=$1`, strategyRef).
-		Scan(&inst, &notional, &templateRef); err != nil {
+		`SELECT inst_id,notional_usd,template_ref,COALESCE(direction,'short_perp')
+		 FROM fin_strategy WHERE id=$1`, strategyRef).
+		Scan(&inst, &notional, &templateRef, &direction); err != nil {
 		return res, fmt.Errorf("策略型事实读败: %w", err)
 	}
 	res.InstID = inst
@@ -125,11 +129,11 @@ func (d *Drill) Run(ctx context.Context, strategyRef int64) (Result, error) {
 	case shape == excell.ShapeDCD:
 		return d.runDCDDrill(ctx, res, inst, templateRef, notional)
 	case shape == excell.ShapeCFDSingleLeg:
-		return d.runCFDDrill(ctx, res, inst, templateRef, notional)
+		return d.runCFDDrill(ctx, res, inst, notional, direction)
 	case shape == excell.ShapeGridBot:
 		return d.runGridDrill(ctx, res, inst, templateRef, notional)
 	case shape == excell.ShapeOKXSingleLeg:
-		return d.runDirDrill(ctx, res, inst, templateRef, notional)
+		return d.runDirDrill(ctx, res, inst, notional, direction)
 	case shape == excell.ShapeOKXTwoLeg && !legset.IsSwapInst(inst):
 		return res, fmt.Errorf("okx_two_leg 腿形需 *-SWAP 合约键（inst=%s template=%s——键形不配拒载）", inst, templateRef)
 	}
