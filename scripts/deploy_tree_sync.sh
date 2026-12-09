@@ -87,7 +87,7 @@ git archive HEAD | tar -x -C "$TMPD" || sync_fail "git archive|tar rc=$?"
 # 陈件 prune（纪律同 deploy-sync-stale-files 正典——禁 --delete 全树，
 # 只定点删 tracked *.go/migrations/*.sql 差集；T-0372：ssh 取数败≠空集，
 # 升件显报后按空差集判不删活件）。
-git -c core.quotepath=off ls-tree -r --name-only HEAD -- '*.go' 'migrations/*.sql' > "$TMPD/tracked" \
+printf '%s\n' "$LIST" | grep -E '[.]go$|^migrations/.*[.]sql$' > "$TMPD/tracked" \
 	|| : > "$TMPD/tracked" # tolerate: 列败=差集按空算不删活件——与 ssh 取数败同容错面
 ssh_rc=0
 ssh "$SG" "cd $DEST 2>/dev/null && find . \( -name '*.go' -o -name '*.sql' -path './migrations/*' \) -type f -not -path './internal/gen/*'" 2>/dev/null | sed 's|^\./||' | sort > "$TMPD/sg" || ssh_rc=$?
@@ -101,7 +101,7 @@ if [ "${1:-}" = "-n" ]; then
 	[ "$stale_n" -gt 0 ] && { say "干跑差集 $stale_n 件:"; cat "$TMPD/stale"; } || say "干跑零差集"
 else
 	if [ "$stale_n" -gt 0 ]; then
-		ssh "$SG" "cd $DEST && xargs -d '\n' rm -v" < "$TMPD/stale" | tail -5 \
+		ssh "$SG" "cd $DEST && xargs -d '\n' rm -fv --" < "$TMPD/stale" | tail -5 \
 			|| sync_fail "stale-prune rc=$?"
 	fi
 fi

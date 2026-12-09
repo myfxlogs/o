@@ -113,14 +113,35 @@ cat > "$T/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
 # ssh 桩：缺省全败（SG 不可达面）；T_SSH_LOCK=1 只对部署锁探活应答
 # 持锁——deploy_watch 锁持让位径注桩（O-51896 early-exit 案④）。
+# tree-sync 面按 T_SYNC_DEST 本地 SG 替身真扫/真删：find 输出与远端
+# 同形 './path'；prune 按 stdin 相对径删替身件。T_SSH_FIND_GHOST=1
+# 额外报一件不存在 ghost.go，模拟并发重删/已删差集——远端 rm 是否
+# 幂等由命令词面判别（无 rm -f 且件缺席=rc1，与真远端同语义）。
 case "$*" in
   *"test -d /opt/o/.deploy-lock"*)
     [ "${T_SSH_LOCK:-0}" = 1 ] && exit 0 || exit 1;;
   *"find ."*)
     [ "${T_SSH_FIND_STALE:-0}" = 1 ] && { echo './stale.go'; exit 0; }
-    exit 1;;
+    [ -n "${T_SYNC_DEST:-}" ] || exit 1
+    (cd "$T_SYNC_DEST" 2>/dev/null && find . \( -name '*.go' -o -name '*.sql' -path './migrations/*' \) -type f -not -path './internal/gen/*' 2>/dev/null) || exit 1
+    [ "${T_SSH_FIND_GHOST:-0}" = 1 ] && echo './ghost.go'
+    exit 0;;
   *"xargs -d"*)
     [ "${T_SSH_PRUNE_FAIL:-0}" = 1 ] && exit 1
+    [ -n "${T_SYNC_DEST:-}" ] || exit 1
+    missing=0
+    while IFS= read -r rel; do
+      [ -n "$rel" ] || continue
+      if [ -e "$T_SYNC_DEST/$rel" ]; then
+        rm -v -- "$T_SYNC_DEST/$rel" >/dev/null 2>&1 || exit 1
+      else
+        case "$*" in
+          *"rm -f"*|*"rm -fv"*) : ;;
+          *) missing=1;;
+        esac
+      fi
+    done
+    [ "$missing" = 0 ] || exit 1
     exit 0;;
 esac
 exit 1
@@ -276,7 +297,8 @@ run_dw() { # $1=now epoch [$2=T_WIN] [$3=T_MAXH] [$4=T_CLEANWM] [$5=T_QUEUED] [$
 		O_TREE_SYNC_BACKOFF_S="${T_BACKOFF:-300}" \
 		T_RSYNC_FAIL="${T_RSYNC_FAIL:-0}" T_SSH_LOCK="${T_SSH_LOCK:-0}" \
 		T_HB_FAIL="${T_HB_FAIL:-0}" \
-		T_SSH_FIND_STALE="${T_SSH_FIND_STALE:-0}" T_SSH_PRUNE_FAIL="${T_SSH_PRUNE_FAIL:-0}" \
+		T_SSH_FIND_STALE="${T_SSH_FIND_STALE:-0}" T_SSH_FIND_GHOST="${T_SSH_FIND_GHOST:-0}" \
+		T_SSH_PRUNE_FAIL="${T_SSH_PRUNE_FAIL:-0}" \
 		O_DEPLOY_NOW_EPOCH="$1" T_DEPLOYED="$BASE" \
 		T_WIN="${2:-19:00-21:00}" T_MAXH="${3:-26}" \
 		T_CLEANWM="${4:-}" T_QUEUED="${5:-0}" T_DIRTYN="${T_DIRTYN:-0}" \
@@ -593,6 +615,32 @@ run_dw "$(now_of '2026-11-20 10:00:00')"
 has 'dirty-leak' "$T/sg/docs/base.md" && bad "脏树内容泄漏进 synced 树" || ok "脏树内容零泄漏"
 cmp -s <(git -C "$T/o" show HEAD:docs/base.md) "$T/sg/docs/base.md" \
 	&& ok "synced 件=HEAD 精确内容" || bad "synced 件非 HEAD 内容"
+
+# ㉛c O-79344 真实 find/prune 夹具：tracked 集从 HEAD 全量清单派生——
+# cmd/core/main.go 与 migrations SQL 同步后仍在 SG 替身；预置真 stale.go
+# 被定点删。旧 pathspec '*.go' 不跨目录→tracked 空→本夹具两件反被删红。
+echo "== ㉛c tree-sync真实find/prune存真删陈 =="
+new_repo
+mkdir -p "$T/o/cmd/core" "$T/o/migrations"
+echo "package main" > "$T/o/cmd/core/main.go"
+echo "select 1;" > "$T/o/migrations/fin_9999_test.sql"
+git -C "$T/o" add -A; git -C "$T/o" commit -qm tree-sync-prune-fixture
+git -C "$T/o" push -qu origin master
+echo stale > "$T/sg/stale.go"
+run_dw "$(now_of '2026-11-20 10:00:00')"
+[ -f "$T/sg/cmd/core/main.go" ] && ok "cmd/core/main.go 同步后存活" || bad "cmd/core/main.go 被反删/未同步"
+[ -f "$T/sg/migrations/fin_9999_test.sql" ] && ok "migrations SQL 同步后存活" || bad "migrations SQL 被反删/未同步"
+[ ! -e "$T/sg/stale.go" ] && ok "真 stale.go 定点删" || bad "真 stale.go 残留"
+has 'o-tree-sync:' "$T/psql_ok.log" && ok "prune 后水位照落" || bad "prune 后水位缺"
+
+# ㉛d ghost 差集幂等：find 报出已不存在件（并发重删/竞态差集）——
+# rm -f 令已删径零失败，水位仍落；旧 rm 无 -f 在本替身桩下 rc1 红。
+echo "== ㉛d tree-sync并发重删幂等 =="
+new_repo; second_commit cmd/core/main.go "package main" "2026-11-20T03:00:00"
+T_SSH_FIND_GHOST=1 run_dw "$(now_of '2026-11-20 10:00:00')"
+has 'stale-prune' "$T/out" && bad "ghost 差集竟 prune 假败" || ok "ghost 差集幂等零假败"
+has 'o-tree-sync:' "$T/psql_ok.log" && ok "ghost 径水位照落" || bad "ghost 径水位缺"
+[ -f "$T/sg/cmd/core/main.go" ] && ok "ghost 径 tracked go 仍存活" || bad "ghost 径 tracked go 被反删"
 
 # ㉜ O-68534 待闸龄根修——#68231 误火重放：commit 龄 16.5h>90min
 # 但 check-run started_at 仅 30min 前（merge commit 提交时戳早于

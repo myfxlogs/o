@@ -132,46 +132,80 @@ func (w *Warden) dirRealized(ctx context.Context, fam string) (float64, error) {
 }
 
 // dirFloating 族浮亏：在仓方向位逐 inst mark 盯市（net_qty×last−net_cost；
-// mark 缺=该 inst 让位+计数——缺据不虚零也不放大）。
+// 腿基量=legBaseQty 单源——O-70980：sz_unit=contract 腿 qty_base 缺时按
+// sz×ctVal 折 base 盯市，产线合约腿 qty_base NULL 不再结构性失明；腿量纲
+// 未消歧/px 缺=该 inst 整体让位+dir_leg_px_missing 计数——缺据不虚零也不
+// 放大；mark 缺同律让位 dir_mark_missing）。
 func (w *Warden) dirFloating(ctx context.Context, fam string) (float64, error) {
-	rows, err := w.pool.Query(ctx, `SELECT l.inst_id, l.venue,
-		sum(CASE WHEN l.side='buy' THEN l.qty_base ELSE -l.qty_base END) AS net_qty,
-		sum(CASE WHEN l.side='buy' THEN l.qty_base*l.px ELSE -l.qty_base*l.px END) AS net_cost
+	rows, err := w.pool.Query(ctx, `SELECT l.inst_id, l.venue, l.side, l.sz, l.sz_unit, l.qty_base, l.px
 		FROM fin_order_leg l
 		JOIN fin_position p ON p.execution_id=l.execution_id
 		JOIN fin_strategy s ON s.id=p.strategy_ref
 		WHERE s.template_ref=$1 AND p.state<>'closed' AND l.state='filled'
 		AND p.execution_id IN (
 			SELECT execution_id FROM fin_order_leg WHERE state='filled'
-			GROUP BY execution_id HAVING count(DISTINCT side)=1)
-		GROUP BY l.inst_id, l.venue`, fam)
+			GROUP BY execution_id HAVING count(DISTINCT side)=1)`, fam)
 	if err != nil {
 		return 0, err
 	}
 	defer rows.Close()
-	var sum float64
+	type instAgg struct {
+		qty, cost float64
+		bad       bool
+	}
+	aggs := map[[2]string]*instAgg{}
 	for rows.Next() {
-		var inst, ven string
-		var netQty, netCost *float64
-		if err := rows.Scan(&inst, &ven, &netQty, &netCost); err != nil {
+		var inst, ven, side string
+		var sz float64
+		var su *string
+		var qtyBase, px *float64
+		if err := rows.Scan(&inst, &ven, &side, &sz, &su, &qtyBase, &px); err != nil {
 			return 0, err
 		}
-		if netQty == nil || netCost == nil {
+		key := [2]string{ven, inst}
+		a := aggs[key]
+		if a == nil {
+			a = &instAgg{}
+			aggs[key] = a
+		}
+		l := leg{inst: inst, venue: ven, side: side, sz: sz}
+		if su != nil {
+			l.szUnit = *su
+		}
+		if qtyBase != nil {
+			l.qtyBase = *qtyBase
+		}
+		s, sok := legSign(side)
+		q, qok := w.legBaseQty(ctx, l)
+		if px == nil || !sok || !qok {
+			a.bad = true
 			w.rej.Inc("dir_leg_px_missing")
-			continue // px/qty 缺=该腿不可测——让位不虚构
+			continue // 量纲未消歧/px 缺=该腿不可测——inst 整体让位不虚构
+		}
+		sq := s * q
+		a.qty += sq
+		a.cost += sq * *px
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	var sum float64
+	for key, a := range aggs {
+		if a.bad {
+			continue // 腿不可测→该 inst 浮亏让位（实现口径照判）
 		}
 		// O-41384：mark 双源——ticks 降级订阅面会死（非活跃 inst 陈帧），
 		// mark_index 独木续供；单读 ticks=尸价喂族熔断（CRML 14h 陈帧
 		// 实案 4.5% 误差）。mark<=0=缺让位——零价按全损判=放大虚构。
 		// O-41385：价源=legset.MarkPx 单源（venue+inst 匹配形——原平行件收编）。
-		mark, _, _, mok := legset.MarkPx(ctx, w.pool, ven, inst)
+		mark, _, _, mok := legset.MarkPx(ctx, w.pool, key[0], key[1])
 		if !mok || mark <= 0 {
 			w.rej.Inc("dir_mark_missing")
 			continue // mark 缺=该 inst 浮亏让位（实现口径照判）
 		}
-		sum += *netQty*mark - *netCost
+		sum += a.qty*mark - a.cost
 	}
-	return sum, rows.Err()
+	return sum, nil
 }
 
 // dirTrip 触线动作链（顺序=latch→模板禁→族策略降级→升件→全平——latch 先落
