@@ -29,9 +29,27 @@ EOF
 chmod +x "$T/bin/timeout"
 cat > "$T/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
-exit 1
+# ssh 桩：$SSH_MODE_FILE 内容=smart 才应答（③船运段桩测）；缺省 exit1
+# （①②径 ssh 不可达语义不变——锁段即败）。
+[ "$(cat "${SSH_MODE_FILE:-/dev/null}" 2>/dev/null)" = "smart" ] || exit 1
+case "$*" in
+  *"State.Health"*) echo healthy; exit 0;;
+  *"docker inspect o-core"*) echo "o-core:stubsha"; exit 0;;
+esac
+case "$*" in *"cat > /tmp/"*) cat >/dev/null; exit 0;; esac # 船运件——吞 stdin 防破管
+exit 0
 EOF
 chmod +x "$T/bin/ssh"
+# docker 桩（③）：build/save 应答——save 出假 tar 载荷走真 gzip 链
+cat > "$T/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  build) exit 0;;
+  save)  printf 'fake-o-core-tar-payload';;
+  *)     exit 0;;
+esac
+EOF
+chmod +x "$T/bin/docker"
 printf 'FIN_PG_DSN=stub\n' > "$T/env"
 
 # 夹具：bare origin + clone；deploy_image 拷入 scripts/（env 径改指桩）
@@ -49,13 +67,17 @@ new_repo() {
 	# （真件拷入——判式本身由 deploy_watch_test 面覆盖，本夹具只验
 	# 接线不断）。
 	cp "$HERE/image_face_lib.sh" "$T/o/scripts/image_face_lib.sh"
+	# O-71070：deploy_image source stage_timing——夹具须带同件+env 指桩账
+	cp "$HERE/stage_timing.sh" "$T/o/scripts/stage_timing.sh"
 	echo base > "$T/o/f.txt"
 	git -C "$T/o" add -A && git -C "$T/o" commit -qm init
 	git -C "$T/o" push -qu origin master
 }
 run_di() {
 	( cd "$T/o" && env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" \
-		PSQL_ARGS="$T/args.log" bash scripts/deploy_image.sh >/dev/null 2>&1 )
+		PSQL_ARGS="$T/args.log" SSH_MODE_FILE="$T/ssh_mode" \
+		O_STAGE_TIMING_LOG="$T/stage.jsonl" O_MD_MIGRATE_SKIP=1 \
+		bash scripts/deploy_image.sh >/dev/null 2>&1 )
 }
 has() { grep -q "$1" "$2" 2>/dev/null; }
 
@@ -74,6 +96,25 @@ echo "== ② 净树零闸行 =="
 new_repo
 run_di; rc=$?
 has 'deploy-gate' "$T/args.log" && bad "净树竟落闸行" || ok "净树零 deploy-gate 行"
+
+# ═══ ③ O-71070 船运分段+计时账（ssh/docker 桩全应答——save→gzip→
+#     传→load 四段实测落 JSONL；临时件清场；_run ok 终态）══════════
+echo "== ③ 船运分段计时账 =="
+new_repo
+echo smart > "$T/ssh_mode"
+run_di; rc=$?
+[ "$rc" = 0 ] && ok "船运全链 rc=0" || bad "船运全链 rc=$rc"
+STG="$T/stage.jsonl"
+for s in docker_save compress ssh_transfer sg_load compose_up health_verify; do
+	grep -q "\"stage\":\"$s\"" "$STG" 2>/dev/null \
+		&& ok "计时段 $s 在账" || bad "计时段 $s 缺"
+done
+grep -q '"stage":"_run".*"state":"ok"' "$STG" 2>/dev/null \
+	&& ok "_run ok 终态行" || bad "_run 缺/态坏"
+grep -q 'bytes=[0-9]' "$STG" 2>/dev/null \
+	&& ok "ssh_transfer bytes 实测载" || bad "bytes 载缺"
+ls /tmp/o-core-ship-*.tar /tmp/o-core-ship-*.tar.gz 2>/dev/null \
+	&& bad "船运临时件残留 /tmp" || ok "船运临时件清场"
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]

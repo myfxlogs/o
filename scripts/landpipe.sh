@@ -101,6 +101,9 @@ TICKET=${1:-}
 SHA_IN=${2:-}
 NODEPLOY=0
 LP_SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/$(basename "${BASH_SOURCE[0]}") # tolerate: cd 败=相对径——子件唤起仍在 $REPO 内自洽
+# O-71070 分段计时账——同目录 stage_timing.sh 源入；缺席=空桩降级
+# （旧树/桩测件无此件时计时静默跳，不翻主径）。
+if [ -f "${LP_SELF%/*}/stage_timing.sh" ]; then . "${LP_SELF%/*}/stage_timing.sh"; else stg_begin(){ :;}; stg_mark(){ :;}; stg_end(){ :;}; fi
 for a in "$@"; do [ "$a" = "--no-deploy" ] && NODEPLOY=1; done
 [ "$DIGEST" = 1 ] && { TICKET=""; SHA_IN=""; } # digest 旗标占 $1——归一空票防 LOGDIR/LOCK 名污染
 say() { echo "[landpipe] $*"; }
@@ -126,6 +129,7 @@ die() { # $1=步名 $2=因由——终态物化三件套（result+ops_event+stde
 	ops_row "step=$step state=fail detail=$why"
 	say "❌ $step 败——$why（result=$(res_path)）"
 	lp_cleanup
+	stg_end "fail" "step=$step $why"
 	exit "${3:-1}"
 }
 
@@ -160,11 +164,15 @@ WT="" # tolerate: die 早于 §2 建树——lp_cleanup 空值即跳
 mkdir -p "$RDIR" "$LOGDIR" 2>/dev/null || true # tolerate: 建败=/tmp 恒在案或 res/log 写败降级 stdout
 res_path() { echo "$RDIR/landpipe-${TICKET:-digest}.result"; }
 RES="$(res_path)"
+# O-71070 分段计时起跑锚——digest 模式 TICKET 空归一 "digest"（子件
+# landpipe 各自 begin 同账面，digest 拍级行与票级行同 JSONL 域）。
+stg_begin landpipe "${TICKET:-digest}" "${SHA_IN:0:12}"
 BR_SAFE_RE='^[A-Za-z0-9][A-Za-z0-9._/-]*$'
 STAMP_FRESH_S=14400 # 4h——pre-push 6h 窗留 2h 余量（deploypipe 5h 同族取严）
 res_line() { # $1=步 $2=态 $3=细节——状态物化非 stdout 依赖（WOUND②）
 	printf '%s step=%s state=%s detail=%s\n' "$(date -Is)" "$1" "$2" "${3:-}" >> "$RES" 2>/dev/null \
 		|| true # tolerate: result 写败=降级 stdout-only，ops_event 分步行兜底
+	stg_mark "$1" "$2" "${3:-}" # O-71070：res_line=段界唯一物化点——步态行即计时 mark（fail 态经 die 同径落）
 }
 ops_row() { # $1=note尾——seat=落地件 event=落地 同 deploypipe/land_queue 事实行族
 	[ -n "$DSN" ] || return 0
@@ -289,6 +297,7 @@ lp_digest() {
 		) y
 	) z ORDER BY cid ASC /* lp:digest:cand */" 2>"$LOGDIR/digest-scan.err")
 	[ ! -s "$LOGDIR/digest-scan.err" ] || say "⚠️ digest 候选查询 stderr 非空——查 $LOGDIR/digest-scan.err（空集或为语法/库面异常）"
+	stg_mark digest_scan ok "cand=$(printf '%s\n' "$cand" | grep -c .)" # O-71070：候选扫描段界
 	local spawned=0 skipped=0 now_s tid br bsha lane ets cid
 	now_s=$(date +%s)
 	while IFS='|' read -r tid br bsha lane ets cid; do
@@ -369,6 +378,7 @@ lp_digest() {
 		[ "$NODEPLOY" = 1 ] && cargs+=(--no-deploy)
 		bash "$LP_SELF" "${cargs[@]}" >"$dlog" 2>&1 || xrc=$?
 		say "■ $tid landpipe rc=$xrc log=$dlog"
+		stg_mark digest_spawn "$([ "$xrc" = 0 ] && echo ok || echo fail)" "$tid rc=$xrc" # O-71070：子件唤起段界（子件自身全链另账）
 		spawned=$((spawned+1))
 		[ "$spawned" -ge "$dmax" ] && { say "单拍上限 $dmax 已满——余票下拍续消化"; break; }
 	done <<< "$cand"
@@ -386,11 +396,13 @@ lp_digest() {
 
 if [ "$DIGEST" = 1 ]; then
 	lp_digest "$@"
-	exit $?
+	_drc=$?
+	stg_end "rc=$_drc" "digest beat spawned见digest_spawn行" # O-71070：早退径（锁让位/账不可达）亦落 _run 终态
+	exit $_drc
 fi
 
 exec 9>"$LOCK"
-flock -n 9 || { echo "❌ [landpipe] 他实例在途——让位（锁=$LOCK）" >&2; exit 1; }
+flock -n 9 || { echo "❌ [landpipe] 他实例在途——让位（锁=$LOCK）" >&2; stg_end skip "lock busy"; exit 1; }
 # 上跑 result 归档（O-70370⑦——:> 截断灭迹：败跑证据链不断）
 [ -s "$RES" ] && mv "$RES" "$RES.prev" 2>/dev/null || true # tolerate: mv 败=旧档仍在原位被截断，下拍再归
 : > "$RES" # tolerate: 截断败=append 续写，旧行仍在案
@@ -516,7 +528,9 @@ if ! git merge-base --is-ancestor origin/master "$SHA_IN" 2>/dev/null; then
 		M=$(git -C "$WT" rev-parse HEAD 2>/dev/null) # tolerate: 败=空串落下行判拒
 		[ -n "$M" ] && [ "$M" != "$SHA_IN" ] \
 			|| die sync "重并后 HEAD 不可解/未变(Already-up-to-date 竞动)"
+		stg_mark merge ok "M=${M:0:12}" # O-71070：sync 内 merge 段单列（spec 段名——merge vs bootstrap 分层）
 		lp_postmerge_bootstrap sync bootstrap.postmerge
+		stg_mark sync_bootstrap ok # O-71070：postmerge gen 再生段
 	else
 		( cd "$WT" && git merge --abort >/dev/null 2>&1 ) || true # tolerate: abort 败=本不在 merge 态
 		CONFL=$(cd "$WT" && git diff --name-only --diff-filter=U 2>/dev/null | paste -sd, -) # tolerate: 败=空串不阻
@@ -594,7 +608,9 @@ while :; do
 			M=$(git -C "$WT" rev-parse HEAD 2>/dev/null) # tolerate: 败=空串落下行判拒
 			[ -n "$M" ] && [ "$M" != "$OLD_M" ] \
 				|| die push "末刻resync后HEAD不可解/未变(Already-up-to-date竞动)"
+			stg_mark merge ok "resync M=${M:0:12}" # O-71070：resync merge 段（同名段聚合——detail 载 resync）
 			lp_postmerge_bootstrap resync bootstrap.resync
+			stg_mark sync_bootstrap ok "resync" # O-71070
 		else
 			( cd "$WT" && git merge --abort >/dev/null 2>&1 ) || true # tolerate: abort败=本不在merge态
 			bash "$REPO/scripts/cognition/escalate.sh" '探测席' '' '部署' \
@@ -682,7 +698,7 @@ else
 	# deploy_verify 假绿根修（O-70370⑪）：DEP_STATE 显式变量追踪——
 	# 原 tail-1 grep 'step=deploy' 会被后写 deploy_verify 行覆盖/掩蔽
 	# deploy fail（deploy_at_sha 败后对拍 ok 反写 deploy ok=账实分叉）。
-	O_DEPLOY_AT_REPO="$REPO" bash -c "$DEPLOY $DEP_SHA" >"$LOGDIR/deploy.log" 2>&1 \
+	O_DEPLOY_AT_REPO="$REPO" O_STAGE_TICKET="$TICKET" bash -c "$DEPLOY $DEP_SHA" >"$LOGDIR/deploy.log" 2>&1 \
 		|| { DEP_STATE="fail"; res_line deploy fail "deploy_at_sha rc≠0（sha=${DEP_SHA:0:12} 显式实参）log=$LOGDIR/deploy.log"; ops_row "step=deploy state=fail sha=${DEP_SHA:0:12}"; say "⚠️ 落成已立但部署败——追 deploy_at_sha 输出 log=$LOGDIR/deploy.log"; }
 	if [ "$DEP_STATE" != "fail" ]; then
 		if grep -q '谱系证空' "$LOGDIR/deploy.log" 2>/dev/null; then
@@ -720,6 +736,7 @@ fi
 printf 'verdict=landed sha=%s merge=%s deploy=%s ts=%s\n' "$SHA_IN" "$M" "${DEP_STATE:-?}" "$(date -Is)" >> "$RES"
 ops_row "verdict=landed merge=$M deploy=${DEP_STATE:-?}"
 say "✅ 落成 $BR 尖=${SHA_IN:0:12} merge=${M:0:12} deploy=${DEP_STATE:-?}（result=$RES）"
+stg_end "${DEP_STATE:-?}" "merge=$M deploy=${DEP_STATE:-?}" # O-71070：_run 终态行——全程 dur+终态同账
 lp_cleanup
 case "$DEP_STATE" in fail|verify_fail) exit 2;; esac
 exit 0
