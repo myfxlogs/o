@@ -19,11 +19,10 @@ import (
 )
 
 // runDirDrill 单腿演习（dir_perp_mom——degraded 哨戒平走单腿 tend→ExecuteDir
-// 产线同径）。direction 读策略行（long_perp=buy/short_perp=sell 缺省 sell）。
-func (d *Drill) runDirDrill(ctx context.Context, res Result, inst, templateRef string, notional float64) (Result, error) {
-	var direction string
-	_ = d.Pool.QueryRow(ctx, `SELECT COALESCE(direction,'short_perp') FROM fin_strategy
-		WHERE inst_id=$1 AND template_ref=$2 ORDER BY id DESC LIMIT 1`, inst, templateRef).Scan(&direction)
+// 产线同径）。direction=被闸策略本体方向（Run 型事实带入——O-71010
+// 根修：禁回查同 inst+template 最新行，异向并存时凭据会证错腿；
+// long_perp=buy/short_perp=sell 缺省已在 Run 归一）。
+func (d *Drill) runDirDrill(ctx context.Context, res Result, inst string, notional float64, direction string) (Result, error) {
 	side, err := execution.DirSide(direction)
 	if err != nil {
 		return res, err
@@ -62,7 +61,10 @@ func (d *Drill) runDirDrill(ctx context.Context, res Result, inst, templateRef s
 	dec := d.Gate.Check(ctx, risk.Intent{StrategyRef: drillStrat, Venue: "okx", InstID: inst,
 		Legs: []string{direction}, NotionalUSD: notional, Leverage: 1, Kind: "open"})
 	if !dec.Allow {
-		return res, fmt.Errorf("演习开仓被闸拒（%s）——判据/config 缺 fail-closed", dec.Reason)
+		// O-97417：闸拒落 verdict=fail 凭据（matrix 同事件语义——非机械败）。
+		res.Verdict = "fail"
+		res.Detail = "演习开仓被闸拒（" + dec.Reason + "）"
+		return d.writeDrill(ctx, res)
 	}
 	openExecID, err := runner.ExecuteDir(ctx, execution.Intent{DecisionID: dec.DecisionID,
 		StrategyRef: drillStrat, InstID: inst, NotionalUSD: notional,
