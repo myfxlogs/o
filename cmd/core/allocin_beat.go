@@ -130,6 +130,8 @@ func (c coreService) ainIn(ctx context.Context, s evlSubj, cfg ainCfg,
 		c.ainBotIn(ctx, s, &in, cfg, evlCfg, rcpCfg, series, bots, now)
 	case strings.HasPrefix(s.key, "earn:"):
 		c.ainEarnIn(ctx, s, &in, cfg, evlCfg, now)
+	case strings.HasPrefix(s.key, "dcd:"):
+		c.ainDcdTier2In(ctx, s, &in, cfg, evlCfg)
 	default:
 		in.NetState, in.RiskState, in.CapState = "error", "error", "error"
 		in.LiqState, in.CostState = "error", "error"

@@ -23,10 +23,11 @@ func evlF(v float64) string {
 	return strconv.FormatFloat(v, 'g', 4, 64)
 }
 
-// evlSeg 单族段（k=v 空格分字段——key 含冒号不含空格/竖线安全）。
+// evlSeg 单族段（k=v 空格分字段——key 含冒号不含空格/竖线安全；
+// extra=族自定义附注段 O-71170 dcd 族，空则不追加）。
 func evlSeg(r evlRow) string {
 	in := r.in
-	return fmt.Sprintf("fam=%s lvl=%d act=%s rsug=%s sug=%s n=%d/%d w=%d wl=%s t=%s mr=%s nn=%d reg=%d/%d ad=%d surv=%d dead=%d frac=%s net=%s pd=%d pnet=%s",
+	seg := fmt.Sprintf("fam=%s lvl=%d act=%s rsug=%s sug=%s n=%d/%d w=%d wl=%s t=%s mr=%s nn=%d reg=%d/%d ad=%d surv=%d dead=%d frac=%s net=%s pd=%d pnet=%s",
 		r.key, r.level, evladder.TierName(r.act), evladder.TierName(r.rawSug),
 		evladder.TierName(r.sug),
 		in.Stat.ClosedN, in.Stat.EntryDays, in.Stat.Wins, evlF(in.Stat.WilsonLB),
@@ -34,6 +35,10 @@ func evlSeg(r evlRow) string {
 		regimeOnes(in.Window.RegimeMask), 3, in.Window.ActiveDays,
 		in.Time.SurvivalDays, in.Time.RetireEvents, evlF(activeFracOf(in)),
 		evlF(in.Cost.NetExpect), in.Stat.PaperDays, evlF(in.Stat.PaperNetUSD))
+	if r.extra != "" {
+		seg += " " + r.extra
+	}
+	return seg
 }
 
 func regimeOnes(mask int) int {
@@ -51,15 +56,17 @@ func activeFracOf(in evladder.Input) float64 {
 	return float64(in.Window.ActiveDays) / float64(in.Time.WindowDays)
 }
 
-// evlFPPart 指纹段——判级+建议+关键统计维全入纹（证据变=纹变自报）。
+// evlFPPart 指纹段——判级+建议+关键统计维全入纹（证据变=纹变自报，
+// 同 evladder/riskcap 量表惯例）；extra 附注同入纹（dcd 族 dep/留痕
+// 变=自报新帧）。
 func evlFPPart(r evlRow) string {
 	in := r.in
-	return fmt.Sprintf("%s|%d|%d|%d|%d|%d/%d|%s|%s|%s|%d|%d|%d|%d|%s|%s",
+	return fmt.Sprintf("%s|%d|%d|%d|%d|%d/%d|%s|%s|%s|%d|%d|%d|%d|%s|%s|%s",
 		r.key, r.level, r.act, r.rawSug, r.sug,
 		in.Stat.ClosedN, in.Stat.EntryDays, evlF(in.Stat.WilsonLB),
 		evlF(in.Stat.TStat), evlF(in.Stat.MeanR), regimeOnes(in.Window.RegimeMask),
 		in.Window.ActiveDays, in.Time.SurvivalDays, in.Time.RetireEvents,
-		evlF(in.Cost.NetExpect), evlF(in.Stat.PaperNetUSD))
+		evlF(in.Cost.NetExpect), evlF(in.Stat.PaperNetUSD), r.extra)
 }
 
 // evlNote 全行文面——v=指纹前缀 + 族段「 | 」连接。
