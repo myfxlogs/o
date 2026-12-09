@@ -17,18 +17,20 @@ case "$S" in dispatched|accepted|building|closed|reviewing|rejected|landed|deplo
 #   决断性签字归人:CTO=dispatched/dropped(正径) COS=dispatched/dropped(过渡兼容)
 #   施工席=accepted/building/closed Land=reviewing/rejected/landed/deployed
 #   事实性签字归机:machine=landed/deployed(merge/deploy机器事件自动签,人签必漏——70630E实证)
+#   O-99387 Devin→Dev2正名：施工席册=Dev/Dev2；Devin非有效席(迁移期例外=
+#   运行位旧版在册签字,本正本已迁——代码落地后签字切Dev2)
 case "$SEAT" in
   CTO)      case "$S" in dispatched|dropped) ;; *) echo "矩阵拒签: CTO只签dispatched/dropped——$S归$(case $S in accepted|building|closed) echo 施工席;; reviewing|rejected) echo Land;; landed|deployed) echo Land或machine;; esac)"; exit 2;; esac;;
   COS)      case "$S" in dispatched|dropped) ;; *) echo "矩阵拒签: COS只签dispatched/dropped(过渡兼容——派票正径已归CTO)——$S归$(case $S in accepted|building|closed) echo 施工席;; reviewing|rejected) echo Land;; landed|deployed) echo Land或machine;; esac)"; exit 2;; esac;;
-  Dev|Devin) case "$S" in accepted|building|closed) ;; *) echo "矩阵拒签: 施工席只签accepted/building/closed——$S越权"; exit 2;; esac;;
+  Dev|Dev2) case "$S" in accepted|building|closed) ;; *) echo "矩阵拒签: 施工席只签accepted/building/closed——$S越权"; exit 2;; esac;;
   Land)     case "$S" in reviewing|rejected|landed|deployed) ;; *) echo "矩阵拒签: Land只签reviewing/rejected/landed/deployed——$S越权"; exit 2;; esac;;
   machine)  case "$S" in landed|deployed|closed) ;; *) echo "矩阵拒签: machine只签landed/deployed/closed(事实性转录签)"; exit 2;; esac;;
   立案环)   case "$S" in dispatched) ;; *) echo "矩阵拒签: 立案环只签dispatched(机器立案公池入口,工单O-70870)——$S越权"; exit 2;; esac;;
-  *) echo "矩阵拒签: 未知席'$SEAT'——册内=COS/CTO/Dev/Devin/Land/machine/立案环"; exit 2;;
+  *) echo "矩阵拒签: 未知席'$SEAT'——册内=COS/CTO/Dev/Dev2/Land/machine/立案环(Devin已正名Dev2)"; exit 2;;
 esac
 # ══ 持票人绑定闸(2026-12-09双席撞车实证):施工态签字人必须=assignee
 case "$SEAT" in
-  Dev|Devin) case "$S" in
+  Dev|Dev2) case "$S" in
     accepted|building|closed)
       _own=$(sqlite3 "$DB" "SELECT COALESCE(assignee,'') FROM tickets WHERE ticket='$T'" 2>/dev/null)
       [ "$_own" = "$SEAT" ] || { echo "绑定拒签:$T持票人='${_own:-空}'非你——正径ticket_start原子领取"; exit 2; };;
@@ -80,7 +82,7 @@ if [ "$SEAT" != machine ]; then
       if [ "${_dup:-0}" = "0" ] && [ -n "$_tgt" ]; then
         bash "$SEND" "$_tgt" "[驳回返工]$T——$N（自动通知·勿手工重复踢；驳回三件套=本note拒因/证据/期望修向）" >/dev/null 2>&1
       fi;;
-    dispatched) if [ -n "$ASN2" ]; then bash "$SEND" "$ASN2" "[新票派达]$T——spec查收,接票签字开工" >/dev/null 2>&1; else for _s in Dev Devin; do bash "$SEND" "$_s" "[公池新票]$T——先取先得(ticket_start原子领,领到即 yours)" >/dev/null 2>&1; done; fi ;;
+    dispatched) if [ -n "$ASN2" ]; then bash "$SEND" "$ASN2" "[新票派达]$T——spec查收,接票签字开工" >/dev/null 2>&1; else for _s in Dev Dev2; do bash "$SEND" "$_s" "[公池新票]$T——先取先得(ticket_start原子领,领到即 yours)" >/dev/null 2>&1; done; fi ;;
   esac
 fi
 # ══ 写入实证闸(第零条——未验证不得宣称成功;库锁静默败实证2026-12-08)
