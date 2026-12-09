@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 #   postmortem 缺省词 manual（两源皆缺=手平）
 LITS=$(grep -rhoE 'closeTrig\{kind:\s*"[a-z_0-9]+"' internal/ --include='*.go' \
   | grep -oE '"[a-z_0-9]+"' | tr -d '"')
-CONSTS=$(grep -rhoE '(dirTrigKind|ddTrigger)\s*=\s*"[a-z_0-9]+"' internal/ \
+CONSTS=$(grep -rhoE '(dirTrigKind|ddTrigger|killFlatTrigger)\s*=\s*"[a-z_0-9]+"' internal/ \
   --include='*.go' | grep -oE '"[a-z_0-9]+"' | tr -d '"')
 KINDS=$(printf '%s\n%s\nmanual\n' "$LITS" "$CONSTS" | sort -u)
 

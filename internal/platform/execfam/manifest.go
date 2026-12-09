@@ -22,6 +22,23 @@ type FamilyDecl struct {
 	Note       string
 }
 
+// terminalByFamily family_manifest terminal 列索引（册面 build 期冻结
+// ——manifestTSV 嵌入件不热更，init 一次成图零运行期解析税）。
+var terminalByFamily = func() map[string]string {
+	m := map[string]string{}
+	for _, d := range FamilyManifest() {
+		m[d.Family] = d.Terminal
+	}
+	return m
+}()
+
+// LiveReachable 模板 live 可达否——family_manifest.tsv terminal 列唯一
+// 真源（'live'=真单径在册可达；paper_only=paper 域贯通非真单）。
+// 消费面=「模板有真执行径」判据（lifecycle fasttrack 资格推导 O-71050
+// 等）——execfam.set=paper 链贯通册、paperOnly=dirpaper 结算域册、
+// excell.Drillable=演习产能谓词，三者语义均非本判，禁混用。
+func LiveReachable(tmpl string) bool { return terminalByFamily[tmpl] == "live" }
+
 // FamilyManifest 声明册全量（# 注释/空行免；每调重解析 ~30 行可忽略——
 // 册面 build 期冻结语义，运行期不热更）。
 func FamilyManifest() []FamilyDecl {

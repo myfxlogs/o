@@ -1,0 +1,10 @@
+[Unit]
+Description=o-escfile.timer 机器升件自动立案环拍（10min——审计升件→公池票≤15min达成判据，O-70870）
+
+[Timer]
+OnCalendar=*-*-* *:0/10:00
+Persistent=true
+Unit=o-escfile.service
+
+[Install]
+WantedBy=timers.target

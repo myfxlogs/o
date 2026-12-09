@@ -216,6 +216,180 @@ func TestFasttrackProbeArmedNoOpen(t *testing.T) {
 	}
 }
 
+// ── O-71050 mt5_dir_mom fresh-onset fasttrack 准入根修锚 ──
+// 背景：fasttrackTmpl 原硬编码白名单以「CFD 腿无方向真单径」排除
+// mt5_dir_mom——该理由时序颠倒已被推翻（排除 commit fcb9e67be
+// 2026-11-26 07:27 早于 cfdOpen 真单径落位 354a84943 同日 16:13，
+// O-41368；family_manifest terminal=live/cfd_single/exness「live可达」
+// 在案）。资格判据改 family_manifest terminal=live ∩ 单腿演习形
+// （excell.LegShapeOf）单源推导——纸面对照簿/慢证明语义不变。
+
+// 案⑥（红锚→绿）：mt5_dir_mom fresh onset（signal_age_bars=1 known）
+// +enabled+有槽 →probe 直通 mint（net_apr 低于 score 亦中——onset 族
+// 走新鲜判不走强度判，同 dir_perp_mom 案②律）。venue 随
+// fin_opp_template='mt5' 落行（cfdOpen 域标签解析源）。
+func TestFasttrackMt5DirMomFreshProbe(t *testing.T) {
+	ctx, pool, cfg := setup(t)
+	inst := "TSTUSD#"
+	ftClean(t, ctx, pool, inst)
+	ftCfg(t, ctx, pool, cfg, true)
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_opp_template(template,venue,surface,params)
+		VALUES('mt5_dir_mom','mt5','cfd_directional','{}') ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(pool, cfg)
+	mkPropEv(t, ctx, pool, inst, "mt5_dir_mom", "long_perp", 5, evFresh)
+	if err := r.scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var state, venue, crit string
+	var notional float64
+	if err := pool.QueryRow(ctx, `SELECT state,venue,notional_usd,criteria::text FROM fin_strategy
+		WHERE inst_id=$1`, inst).Scan(&state, &venue, &notional, &crit); err != nil {
+		t.Fatal(err)
+	}
+	if state != "probe" || notional != 50 {
+		t.Fatalf("mt5_dir_mom 鲜发应直通 probe+阈件 notional=50: state=%s venue=%s notional=%v", state, venue, notional)
+	}
+	if venue != "mt5" {
+		t.Fatalf("venue 应随 fin_opp_template='mt5'（cfdOpen 域标签解析源）: %s", venue)
+	}
+	if !strings.Contains(crit, `"fasttrack":true`) && !strings.Contains(crit, `"fasttrack": true`) {
+		t.Fatalf("criteria 缺 fasttrack 旗标: %s", crit)
+	}
+}
+
+// 案⑦：mt5_dir_mom 龄>阈/龄不可证不直通——onsetEntryTmpl 新鲜闸先行
+// 拦（not_fresh 留 fin_proposed 零策略行），fasttrack 资格不越权放龄。
+func TestFasttrackMt5DirMomStaleNoProbe(t *testing.T) {
+	ctx, pool, cfg := setup(t)
+	for _, inst := range []string{"FTS2USD#", "FTS3USD#"} {
+		ftClean(t, ctx, pool, inst)
+	}
+	ftCfg(t, ctx, pool, cfg, true)
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_opp_template(template,venue,surface,params)
+		VALUES('mt5_dir_mom','mt5','cfd_directional','{}') ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(pool, cfg)
+	mkPropEv(t, ctx, pool, "FTS2USD#", "mt5_dir_mom", "long_perp", 10, evAge3)
+	mkPropEv(t, ctx, pool, "FTS3USD#", "mt5_dir_mom", "long_perp", 10, `{}`)
+	if err := r.scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, inst := range []string{"FTS2USD#", "FTS3USD#"} {
+		var n int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM fin_strategy WHERE inst_id=$1", inst).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s 龄不鲜/不可证应零策略行（not_fresh 拦留 fin_proposed）: n=%d err=%v", inst, n, err)
+		}
+		var st string
+		if err := pool.QueryRow(ctx, "SELECT state FROM fin_proposal WHERE inst_id=$1", inst).Scan(&st); err != nil || st != "fin_proposed" {
+			t.Fatalf("%s 提案应留 fin_proposed: state=%s err=%v", inst, st, err)
+		}
+	}
+}
+
+// 案⑧：资格判据=family_manifest terminal=live ∩ 单腿演习形单源推导——
+// 纯函数矩阵（无 DB）：paper_only 族（gold_donchian——excell.Drillable
+// 演习产能在案但真单径未建）鲜发仍不直通；非单腿 live 族
+// （funding-hedge=ShapeOKXTwoLeg）direction 词过闸仍拒；既有三族
+// 行为零变（dir_perp_mom/onset 鲜判、perp-trend-daily/score 判）。
+func TestFasttrackEligibilityManifestDerived(t *testing.T) {
+	p := fasttrackParams{enabled: true, score: 8, notional: 50, maxOpen: 3}
+	age1 := int64(1)
+	known := true
+	mk := func(tmpl, dir string, age *int64, ak *bool, apr float64) admitProp {
+		return admitProp{id: 1, inst: "X", tmpl: tmpl, dir: dir, netApr: apr, ageBars: age, ageKnown: ak}
+	}
+	for _, c := range []struct {
+		name string
+		x    admitProp
+		want bool
+	}{
+		{"mt5 fresh low-apr", mk("mt5_dir_mom", "long_perp", &age1, &known, 1.0), true},
+		{"mt5 fresh short", mk("mt5_dir_mom", "short_perp", &age1, &known, 1.0), true},
+		{"mt5 stale", mk("mt5_dir_mom", "long_perp", nil, &known, 10), false},
+		{"mt5 age-unknown", mk("mt5_dir_mom", "long_perp", &age1, nil, 10), false},
+		{"mt5 non-dir vocab", mk("mt5_dir_mom", "perp_fade", &age1, &known, 10), false},
+		{"gold_donchian paper_only", mk("gold_donchian", "long_perp", &age1, &known, 10), false},
+		{"funding-hedge two-leg", mk("funding-hedge", "long_perp", &age1, &known, 10), false},
+		{"fade skeleton paper_only", mk("funding-extreme-fade", "long_perp", &age1, &known, 10), false},
+		{"dir_perp_mom fresh", mk("dir_perp_mom", "long_perp", &age1, &known, 1.0), true},
+		{"dir_perp_mom stale", mk("dir_perp_mom", "long_perp", nil, &known, 10), false},
+		{"trend score-pass", mk("perp-trend-daily", "long_perp", nil, nil, 10), true},
+		{"trend score-fail", mk("perp-trend-daily", "long_perp", nil, nil, 5), false},
+		{"trend pair-vocab", mk("perp-trend-daily", "long_perp_short_spot", nil, nil, 10), false},
+		{"unknown tmpl", mk("no_such_family", "long_perp", &age1, &known, 10), false},
+	} {
+		if got := p.eligible(c.x, 1); got != c.want {
+			t.Fatalf("%s: eligible=%v want=%v", c.name, got, c.want)
+		}
+	}
+	// enabled 关=全拒（闸语义不变）。
+	off := fasttrackParams{}
+	if off.eligible(mk("mt5_dir_mom", "long_perp", &age1, &known, 10), 1) {
+		t.Fatal("enabled 关 mt5_dir_mom 应全拒")
+	}
+}
+
+// 案⑨：风险闸原样——形态闸硬拒（本金线不足）时 mt5_dir_mom 鲜发件
+// 不 mint（fasttrack 不豁免 shape_gate/riskcap 同槽闸）。
+func TestFasttrackMt5DirMomShapeGateReject(t *testing.T) {
+	ctx, pool, cfg := setup(t)
+	inst := "TST9USD#"
+	ftClean(t, ctx, pool, inst)
+	ftCfg(t, ctx, pool, cfg, true)
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_opp_template(template,venue,surface,params)
+		VALUES('mt5_dir_mom','mt5','cfd_directional','{}') ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	// 本金线压到 demand(=notional/lev+notional×loss_frac=50+50=100)之下——
+	// leveraged 族判据缺/越线 fail-closed 拦（defer 复原 TestMain 种子行）。
+	if _, err := pool.Exec(ctx, "UPDATE md_equity_curve SET equity=60 WHERE venue='ledger'"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := pool.Exec(ctx, "UPDATE md_equity_curve SET equity=100000 WHERE venue='ledger'"); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	r := NewRunner(pool, cfg)
+	mkPropEv(t, ctx, pool, inst, "mt5_dir_mom", "long_perp", 10, evFresh)
+	if err := r.scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM fin_strategy WHERE inst_id=$1", inst).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("形态闸拦下 mt5_dir_mom 应零策略行: n=%d err=%v", n, err)
+	}
+}
+
+// 案⑩：纸面对照簿语义对齐——mt5_dir_mom paper 策略判据满亦不晋升
+// （onset∩fasttrack 族=对照簿只记账，同 dir_perp_mom spec-10 律）；
+// paper MTM 记账面不受 fasttrack 资格推导影响。
+func TestFasttrackMt5DirMomPaperControlOnly(t *testing.T) {
+	ctx, pool, cfg := setup(t)
+	inst := "FTP1USD#"
+	ftClean(t, ctx, pool, inst)
+	ftCfg(t, ctx, pool, cfg, true)
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,criteria,direction,venue,entered_at)
+		VALUES($1,'mt5_dir_mom','paper',100,'{"min_hours":0,"min_net":0,"max_dd":5}'::jsonb,'long_perp','mt5',now())`, inst); err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(pool, cfg)
+	before := int(r.rej.Snapshot()["lifecycle/paper_control_only"])
+	if err := r.promote(ctx, 0, 0, 5, false); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	if err := pool.QueryRow(ctx, "SELECT state FROM fin_strategy WHERE inst_id=$1", inst).Scan(&state); err != nil || state != "paper" {
+		t.Fatalf("mt5_dir_mom paper 应留对照簿不晋升: state=%s err=%v", state, err)
+	}
+	if got := int(r.rej.Snapshot()["lifecycle/paper_control_only"]) - before; got < 1 {
+		t.Fatalf("paper_control_only 应计对照簿拦: delta=%d", got)
+	}
+}
+
 // O-79253 验收锚：fasttrack dir_perp_mom probe 即使 latest funding 已翻面，
 // openProbe 也不套收租族 lifetimeOK——dir 排除在 funding_flip 域外，信号续存+
 // 执行侧闸过即开；翻面成本归入账/dirTrig/复盘裁生死。

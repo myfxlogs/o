@@ -105,10 +105,11 @@ func (r *Runner) promote(ctx context.Context, minH, minNet, maxDD float64, liveS
 	rows.Close()
 	carry := r.carryParams() // O-70590：收租轨判据件包本拍一次装载
 	for _, c := range cs {
-		if onsetEntryTmpl[c.tmpl] && fasttrackTmpl[c.tmpl] {
+		if onsetEntryTmpl[c.tmpl] && fasttrackTmplOK(c.tmpl) {
 			r.rej.Inc("paper_control_only")
 			continue // O-52777 spec-10：dir_perp_mom 纸面策略=对照簿只记账,
-			// 不再是迟到入场通道（mt5_dir_mom 无直通真单径,本段行为不变）
+			// 不再是迟到入场通道（O-71050：mt5_dir_mom fasttrack 准入后
+			// 同律——paper=对照簿非真钱入场通道，判据推导同源不另册）
 		}
 		isCarry := isCarryTrack(c.tmpl, c.evidenceClass)
 		if isCarry {

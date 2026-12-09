@@ -220,3 +220,91 @@ func TestProbeReflexArcTriggerReadFail(t *testing.T) {
 		t.Fatal("判据读败仍发停件——fail-closed 失效")
 	}
 }
+
+// O-71090 锚：密钥泄弧判据精度——#98291（MT5 DNS/connect 缺凭据）/
+// #98324（OKX 私流断流排查提示）运维词重放不命中 venue 拒绝指纹；
+// 真实泄露指纹（binance -2015/OKX sCode 50119 族）翻真。判据本体=
+// fin_0383 册行真 SQL（判据在册不在码——断言对象=迁移后真行）。
+func TestReflexArcCredentialPreciseReplay(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	var trig string
+	if err := pool.QueryRow(ctx,
+		`SELECT trigger_sql FROM fin_reflex_arc WHERE bleed='密钥泄'`).Scan(&trig); err != nil {
+		t.Fatalf("密钥泄弧册行缺: %v", err)
+	}
+	// 抽判据正则（册行 ~* '<re>'——迁移件内无嵌套单引号）
+	i := strings.Index(trig, "~* '")
+	if i < 0 {
+		t.Fatalf("册行判据无 ~* 正则面: %s", trig)
+	}
+	rest := trig[i+len("~* '"):]
+	j := strings.Index(rest, "'")
+	if j < 0 {
+		t.Fatalf("册行判据正则截断败: %s", trig)
+	}
+	re := rest[:j]
+
+	// ①重放原文逐条不命中（精度断言——与窗内存量行零耦合）
+	for _, n := range []string{
+		"账户实读缺凭据/会话：xmglobal:110660304——mt5 会话读败: 阶段=connect: ConnectEx: rpc error: code = Unavailable desc = connection error",
+		"v=2612090704 面断流 OKX 私有 WS：末鲜 12-09 06:50Z（陈 14m14s）——超 dead 阈 2m0s。查 SG o-core 私流守日志（凭据/OKX WS 断连）",
+		"凭据词族升级：note 载密钥运维提示——查档非泄面",
+	} {
+		var hit bool
+		if err := pool.QueryRow(ctx, `SELECT ($1::text ~* $2)`, n, re).Scan(&hit); err != nil {
+			t.Fatal(err)
+		}
+		if hit {
+			t.Fatalf("运维词重放命中泄露指纹（O-71090 误判复发）: %s", n)
+		}
+	}
+
+	// ②窗内命中计数差分：插两条重放升件行→计数零增量（不翻闸实证——
+	//    差分式断言免疫共享库窗内存量行/跨跑残留污染）
+	countHit := func() int {
+		var n int
+		if err := pool.QueryRow(ctx,
+			`SELECT count(*) FROM ops_event WHERE event='升件'
+			 AND ts>now()-interval '30 minutes' AND note ~* $1`, re).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	n0 := countHit()
+	for _, n := range []string{
+		"账户实读缺凭据/会话：xmglobal:110660304——mt5 会话读败: 阶段=connect: ConnectEx: rpc error: code = Unavailable desc = connection error",
+		"v=2612090704 面断流 OKX 私有 WS：末鲜 12-09 06:50Z（陈 14m14s）——超 dead 阈 2m0s。查 SG o-core 私流守日志（凭据/OKX WS 断连）",
+	} {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO ops_event(seat,event,ticket,note) VALUES('o-core','升件','',$1)`, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n1 := countHit(); n1 != n0 {
+		t.Fatalf("运维词升件被计入泄露指纹（窗内命中 %d→%d）——判据仍宽", n0, n1)
+	}
+
+	// ③真实泄露指纹→册行判据翻真（venue 侧拒绝实证族——binance -2015
+	//    +OKX sCode 50119 双源各一，30min≥2 阈达成）
+	for _, n := range []string{
+		"dci CALL USDT/BTC: binance code=-2015 Invalid API-key/IP/permissions",
+		"okx 下单败: okx code=1/50119 msg=Invalid OKX-ACCESS-KEY",
+	} {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO ops_event(seat,event,ticket,note) VALUES('o-core','升件','',$1)`, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var fired bool
+	if err := pool.QueryRow(ctx,
+		`SELECT COALESCE((`+trig+`)::boolean,false)`).Scan(&fired); err != nil {
+		t.Fatalf("册行判据求值败: %v", err)
+	}
+	if !fired {
+		t.Fatal("真实泄露指纹未触发——判据过紧（spec④验收面失效）")
+	}
+}

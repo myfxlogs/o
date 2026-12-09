@@ -20,11 +20,15 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 )
 
 const (
 	ddTrigger = "dd_30d" // 硬线触发名（fin_guard_close.trigger 留痕）
+	// killFlatTrigger 非回撤源落闸续平触发名（O-71090——risk.kill_switch
+	// 可由反射弧/人工多源落，续平归因不得冒名 dd_30d）。
+	killFlatTrigger = "kill_switch_flatten"
 )
 
 // clock 测试时钟缝（w.now nil=time.Now）。
@@ -106,8 +110,10 @@ func (w *Warden) ddScan(ctx context.Context) {
 	// T-0415：触线实况载荷留仓行决策素材（ddResume→tend→平仓行 payload 携实况）。
 	w.ddFacts = map[string]any{"dd": dd, "dd_threshold": thr, "dd_peak": peak, "dd_current": med}
 	// 触线：kill_switch 先落闸（封新开）→全平→升级留痕。
+	// updated_by='guard-dd' 归因戳（O-71090——续平面按最近写者实账判源，
+	// 本件落闸须留名否则被读作人工/未知源）。
 	if _, err := w.pool.Exec(ctx,
-		"UPDATE app_config SET value='true' WHERE key='risk.kill_switch'"); err != nil {
+		"UPDATE app_config SET value='true', updated_by='guard-dd' WHERE key='risk.kill_switch'"); err != nil {
 		w.rej.Inc("write_err")
 		log.Printf("ALERT [guard] 回撤触线但 kill_switch 落闸写败（%v）——人工落闸", err)
 		return
@@ -217,9 +223,69 @@ func (w *Warden) ddResume(ctx context.Context) {
 		batch = append(batch, p)
 	}
 	rows.Close()
+	trig := w.killSwitchAttribution(ctx) // O-71090：续平归因按 kill_switch 真实写者——非 dd 源不得冒名 dd_30d
 	for _, p := range batch {
-		w.tend(ctx, p, maxAtt, closeTrig{kind: ddTrigger,
+		w.tend(ctx, p, maxAtt, trig)
+	}
+}
+
+// killSwitchAttribution 触线态续平归因（O-71090 根修——#98325 密钥泄误触
+// 发反射弧落 risk.kill_switch，本件旧径一律以 dd_30d 冒名全平实锤）：
+// 归因=app_config.updated_by 最近写者实账（本件落闸='guard-dd'、反射弧
+// ='reflex-arc'、复活机读径='reflex-revive'、其余=人工/未知如实记源）；
+// reflex-arc 再对拍最新「急诊反射」烙痕行时效（reflexFire 先停件写后烙痕
+// ——scorch.ts 须不早于 updated_at，陈旧烙痕+updated_by 遗存=人工改写
+// 冒名防），烙痕行反射=<bleed> 入 facts.reflex_arc_kind。facts 载
+// kill_switch_source/flatten——触发源与「封新开还是全平」机读面（spec②）。
+func (w *Warden) killSwitchAttribution(ctx context.Context) closeTrig {
+	ddT := func() closeTrig {
+		return closeTrig{kind: ddTrigger,
 			reason: "dd_30d：回撤硬线触线——kill_switch 落闸逐仓全平",
-			facts:  w.ddFacts})
+			facts:  w.ddFacts}
+	}
+	flatT := func(src string, facts map[string]any) closeTrig {
+		if facts == nil {
+			facts = map[string]any{}
+		}
+		facts["kill_switch_source"] = src
+		facts["flatten"] = true
+		return closeTrig{kind: killFlatTrigger,
+			reason: fmt.Sprintf("kill_switch_flatten：kill_switch 落闸态续平（源=%s）——非 dd_30d 归因", src),
+			facts:  facts}
+	}
+	var by string
+	var updAt time.Time
+	if err := w.pool.QueryRow(ctx, `SELECT COALESCE(updated_by,''), updated_at
+		FROM app_config WHERE key='risk.kill_switch'`).Scan(&by, &updAt); err != nil {
+		return flatT("unknown", nil) // 归因读败=不冒名（fail-visible）
+	}
+	switch by {
+	case "guard-dd":
+		return ddT()
+	case "reflex-arc":
+		var ts time.Time
+		var note string
+		// 烙痕新鲜度容差 2s（合法对=停件写后即烙痕，scorch 恒晚于
+		// updated_at；人工改写后 updated_at 超前烙痕→判陈迹不采信）。
+		if err := w.pool.QueryRow(ctx, `SELECT ts,note FROM ops_event
+			WHERE event='急诊反射' AND note LIKE '%停=config_bool:risk.kill_switch%'
+			ORDER BY id DESC LIMIT 1`).Scan(&ts, &note); err == nil &&
+			!ts.Before(updAt.Add(-2*time.Second)) {
+			bleed := ""
+			if i := strings.Index(note, "反射="); i >= 0 {
+				rest := note[i+len("反射="):]
+				if j := strings.IndexAny(rest, " \t"); j >= 0 {
+					bleed = rest[:j]
+				} else {
+					bleed = rest
+				}
+			}
+			return flatT("reflex-arc", map[string]any{"reflex_arc_kind": bleed})
+		}
+		return flatT("manual", nil) // 烙痕缺席/陈旧——updated_by 遗存不采信
+	case "":
+		return flatT("manual", nil) // 归因列缺席=人工/未知不冒名
+	default:
+		return flatT(by, nil) // reflex-revive/署名人工/legacy 等——如实记源
 	}
 }
