@@ -103,6 +103,24 @@ B=$(sent_n 'O-T5')
 st Dev O-T5 accepted "回退尝试[Dev]"
 [ "$RC" = 2 ] && ok "landed→accepted 拒 rc=2" || bad "近终态回退未拒 rc=$RC"
 
+echo "== ⑧CTO dispatched/dropped 正径放行（编制令 O-99329）=="
+mkt O-T6 open CTO
+st CTO O-T6 dispatched "派Devin——测试票[CTO]"
+[ "$RC" = 0 ] && [ "$(sqlite3 "$DB" "SELECT state FROM tickets WHERE ticket='O-T6'")" = "dispatched" ] \
+	&& ok "CTO dispatched 签字落" || bad "CTO dispatched rc=$RC"
+st CTO O-T6 dropped "废票——测试[CTO]"
+[ "$RC" = 0 ] && [ "$(sqlite3 "$DB" "SELECT state FROM tickets WHERE ticket='O-T6'")" = "dropped" ] \
+	&& ok "CTO dropped 签字落" || bad "CTO dropped rc=$RC"
+
+echo "== ⑨CTO 越权签拒（accepted/building/closed/reviewing）=="
+mkt O-T7 building CTO
+for s in accepted building closed reviewing rejected landed deployed; do
+	st CTO O-T7 "$s" "越权尝试[CTO]"
+	[ "$RC" = 2 ] && ok "CTO $s 拒 rc=2" || bad "CTO $s 未拒 rc=$RC"
+done
+[ "$(sqlite3 "$DB" "SELECT state FROM tickets WHERE ticket='O-T7'")" = "building" ] \
+	&& ok "越权签零写——票态仍 building" || bad "越权签竟翻写"
+
 echo "──────────────────────────"
 echo "seat_ticket_reject_test: PASS=$PASS FAIL=$FAILN"
 [ $FAILN -eq 0 ]

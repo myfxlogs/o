@@ -150,6 +150,15 @@ rc=$?
 { [ $rc = 1 ] && grep -q ' | Devin | COS | 1 | ' "$B/c9/seat_send.log"; } \
   && ok "案9 C-m不清屏→8拍滞留rc=1+审计rc=1" || bad "案9 rc=$rc"
 
+# ══ 案10：非tmux白名单SEAT_NAME=CTO放行src=CTO（O-99329编制令） ══
+mkcase "$B/c10"
+env -i PATH="$B/c10/bin:/usr/bin:/bin" HOME="$HOME" \
+  TMUXSTUB_DIR="$B/c10/state" TMUXSTUB_SEAT= \
+  SEAT_NAME=CTO bash "$B/c10/seat_send.sh" Dev 'CTO代发' >"$B/c10/out" 2>&1
+rc=$?; body=$(head -1 "$B/c10/state/sent.log" 2>/dev/null)
+{ [ $rc = 0 ] && printf '%s' "$body" | grep -q 'src=CTO'; } \
+  && ok "案10 非tmux+SEAT_NAME=CTO放行src=CTO" || bad "案10 rc=$rc body=$body"
+
 rm -rf "$B"
 echo "── PASS=$PASS FAIL=$FAIL ──"
 [ "$FAIL" = 0 ]

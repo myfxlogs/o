@@ -11,16 +11,20 @@ T="$1"; S="$2"; N="${3:-}"; SHA="${4:-}"; SEAT="${SEAT_NAME:-}"
 [ -n "$SEAT" ] || { echo "拒签:SEAT_NAME未设(例: SEAT_NAME=Dev bash seat_ticket.sh ...)"; exit 2; }
 [ -n "$T" ] && [ -n "$S" ] || { echo "用法: seat_ticket.sh <票号> <状态> [备注] [sha]"; exit 2; }
 case "$S" in dispatched|accepted|building|closed|reviewing|rejected|landed|deployed|dropped) ;; *) echo "状态词表外: $S"; exit 2;; esac
-# ══ 席位-状态矩阵硬闸(业主令2026-12-08——错签物理拒绝):
-#   决断性签字归人:COS=dispatched/dropped 施工席=accepted/building/closed Land=reviewing/rejected/landed/deployed
+# ══ 席位-状态矩阵硬闸(业主令2026-12-08——错签物理拒绝;
+#   编制令2026-12-09：dispatched/dropped 正径归CTO，COS留过渡兼容
+#   ——资金/方向票废票裁决仍归COS/业主,工程票派废归CTO):
+#   决断性签字归人:CTO=dispatched/dropped(正径) COS=dispatched/dropped(过渡兼容)
+#   施工席=accepted/building/closed Land=reviewing/rejected/landed/deployed
 #   事实性签字归机:machine=landed/deployed(merge/deploy机器事件自动签,人签必漏——70630E实证)
 case "$SEAT" in
-  COS)      case "$S" in dispatched|dropped) ;; *) echo "矩阵拒签: COS只签dispatched/dropped——$S归$(case $S in accepted|building|closed) echo 施工席;; reviewing|rejected) echo Land;; landed|deployed) echo Land或machine;; esac)"; exit 2;; esac;;
+  CTO)      case "$S" in dispatched|dropped) ;; *) echo "矩阵拒签: CTO只签dispatched/dropped——$S归$(case $S in accepted|building|closed) echo 施工席;; reviewing|rejected) echo Land;; landed|deployed) echo Land或machine;; esac)"; exit 2;; esac;;
+  COS)      case "$S" in dispatched|dropped) ;; *) echo "矩阵拒签: COS只签dispatched/dropped(过渡兼容——派票正径已归CTO)——$S归$(case $S in accepted|building|closed) echo 施工席;; reviewing|rejected) echo Land;; landed|deployed) echo Land或machine;; esac)"; exit 2;; esac;;
   Dev|Devin) case "$S" in accepted|building|closed) ;; *) echo "矩阵拒签: 施工席只签accepted/building/closed——$S越权"; exit 2;; esac;;
   Land)     case "$S" in reviewing|rejected|landed|deployed) ;; *) echo "矩阵拒签: Land只签reviewing/rejected/landed/deployed——$S越权"; exit 2;; esac;;
   machine)  case "$S" in landed|deployed|closed) ;; *) echo "矩阵拒签: machine只签landed/deployed/closed(事实性转录签)"; exit 2;; esac;;
   立案环)   case "$S" in dispatched) ;; *) echo "矩阵拒签: 立案环只签dispatched(机器立案公池入口,工单O-70870)——$S越权"; exit 2;; esac;;
-  *) echo "矩阵拒签: 未知席'$SEAT'——册内=COS/Dev/Devin/Land/machine/立案环"; exit 2;;
+  *) echo "矩阵拒签: 未知席'$SEAT'——册内=COS/CTO/Dev/Devin/Land/machine/立案环"; exit 2;;
 esac
 # ══ 持票人绑定闸(2026-12-09双席撞车实证):施工态签字人必须=assignee
 case "$SEAT" in
