@@ -148,6 +148,9 @@ func (d *Drill) Run(ctx context.Context, strategyRef int64) (Result, error) {
 		return res, fmt.Errorf("演习乐器不在册: %s", inst)
 	}
 	// ③ 合成腿（quote 买现货腿+SWAP 反向腿——量落 lotSz 网格，名义对半）。
+	// O-71130：现货 TgtQuote 腿 Sz 走 spotQuoteSz 网格对齐（matrix_legs 同件
+	// 单源——q=sz/px 须落 lotSz 网格；裸 half 在小数 lotSz 品种造人造 51005
+	// 假拒，#288659/#288755 实证）。Notional 声明值不变，实成略低如实。
 	half := notional / 2
 	contracts := math.Floor(half/(swapInst.CtVal*swapInst.Px)/swapInst.LotSz+1e-9) * swapInst.LotSz
 	if contracts <= 0 {
@@ -156,7 +159,7 @@ func (d *Drill) Run(ctx context.Context, strategyRef int64) (Result, error) {
 	}
 	legs := [2]execution.Leg{
 		{Venue: "okx", InstID: spotInst.InstID, Side: "buy", TgtQuote: true,
-			Sz: trimFloat(half), Notional: half},
+			Sz: trimFloat(spotQuoteSz(half, spotInst.Px, spotInst.LotSz)), Notional: half},
 		{Venue: "okx", InstID: swapInst.InstID, Side: "sell",
 			Sz: trimFloat(contracts), Notional: half},
 	}
@@ -223,7 +226,14 @@ func (d *Drill) leggedDrill(ctx context.Context, res Result, inst string, notion
 	openExecID, err := runner.Execute(ctx, execution.Intent{DecisionID: dec.DecisionID,
 		StrategyRef: drillStrat, InstID: inst, NotionalUSD: notional, Legs: legs})
 	if err != nil {
-		return res, fmt.Errorf("演习开仓执行败: %w", err)
+		// O-71130：execution/venue 定态拒≠机械败——matrix_exec 同事件语义
+		// 对齐：verdict=fail 凭据照落+升件（detail 载 exec/腿 venue_err_*），
+		// 不再 error 空转无凭据（#288659/#288755 实证：fin_execution/leg
+		// 已载 51005 真拒码而 fin_exec_drill 零行=毕业闸盲区）。
+		res.Verdict = "fail"
+		res.Detail = d.fail(ctx, res,
+			"演习开仓执行败: "+execRejectDetail(ctx, d.Pool, openExecID, err))
+		return d.writeDrill(ctx, res)
 	}
 	res.OpenExecID = openExecID
 	var posID int64
@@ -259,6 +269,8 @@ func (d *Drill) leggedDrill(ctx context.Context, res Result, inst string, notion
 	return d.writeDrill(ctx, res)
 }
 
+// execRejectDetail/closeExecIDOf——drill_execdetail.go（棘轮拆件 O-71130）。
+
 // 账实对拍四锚+腿名义/均衡判——drill_recon.go（棘轮拆件）。
 
 // postSimFees 费流水入账（bills 钩同径：kind='fee'/USDT 域/归仓 position_ref；
@@ -274,15 +286,6 @@ func (d *Drill) postSimFees(ctx context.Context, posID int64) {
 			log.Printf("WARN [simdrill] 费流水落账败（对平锚④将破——升件面）: %v", err)
 		}
 	}
-}
-
-// closeExecIDOf 平仓 exec 行 id（演习 ephemeral 策略专属——close intent 建
-// 的 exec 行=id 最大者，演练证据链）。
-func closeExecIDOf(ctx context.Context, pool *pgxpool.Pool, drillStrat int64) int64 {
-	var id int64
-	_ = pool.QueryRow(ctx, `SELECT id FROM fin_execution WHERE strategy_ref=$1
-		ORDER BY id DESC LIMIT 1`, drillStrat).Scan(&id)
-	return id
 }
 
 // fail 病面收口：ops_event 升件行（禁静默红）+verdict=fail。
