@@ -82,9 +82,6 @@ type Worker struct {
 	idleFund func(ctx context.Context) (float64, error)
 	// coins 交易户逐币可动余量现读件（残币处置判据源；nil=处置让位）。
 	coins func(ctx context.Context) (map[string]float64, error)
-	// clr 杂币清仓执行缝（T-0439——产线=execution.OkxExecutor；nil=清仓径
-	// 让位，检出升件照发）。
-	clr Clearer
 	// liab venue 负债现读件（O-40829 意向豁免判据④——nil=源缺席降级）。
 	liab   func(ctx context.Context) (bool, error)
 	rateFn func(ctx context.Context) (okxexec.RateSummary, error)
