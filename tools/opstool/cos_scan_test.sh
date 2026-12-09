@@ -24,9 +24,9 @@ SQL
   ins(){ sqlite3 "$1" "INSERT INTO tickets(ticket,state,prio,assignee) VALUES('$2','$3',1,'$4');
 INSERT INTO transitions(ticket,state,seat,ts) VALUES('$2','$3','tester',$(jul $5));"; }
   ins "$1" O-T001 dispatched ''    $((NOW-3700))  # 61m>60m 阈 → fired
-  ins "$1" O-T002 building   Devin $((NOW-7300))  # 121m>120m → fired
+  ins "$1" O-T002 building   Dev2 $((NOW-7300))  # 121m>120m → fired
   ins "$1" O-T003 closed     ''    $((NOW-1900))  # 31m>30m → fired
-  ins "$1" O-T004 rejected   Devin $((NOW-3700))  # 61m>60m → fired
+  ins "$1" O-T004 rejected   Dev2 $((NOW-3700))  # 61m>60m → fired
   ins "$1" O-T005 deployed   ''    $((NOW-3600))  # <24h → 聚合件
   ins "$1" O-T006 dispatched ''    $((NOW-600))   # 10m<60m → 静默
   ins "$1" O-T007 dropped    ''    $((NOW-90000)) # 终态 → 静默

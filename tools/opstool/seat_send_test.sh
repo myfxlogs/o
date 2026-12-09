@@ -56,25 +56,25 @@ rm -rf "$B"; mkdir -p "$B"
 # ══ 案1：tmux内正常投递——信封全字段+tok唯一+MARK=tok+审计rc=0 ══
 mkcase "$B/c1"
 env -i PATH="$B/c1/bin:/usr/bin:/bin" HOME="$HOME" \
-  TMUX=/tmp/fake TMUXSTUB_DIR="$B/c1/state" TMUXSTUB_SEAT=Devin \
+  TMUX=/tmp/fake TMUXSTUB_DIR="$B/c1/state" TMUXSTUB_SEAT=Dev2 \
   bash "$B/c1/seat_send.sh" COS '返工通知正文' >"$B/c1/out" 2>&1
 rc=$?
 body=$(head -1 "$B/c1/state/sent.log" 2>/dev/null)
-{ [ $rc = 0 ] && printf '%s' "$body" | grep -q '^\[seatmail v1 src=Devin dst=COS ts=' \
+{ [ $rc = 0 ] && printf '%s' "$body" | grep -q '^\[seatmail v1 src=Dev2 dst=COS ts=' \
   && printf '%s' "$body" | grep -q ' tok=[0-9a-f]\{12\}\] 返工通知正文$'; } \
   && ok "案1 tmux内投递rc=0+信封src/dst/ts/tok全字段" || bad "案1 rc=$rc body=$body"
-grep -q " | Devin | COS | 0 | " "$B/c1/seat_send.log" \
-  && ok "案1 审计行rc=0 src=Devin" || bad "案1 审计行缺/错"
+grep -q " | Dev2 | COS | 0 | " "$B/c1/seat_send.log" \
+  && ok "案1 审计行rc=0 src=Dev2" || bad "案1 审计行缺/错"
 
 # ══ 案2：两信tok互异（§3a唯一成分实证） ══
 : > "$B/c1/state/sent.log"; : > "$B/c1/state/pending"
 env -i PATH="$B/c1/bin:/usr/bin:/bin" HOME="$HOME" \
-  TMUX=/tmp/fake TMUXSTUB_DIR="$B/c1/state" TMUXSTUB_SEAT=Devin \
+  TMUX=/tmp/fake TMUXSTUB_DIR="$B/c1/state" TMUXSTUB_SEAT=Dev2 \
   bash "$B/c1/seat_send.sh" COS '第二条' >/dev/null 2>&1
 b1=$(head -1 "$B/c1/state/sent.log"); t1=$(printf '%s' "$b1" | grep -oE 'tok=[0-9a-f]+' | head -1)
 : > "$B/c1/state/sent.log"; : > "$B/c1/state/pending"
 env -i PATH="$B/c1/bin:/usr/bin:/bin" HOME="$HOME" \
-  TMUX=/tmp/fake TMUXSTUB_DIR="$B/c1/state" TMUXSTUB_SEAT=Devin \
+  TMUX=/tmp/fake TMUXSTUB_DIR="$B/c1/state" TMUXSTUB_SEAT=Dev2 \
   bash "$B/c1/seat_send.sh" COS '第三条' >/dev/null 2>&1
 b2=$(head -1 "$B/c1/state/sent.log"); t2=$(printf '%s' "$b2" | grep -oE 'tok=[0-9a-f]+' | head -1)
 [ -n "$t1" ] && [ -n "$t2" ] && [ "$t1" != "$t2" ] \
@@ -116,7 +116,7 @@ rc=$?; body=$(tail -1 "$B/c5/state/sent.log" 2>/dev/null)
 mkcase "$B/c6"
 sed -i "s|LOG=.*|LOG=\"$B/c6/nodir/seat_send.log\"|" "$B/c6/seat_send.sh"
 env -i PATH="$B/c6/bin:/usr/bin:/bin" HOME="$HOME" \
-  TMUX=/tmp/fake TMUXSTUB_DIR="$B/c6/state" TMUXSTUB_SEAT=Devin \
+  TMUX=/tmp/fake TMUXSTUB_DIR="$B/c6/state" TMUXSTUB_SEAT=Dev2 \
   bash "$B/c6/seat_send.sh" COS '审计坏仍发?' >"$B/c6/out" 2>&1
 rc=$?
 { [ $rc = 4 ] && [ ! -s "$B/c6/state/sent.log" ] && grep -q 'fail-closed' "$B/c6/out"; } \
@@ -126,7 +126,7 @@ rc=$?
 mkcase "$B/c7"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$B/c7/bin/flock"; chmod +x "$B/c7/bin/flock"
 env -i PATH="$B/c7/bin:/usr/bin:/bin" HOME="$HOME" \
-  TMUX=/tmp/fake TMUXSTUB_DIR="$B/c7/state" TMUXSTUB_SEAT=Devin \
+  TMUX=/tmp/fake TMUXSTUB_DIR="$B/c7/state" TMUXSTUB_SEAT=Dev2 \
   bash "$B/c7/seat_send.sh" COS '投递成审计坏' >"$B/c7/out" 2>&1
 rc=$?
 { [ $rc = 4 ] && [ -s "$B/c7/state/sent.log" ] && grep -q '审计写败' "$B/c7/out"; } \
@@ -135,19 +135,19 @@ rc=$?
 # ══ 案8：注字三败（NOECHO）——旧seatmail在屏仍不误判（tok唯一实证） ══
 mkcase "$B/c8"
 env -i PATH="$B/c8/bin:/usr/bin:/bin" HOME="$HOME" \
-  TMUX=/tmp/fake TMUXSTUB_DIR="$B/c8/state" TMUXSTUB_SEAT=Devin TMUXSTUB_NOECHO=1 \
+  TMUX=/tmp/fake TMUXSTUB_DIR="$B/c8/state" TMUXSTUB_SEAT=Dev2 TMUXSTUB_NOECHO=1 \
   bash "$B/c8/seat_send.sh" COS '注不进' >"$B/c8/out" 2>&1
 rc=$?
-{ [ $rc = 1 ] && grep -q ' | Devin | COS | 1 | ' "$B/c8/seat_send.log"; } \
+{ [ $rc = 1 ] && grep -q ' | Dev2 | COS | 1 | ' "$B/c8/seat_send.log"; } \
   && ok "案8 屏载旧seatmail+本信缺席→注字三败rc=1（MARK唯一不误判）" || bad "案8 rc=$rc"
 
 # ══ 案9：提交滞留（NOCM）——8拍仍滞留rc=1+审计rc=1 ══
 mkcase "$B/c9"
 env -i PATH="$B/c9/bin:/usr/bin:/bin" HOME="$HOME" \
-  TMUX=/tmp/fake TMUXSTUB_DIR="$B/c9/state" TMUXSTUB_SEAT=Devin TMUXSTUB_NOCM=1 \
+  TMUX=/tmp/fake TMUXSTUB_DIR="$B/c9/state" TMUXSTUB_SEAT=Dev2 TMUXSTUB_NOCM=1 \
   bash "$B/c9/seat_send.sh" COS '卡住' >"$B/c9/out" 2>&1
 rc=$?
-{ [ $rc = 1 ] && grep -q ' | Devin | COS | 1 | ' "$B/c9/seat_send.log"; } \
+{ [ $rc = 1 ] && grep -q ' | Dev2 | COS | 1 | ' "$B/c9/seat_send.log"; } \
   && ok "案9 C-m不清屏→8拍滞留rc=1+审计rc=1" || bad "案9 rc=$rc"
 
 # ══ 案10：非tmux白名单SEAT_NAME=CTO放行src=CTO（O-99329编制令） ══
@@ -158,6 +158,23 @@ env -i PATH="$B/c10/bin:/usr/bin:/bin" HOME="$HOME" \
 rc=$?; body=$(head -1 "$B/c10/state/sent.log" 2>/dev/null)
 { [ $rc = 0 ] && printf '%s' "$body" | grep -q 'src=CTO'; } \
   && ok "案10 非tmux+SEAT_NAME=CTO放行src=CTO" || bad "案10 rc=$rc body=$body"
+
+# ══ 案11：非tmux白名单SEAT_NAME=Dev2放行src=Dev2（O-99387正名） ══
+mkcase "$B/c11"
+env -i PATH="$B/c11/bin:/usr/bin:/bin" HOME="$HOME" \
+  TMUXSTUB_DIR="$B/c11/state" TMUXSTUB_SEAT= \
+  SEAT_NAME=Dev2 bash "$B/c11/seat_send.sh" Land 'Dev2代发' >"$B/c11/out" 2>&1
+rc=$?; body=$(head -1 "$B/c11/state/sent.log" 2>/dev/null)
+{ [ $rc = 0 ] && printf '%s' "$body" | grep -q 'src=Dev2'; } \
+  && ok "案11 非tmux+SEAT_NAME=Dev2放行src=Dev2" || bad "案11 rc=$rc body=$body"
+
+# ══ 案12：非tmux SEAT_NAME=Devin 拒发rc=3+零注字（正名后旧名fail-closed） ══
+mkcase "$B/c12"
+env -i PATH="$B/c12/bin:/usr/bin:/bin" HOME="$HOME" TMUXSTUB_DIR="$B/c12/state" \
+  SEAT_NAME=Devin bash "$B/c12/seat_send.sh" COS '旧名发信' >"$B/c12/out" 2>&1
+rc=$?
+{ [ $rc = 3 ] && [ ! -s "$B/c12/state/sent.log" ] && grep -q ' | UNRESOLVED | COS | 3 | ' "$B/c12/seat_send.log"; } \
+  && ok "案12 非tmux+SEAT_NAME=Devin拒发rc=3零注字" || bad "案12 rc=$rc sent=$(wc -l <"$B/c12/state/sent.log" 2>/dev/null)"
 
 rm -rf "$B"
 echo "── PASS=$PASS FAIL=$FAIL ──"
