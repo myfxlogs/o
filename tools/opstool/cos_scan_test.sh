@@ -191,8 +191,9 @@ export COS_SCAN_SEND_FAIL=0
 bash "$SCAN" >/dev/null 2>&1
 grep -q '共 7 笔' "$COS_SCAN_SEND_LOG" && ok "败后下拍补发" || bad "补发缺"
 
-# ── 案9：intake 门铃——有可动作面响 P1→CTO；纯 open 不响 ──────
-# O-99560 票B：INTAKE|open|prio1|timeout|blocked|maxage_h 聚合 finding。
+# ── 案9：intake 门铃——有可动作面响 P1→CTO；纯在途不响 ──────
+# O-99560 票B+O-99670 五段：INTAKE|untriaged|triaged|waiting_cos|
+# waiting_owner|blocked|promoted|closed|prio1|timeout|maxage_h 聚合 finding。
 rm -rf "$T/stateI"; export COS_SCAN_STATE_DIR="$T/stateI"
 : > "$COS_SCAN_SEND_LOG"
 cat > "$T/psql_stub.sh" <<'EOF'
@@ -202,7 +203,7 @@ printf '%s\n' "ESC|0|-|-|-|-|0
 TRANSIT|0|0
 DEPLOYFAIL|0|0
 LANDFAIL|0|0
-INTAKE|100|3|2|1|113"
+INTAKE|80|5|3|1|4|20|50|3|2|113"
 EOF
 chmod +x "$T/psql_stub.sh"
 # 票面夹具清空——隔离 intake 单变量（无票超时件干扰 send 计数）
@@ -210,12 +211,12 @@ make_db "$COS_SCAN_DB" noT001 >/dev/null 2>&1
 sqlite3 "$COS_SCAN_DB" "DELETE FROM tickets; DELETE FROM transitions;" 2>/dev/null
 bash "$SCAN" >/dev/null 2>&1
 grep -q 'SEND|CTO .*P1 聚合' "$COS_SCAN_SEND_LOG" && ok "intake 门铃→CTO(P1)" || bad "intake 未达CTO"
-grep -q 'CTO intake 积压 open=100 prio1=3' "$COS_SCAN_SEND_LOG" && ok "门铃载压缩计数" || bad "门铃计数缺"
+grep -q 'CTO intake 积压 untriaged=80 triaged=5 waiting_cos=3 prio1=3' "$COS_SCAN_SEND_LOG" && ok "门铃载五段压缩计数" || bad "门铃计数缺"
 grep -q 'ctointake.sh top' "$COS_SCAN_SEND_LOG" && ok "门铃指路 top（非清单本体）" || bad "门铃缺指路"
 # dedup：同态重跑零新投递
 bash "$SCAN" >/dev/null 2>&1
 [ "$(grep -c '^SEND|' "$COS_SCAN_SEND_LOG")" = 1 ] && ok "intake dedup 同态静默" || bad "intake dedup 破"
-# 纯 open 无可动作面（prio1/timeout/blocked 全 0）→不响
+# 非终态在但无可动作面（prio1/timeout/blocked 全 0）→不响
 cat > "$T/psql_stub.sh" <<'EOF'
 #!/bin/bash
 cat >/dev/null
@@ -223,7 +224,7 @@ printf '%s\n' "ESC|0|-|-|-|-|0
 TRANSIT|0|0
 DEPLOYFAIL|0|0
 LANDFAIL|0|0
-INTAKE|100|0|0|0|113"
+INTAKE|80|5|3|1|0|20|50|0|0|113"
 EOF
 chmod +x "$T/psql_stub.sh"
 # 换新 state——isolated 验「不响」语义（旧 intake key resolved 会补一条，
@@ -242,7 +243,7 @@ printf '%s\n' "ESC|0|-|-|-|-|0
 TRANSIT|0|0
 DEPLOYFAIL|0|0
 LANDFAIL|0|0
-INTAKE|0|0|0|0|0"
+INTAKE|0|0|0|0|0|0|0|0|0|0"
 EOF
 chmod +x "$T/psql_stub.sh"
 rm -rf "$T/stateI3"; export COS_SCAN_STATE_DIR="$T/stateI3"
@@ -262,16 +263,15 @@ printf '%s\n' "ESC|0|-|-|-|-|0
 TRANSIT|0|0
 DEPLOYFAIL|0|0
 LANDFAIL|0|0
-INTAKE|0|0|0|0|0"
+INTAKE|0|0|0|0|0|0|0|0|0|0"
 EOF
 chmod +x "$T/psql_stub.sh"
 export COS_SCAN_SQL_CAPTURE="$T/sql.txt"
 bash "$SCAN" >/dev/null 2>&1
-grep -q "concat_ws('|','INTAKE',open_n,p1,tmo,blk,maxage_h)" "$T/sql.txt" \
-  && ok "INTAKE SQL concat_ws 形（类型错根修锚）" || bad "INTAKE SQL 形漂移"
-# 反向锚：旧病灶形（字段间单竖线拼接）不得复活
-! grep -q "open_n|'|'" "$T/sql.txt" \
-  && ok "INTAKE 无单竖线病灶形" || bad "INTAKE 单竖线病灶复活"
+grep -q "concat_ws('|','INTAKE',untr,tri,wcos,wown,blk,prom,closed,p1,tmo,maxage_h)" "$T/sql.txt" \
+  && ok "INTAKE SQL 五段 concat_ws 形（O-99670 口径锚）" || bad "INTAKE SQL 形漂移"
+# 反向锚：旧病灶形（open_n 总数混淆未处理/在途）不得复活
+grep -q "open_n" "$T/sql.txt" && bad "INTAKE open_n 混淆口径复活" || ok "INTAKE 无 open_n 混淆形"
 unset COS_SCAN_SQL_CAPTURE
 export COS_SCAN_STATE_DIR="$T/state"
 
@@ -302,7 +302,7 @@ printf '%s\n' "ESC|0|-|-|-|-|0
 TRANSIT|0|0
 DEPLOYFAIL|0|0
 LANDFAIL|0|0
-INTAKE|0|0|0|0|0"
+INTAKE|0|0|0|0|0|0|0|0|0|0"
 EOF
 chmod +x "$T/psql_stub.sh"
 bash "$SCAN" >/dev/null 2>&1

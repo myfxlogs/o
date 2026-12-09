@@ -10,9 +10,11 @@
 #   ctointake.sh top [N]                    最该处理项（prio→valence→aging）
 #   ctointake.sh list [--state S] [--class C] [--source SRC] [--limit N]
 #   ctointake.sh show <dedupe_key>          单件全字段+最新分诊+下一步
-#   ctointake.sh metrics [--write]          积压量表（open/aging/top_prio/
-#                                           分类/超时/阻塞）；--write 落
-#                                           ops_event 量表 ticket=cto_intake_backlog
+#   ctointake.sh metrics [--write]          积压量表（五段 open_untriaged/
+#                                           triaged/waiting_cos/promoted/closed
+#                                           +aging/top_prio/分类/超时/阻塞）；
+#                                           --write 落 ops_event 量表
+#                                           ticket=cto_intake_backlog
 #   ctointake.sh snapshot                   派生快照→share/cto_intake/latest.md
 #   ctointake.sh triage <hou|esc|desk> <id> <cto_auto|cos_decision|
 #                        owner_redline|noise_duplicate> [payload-json]
@@ -46,12 +48,21 @@ ROWFMT='source||'"'"'|'"'"'||target_id||'"'"'|'"'"'||dedupe_key||'"'"'|'"'"'||CO
 # base_where —— 动作面=未终态（closed/promoted 不进待办）
 BASE_WHERE="state NOT IN ('closed','promoted')"
 
+# SEG_SQL —— 五段口径单源（O-99670）：state→规格名映射，open=无分诊
+# →open_untriaged；waiting_owner/blocked 如实名保留不藏。metrics/top
+# 同引——禁 open 总数混淆未处理与在途。
+SEG_SQL="SELECT 'seg|'||seg||'|'||count(*) FROM (SELECT CASE state WHEN 'open' THEN 'open_untriaged' ELSE state END AS seg FROM ops_cto_intake) x GROUP BY seg ORDER BY CASE seg WHEN 'open_untriaged' THEN 1 WHEN 'triaged' THEN 2 WHEN 'waiting_cos' THEN 3 WHEN 'waiting_owner' THEN 4 WHEN 'blocked' THEN 5 WHEN 'promoted' THEN 6 WHEN 'closed' THEN 7 ELSE 8 END;"
+
 cmd_top() {
   local n="${1:-20}"
   [[ "$n" =~ ^[0-9]+$ ]] || { echo "top N 须整数 got=$n" >&2; exit 2; }
+  # 五段分桶行（O-99670）——seg 采集败不连坐主面（segs 空=行缺席）
+  local segline
+  segline=$(printf '%s\n' "$SEG_SQL" | PSQL_RUN | awk -F'|' '$1=="seg"{printf "%s=%s ",$2,$3}' | sed 's/ $//')
   printf "SELECT %s FROM ops_cto_intake WHERE %s ORDER BY prio ASC, COALESCE(valence,0) DESC, age_s DESC NULLS LAST, dedupe_key LIMIT %d;\n" \
     "$ROWFMT" "$BASE_WHERE" "$n" | PSQL_RUN | {
     echo "== cto_intake top（未终态 prio↑ valence↓ aging↓）=="
+    [ -n "$segline" ] && echo "  分桶 $segline"
     local i=0
     while IFS='|' read -r src tid dk cls scp val st pr age hits title; do
       [ -n "$dk" ] || continue
@@ -112,7 +123,7 @@ cmd_show() {
 # metrics_rows —— 量表数据面单发（--write 与 metrics 展示共用）
 metrics_rows() {
   cat <<'SQL'
-SELECT 'open|'||count(*) FROM ops_cto_intake WHERE state='open';
+SELECT 'open_untriaged|'||count(*) FROM ops_cto_intake WHERE state='open';
 SELECT 'actionable|'||count(*) FROM ops_cto_intake WHERE state NOT IN ('closed','promoted');
 SELECT 'state|'||state||'|'||count(*) FROM ops_cto_intake GROUP BY state ORDER BY count(*) DESC;
 SELECT 'src|'||source||'|'||count(*) FROM ops_cto_intake GROUP BY source ORDER BY count(*) DESC;
@@ -124,6 +135,7 @@ SELECT 'blocked|'||count(*) FROM ops_cto_intake WHERE state='blocked';
 SELECT 'maxage_s|'||COALESCE(max(age_s),0) FROM ops_cto_intake WHERE state NOT IN ('closed','promoted');
 SELECT 'oldest|'||dedupe_key||'|'||COALESCE(age_s::text,'0')||'|'||left(regexp_replace(COALESCE(title,''),E'\\s+',' ','g'),50) FROM ops_cto_intake WHERE state NOT IN ('closed','promoted') ORDER BY age_s DESC NULLS LAST LIMIT 3;
 SQL
+  printf '%s\n' "$SEG_SQL"
 }
 
 cmd_metrics() {
@@ -134,22 +146,23 @@ cmd_metrics() {
   echo "== cto_intake metrics $(date -u -d "@$NOW" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u '+%Y-%m-%dT%H:%M:%SZ') =="
   printf '%s\n' "$rows" | while IFS='|' read -r k a b c; do
     case "$k" in
-      open|actionable|timeout|blocked|maxage_s) printf '  %-12s %s\n' "$k" "$a";;
-      state|src|cls|prio|age) printf '  %-6s %-14s %s\n' "$k" "$a" "$b";;
+      open_untriaged|actionable|timeout|blocked|maxage_s) printf '  %-14s %s\n' "$k" "$a";;
+      state|src|cls|prio|age|seg) printf '  %-6s %-14s %s\n' "$k" "$a" "$b";;
       oldest) printf '  %-12s %s %sh — %s\n' "$k" "$a" "$(( ${b:-0} / 3600 ))" "$c";;
     esac
   done
   if [ "$write" = 1 ]; then
-    # 量表行：压缩键值面——open/actionable/state分布/aging/timeout/
-    # blocked/maxage/top3 oldest；event='量表' 非矩阵闸事件可写。
+    # 量表行：压缩键值面——open_untriaged/actionable/五段seg/state分布/
+    # aging/timeout/blocked/maxage/top3 oldest；event='量表' 非矩阵闸事件可写。
     local note
     note=$(printf '%s\n' "$rows" | awk -F'|' '
-      $1=="open"{o=$2} $1=="actionable"{ac=$2} $1=="timeout"{t=$2}
+      $1=="open_untriaged"{o=$2} $1=="actionable"{ac=$2} $1=="timeout"{t=$2}
       $1=="blocked"{b=$2} $1=="maxage_s"{m=$2}
-      $1=="state"{st=st" "$2":"$3} $1=="prio"{pr=pr" p"$2":"$3}
+      $1=="state"{st=st" "$2":"$3} $1=="seg"{sg=sg" "$2":"$3}
+      $1=="prio"{pr=pr" p"$2":"$3}
       $1=="age"{ag=ag" "$2":"$3} $1=="oldest"{old=old" "$2}
-      END{printf "open=%s actionable=%s timeout=%s blocked=%s maxage=%sh | state:%s | prio:%s | aging:%s | oldest:%s",
-        o,ac,t,b,int(m/3600),st,pr,ag,old}' | tr -s ' ' | cut -c1-1500)
+      END{printf "open_untriaged=%s actionable=%s timeout=%s blocked=%s maxage=%sh | state:%s | seg:%s | prio:%s | aging:%s | oldest:%s",
+        o,ac,t,b,int(m/3600),st,sg,pr,ag,old}' | tr -s ' ' | cut -c1-1500)
     printf "INSERT INTO ops_event(seat,event,ticket,note) VALUES('CTO','量表','cto_intake_backlog','%s');\n" \
       "$(printf '%s' "$note" | sed "s/'/''/g")" | PSQL_RUN >/dev/null \
       && echo "  量表已落 ops_event ticket=cto_intake_backlog" \
