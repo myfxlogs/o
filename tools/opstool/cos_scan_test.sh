@@ -1,0 +1,187 @@
+#!/bin/bash
+# cos_scan_test.sh —— O-71180 桩测：真 sqlite 夹具+psql/send 桩
+# 案例：dispatched超时/closed未复审/rejected未返工/landpipe-fail/
+#       dedup同态静默/state升级再报/resolved恢复摘要/dry-run零写/
+#       冷却挂起补发/trigger强制重报/P0即时vsP1聚合
+set -uo pipefail
+T=$(mktemp -d /tmp/cos_scan_test.XXXXXX)
+trap 'rm -rf "$T"' EXIT
+PASS=0; FAIL=0
+ok(){ PASS=$((PASS+1)); echo "  ok $1"; }
+bad(){ FAIL=$((FAIL+1)); echo "  FAIL $1"; }
+
+NOW=1766000000
+jul(){ awk -v e="$1" 'BEGIN{printf "%.5f", 2440587.5+e/86400}'; }
+
+# ── 夹具 ──────────────────────────────────────────────────────
+make_db(){ # $1=dbpath $2=mode(full|noT001)
+  rm -f "$1"
+  sqlite3 "$1" <<SQL
+CREATE TABLE tickets(ticket TEXT PRIMARY KEY,title TEXT,spec TEXT,prio INTEGER DEFAULT 2,state TEXT NOT NULL DEFAULT 'dispatched',created_ts REAL DEFAULT (julianday('now')),assignee TEXT);
+CREATE TABLE transitions(id INTEGER PRIMARY KEY AUTOINCREMENT,ticket TEXT NOT NULL,state TEXT NOT NULL,seat TEXT NOT NULL,sha TEXT DEFAULT '',note TEXT DEFAULT '',ts REAL DEFAULT (julianday('now')));
+SQL
+  local mode=${2:-full}
+  ins(){ sqlite3 "$1" "INSERT INTO tickets(ticket,state,prio,assignee) VALUES('$2','$3',1,'$4');
+INSERT INTO transitions(ticket,state,seat,ts) VALUES('$2','$3','tester',$(jul $5));"; }
+  ins "$1" O-T001 dispatched ''    $((NOW-3700))  # 61m>60m 阈 → fired
+  ins "$1" O-T002 building   Devin $((NOW-7300))  # 121m>120m → fired
+  ins "$1" O-T003 closed     ''    $((NOW-1900))  # 31m>30m → fired
+  ins "$1" O-T004 rejected   Devin $((NOW-3700))  # 61m>60m → fired
+  ins "$1" O-T005 deployed   ''    $((NOW-3600))  # <24h → 聚合件
+  ins "$1" O-T006 dispatched ''    $((NOW-600))   # 10m<60m → 静默
+  ins "$1" O-T007 dropped    ''    $((NOW-90000)) # 终态 → 静默
+  ins "$1" O-T008 reviewing  Land  $((NOW-3700))  # 61m>60m → fired
+  ins "$1" O-T009 landed     ''    $((NOW-1900))  # 31m>30m → fired
+  [ "$mode" = noT001 ] && sqlite3 "$1" "DELETE FROM tickets WHERE ticket='O-T001'; DELETE FROM transitions WHERE ticket='O-T001';"
+}
+
+# ── 桩 ────────────────────────────────────────────────────────
+cat > "$T/psql_stub.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null   # 吃 SQL 不在乎
+printf '%s\n' "${PSQL_FIXTURE:-ESC|1|live_drought|live_drought|90|43200
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|3|99132}"
+EOF
+cat > "$T/send_stub.sh" <<'EOF'
+#!/bin/bash
+# 败注不落账——与真 seat_send「拒发不记投递」同语义，防假阳性
+[ "${COS_SCAN_SEND_FAIL:-0}" = "1" ] && exit 1
+echo "SEND|$*" >> "$COS_SCAN_SEND_LOG"
+exit 0
+EOF
+chmod +x "$T/psql_stub.sh" "$T/send_stub.sh"
+
+export COS_SCAN_DB="$T/t.db" COS_SCAN_STATE_DIR="$T/state" \
+  COS_SCAN_SEND="$T/send_stub.sh" COS_SCAN_PSQL="$T/psql_stub.sh" \
+  COS_SCAN_SEND_LOG="$T/send.log" COS_SCAN_NOW=$NOW COS_SCAN_COOLDOWN=0
+HERE=$(cd "$(dirname "$0")" && pwd)
+SCAN="$HERE/cos_scan.sh"   # 仓内正本径——reconcile 覆 bin 后同件
+
+make_db "$COS_SCAN_DB" full
+
+# ── 案1：首跑——超时件全 fired+landpipe-fail+聚合件+P0 分流 ─────
+bash "$SCAN" >/dev/null 2>&1
+sends=$(grep -c "^SEND|" "$COS_SCAN_SEND_LOG" 2>/dev/null || echo 0)
+[ "$sends" = 2 ] && ok "首跑 P0+P1 两条投递" || bad "首跑投递数=$sends 期望2"
+grep -q '^SEND|COS .*P0 即时裁决' "$COS_SCAN_SEND_LOG" && ok "P0→COS 独立即时件" || bad "P0 未分流/未达COS"
+grep -q '^SEND|CTO .*P1 聚合' "$COS_SCAN_SEND_LOG" && ok "P1→CTO 聚合件" || bad "P1 未达CTO"
+grep -q 'live_drought' "$COS_SCAN_SEND_LOG" && ok "esc valence90→P0" || bad "esc P0 缺"
+for tk in O-T001 O-T003 O-T004 O-T008 O-T009; do
+  grep -q "$tk" "$COS_SCAN_SEND_LOG" && ok "超时件 $tk 在 P1 聚合" || bad "$tk 缺席"
+done
+grep -q 'deployed 待 COS 终检' "$COS_SCAN_SEND_LOG" && ok "deployed 聚合件" || bad "deployed 聚合缺"
+grep -q 'landpipe deploy=fail' "$COS_SCAN_SEND_LOG" && ok "landpipe-fail fired" || bad "landpipe-fail 缺"
+grep -q 'O-T006\|O-T007' "$COS_SCAN_SEND_LOG" && bad "静默件误报" || ok "未超时/终态静默"
+[ -f "$COS_SCAN_STATE_DIR/state.tsv" ] && ok "state.tsv 落账" || bad "state 未落"
+
+# ── 案2：dedup——同态重跑零新投递 ──────────────────────────────
+bash "$SCAN" >/dev/null 2>&1
+sends2=$(grep -c "^SEND|" "$COS_SCAN_SEND_LOG")
+[ "$sends2" = "$sends" ] && ok "dedup 同态静默" || bad "dedup 破:$sends→$sends2"
+
+# ── 案3：state 升级——landpipe fail 计数变→fp 变→再报 ──────────
+cat > "$T/psql_stub.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+printf '%s\n' "ESC|1|live_drought|live_drought|90|43200
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|5|99140"
+EOF
+chmod +x "$T/psql_stub.sh"
+bash "$SCAN" >/dev/null 2>&1
+sends3=$(grep -c "^SEND|" "$COS_SCAN_SEND_LOG")
+[ "$sends3" -gt "$sends2" ] && ok "升级再报($sends2→$sends3)" || bad "升级未报"
+grep -q '共 5 笔' "$COS_SCAN_SEND_LOG" && ok "升级内容新值" || bad "升级内容陈旧"
+
+# ── 案4：resolved——O-T001 消亡→恢复摘要 ────────────────────────
+make_db "$COS_SCAN_DB" noT001
+# landfail 回 3 保持 fp 稳定隔离变量
+cat > "$T/psql_stub.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+printf '%s\n' "ESC|1|live_drought|live_drought|90|43200
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|3|99132}"
+EOF
+chmod +x "$T/psql_stub.sh"
+bash "$SCAN" >/dev/null 2>&1
+sends4=$(grep -c "^SEND|" "$COS_SCAN_SEND_LOG")
+[ "$sends4" -gt "$sends3" ] && ok "resolved 摘要投递" || bad "resolved 未投递"
+tail -5 "$COS_SCAN_SEND_LOG" | grep -q '已恢复' && ok "resolved 标题" || bad "resolved 标题缺"
+tail -5 "$COS_SCAN_SEND_LOG" | grep -q '^SEND|CTO' && ok "resolved(P1)→CTO" || bad "resolved 未达CTO"
+tail -5 "$COS_SCAN_SEND_LOG" | grep -q 'tk:O-T001:dispatched' && ok "resolved 载消亡 key" || bad "resolved 缺 key"
+
+# ── 案5：dry-run 零通知零状态写 ────────────────────────────────
+rm -rf "$T/state2"; export COS_SCAN_STATE_DIR="$T/state2"
+bash "$SCAN" --dry-run > "$T/dry.out" 2>&1
+[ ! -f "$T/state2/state.tsv" ] && ok "dry-run 零状态写" || bad "dry-run 污染 state"
+[ ! -f "$T/send.log" ] || [ "$(grep -c "^SEND|" "$COS_SCAN_SEND_LOG")" = "$sends4" ] && ok "dry-run 零通知" || bad "dry-run 误投递"
+grep -q 'cos_scan dry-run' "$T/dry.out" && grep -q 'O-T002' "$T/dry.out" && ok "dry-run 打 top actions" || bad "dry-run 输出缺"
+export COS_SCAN_STATE_DIR="$T/state"
+
+# ── 案6：冷却挂起补发——fp 变但 last_notify<30min ──────────────
+# 手工造 state：O-T008 reviewing fp 旧值+nts=now
+fpold=$(printf 'tk:O-T008:reviewstuck|reviewing' | sha256sum | cut -c1-16)
+printf '%s\ttk:O-T008:reviewstuck\tP1\t%d\t%d\t0\n' "$fpold" "$NOW" "$(date +%s)" \
+  > "$COS_SCAN_STATE_DIR/state.tsv"
+COS_SCAN_COOLDOWN=1800 bash "$SCAN" >/dev/null 2>&1   # ntf=0 挂起（fp 其实同——改测冷却分支需 fp 变）
+# 真冷却案：改 psql 让 LANDFAIL 变（fp 变）且手工压其 nts=now
+landrow=$(awk -F'\t' '$2=="landpipe:deployfail24h"{print;exit}' "$COS_SCAN_STATE_DIR/state.tsv")
+[ -n "$landrow" ] && printf '%s\n' "$landrow" | awk -F'\t' -v n="$(date +%s)" 'BEGIN{OFS="\t"}{$5=n;$6=0;print}' > "$T/lr"
+# 重建 state：其余行原样+landpipe 行压冷却
+awk -F'\t' -v n="$(date +%s)" 'BEGIN{OFS="\t"} $2=="landpipe:deployfail24h"{$5=n;$6=0} {print}' \
+  "$COS_SCAN_STATE_DIR/state.tsv" > "$T/st.new" && mv "$T/st.new" "$COS_SCAN_STATE_DIR/state.tsv"
+cat > "$T/psql_stub.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+printf '%s\n' "ESC|1|live_drought|live_drought|90|43200
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|9|99150"
+EOF
+chmod +x "$T/psql_stub.sh"
+COS_SCAN_COOLDOWN=1800 bash "$SCAN" >/dev/null 2>&1
+land_sends=$(grep -c '共 9 笔' "$COS_SCAN_SEND_LOG" || true) # tolerate: 零命中计数非失败面
+[ "$land_sends" = 0 ] && ok "冷却期 fp 变不通知(挂起)" || bad "冷却失效"
+# 拨快钟：last_notify 拨回 31min 前→下拍补发
+awk -F'\t' -v n="$(( $(date +%s) - 1900 ))" 'BEGIN{OFS="\t"} $2=="landpipe:deployfail24h"{$5=n} {print}' \
+  "$COS_SCAN_STATE_DIR/state.tsv" > "$T/st.new" && mv "$T/st.new" "$COS_SCAN_STATE_DIR/state.tsv"
+COS_SCAN_COOLDOWN=1800 bash "$SCAN" >/dev/null 2>&1
+land_sends2=$(grep -c '共 9 笔' "$COS_SCAN_SEND_LOG" || true) # tolerate: 零命中计数非失败面
+[ "$land_sends2" = 1 ] && ok "冷却过补发" || bad "冷却补发缺($land_sends2)"
+
+# ── 案7：--trigger 强制重报同 fp ────────────────────────────────
+before=$(grep -c "^SEND|" "$COS_SCAN_SEND_LOG")
+bash "$SCAN" --trigger 'tk:O-T002:building' >/dev/null 2>&1
+after=$(grep -c "^SEND|" "$COS_SCAN_SEND_LOG")
+[ "$after" -gt "$before" ] && ok "trigger 强制重报" || bad "trigger 未报"
+
+# ── 案8：发送败→本拍键复位待重试（升级不被吞）+老已报键不误伤 ──
+cat > "$T/psql_stub.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+printf '%s\n' "ESC|1|live_drought|live_drought|90|43200
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|7|99160"
+EOF
+chmod +x "$T/psql_stub.sh"
+export COS_SCAN_SEND_FAIL=1
+sleep 1.1 # nts 秒粒度——与上拍通知拉开，防同秒误判「本拍通知」
+bash "$SCAN" >/dev/null 2>&1
+lrow=$(awk -F'\t' '$2=="landpipe:deployfail24h"{print;exit}' "$COS_SCAN_STATE_DIR/state.tsv")
+echo "$lrow" | awk -F'\t' '{exit !($5==0 && $6==0)}' \
+  && ok "发送败键复位(ntf=0 nts=0)" || bad "发送败被吞:$lrow"
+awk -F'\t' '$2=="tk:O-T003:unreviewed" && $6==1{f=1} END{exit !f}' \
+  "$COS_SCAN_STATE_DIR/state.tsv" \
+  && ok "老已报键不误伤" || bad "老键被连带复位"
+export COS_SCAN_SEND_FAIL=0
+bash "$SCAN" >/dev/null 2>&1
+grep -q '共 7 笔' "$COS_SCAN_SEND_LOG" && ok "败后下拍补发" || bad "补发缺"
+
+echo "== cos_scan_test: $PASS ok / $FAIL fail =="
+[ "$FAIL" = 0 ]

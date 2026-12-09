@@ -1,0 +1,286 @@
+#!/bin/bash
+# cos_scan.sh —— COS 值守扫描器（O-71180 控制面瓶颈根修）
+#
+# 定位：tickets.db+ops_event/ops_esc_pending 的**派生视图**——只产
+# 「需要 COS 动作」的压缩态势，不是新真相源、不改票态、不自动派票、
+# 不替 COS 决策。报完即退（cron 拍/手动触发皆可），无驻留。
+#
+# 分级（2026-12-09 编制令：CTO 接手工程运营——复审/部署/返工/催办）：
+#   P0=高valence升件→seat_send COS（资金/风险裁决仍归 COS）；
+#   P1=工程运营聚合→seat_send CTO；普通=只落快照。
+#   COS_SCAN_DST_P0/COS_SCAN_DST_P1 可覆写。
+# 去重：state 目录 fingerprint 记忆——同状态不重复通知；状态升级/
+# 新增/超时越阈才通知；恢复发一条 resolved 摘要不刷屏；每 key
+# 30min 最小通知间隔防 flap 轰炸（notified=0 挂起态下拍冷却过再补）。
+#
+# 用法：
+#   cos_scan.sh                 真跑（通知+状态+快照）——cron 径
+#   cos_scan.sh --dry-run       全量扫描打印 top actions，零通知零状态写
+#   cos_scan.sh --trigger <key> 事件踢醒补点——他件可调强制重评
+#
+# 测试缝（桩测用，缺省真值）：COS_SCAN_DB / COS_SCAN_PSQL(脚本径,
+# stdin 吃 SQL stdout 出行) / COS_SCAN_SEND(seat_send 替身) /
+# COS_SCAN_STATE_DIR / COS_SCAN_NOW(epoch 覆写)。
+set -uo pipefail
+
+DB="${COS_SCAN_DB:-/opt/o-research/share/tickets.db}"
+STATE_DIR="${COS_SCAN_STATE_DIR:-/opt/o-research/share/cos_scan}"
+SEND="${COS_SCAN_SEND:-/opt/o-research/bin/seat_send.sh}"
+SNAP="$STATE_DIR/latest.md"
+STATE="$STATE_DIR/state.tsv"
+NOW="${COS_SCAN_NOW:-$(date +%s)}"
+NOWTS="$(date -u +%s)"
+MODE="${1:---run}"
+DST0="${COS_SCAN_DST_P0:-COS}"   # P0 高valence/钱径裁决→COS
+DST1="${COS_SCAN_DST_P1:-CTO}"   # P1 工程运营聚合→CTO（编制令 2026-12-09）
+COOLDOWN="${COS_SCAN_COOLDOWN:-1800}" # 每 key 最小通知间隔——flap 阻尼（桩测可覆 0）
+mkdir -p "$STATE_DIR"
+# 并发闸：cron */15 与手动/--trigger 可叠跑——同拍双扫=双投递实证
+# （13:30 cron+手动并发双发 P1→CTO）。flock -n 拍级互斥，后至即退。
+if exec 9>"$STATE_DIR/.lock" 2>/dev/null; then # tolerate: 锁件开败退化无锁径继续扫
+  flock -n 9 2>/dev/null || { echo "$(date -u '+%H:%M:%SZ') cos_scan skip——前拍在跑"; exit 0; }
+fi
+
+FINDINGS_FILE="$STATE_DIR/.findings.$$"
+DEPLOYED_FILE="$STATE_DIR/.deployed.$$"
+: > "$FINDINGS_FILE"; : > "$DEPLOYED_FILE"
+
+# emit <key> <sev> <title> <detail> <sig>
+emit() {
+  printf '%s|%s|%s|%s|%s\n' "$1" "$2" "$3" "$4" "$5" >> "$FINDINGS_FILE"
+}
+
+# ── 采集①：票面停留超阈 ────────────────────────────────────────
+# 阈值沿用 ticket_nudge_watch 责任链口径：
+#   dispatched 60m / building 120m / closed 30m / reviewing 60m /
+#   landed 30m / rejected 60m / deployed<24h=待 COS 终检窗
+collect_tickets() {
+  sqlite3 -separator '|' "$DB" "
+SELECT t.ticket,t.state,COALESCE(t.assignee,''),COALESCE(t.prio,''),
+  (SELECT (tr.ts-2440587.5)*86400 FROM transitions tr
+    WHERE tr.ticket=t.ticket ORDER BY tr.id DESC LIMIT 1)
+FROM tickets t" 2>/dev/null | while IFS='|' read -r tk st asn prio lts; do
+    [ -n "$tk" ] || continue
+    [ -n "$lts" ] || lts=0
+    age=$(( NOW - ${lts%.*} ))
+    case "$st" in
+      dispatched) [ "$age" -ge 3600 ] && \
+        emit "tk:$tk:dispatched" P1 "票 $tk dispatched 超时未接" \
+          "assignee=${asn:-公池} 阈60m 实停$((age/60))m prio=$prio" "dispatched";;
+      building)   [ "$age" -ge 7200 ] && \
+        emit "tk:$tk:building" P1 "票 $tk building 超时" \
+          "assignee=$asn 阈120m 实停$((age/60))m prio=$prio" "building";;
+      closed)     [ "$age" -ge 1800 ] && \
+        emit "tk:$tk:unreviewed" P1 "票 $tk closed 未复审" \
+          "Land 阈30m 实停$((age/60))m——收口踢回链卡点" "closed";;
+      reviewing)  [ "$age" -ge 3600 ] && \
+        emit "tk:$tk:reviewstuck" P1 "票 $tk reviewing 卡住" \
+          "Land 阈60m 实停$((age/60))m" "reviewing";;
+      landed)     [ "$age" -ge 1800 ] && \
+        emit "tk:$tk:landedwait" P1 "票 $tk landed 待部署" \
+          "阈30m 实停$((age/60))m" "landed";;
+      rejected)   [ "$age" -ge 3600 ] && \
+        emit "tk:$tk:reworkwait" P1 "票 $tk rejected 未返工" \
+          "assignee=$asn 阈60m 实停$((age/60))m——驳回三件套在 note" "rejected";;
+      deployed)   [ "$age" -lt 86400 ] && [ "$age" -ge 0 ] && \
+        echo "$tk" >> "$DEPLOYED_FILE";;  # 聚合——逐票轰炸=噪音非信号
+    esac
+  done
+}
+# 注意：emit 写文件不走变量——管道子壳写文件安全（上行同型先例）。
+
+# ── 采集②：PG 面（esc_pending+部署/landpipe 败+transit stuck）─────
+# 单条 ssh+psql 批查——行首标签定族，解析零猜。
+PGSQL='SELECT '"'"'ESC|'"'"'||id||'"'"'|'"'"'||esc_class||'"'"'|'"'"'||esc_scope||'"'"'|'"'"'||valence||'"'"'|'"'"'||age_s
+  FROM ops_esc_pending ORDER BY valence DESC, id LIMIT 12;
+SELECT '"'"'TRANSIT|'"'"'||n||'"'"'|'"'"'||oldest_s FROM
+  (SELECT count(*) n, COALESCE(max(extract(epoch from now()-initiated_at))::int,0) oldest_s
+   FROM fin_transit_intent WHERE state='"'"'stuck'"'"') x;
+SELECT '"'"'DEPLOYFAIL|'"'"'||n||'"'"'|'"'"'||mx FROM
+  (SELECT count(*) n, COALESCE(max(id),0) mx FROM ops_event
+   WHERE seat='"'"'DEPLOY'"'"' AND event='"'"'部署'"'"' AND note ~ '"'"'rc=[1-9]'"'"'
+     AND ts>now()-interval '"'"'24 hours'"'"') x;
+SELECT '"'"'LANDFAIL|'"'"'||n||'"'"'|'"'"'||mx FROM
+  (SELECT count(*) n, COALESCE(max(id),0) mx FROM ops_event
+   WHERE event='"'"'落地'"'"' AND note ~ '"'"'deploy=fail'"'"'
+     AND ts>now()-interval '"'"'24 hours'"'"') x;'
+
+collect_pg_rows() {
+  if [ -z "${COS_SCAN_PSQL:-}" ]; then
+    printf '%s\n' "$PGSQL" | ssh sg "docker exec -i o-postgres psql -U o -d o -qAt" 2>/dev/null
+  else
+    printf '%s\n' "$PGSQL" | bash "$COS_SCAN_PSQL"
+  fi
+}
+
+collect_tickets   # 票面停留超阈
+# deployed<24h 聚合单件——「N 票待终检+清单」一行进 P1 聚合，
+# 逐票 emit 实测 56 行噪音（dry-run 实证）
+if [ -s "$DEPLOYED_FILE" ]; then
+  dn=$(wc -l < "$DEPLOYED_FILE" | tr -d ' ')
+  # 清单截12票——全量清单属快照面；注字面实证 ~2KB 消息注字三败
+  dlist=$(sort "$DEPLOYED_FILE" | head -12 | paste -sd, -)
+  [ "$dn" -gt 12 ] && dlist="$dlist,…等$dn票"
+  dh=$(sort "$DEPLOYED_FILE" | sha256sum | cut -c1-12)
+  emit "tk:deployed:finalcheck" P1 "deployed 待 COS 终检 $dn 票" \
+    "24h窗:$dlist" "n$dn.h$dh"
+fi
+while IFS='|' read -r tag f1 f2 f3 f4 f5; do
+  case "$tag" in
+    ESC)
+      # valence>=80=P0 立即；>=55=P1 聚合；余=快照面不通知
+      sev=""
+      [ "${f4:-0}" -ge 80 ] 2>/dev/null && sev=P0
+      { [ "${f4:-0}" -ge 55 ] 2>/dev/null && [ -z "$sev" ]; } && sev=P1
+      [ -n "$sev" ] && emit "esc:$f1" "$sev" "升件#$f1 $f2/$f3 valence=$f4" \
+        "age=$(( ${f5:-0} / 3600 ))h 待裁" "v$f4";;
+    TRANSIT)
+      [ "${f1:-0}" -gt 0 ] 2>/dev/null && emit "transit:stuck" P1 \
+        "transit stuck 在途 $f1 条" "最老$(( ${f2:-0} / 3600 ))h——venue 凭据/对账面" "n$f1";;
+    DEPLOYFAIL)
+      [ "${f1:-0}" -gt 0 ] 2>/dev/null && emit "deploy:rcfail24h" P1 \
+        "24h 部署 rc≠0 共 $f1 笔" "最新ops_event#$f2——deployed-sha 基线核对" "n$f1.m$f2";;
+    LANDFAIL)
+      [ "${f1:-0}" -gt 0 ] 2>/dev/null && emit "landpipe:deployfail24h" P1 \
+        "24h landpipe deploy=fail 共 $f1 笔" "最新ops_event#$f2" "n$f1.m$f2";;
+  esac
+done < <(collect_pg_rows)
+
+# ── 快照恒写（普通状态唯一面+dry-run 取证面）─────────────────────
+write_snapshot() {
+  {
+    echo "# cos_scan 快照 $(date -u '+%Y-%m-%dT%H:%M:%SZ') mode=$MODE findings=$(grep -c . "$FINDINGS_FILE" 2>/dev/null || echo 0)"
+    echo
+    while IFS='|' read -r k s t d g; do
+      [ -n "$k" ] && printf -- '- **%s** %s — %s\n' "$s" "$t" "$d"
+    done < "$FINDINGS_FILE"
+  } > "$SNAP" 2>/dev/null || true # tolerate: 快照写败不翻扫面 rc——下拍重写
+}
+
+# ── 指纹比对+通知决策 ──────────────────────────────────────────
+# state.tsv 行：fp \t key \t sev \t first_ts \t last_notify_ts \t notified(0/1)
+P0MSG=""; P1LINES=""; RESOLVED0=""; RESOLVED1=""
+NEWSTATE="$STATE_DIR/.state.$$"
+: > "$NEWSTATE"
+
+# findings 侧：fp=sha1(key|sig)——sig 变=状态变=新指纹
+TRIGKEY="${2:-}"
+while IFS='|' read -r key sev title detail sig; do
+  [ -n "$key" ] || continue
+  fp=$(printf '%s|%s' "$key" "$sig" | sha256sum | cut -c1-16)
+  # state 查找（key 唯一）
+  srow=$(awk -F'\t' -v k="$key" '$2==k{print; exit}' "$STATE" 2>/dev/null)
+  soldfp=""; snts=0; sntf=0; sfts=0
+  if [ -n "$srow" ]; then
+    soldfp=$(echo "$srow" | cut -f1)
+    sfts=$(echo "$srow" | cut -f4)
+    snts=$(echo "$srow" | cut -f5)
+    sntf=$(echo "$srow" | cut -f6)
+  fi
+  do_notify=0
+  if [ -n "$TRIGKEY" ] && [ "$key" = "$TRIGKEY" ]; then
+    do_notify=1            # --trigger 显式点名=强制重报（事件踢醒补点）
+  elif [ -z "$srow" ]; then
+    do_notify=1            # 新 key=新增态
+  elif [ "$soldfp" != "$fp" ]; then
+    # fp 变=状态变——冷却过则通知（升级/新增证据）
+    [ $(( NOWTS - ${snts:-0} )) -ge "$COOLDOWN" ] && do_notify=1
+  elif [ "${sntf:-0}" = "0" ]; then
+    # 同 fp 但上次通知被冷却挂起——冷却过补发
+    [ $(( NOWTS - ${snts:-0} )) -ge "$COOLDOWN" ] && do_notify=1
+  fi
+  nts=$NOWTS; ntf=0
+  if [ "$do_notify" = 1 ]; then
+    case "$sev" in
+      P0) P0MSG+="• $title — $detail"$'\n';;
+      P1) P1LINES+="• $title — $detail"$'\n';;
+    esac
+    nts=$NOWTS; ntf=1
+  else
+    # 未通知：保留下拍再评的 last_notify（新 key 无通知面=sev 外不记）
+    nts=${snts:-0}; ntf=${sntf:-0}
+  fi
+  # sev 无通知面（理论上不会——emit 只产 P0/P1）也落 state 防丢
+  [ -n "$sfts" ] || sfts=$NOWTS
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$fp" "$key" "$sev" "$sfts" "$nts" "$ntf" >> "$NEWSTATE"
+done < "$FINDINGS_FILE"
+
+# resolved：state 有 notified=1 而本拍 findings 无 key=已恢复
+if [ -f "$STATE" ]; then
+  while IFS=$'\t' read -r fp key sev fts nts ntf; do
+    [ -n "$key" ] || continue
+    [ "${ntf:-0}" = "1" ] || continue
+    if ! grep -qF "$key|" "$FINDINGS_FILE"; then
+      [ "$sev" = "P0" ] && RESOLVED0+="• $key"$'\n' || RESOLVED1+="• $key"$'\n'
+    fi
+  done < "$STATE"
+fi
+
+write_snapshot # 快照恒写——dry-run 亦留取证面（零通知零状态记忆）
+
+# ── dry-run：打印 top actions 即退，零通知零状态写 ──────────────
+if [ "$MODE" = "--dry-run" ]; then
+  echo "== cos_scan dry-run $(date -u '+%H:%M:%SZ') =="
+  while IFS='|' read -r k s t d g; do
+    [ -n "$k" ] && printf '  [%s] %s — %s\n' "$s" "$t" "$d"
+  done < "$FINDINGS_FILE"
+  echo "-- 通知面: P0=$(printf '%s' "$P0MSG" | grep -c . || true) P1=$(printf '%s' "$P1LINES" | grep -c . || true) resolved=$(( $(printf '%s' "$RESOLVED0" | grep -c . || true) + $(printf '%s' "$RESOLVED1" | grep -c . || true) ))" # tolerate: 计数回退零值非失败面
+  rm -f "$FINDINGS_FILE" "$NEWSTATE" "$DEPLOYED_FILE"
+  exit 0
+fi
+
+notify_cos() { # <dst> <标题> <正文> —— rc 透传（0=已达）
+  # tmux 径 src 自动=宿主席（env -u 防 SEAT_NAME 串座冲突拒发）；
+  # cron/裸壳径 SEAT_NAME=machine 白名单位
+  local dst="$1" msg="[COS扫描] $2
+$3"
+  if [ -n "${TMUX:-}" ]; then
+    env -u SEAT_NAME bash "$SEND" "$dst" "$msg" >>"$STATE_DIR/send.log" 2>&1
+  else
+    SEAT_NAME=machine bash "$SEND" "$dst" "$msg" >>"$STATE_DIR/send.log" 2>&1
+  fi
+}
+
+# 注字面治理（seat_send 注字三败实证：~2KB 多行消息被 TUI 折叠成
+# [Pasted text] 占位→tok 验字永不现形→注字三败且粘贴滞留输入框）：
+#   P0 留 detail 截6条；P1 剥 detail 只留标题截8条；resolved 截8条。
+#   明细一律指路 share/cos_scan/latest.md 快照面。
+capmsg(){ # <max> —— stdin 行截断+余量指路（先整吞再计——grep -c 会吃光 stdin）
+  local max="$1" buf n
+  buf=$(cat)
+  n=$(printf '%s\n' "$buf" | grep -c . || true) # tolerate: 计数回退非失败面
+  if [ "$n" -gt "$max" ]; then
+    printf '%s\n' "$buf" | head -"$max"
+    echo "…余$((n-max))件——明细 share/cos_scan/latest.md"
+  else
+    printf '%s\n' "$buf"
+  fi
+}
+p1n=$(printf '%s' "$P1LINES" | grep -c . || true) # tolerate: 计数回退非失败面
+P0MSG=$(printf '%s' "$P0MSG" | capmsg 6)
+P1LINES=$(printf '%s' "$P1LINES" | sed 's/ — .*$//' | capmsg 8)
+RESOLVED0=$(printf '%s' "$RESOLVED0" | capmsg 8)
+RESOLVED1=$(printf '%s' "$RESOLVED1" | capmsg 8)
+
+P0FAIL=0; P1FAIL=0
+[ -n "$P0MSG" ] && { notify_cos "$DST0" "P0 即时裁决 $(printf '%s' "$P0MSG" | grep -c .)件" "$P0MSG" || P0FAIL=1; }
+sleep 0.3 # seat_send 串行——同拍两条防注字竞态
+[ -n "$P1LINES" ] && { notify_cos "$DST1" "P1 聚合 ${p1n:-$(printf '%s' "$P1LINES" | grep -c .)}件" "$P1LINES" || P1FAIL=1; }
+sleep 0.3
+[ -n "$RESOLVED0" ] && notify_cos "$DST0" "已恢复 $(printf '%s' "$RESOLVED0" | grep -c .)件" "$RESOLVED0"
+[ -n "$RESOLVED1" ] && notify_cos "$DST1" "已恢复 $(printf '%s' "$RESOLVED1" | grep -c .)件" "$RESOLVED1"
+
+# 发送败→对应 sev 键 ntf=0 nts=0——下拍即重试，升级/新增不被吞
+# （state 先记后送的次序坑：拒发行若 ntf=1 落账=永判已报）
+if [ "$P0FAIL" = 1 ] || [ "$P1FAIL" = 1 ]; then
+  # 只复位本拍真通知的键（nts=NOWTS 且 ntf=1）——同 fp 老已报键不动，
+  # 否则 P0 发送败会把历史 P0 全部打回待重报=过度通知
+  awk -F'\t' -v p0="$P0FAIL" -v p1="$P1FAIL" -v nt="$NOWTS" 'BEGIN{OFS="\t"}
+    (($3=="P0"&&p0==1)||($3=="P1"&&p1==1)) && $5==nt && $6==1 {$5=0;$6=0} {print}' \
+    "$NEWSTATE" > "$NEWSTATE.adj" 2>/dev/null && mv "$NEWSTATE.adj" "$NEWSTATE"
+fi
+
+# state 落盘：新态文件=本拍 findings 全键（消亡键自然出账=resolved 已记）
+mv "$NEWSTATE" "$STATE" 2>/dev/null || true # tolerate: state写败下拍findings重建记忆
+rm -f "$FINDINGS_FILE" "$DEPLOYED_FILE" "$NEWSTATE.adj"
+echo "$(date -u '+%H:%M:%SZ') cos_scan done p0=$(printf '%s' "$P0MSG" | grep -c . || true) p1=$(printf '%s' "$P1LINES" | grep -c . || true) resolved=$(( $(printf '%s' "$RESOLVED0" | grep -c . || true) + $(printf '%s' "$RESOLVED1" | grep -c . || true) )) findings=$(grep -c . "$STATE" 2>/dev/null || echo 0) sendfail=$((P0FAIL+P1FAIL))" # tolerate: done行计数回退非失败面
