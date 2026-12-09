@@ -72,3 +72,25 @@ OKX 私有 WS `account` 频道推送两态（OKX 官方文档+第三方 SDK 双�
 - class: 谱系待归
 - query: SELECT count(*) FROM ops_event WHERE esc_scope LIKE 'ledger_diff_okx_%' AND ts>now()-interval '24 hours'
 - threshold: 0（任何复发=机制未免疫实证）
+
+## 修复落账（O-97743，2026-12-09）
+
+首选+备选双案全落地：
+
+- **采集侧根修**：`internal/data/okxpriv/parse.go`——privMsg 增
+  eventType/curPage；Collector.acctDetails 按 channel→ccy 累计 details
+  行原文，snapshot 首页（eventType=snapshot ∧ curPage≤1）重置=权威
+  全量、event_update/续页/无 eventType 只并入；落行 details=累计全集
+  （ccy 序稳定）+`frameEventType` 留痕原帧语义。零值行照常覆写。
+  `balance_and_position` 同径（同 details[] 形）。
+- **对账侧防线**：`internal/ledger/recon_acct.go` reconAccounts——
+  okx:trading 账户域键「缺席+台账有量+未抑制」行批量调
+  `Runner.WithOKXBalanceVerify`（run.go 新挂点）→cmd/core
+  `okxBalanceREST`（restlive.go 自 tradingFundMap 兜底段抽单源，
+  cashBal+stgyEq 口径）：REST 有值→x.eq 实读判+vparts 补
+  rest_fallback 分量；证实缺席→eq=0 真差照报；REST 败→suppressed
+  让位不判+recon_probe_failed 计数。触发面=wl 键限目标持仓币，稳态
+  零 REST 调用；帧语义不门（缺席嫌疑独立于帧型成立）。
+- **桩测**：`okxpriv/partial_merge_test.go`（部分帧保留/真零在场/
+  snapshot 重置/frameEventType 留痕）；`ledger/recon_verify_test.go`
+  （REST 有值不判/取证败让位/证实缺席照报真差三态）。

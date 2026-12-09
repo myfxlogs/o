@@ -10,6 +10,7 @@ package okxpriv
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -47,6 +48,11 @@ type Collector struct {
 	sim    bool
 	meter  *netmeter.Meter
 	lastEq map[string]float64 // ccy→最近 equity（心跳刷源用末帧值）
+	// acctDetails account/balance_and_position 频道 details[] 按 ccy 累计
+	// 合并态（O-97743——event_update 部分推送只载变动币种，缺席≠真零；
+	// snapshot 首页重置=权威全量，event_update/续页只并入；channel→ccy→
+	// 行原文）。懒初始化（测试直构 Collector 无 map 场景不炸）。
+	acctDetails map[string]map[string]json.RawMessage
 	// lastAvail ccy→最近可用权益（availEq 口径——扫额闲余判据取值源；懒初始化）。
 	lastAvail map[string]float64
 	// bootFn boot 首读播种器（事件锚定形 REST——装配层注入 okxexec 件；

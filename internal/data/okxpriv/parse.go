@@ -4,19 +4,25 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"sort"
 	"strconv"
 	"time"
 )
 
 // privMsg 私有帧（arg.channel 分流；data[]=载荷行族）。
+// eventType=snapshot（权威全量非零币种）/event_update（只载变动币种——
+// O-97743 部分推送实证：SATS 39.4 亿缺席被读面误作真零 phantom
+// ledger_diff）；curPage=snapshot 分页游标（首页=1 重置累计面，续页并入）。
 type privMsg struct {
 	Event string `json:"event"`
 	Arg   struct {
 		Channel string `json:"channel"`
 	} `json:"arg"`
-	Code string                       `json:"code"`
-	Msg  string                       `json:"msg"`
-	Data []map[string]json.RawMessage `json:"data"`
+	Code      string                       `json:"code"`
+	Msg       string                       `json:"msg"`
+	EventType string                       `json:"eventType"`
+	CurPage   int                          `json:"curPage"`
+	Data      []map[string]json.RawMessage `json:"data"`
 }
 
 func str(d map[string]json.RawMessage, k string) string {
@@ -51,6 +57,13 @@ func (c *Collector) handle(ctx context.Context, data []byte) {
 	}
 	c.frames.Add(1)
 	c.lastFrm.Store(time.Now().UnixNano())
+	ch := msg.Arg.Channel
+	acctChan := ch == "account" || ch == "balance_and_position"
+	// O-97743：snapshot 首页=权威全量重置累计面（缺席币种=真零出册）；
+	// event_update/续页/无 eventType 帧只并入不重置（缺席=未变非归零）。
+	if acctChan && msg.EventType == "snapshot" && msg.CurPage <= 1 {
+		delete(c.acctDetails, ch)
+	}
 	for _, d := range msg.Data {
 		// details[]（account 频道实拍形状——per-ccy eq/avail 行，生产库 md_account_events
 		// 亲证 2026-10-23）：逐 ccy 拆行进末帧缓存，快照行才有 per-ccy equity/avail 双值。
@@ -59,10 +72,28 @@ func (c *Collector) handle(ctx context.Context, data []byte) {
 			if err := json.Unmarshal(raw, &rows); err != nil {
 				c.rej.Inc("parse_fail")
 			} else {
+				var acc map[string]json.RawMessage
+				if acctChan {
+					if c.acctDetails == nil {
+						c.acctDetails = map[string]map[string]json.RawMessage{}
+					}
+					acc = c.acctDetails[ch]
+					if acc == nil {
+						acc = map[string]json.RawMessage{}
+						c.acctDetails[ch] = acc
+					}
+				}
 				for _, dr := range rows {
 					dc := str(dr, "ccy")
 					if dc == "" {
 						continue
+					}
+					// O-97743：按 ccy 合并累计（含零值行——真零须覆写旧值，
+					// 下游「缺席=0」读径才不把真零币种读成旧余额）。
+					if acc != nil {
+						if rb, merr := json.Marshal(dr); merr == nil {
+							acc[dc] = rb
+						}
 					}
 					deq := num(dr, "eq") // ccy 本位口径（快照行 ccy 键=行本位——USDT 行对账自洽）
 					if deq == 0 {
@@ -78,6 +109,15 @@ func (c *Collector) handle(ctx context.Context, data []byte) {
 					if av != 0 {
 						c.setAvail(dc, av)
 					}
+				}
+				// 落行载荷=累计全集（非本帧原文）+frameEventType 留痕
+				// 全量/部分帧语义——对账 REST 兜底取证判据面。
+				if acc != nil {
+					if merged := mergedDetailsJSON(acc); merged != nil {
+						d["details"] = merged
+					}
+					et, _ := json.Marshal(msg.EventType)
+					d["frameEventType"] = et
 				}
 			}
 		}
@@ -106,6 +146,28 @@ func (c *Collector) handle(ctx context.Context, data []byte) {
 	if msg.Arg.Channel == "account" || msg.Arg.Channel == "balance_and_position" {
 		c.tryBills(ctx)
 	}
+}
+
+// mergedDetailsJSON 累计 details 行→按 ccy 序稳定载荷（空集=nil 保原帧
+// 不替换——不替换优于写空数组误清读面）。
+func mergedDetailsJSON(acc map[string]json.RawMessage) json.RawMessage {
+	if len(acc) == 0 {
+		return nil
+	}
+	ccys := make([]string, 0, len(acc))
+	for k := range acc {
+		ccys = append(ccys, k)
+	}
+	sort.Strings(ccys)
+	rows := make([]json.RawMessage, 0, len(ccys))
+	for _, k := range ccys {
+		rows = append(rows, acc[k])
+	}
+	b, err := json.Marshal(rows)
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 // setAvail 末帧 avail 缓存写（懒初始化——测试直构 Collector 无 map 场景不炸）。

@@ -3,8 +3,10 @@
 # 用法: seat_ticket.sh <票号> <状态> [备注] [sha]
 #   状态词表: dispatched|accepted|building|closed|reviewing|rejected|landed|deployed|dropped
 # 每调用=transitions插行(签字)+tickets态更新+文档重渲染——席位的完结签字手续。
-DB=/opt/o-research/share/tickets.db
-DOC=/opt/o-research/share/tickets.md
+DB="${O_ST_DB:-/opt/o-research/share/tickets.db}"
+DOC="${O_ST_DOC:-/opt/o-research/share/tickets.md}"
+SEND="${O_ST_SEND:-/opt/o-research/bin/seat_send.sh}"
+NEXT="${O_ST_NEXT:-/opt/o-research/bin/ticket_next.sh}"
 T="$1"; S="$2"; N="${3:-}"; SHA="${4:-}"; SEAT="${SEAT_NAME:-}"
 [ -n "$SEAT" ] || { echo "拒签:SEAT_NAME未设(例: SEAT_NAME=Dev bash seat_ticket.sh ...)"; exit 2; }
 [ -n "$T" ] && [ -n "$S" ] || { echo "用法: seat_ticket.sh <票号> <状态> [备注] [sha]"; exit 2; }
@@ -27,6 +29,15 @@ case "$SEAT" in
       _own=$(sqlite3 "$DB" "SELECT COALESCE(assignee,'') FROM tickets WHERE ticket='$T'" 2>/dev/null)
       [ "$_own" = "$SEAT" ] || { echo "绑定拒签:$T持票人='${_own:-空}'非你——正径ticket_start原子领取"; exit 2; };;
   esac;;
+esac
+# ══ 状态只进不退闸(70700/70630E回退实证):终态及近终态禁回退
+#   O-71120：闸前置到写前——原闸读 upsert 后态恒=$S 形同虚设
+#   (deployed→rejected 回退可实落且假拒签后态已翻)；拒签零写与
+#   词表/矩阵/绑定拒同律，通知块只见真落账签。
+_cur=$(sqlite3 "$DB" "SELECT state FROM tickets WHERE ticket='$T'" 2>/dev/null)
+case "$_cur" in
+  deployed|dropped) echo "拒签:票已终态($_cur)——状态只进不退"; exit 2;;
+  landed) case "$S" in accepted|building|closed|reviewing) echo "拒签:票已landed——$S系回退"; exit 2;; esac;;
 esac
 ASN="${ASSIGNEE:-}"
 sqlite3 "$DB" <<SQL
@@ -52,23 +63,28 @@ sqlite3 -separator '|' "$DB" "SELECT ticket,state,seat,datetime((ts-2440587.5)*8
 if [ "$SEAT" != machine ]; then
   ASN2=$(sqlite3 "$DB" "SELECT COALESCE(assignee,'') FROM tickets WHERE ticket='$T'" 2>/dev/null)
   case "$S" in
-    closed)     bash /opt/o-research/bin/seat_send.sh Land "[复审队列]$T施工完待审——$N" >/dev/null 2>&1 ;;
-    rejected)   [ -n "$ASN2" ] && bash /opt/o-research/bin/seat_send.sh "$ASN2" "[驳回返工]$T——$N" >/dev/null 2>&1 ;;
-    dispatched) if [ -n "$ASN2" ]; then bash /opt/o-research/bin/seat_send.sh "$ASN2" "[新票派达]$T——spec查收,接票签字开工" >/dev/null 2>&1; else for _s in Dev Devin; do bash /opt/o-research/bin/seat_send.sh "$_s" "[公池新票]$T——先取先得(ticket_start原子领,领到即 yours)" >/dev/null 2>&1; done; fi ;;
+    closed)     bash "$SEND" Land "[复审队列]$T施工完待审——$N" >/dev/null 2>&1 ;;
+    rejected)
+      # O-71120：assignee 空→原施工席(最近 accepted/building/closed 签席)
+      #   兜底；同席同注重签=去重不重复踢；自动通知标注防人误判静默
+      #   手工补踢（O-70940 实证：自动通知已达 rc=0，Land 误判静默
+      #   手工再踢=双投）。
+      _tgt="$ASN2"
+      [ -n "$_tgt" ] || _tgt=$(sqlite3 "$DB" "SELECT seat FROM transitions WHERE ticket='$T' AND state IN ('accepted','building','closed') ORDER BY id DESC LIMIT 1" 2>/dev/null)
+      _nn=$(printf '%s' "$N" | sed "s/'/''/g")
+      _dup=$(sqlite3 "$DB" "SELECT COUNT(*) FROM transitions WHERE ticket='$T' AND state='rejected' AND seat='$SEAT' AND note='$_nn' AND id<(SELECT MAX(id) FROM transitions WHERE ticket='$T')" 2>/dev/null)
+      if [ "${_dup:-0}" = "0" ] && [ -n "$_tgt" ]; then
+        bash "$SEND" "$_tgt" "[驳回返工]$T——$N（自动通知·勿手工重复踢；驳回三件套=本note拒因/证据/期望修向）" >/dev/null 2>&1
+      fi;;
+    dispatched) if [ -n "$ASN2" ]; then bash "$SEND" "$ASN2" "[新票派达]$T——spec查收,接票签字开工" >/dev/null 2>&1; else for _s in Dev Devin; do bash "$SEND" "$_s" "[公池新票]$T——先取先得(ticket_start原子领,领到即 yours)" >/dev/null 2>&1; done; fi ;;
   esac
 fi
-# ══ 状态只进不退闸(70700/70630E回退实证):终态及近终态禁回退
-_cur=$(sqlite3 "$DB" "SELECT state FROM tickets WHERE ticket='$T'" 2>/dev/null)
-case "$_cur" in
-  deployed|dropped) echo "拒签:票已终态($_cur)——状态只进不退"; exit 2;;
-  landed) case "$S" in accepted|building|closed|reviewing) echo "拒签:票已landed——$S系回退"; exit 2;; esac;;
-esac
 # ══ 写入实证闸(第零条——未验证不得宣称成功;库锁静默败实证2026-12-08)
 _v=$(sqlite3 "$DB" "SELECT state FROM tickets WHERE ticket='$T'" 2>/dev/null)
 if [ "$_v" != "$S" ]; then echo "✗签字未落账(tickets态=$_v≠$S——库锁/写败)——拒报成功"; exit 1; fi
 # ══ 完工即递单(方案2——签名事件驱动):closed落→施工席队列自动呈下一单
 if [ "$S" = closed ]; then
   _cs=$(sqlite3 "$DB" "SELECT COALESCE(assignee,'') FROM tickets WHERE ticket='$T'" 2>/dev/null)
-  [ -n "$_cs" ] && bash /opt/o-research/bin/ticket_next.sh "$_cs" >/dev/null 2>&1 &
+  [ -n "$_cs" ] && bash "$NEXT" "$_cs" >/dev/null 2>&1 &
 fi
 echo "seat_ticket $T→$S 签字落"
