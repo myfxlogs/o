@@ -28,8 +28,14 @@ GITDIR=$(git rev-parse --git-common-dir)
 
 die() { echo "❌ [deploy_at_sha] $1" >&2; exit 1; }
 
+# O-71070 分段计时账——wt/bootstrap 段在本件、deploy_image 段在子件
+# （exec 换镜像前 stg_end handoff 落 _run；子件自起 deploy_image 账）。
+if [ -f scripts/stage_timing.sh ]; then . scripts/stage_timing.sh; else stg_begin(){ :;}; stg_mark(){ :;}; stg_end(){ :;}; fi
+trap 'stg_end "exit=$?" "deploy_at_sha 早退"' EXIT # tolerate: exec 径不触发——exec 换像前手动 end
+
 SHA=$(git rev-parse --verify "$SHA_ARG^{commit}" 2>/dev/null) \
   || die "sha 不可解为 commit: $SHA_ARG"
+stg_begin deploy_at_sha "${O_STAGE_TICKET:-}" "${SHA:0:12}"
 git fetch origin master --quiet 2>/dev/null \
   || echo "⚠️ [deploy_at_sha] git fetch 败——按本地 origin/master 快照判" >&2
 [ -f "$GITDIR/check-green-$SHA" ] \
@@ -39,12 +45,15 @@ git merge-base --is-ancestor "$SHA" origin/master 2>/dev/null \
 
 WT=$(mktemp -d)/deploy-wt
 cleanup() { git worktree remove --force "$WT" >/dev/null 2>&1 || true; } # tolerate: EXIT 清场尽力件——临时 wt 残留=下次 add 自清/git worktree prune 兜底，清场败不翻部署结果
-trap cleanup EXIT
+trap 'stg_end "exit=$?" "deploy_at_sha 早退"; cleanup' EXIT # tolerate: 合并前段 stg_end trap——exec 径不触发（换像前手动 end）
 git worktree add --detach "$WT" "$SHA" >/dev/null \
   || die "worktree add 败 $WT @ ${SHA:0:12}"
+stg_mark wt ok "${WT##*/}" # O-71070
 if [ "${O_DEPLOY_AT_SKIP_BOOTSTRAP:-0}" != 1 ]; then
   bash "$REPO/scripts/bootstrap_worktree.sh" "$WT" >&2 \
     || die "bootstrap_worktree 败——gen/dist 缺则构建必炸"
 fi
+stg_mark bootstrap "$([ "${O_DEPLOY_AT_SKIP_BOOTSTRAP:-0}" = 1 ] && echo skip || echo ok)" # O-71070
 echo "▶ [deploy_at_sha] 按 ${SHA:0:12}（绿戳在案∧已并 master）发镜像——临时树 $WT"
+stg_end handoff "exec deploy_image sha=${SHA:0:12}" # O-71070：exec 前手动 _run——子件 deploy_image 另账
 exec bash "$WT/scripts/deploy_image.sh" "$@"
