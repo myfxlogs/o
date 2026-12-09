@@ -76,24 +76,36 @@ func okxQtyNAV(ctx context.Context, pool *pgxpool.Pool, okcli *okxexec.Client) (
 	for k, v := range fs {
 		qty[k[1]] += v
 	}
-	if pool != nil {
-		rows, err := pool.Query(ctx, `SELECT ccy, COALESCE(sum(amt),0) FROM fin_transit_hold
-			WHERE until>now() GROUP BY ccy`)
-		if err != nil {
-			return nil, fmt.Errorf("transit 挂账读败: %w", err)
-		}
-		for rows.Next() {
-			var ccy string
-			var amt float64
-			if err := rows.Scan(&ccy, &amt); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("transit 挂账扫败: %w", err)
-			}
-			qty[ccy] += amt
-		}
-		rows.Close()
+	if err := foldTransitHold(ctx, pool, qty); err != nil {
+		return nil, err
 	}
 	return qty, nil
+}
+
+// foldTransitHold 在途划转挂账按 ccy 维回加进 {ccy:qty} 向量
+// （fin_transit_hold until>now() 未到期额——摆渡窗 venue 侧已扣
+// 数量、账侧挂账未核销期间的对称回加：同币种进出同额=proxy 序列
+// 连续无 >1% 假柱；O-71020 验收锚抽出单测面）。pool=nil=无账面
+// 宿主让位（同 okxQtyNAV 原内联语义）。读败 err 上抛 fail-closed。
+func foldTransitHold(ctx context.Context, pool *pgxpool.Pool, qty map[string]float64) error {
+	if pool == nil {
+		return nil
+	}
+	rows, err := pool.Query(ctx, `SELECT ccy, COALESCE(sum(amt),0) FROM fin_transit_hold
+		WHERE until>now() GROUP BY ccy`)
+	if err != nil {
+		return fmt.Errorf("transit 挂账读败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ccy string
+		var amt float64
+		if err := rows.Scan(&ccy, &amt); err != nil {
+			return fmt.Errorf("transit 挂账扫败: %w", err)
+		}
+		qty[ccy] += amt
+	}
+	return rows.Err()
 }
 
 // okxStableQtyNAV 稳定币量合计=分母类消费口径（业主裁 Q2 五分母
