@@ -112,6 +112,15 @@ func (c coreService) ashActual(ctx context.Context, key string,
 			return 0, nil // launched 零快照=如实零实配（源在零行非缺）
 		}
 		return *v, nil
+	case strings.HasPrefix(key, "dcd:"):
+		// O-71170 DCD tier2 实配=伞下非终态仓名义合计（本金占用——
+		// notional_usd 本即 USD 域无折算缺口；零仓=如实零实配）。
+		var v float64
+		err := c.pool.QueryRow(ctx, `SELECT COALESCE(sum(p.notional_usd),0)::float8
+			FROM fin_position p JOIN fin_strategy s ON s.id=p.strategy_ref
+			WHERE s.template_ref='earn_tier2'
+			  AND p.state NOT IN ('closed','orphaned')`).Scan(&v)
+		return v, err
 	case strings.HasPrefix(key, "earn:"):
 		venue, product, ok := strings.Cut(strings.TrimPrefix(key, "earn:"), ":")
 		if !ok {
@@ -151,7 +160,8 @@ func (c coreService) ashVenues(ctx context.Context, key string) []string {
 			return nil // 读败=venue 级豁免（ven_miss 注 insuff——不编 venue）
 		}
 		return vs
-	case strings.HasPrefix(key, "bot:"), strings.HasPrefix(key, "earn:"):
+	case strings.HasPrefix(key, "bot:"), strings.HasPrefix(key, "earn:"),
+		strings.HasPrefix(key, "dcd:"):
 		if v, _, ok := strings.Cut(key[strings.IndexByte(key, ':')+1:], ":"); ok && v != "" {
 			return []string{v}
 		}

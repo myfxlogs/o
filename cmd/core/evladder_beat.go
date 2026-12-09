@@ -42,6 +42,7 @@ type evlRow struct {
 	rawSug  int
 	sug     int
 	in      evladder.Input
+	extra   string // 族自定义机读附注段（k=v 空格分——仅 dcd 族产，余=""）
 }
 
 // evladderCfg 阈值面——全 config 键（evidence.ladder.*），缺省=canonical
@@ -111,7 +112,7 @@ func (c coreService) evladderBeat(ctx context.Context) {
 	var rows []evlRow
 	var fps []string
 	for _, s := range subs {
-		in, err := c.evlEvidence(ctx, s, cfg, regimes, now)
+		in, ex, err := c.evlEvidence(ctx, s, cfg, regimes, now)
 		if err != nil {
 			continue // 单族读败跳过不虚构（族数变=指纹变自报）
 		}
@@ -120,7 +121,7 @@ func (c coreService) evladderBeat(ctx context.Context) {
 		prev, hold := evlHistOf(hist, s.key, raw, now.Unix(), cfg.th)
 		sug := evladder.NextTier(prev, raw, hold, cfg.th)
 		rows = append(rows, evlRow{key: s.key, level: lv, reasons: rs,
-			act: s.act, rawSug: raw, sug: sug, in: in})
+			act: s.act, rawSug: raw, sug: sug, in: in, extra: ex})
 		fps = append(fps, evlFPPart(rows[len(rows)-1]))
 	}
 	if len(rows) == 0 {
@@ -135,7 +136,9 @@ func (c coreService) evladderBeat(ctx context.Context) {
 		evlNote(fp, rows))
 }
 
-// evlSubjects 族枚举（扫表驱动）——三源并集，序定排防漂移。
+// evlSubjects 族枚举（扫表驱动）——四源并集，序定排防漂移
+// （O-71170 增 dcd:okx:tier2=DCD tier2 伞下在持仓，或近 30d exec/凭据
+// 在证即入——陈年 exec/迁移基线凭据不续命，族随沉睡自然退场）。
 func (c coreService) evlSubjects(ctx context.Context) ([]evlSubj, error) {
 	rows, err := c.pool.Query(ctx, `SELECT k, act FROM (
 		SELECT 'strat:'||template_ref AS k,
@@ -149,6 +152,25 @@ func (c coreService) evlSubjects(ctx context.Context) ([]evlSubj, error) {
 		UNION ALL
 		SELECT 'earn:'||venue||':'||product, 3
 		FROM fin_holding WHERE kind='earn_flexible' GROUP BY 1,2
+		UNION ALL
+		SELECT 'dcd:okx:tier2',
+			CASE WHEN EXISTS(SELECT 1 FROM fin_position p
+				JOIN fin_strategy s ON s.id=p.strategy_ref
+				WHERE s.template_ref='earn_tier2'
+				  AND p.state NOT IN ('closed','orphaned')) THEN 3 ELSE 1 END
+		WHERE EXISTS(SELECT 1 FROM fin_position p
+			JOIN fin_strategy s ON s.id=p.strategy_ref
+			WHERE s.template_ref='earn_tier2'
+			  AND p.state NOT IN ('closed','orphaned'))
+		   OR EXISTS(SELECT 1 FROM fin_execution e
+			JOIN fin_strategy s ON s.id=e.strategy_ref
+			WHERE s.template_ref='earn_tier2'
+			  AND e.state NOT IN ('failed','rolled_back','rollback_failed')
+			  AND (e.state IN ('open','legged')
+			       OR e.created_at > now() - interval '30 days'))
+		   OR EXISTS(SELECT 1 FROM fin_risk_decision r
+			WHERE r.intent->>'op' IN ('dcd_baseline','dcd_settle')
+			  AND r.ts > now() - interval '30 days')
 	) x ORDER BY 1`)
 	if err != nil {
 		return nil, err
@@ -164,21 +186,27 @@ func (c coreService) evlSubjects(ctx context.Context) ([]evlSubj, error) {
 	return out, rows.Err()
 }
 
-// evlEvidence 单族四维证据装配——按 key 前缀派读面。
+// evlEvidence 单族四维证据装配——按 key 前缀派读面；extra=族自定义
+// 机读附注段（O-71170 dcd 族产 dep/wl/dist 等输入契约字段，余族 ""）。
 func (c coreService) evlEvidence(ctx context.Context, s evlSubj, cfg evladderCfg,
-	regimes map[string]int, now time.Time) (evladder.Input, error) {
+	regimes map[string]int, now time.Time) (evladder.Input, string, error) {
 	var in evladder.Input
 	in.Time.WindowDays = cfg.windowDay
 	switch {
 	case strings.HasPrefix(s.key, "strat:"):
 		fam := strings.TrimPrefix(s.key, "strat:")
-		return c.evlStratEvidence(ctx, fam, cfg, regimes, now)
+		in, err := c.evlStratEvidence(ctx, fam, cfg, regimes, now)
+		return in, "", err
 	case strings.HasPrefix(s.key, "bot:"):
-		return c.evlBotEvidence(ctx, s.key, cfg, regimes, now)
+		in, err := c.evlBotEvidence(ctx, s.key, cfg, regimes, now)
+		return in, "", err
 	case strings.HasPrefix(s.key, "earn:"):
-		return c.evlEarnEvidence(ctx, s.key, cfg, regimes, now)
+		in, err := c.evlEarnEvidence(ctx, s.key, cfg, regimes, now)
+		return in, "", err
+	case strings.HasPrefix(s.key, "dcd:"):
+		return c.evlDcdTier2Evidence(ctx, s.key, cfg, regimes, now)
 	}
-	return in, fmt.Errorf("未知主体前缀 %q", s.key)
+	return in, "", fmt.Errorf("未知主体前缀 %q", s.key)
 }
 
 // evlActiveMask 活跃日→regime 覆盖掩码+活跃日数（regimes=UTC日→掩码）。

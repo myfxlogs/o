@@ -191,7 +191,11 @@ func (w *Worker) scan(ctx context.Context) error {
 	if err := w.tier2Yield(ctx); err != nil { // O-70470：分层停泊 tier2 收益层末拍（让位不连坐）
 		return err
 	}
-	return w.tier2BtcYield(ctx) // O-70630：BTC 本位 tier2-C 臂末拍（同让位律）
+	if err := w.tier2BtcYield(ctx); err != nil { // O-70630：BTC 本位 tier2-C 臂末拍（同让位律）
+		return err
+	}
+	w.tier2BookGapAudit(ctx) // O-71170：tier2Book 静默零行兜底审计（只读+24h 去重升件不连坐）
+	return nil
 }
 
 // pollRate 现率采样→md_earn_rate 事实行（append-only；采不到=计数不入假值）。

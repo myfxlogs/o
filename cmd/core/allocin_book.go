@@ -40,7 +40,8 @@ func (c coreService) ainBotMembers(ctx context.Context) ([]ainBot, error) {
 // 两维共吃（bot 成本=PaperNetUSD 同源不重复查）。
 func (c coreService) ainEvidence(ctx context.Context, s evlSubj,
 	evlCfg evladderCfg, now time.Time) (evladder.Input, error) {
-	return c.evlEvidence(ctx, s, evlCfg, map[string]int{}, now)
+	in, _, err := c.evlEvidence(ctx, s, evlCfg, map[string]int{}, now)
+	return in, err
 }
 
 // ainNetFields evladder.Input→净收益五元组（mean/unit/n/denom/state）——
@@ -64,6 +65,10 @@ func ainNetFields(s evlSubj, ev evladder.Input) (float64, string, int, float64, 
 			return st.MeanR, "ret_day", st.ClosedN, st.RetDenomUSD, ""
 		}
 	case strings.HasPrefix(s.key, "earn:"):
+		if st.ClosedN > 0 {
+			return st.MeanR, "usd_day", st.ClosedN, 1, ""
+		}
+	case strings.HasPrefix(s.key, "dcd:"):
 		if st.ClosedN > 0 {
 			return st.MeanR, "usd_day", st.ClosedN, 1, ""
 		}

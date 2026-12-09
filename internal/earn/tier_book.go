@@ -6,7 +6,9 @@ package earn
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
+	"strings"
 )
 
 // tier2CommittedBook 伞策略下已部署名义/uly 按锁仓币分类桶
@@ -109,6 +111,7 @@ func (w *Worker) tier2Book(ctx context.Context, s Tier2Spec, execID int64) {
 		VALUES($1,'allow','transfer',$2)`, intent, w.cfg.Generation()); err != nil {
 		w.rej.Inc("write_err")
 		log.Printf("ALERT [earn] tier2 decision 留痕写败（exec=%d）: %v", execID, err)
+		w.tier2BookEsc(ctx, execID, "decision", err)
 	}
 	// 预期年化改善量化：tier2 APR−活期基准（md_earn_rate 现货率同源）。
 	var earnRate float64
@@ -128,6 +131,7 @@ func (w *Worker) tier2Book(ctx context.Context, s Tier2Spec, execID int64) {
 		VALUES('配管','量表','earn_tier2',$1)`, note); err != nil {
 		w.rej.Inc("write_err")
 		log.Printf("ALERT [earn] tier2 量表写败（exec=%d）: %v", execID, err)
+		w.tier2BookEsc(ctx, execID, "量表", err)
 	}
 	ccy := s.NotionalCcy
 	if ccy == "" {
@@ -135,4 +139,70 @@ func (w *Worker) tier2Book(ctx context.Context, s Tier2Spec, execID int64) {
 	}
 	log.Printf("[earn] tier2 DCD 部署 exec=%d %s %.2f %s apr=%.2f%% dist=%.1f%% strike=%.0f spot=%.0f",
 		execID, s.ProductID, s.NotionalUSD, ccy, s.APR*100, s.DistPct*100, s.Strike, s.Spot)
+}
+
+// tier2BookEsc tier2Book 写败 durable 升件（O-71170——原径仅
+// log.Printf=重启即蒸发静默零行；24h 同 exec+面去重，升件写败再
+// log 兜底不连坐）。
+func (w *Worker) tier2BookEsc(ctx context.Context, execID int64, what string, werr error) {
+	scope := fmt.Sprintf("exec:%d:%s", execID, what)
+	var dup bool
+	if err := w.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM ops_event
+		WHERE event='升件' AND esc_class='tier2_book_fail' AND esc_scope=$1
+		AND ts>now()-interval '24 hours')`, scope).Scan(&dup); err != nil || dup {
+		return
+	}
+	note := fmt.Sprintf("tier2Book %s 留痕写败 exec=%d: %v——开仓已成但量化证据缺行（历史缺口如实标 absent 不补伪 decision）", what, execID, werr)
+	if _, err := w.pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)
+		VALUES('配管','升件','',$1,'tier2_book_fail',$2)`, note, scope); err != nil {
+		log.Printf("ALERT [earn] tier2_book_fail 升件写败 exec=%d: %v", execID, err)
+	}
+}
+
+// tier2BookGapAudit tier2Book 静默零行兜底审计（O-71170——生产三仓
+// 实证：dcdexec.Open 败径 return 先于 tier2Book 调用=留痕环断零行；
+// O-70670 INITIAL 态映射根修后新径已通，本件兜未来任何静默缺口）。
+// 伞下 exec 非失败态∧无对应 dcd_open decision 留痕=缺口集→升件
+// （esc_scope=缺口 exec id 集——集变即新告警，集同 24h 去重；
+// 历史缺口如实标 absent 不补伪行）。
+func (w *Worker) tier2BookGapAudit(ctx context.Context) {
+	rows, err := w.pool.Query(ctx, `SELECT e.id FROM fin_execution e
+		JOIN fin_strategy s ON s.id=e.strategy_ref
+		WHERE s.template_ref=$1
+		  AND e.state NOT IN ('failed','rolled_back','rollback_failed')
+		  AND NOT EXISTS (SELECT 1 FROM fin_risk_decision r
+			WHERE r.intent->>'kind'='earn_tier2' AND r.intent->>'op'='dcd_open'
+			  AND r.intent->>'exec_id'=e.id::text)
+		ORDER BY e.id`, tier2StrategyTemplate)
+	if err != nil {
+		log.Printf("[earn] tier2BookGapAudit 查败: %v", err)
+		return
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(ids) == 0 {
+		return
+	}
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = fmt.Sprint(id)
+	}
+	scope := strings.Join(parts, ",")
+	var dup bool
+	if err := w.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM ops_event
+		WHERE event='升件' AND esc_class='tier2_book_gap' AND esc_scope=$1
+		AND ts>now()-interval '24 hours')`, scope).Scan(&dup); err != nil || dup {
+		return
+	}
+	note := fmt.Sprintf("tier2Book 静默零行缺口 exec=%s——开仓 exec 非失败态但无 dcd_open 量化留痕（生产三仓根因=Open 败径先于 book 调用，O-70670 已修；历史缺口如实标 absent 不补伪 decision）", scope)
+	if _, err := w.pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)
+		VALUES('配管','升件','',$1,'tier2_book_gap',$2)`, note, scope); err != nil {
+		log.Printf("ALERT [earn] tier2_book_gap 升件写败: %v", err)
+	}
 }
