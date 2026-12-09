@@ -112,6 +112,7 @@ func (c *Collector) syncActiveSet(ctx context.Context, conn *websocket.Conn,
 		c.rej.Inc("activeset_read_failed")
 		return
 	}
+	wasSubscribed := len(subTick) > 0
 	var adds []map[string]string
 	for inst := range set {
 		if !tickGate(inst, valid, refused, subTick) {
@@ -132,6 +133,13 @@ func (c *Collector) syncActiveSet(ctx context.Context, conn *websocket.Conn,
 			}
 			delete(subTick, inst)
 		}
+	}
+	// O-78593：tickers 是动态期望——零→非零加订须给首帧宽限窗，
+	// 非零→零退订须撤陈旧戳；否则空仓后再开仓会「刚加订即判死」空转重连。
+	if len(subTick) > 0 && !wasSubscribed {
+		c.armChannel("tickers")
+	} else if len(subTick) == 0 && wasSubscribed {
+		c.disarmChannel("tickers")
 	}
 }
 
