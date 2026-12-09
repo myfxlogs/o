@@ -1,0 +1,10 @@
+[Unit]
+Description=o-vcscreen.timer venue_inst_new机筛环拍（6h——信号入册至机筛净面≤6h，O-70890）
+
+[Timer]
+OnCalendar=*-*-* 00/6:15:00
+Persistent=true
+Unit=o-vcscreen.service
+
+[Install]
+WantedBy=timers.target
