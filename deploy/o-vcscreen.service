@@ -1,0 +1,13 @@
+[Unit]
+Description=o-vcscreen.service venue_inst_new机筛环本体（O-70890——OKX ticker实测流动性/波动→机筛处置+survivor费算草稿注）
+# ConditionPathExists：脚本未并前单元不跑——零空跑失败噪音（o-escfile同先例）。
+ConditionPathExists=/opt/o/scripts/venue_screen.sh
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/o
+Environment=PATH=/home/mluser/.local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/bin/bash /opt/o/scripts/venue_screen.sh
+NoNewPrivileges=true
+TimeoutStartSec=300
+TimeoutStopSec=30

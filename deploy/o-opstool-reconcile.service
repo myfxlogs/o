@@ -1,0 +1,14 @@
+# o-opstool-reconcile.service —— 总工办脚本族运行面 1min reconcile 拍壳（O-70950）：
+# /opt/o-research/bin 黑箱面物理封闭——仓内正本 tools/opstool/*.sh 单向覆
+# 运行 artifact；黑箱改=下拍覆回。旧时代直改 bin/ 的收口（blob hash/
+# master 产线锚冒充 commit）由此根绝：收口 sha 恒有仓内正本可合。
+[Unit]
+Description=o-opstool-reconcile 总工办脚本族运行面1min reconcile拍壳
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/o
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/o/scripts/opstool_reconcile.sh
+TimeoutStartSec=45s
+NoNewPrivileges=true
