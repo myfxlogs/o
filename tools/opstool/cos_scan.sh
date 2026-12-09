@@ -20,7 +20,9 @@
 #
 # 测试缝（桩测用，缺省真值）：COS_SCAN_DB / COS_SCAN_PSQL(脚本径,
 # stdin 吃 SQL stdout 出行) / COS_SCAN_SEND(seat_send 替身) /
-# COS_SCAN_STATE_DIR / COS_SCAN_NOW(epoch 覆写)。
+# COS_SCAN_STATE_DIR / COS_SCAN_NOW(epoch 覆写) / COS_SCAN_TRIAGE
+# (deployed 终检分类 CSV——缺省 share/deployed47_triage_*.csv 实件,
+# 后续 PG 派生分类面落地后换径不换语义)。
 set -uo pipefail
 
 DB="${COS_SCAN_DB:-/opt/o-research/share/tickets.db}"
@@ -34,6 +36,13 @@ MODE="${1:---run}"
 DST0="${COS_SCAN_DST_P0:-COS}"   # P0 高valence/钱径裁决→COS
 DST1="${COS_SCAN_DST_P1:-CTO}"   # P1 工程运营聚合→CTO（编制令 2026-12-09）
 COOLDOWN="${COS_SCAN_COOLDOWN:-1800}" # 每 key 最小通知间隔——flap 阻尼（桩测可覆 0）
+# O-99610：deployed 终检分类面——cos_required=涉钱径/风险闸按保守
+# 升COS（P0→COS）；cto_final=工程控制面 CTO 终检闭环；noise_closed=
+# 验收噪声不进终检队列；track_only=转 COS 记事本/intake 持续跟踪
+# 不阻塞工程终检（计数入快照不另件通知——跟踪非行动件）；CSV 未列=
+# 待 CTO 分类（并入 CTO 面保守向）。CSV 缺席/读败=全未列退化——
+# 标题口径仍对，分类计数如实报 unlisted。
+TRIAGE_FILE="${COS_SCAN_TRIAGE:-$(ls -t /opt/o-research/share/deployed47_triage_*.csv 2>/dev/null | head -1)}" # tolerate: ls 败=空→TRIAGE_FILE 空→全未列退化（下方 -f 判守）
 mkdir -p "$STATE_DIR"
 # 并发闸：cron */15 与手动/--trigger 可叠跑——同拍双扫=双投递实证
 # （13:30 cron+手动并发双发 P1→CTO）。flock -n 拍级互斥，后至即退。
@@ -124,16 +133,52 @@ collect_pg_rows() {
 }
 
 collect_tickets   # 票面停留超阈
-# deployed<24h 聚合单件——「N 票待终检+清单」一行进 P1 聚合，
-# 逐票 emit 实测 56 行噪音（dry-run 实证）
+# deployed<24h 聚合——O-99610 口径修正：不再「N 票待 COS 终检」全量
+# 压 COS——经 triage CSV 三分类：cos_required=涉钱径/风险闸按保守
+# 升COS（独立 P0 件直达 COS）；cto_final=CTO 工程终检闭环；
+# noise_closed=验收噪声不进终检队列；CSV 未列=待 CTO 分类并入 CTO 面。
+# 聚合标题=「待 CTO 分类终检」——终检权属 CTO，COS 只收 cos_required
+# 子集（编制令 2026-12-09：工程终检归 CTO，资金/风险裁决仍归 COS）。
 if [ -s "$DEPLOYED_FILE" ]; then
-  dn=$(wc -l < "$DEPLOYED_FILE" | tr -d ' ')
+  # 分类表装载：ticket→class（CSV 二列，reason 列用全角逗号不撞 -F,）
+  declare -A TCLASS=()
+  if [ -n "$TRIAGE_FILE" ] && [ -f "$TRIAGE_FILE" ]; then
+    while IFS=, read -r tt tc _rest; do
+      [ "$tt" = "ticket" ] && continue
+      [ -n "$tt" ] && [ -n "$tc" ] && TCLASS["$tt"]="$tc"
+    done < "$TRIAGE_FILE"
+  fi
+  cn=0; cf=0; nu=0; nz=0; ntot=0; nk=0
+  COSL=""; CTOL=""; TKOL=""
+  while IFS= read -r tk; do
+    [ -n "$tk" ] || continue
+    tc="${TCLASS[$tk]:-}"
+    case "$tc" in
+      cos_required) cn=$((cn+1)); COSL="$COSL $tk"; ntot=$((ntot+1));;
+      cto_final)    cf=$((cf+1)); CTOL="$CTOL $tk"; ntot=$((ntot+1));;
+      noise_closed) nz=$((nz+1));;
+      track_only)   nk=$((nk+1)); TKOL="$TKOL $tk";;
+      *)            nu=$((nu+1)); CTOL="$CTOL $tk"; ntot=$((ntot+1));;
+    esac
+  done < "$DEPLOYED_FILE"
   # 清单截12票——全量清单属快照面；注字面实证 ~2KB 消息注字三败
-  dlist=$(sort "$DEPLOYED_FILE" | head -12 | paste -sd, -)
-  [ "$dn" -gt 12 ] && dlist="$dlist,…等$dn票"
+  dlist=$(printf '%s\n' "$COSL $CTOL" | tr ' ' '\n' | sed '/^$/d' | sort | head -12 | paste -sd, -)
+  [ "$ntot" -gt 12 ] && dlist="$dlist,…等$ntot票"
   dh=$(sort "$DEPLOYED_FILE" | sha256sum | cut -c1-12)
-  emit "tk:deployed:finalcheck" P1 "deployed 待 COS 终检 $dn 票" \
-    "24h窗:$dlist" "n$dn.h$dh"
+  tklist=$(printf '%s' "$TKOL" | tr ' ' '\n' | sed '/^$/d' | sort | head -8 | paste -sd, -)
+  emit "tk:deployed:finalcheck" P1 \
+    "deployed 待 CTO 分类终检 $ntot 票（cos_required=$cn cto_final=$cf noise_closed=$nz track_only=$nk 未列=$nu）" \
+    "24h窗:$dlist——cos_required 子集已另件升COS；未列=CSV外新票待CTO分类${tklist:+；track_only:$tklist}" \
+    "n$ntot.c$cn.f$cf.u$nu.z$nz.k$nk.h$dh"
+  # cos_required 子集升 COS——涉钱径/风险闸按保守原则，P0 即时件
+  # 只载子集清单（不混 cto_final/noise）——COS 压力面=真裁决域
+  if [ "$cn" -gt 0 ]; then
+    clist=$(printf '%s' "$COSL" | tr ' ' '\n' | sed '/^$/d' | sort | head -12 | paste -sd, -)
+    [ "$cn" -gt 12 ] && clist="$clist,…等${cn}票"
+    emit "tk:deployed:cosreq" P0 \
+      "deployed cos_required 终检 $cn 票——涉钱径/风险面升COS" \
+      "清单:$clist——CTO 整理事实包后 COS 终检" "c$cn.h$dh"
+  fi
 fi
 while IFS='|' read -r tag f1 f2 f3 f4 f5; do
   case "$tag" in

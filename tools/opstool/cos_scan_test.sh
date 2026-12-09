@@ -55,7 +55,8 @@ chmod +x "$T/psql_stub.sh" "$T/send_stub.sh"
 
 export COS_SCAN_DB="$T/t.db" COS_SCAN_STATE_DIR="$T/state" \
   COS_SCAN_SEND="$T/send_stub.sh" COS_SCAN_PSQL="$T/psql_stub.sh" \
-  COS_SCAN_SEND_LOG="$T/send.log" COS_SCAN_NOW=$NOW COS_SCAN_COOLDOWN=0
+  COS_SCAN_SEND_LOG="$T/send.log" COS_SCAN_NOW=$NOW COS_SCAN_COOLDOWN=0 \
+  COS_SCAN_TRIAGE="$T/no_triage.csv"   # O-99610：缺省指空——deployed 全未列→CTO面（真 CSV 不入桩）
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCAN="$HERE/cos_scan.sh"   # 仓内正本径——reconcile 覆 bin 后同件
 
@@ -71,7 +72,8 @@ grep -q 'live_drought' "$COS_SCAN_SEND_LOG" && ok "esc valence90→P0" || bad "e
 for tk in O-T001 O-T003 O-T004 O-T008 O-T009; do
   grep -q "$tk" "$COS_SCAN_SEND_LOG" && ok "超时件 $tk 在 P1 聚合" || bad "$tk 缺席"
 done
-grep -q 'deployed 待 COS 终检' "$COS_SCAN_SEND_LOG" && ok "deployed 聚合件" || bad "deployed 聚合缺"
+grep -q 'deployed 待 CTO 分类终检' "$COS_SCAN_SEND_LOG" && ok "deployed 聚合件(CTO口径)" || bad "deployed 聚合缺/口径旧"
+! grep -q 'deployed 待 COS 终检' "$COS_SCAN_SEND_LOG" && ok "旧COS压迫标题绝迹" || bad "旧口径残留"
 grep -q 'landpipe deploy=fail' "$COS_SCAN_SEND_LOG" && ok "landpipe-fail fired" || bad "landpipe-fail 缺"
 grep -q 'O-T006\|O-T007' "$COS_SCAN_SEND_LOG" && bad "静默件误报" || ok "未超时/终态静默"
 [ -f "$COS_SCAN_STATE_DIR/state.tsv" ] && ok "state.tsv 落账" || bad "state 未落"
@@ -265,6 +267,65 @@ grep -q "concat_ws('|','INTAKE',open_n,p1,tmo,blk,maxage_h)" "$T/sql.txt" \
 ! grep -q "open_n|'|'" "$T/sql.txt" \
   && ok "INTAKE 无单竖线病灶形" || bad "INTAKE 单竖线病灶复活"
 unset COS_SCAN_SQL_CAPTURE
+export COS_SCAN_STATE_DIR="$T/state"
+
+# ── 案11：O-99610 deployed 分类——cos_required升COS/cto_final归CTO/
+#          noise_closed·track_only出队/未列归CTO；计数入标题+快照 ──
+rm -rf "$T/stateD"; export COS_SCAN_STATE_DIR="$T/stateD"
+: > "$COS_SCAN_SEND_LOG"
+cat > "$T/triage.csv" <<'EOF'
+ticket,class,reason,evidence_ref,next_action
+O-T005,cos_required,涉钱径/风险闸,tickets.db,CTO整理事实包升COS终检
+O-T010,cto_final,工程控制面,tickets.db,CTO工程终检闭环
+O-T011,noise_closed,验收测试件,tickets.db,关闭噪声
+O-T013,track_only,转COS记事本持续跟踪,tickets.db,不阻塞工程票终检
+EOF
+export COS_SCAN_TRIAGE="$T/triage.csv"
+# 票面重建：deployed 族五票——O-T005 cos_required/O-T010 cto_final/
+# O-T011 noise_closed/O-T012 未列/O-T013 track_only；全零 PG 桩隔离他族
+make_db "$COS_SCAN_DB" full >/dev/null 2>&1
+sqlite3 "$COS_SCAN_DB" "DELETE FROM tickets; DELETE FROM transitions;" 2>/dev/null
+insd(){ sqlite3 "$COS_SCAN_DB" "INSERT INTO tickets(ticket,state,prio,assignee) VALUES('$1','deployed',1,'');
+INSERT INTO transitions(ticket,state,seat,ts) VALUES('$1','deployed','tester',$(jul $2));"; }
+insd O-T005 $((NOW-3600)); insd O-T010 $((NOW-3600))
+insd O-T011 $((NOW-3600)); insd O-T012 $((NOW-3600)); insd O-T013 $((NOW-3600))
+cat > "$T/psql_stub.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+printf '%s\n' "ESC|0|-|-|-|-|0
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|0|0
+INTAKE|0|0|0|0|0"
+EOF
+chmod +x "$T/psql_stub.sh"
+bash "$SCAN" >/dev/null 2>&1
+# P0→COS 只载 cos_required 子集
+grep -q '^SEND|COS .*P0 即时裁决' "$COS_SCAN_SEND_LOG" && ok "cos_required→COS(P0)" || bad "cosreq 未达COS"
+grep -q 'cos_required 终检 1 票' "$COS_SCAN_SEND_LOG" && ok "P0 标题载子集计数" || bad "P0 计数缺"
+grep -q 'O-T005' "$COS_SCAN_SEND_LOG" && ok "P0 清单载 cos_required 票" || bad "P0 清单缺 O-T005"
+# P0 清单不混他类——cosreq bullet 行（title—detail 全长）不得载
+# O-T010(cto)/O-T011(noise)/O-T012(未列)/O-T013(track)（注字跨行，按 bullet 行取证）
+cosbody=$(grep 'cos_required 终检' "$COS_SCAN_SEND_LOG" | head -1)
+printf '%s' "$cosbody" | grep -q 'O-T010\|O-T011\|O-T012\|O-T013' && bad "COS 件混入非 cos_required" || ok "COS 件零混类"
+# P1→CTO 聚合=待分类终检口径+三类计数
+grep -q 'SEND|CTO .*P1 聚合' "$COS_SCAN_SEND_LOG" && ok "终检聚合→CTO(P1)" || bad "终检聚合未达CTO"
+grep -q '待 CTO 分类终检 3 票' "$COS_SCAN_SEND_LOG" && ok "ntot=3(noise/track出队)" || bad "ntot 计数错"
+grep -q 'cos_required=1 cto_final=1 noise_closed=1 track_only=1 未列=1' "$COS_SCAN_SEND_LOG" && ok "四类+未列计数入投递" || bad "计数缺"
+# 快照面计数在案（验收锚：cos_required/cto_final/noise_closed 入快照）
+grep -q 'cos_required=1' "$COS_SCAN_STATE_DIR/latest.md" && grep -q 'noise_closed=1' "$COS_SCAN_STATE_DIR/latest.md" \
+  && ok "快照载三类计数" || bad "快照计数缺"
+# dedup：同态重跑——cosreq P0 与 finalcheck P1 双键皆静默
+bash "$SCAN" >/dev/null 2>&1
+[ "$(grep -c '^SEND|' "$COS_SCAN_SEND_LOG")" = 2 ] && ok "分类双键 dedup 静默" || bad "分类 dedup 破"
+# CSV 缺席退化：全未列→ntot=全 deployed、cn=0 零 P0 cosreq
+export COS_SCAN_TRIAGE="$T/absent.csv"; rm -rf "$T/stateD2"; export COS_SCAN_STATE_DIR="$T/stateD2"
+: > "$COS_SCAN_SEND_LOG"
+bash "$SCAN" >/dev/null 2>&1
+grep -q '待 CTO 分类终检 5 票' "$COS_SCAN_SEND_LOG" && ok "CSV缺席退化全未列" || bad "缺席退化错"
+grep -q 'cos_required=0' "$COS_SCAN_SEND_LOG" && ok "缺席 cn=0" || bad "缺席 cn 非零"
+[ "$(grep -c '^SEND|COS' "$COS_SCAN_SEND_LOG")" = 0 ] && ok "cn=0 零COS件" || bad "cn=0 仍发COS"
+export COS_SCAN_TRIAGE="$T/no_triage.csv"
 export COS_SCAN_STATE_DIR="$T/state"
 
 echo "== cos_scan_test: $PASS ok / $FAIL fail =="
