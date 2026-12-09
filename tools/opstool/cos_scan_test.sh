@@ -183,5 +183,66 @@ export COS_SCAN_SEND_FAIL=0
 bash "$SCAN" >/dev/null 2>&1
 grep -q '共 7 笔' "$COS_SCAN_SEND_LOG" && ok "败后下拍补发" || bad "补发缺"
 
+# ── 案9：intake 门铃——有可动作面响 P1→CTO；纯 open 不响 ──────
+# O-99560 票B：INTAKE|open|prio1|timeout|blocked|maxage_h 聚合 finding。
+rm -rf "$T/stateI"; export COS_SCAN_STATE_DIR="$T/stateI"
+: > "$COS_SCAN_SEND_LOG"
+cat > "$T/psql_stub.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+printf '%s\n' "ESC|0|-|-|-|-|0
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|0|0
+INTAKE|100|3|2|1|113"
+EOF
+chmod +x "$T/psql_stub.sh"
+# 票面夹具清空——隔离 intake 单变量（无票超时件干扰 send 计数）
+make_db "$COS_SCAN_DB" noT001 >/dev/null 2>&1
+sqlite3 "$COS_SCAN_DB" "DELETE FROM tickets; DELETE FROM transitions;" 2>/dev/null
+bash "$SCAN" >/dev/null 2>&1
+grep -q 'SEND|CTO .*P1 聚合' "$COS_SCAN_SEND_LOG" && ok "intake 门铃→CTO(P1)" || bad "intake 未达CTO"
+grep -q 'CTO intake 积压 open=100 prio1=3' "$COS_SCAN_SEND_LOG" && ok "门铃载压缩计数" || bad "门铃计数缺"
+grep -q 'ctointake.sh top' "$COS_SCAN_SEND_LOG" && ok "门铃指路 top（非清单本体）" || bad "门铃缺指路"
+# dedup：同态重跑零新投递
+bash "$SCAN" >/dev/null 2>&1
+[ "$(grep -c '^SEND|' "$COS_SCAN_SEND_LOG")" = 1 ] && ok "intake dedup 同态静默" || bad "intake dedup 破"
+# 纯 open 无可动作面（prio1/timeout/blocked 全 0）→不响
+cat > "$T/psql_stub.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+printf '%s\n' "ESC|0|-|-|-|-|0
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|0|0
+INTAKE|100|0|0|0|113"
+EOF
+chmod +x "$T/psql_stub.sh"
+# 换新 state——isolated 验「不响」语义（旧 intake key resolved 会补一条，
+# 故用全新 state 目录判零 finding 更干净）
+# 注：grep -c 零命中 rc=1，勿挂 || echo 0（会拼出 "0\n0" 假非零）
+rm -rf "$T/stateI2"; export COS_SCAN_STATE_DIR="$T/stateI2"
+: > "$COS_SCAN_SEND_LOG"
+bash "$SCAN" >/dev/null 2>&1
+sends=$(grep -c '^SEND|' "$COS_SCAN_SEND_LOG" 2>/dev/null); sends=${sends:-0}
+[ "$sends" = 0 ] && ok "纯open积压不轰炸" || bad "纯open误报 sends=$sends"
+# open=0 全空也不响
+cat > "$T/psql_stub.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+printf '%s\n' "ESC|0|-|-|-|-|0
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|0|0
+INTAKE|0|0|0|0|0"
+EOF
+chmod +x "$T/psql_stub.sh"
+rm -rf "$T/stateI3"; export COS_SCAN_STATE_DIR="$T/stateI3"
+: > "$COS_SCAN_SEND_LOG"
+bash "$SCAN" >/dev/null 2>&1
+sends=$(grep -c '^SEND|' "$COS_SCAN_SEND_LOG" 2>/dev/null); sends=${sends:-0}
+[ "$sends" = 0 ] && ok "空intake不响" || bad "空intake误报 sends=$sends"
+export COS_SCAN_STATE_DIR="$T/state"
+
 echo "== cos_scan_test: $PASS ok / $FAIL fail =="
 [ "$FAIL" = 0 ]

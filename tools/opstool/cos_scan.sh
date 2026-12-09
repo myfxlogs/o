@@ -103,7 +103,14 @@ SELECT '"'"'DEPLOYFAIL|'"'"'||n||'"'"'|'"'"'||mx FROM
 SELECT '"'"'LANDFAIL|'"'"'||n||'"'"'|'"'"'||mx FROM
   (SELECT count(*) n, COALESCE(max(id),0) mx FROM ops_event
    WHERE event='"'"'落地'"'"' AND note ~ '"'"'deploy=fail'"'"'
-     AND ts>now()-interval '"'"'24 hours'"'"') x;'
+     AND ts>now()-interval '"'"'24 hours'"'"') x;
+SELECT '"'"'INTAKE|'"'"'||open_n|'"'"'|'"'"'||p1|'"'"'|'"'"'||tmo|'"'"'|'"'"'||blk|'"'"'|'"'"'||maxage_h FROM
+  (SELECT count(*) FILTER (WHERE state NOT IN ('"'"'closed'"'"','"'"'promoted'"'"')) open_n,
+          count(*) FILTER (WHERE prio=1 AND state NOT IN ('"'"'closed'"'"','"'"'promoted'"'"')) p1,
+          count(*) FILTER (WHERE timeout_ts<now() AND state NOT IN ('"'"'closed'"'"','"'"'promoted'"'"')) tmo,
+          count(*) FILTER (WHERE state='"'"'blocked'"'"') blk,
+          COALESCE(max(EXTRACT(EPOCH FROM now()-first_seen))::int/3600,0) maxage_h
+   FROM ops_cto_intake) x;'
 
 collect_pg_rows() {
   if [ -z "${COS_SCAN_PSQL:-}" ]; then
@@ -143,6 +150,18 @@ while IFS='|' read -r tag f1 f2 f3 f4 f5; do
     LANDFAIL)
       [ "${f1:-0}" -gt 0 ] 2>/dev/null && emit "landpipe:deployfail24h" P1 \
         "24h landpipe deploy=fail 共 $f1 笔" "最新ops_event#$f2" "n$f1.m$f2";;
+    INTAKE)
+      # O-99560 票B门铃：open>0 且有可动作面（prio1/超时/阻塞）才响——
+      # 纯 open 常态积压不轰炸（CTO 启动/空闲自跑 ctointake top 取真单）；
+      # 门铃非清单本体，指路 ctointake.sh top。
+      if [ "${f1:-0}" -gt 0 ] 2>/dev/null && \
+         [ $(( ${f2:-0} + ${f3:-0} + ${f4:-0} )) -gt 0 ] 2>/dev/null; then
+        # 指路须在 title——P1 聚合件剥 detail（' — ' 后全删），放 detail=永不到席
+        emit "intake:backlog" P1 \
+          "CTO intake 积压 open=$f1 prio1=$f2 超时=$f3 阻塞=$f4 最老${f5}h——ctointake.sh top" \
+          "门铃非清单本体——明细 share/cos_scan/latest.md" \
+          "o$f1.p$f2.t$f3.b$f4"
+      fi;;
   esac
 done < <(collect_pg_rows)
 
