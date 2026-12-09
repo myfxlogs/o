@@ -36,9 +36,11 @@ T0=$(date +%s)
 # 账（$2=机读段名缺省=$1 中文标签；段时=自上段界至今）。
 tmark() { echo "[deploy_image] ⏱ $1（累计 $(( $(date +%s) - T0 ))s）"; stg_mark "${2:-$1}" ok; }
 
-# O-71070 船运行段临时件清场——本地 tar/tgz+SG 侧半成品（败径 EXIT
-# trap 兜底；成径 ship 段自清后置空=trap 幂等空打）。尽力不翻 rc。
+# O-71070 船运行段临时件清场——本地 tar/tgz+SG 侧半成品+registry 隧道
+# 子壳（败径 EXIT trap 兜底；成径 ship 段自清后置空=trap 幂等空打）。
+# 尽力不翻 rc。
 ship_tmp_cleanup() {
+  [ -n "${TUN_PID:-}" ] && kill "$TUN_PID" 2>/dev/null || true # tolerate: 隧道子壳清场尽力
   rm -f "${IMG_TAR:-}" "${IMG_TGZ:-}" 2>/dev/null || true # tolerate: 清场尽力——残件=/tmp 代谢兜底
   [ -n "${IMG_TGZ:-}" ] && ssh -o ConnectTimeout=10 -o BatchMode=yes "$SG" \
     "rm -f /tmp/o-core-ship-${SHA:-?}.tar.gz" >/dev/null 2>&1 || true # tolerate: SG 不可达/无件=静默
@@ -196,24 +198,135 @@ tmark 锁 sg_lock
 echo "[deploy_image] 本机构建 $TAG（+latest 同层别名）"
 docker build -q -f Dockerfile.core -t "$TAG" -t o-core:latest .
 tmark build docker_build
-# O-71070 分段计时——船运拆四段实测（save→压缩→传输→SG装载）：原
-# save|gzip|ssh|load 单管道段间不可分；落本地临时件换可测+字节账
-# （传输 bytes=wc -c 实测——O-71080 registry 船运对拍基线件）。
-# 败径 EXIT trap ship_tmp_cleanup 收本地+SG 半成品；成径自清置空。
-echo "[deploy_image] 船运→SG（save→gzip→传→load 分段，双 ref 齐运）"
-IMG_TAR="/tmp/o-core-ship-$SHA.tar"; IMG_TGZ="$IMG_TAR.gz"
-docker save "$TAG" o-core:latest > "$IMG_TAR"
-stg_mark docker_save ok "tar=$(du -m "$IMG_TAR" 2>/dev/null | cut -f1)MB"
-gzip -1 "$IMG_TAR" # 产 .tar.gz 并自删 .tar
-stg_mark compress ok
-SHIP_BYTES=$(wc -c < "$IMG_TGZ" 2>/dev/null || echo 0)
-ssh "$SG" "cat > /tmp/o-core-ship-$SHA.tar.gz" < "$IMG_TGZ"
-stg_mark ssh_transfer ok "bytes=$SHIP_BYTES"
-ssh "$SG" "gunzip -c /tmp/o-core-ship-$SHA.tar.gz | docker load && rm -f /tmp/o-core-ship-$SHA.tar.gz"
-stg_mark sg_load ok
-rm -f "$IMG_TAR" "$IMG_TGZ" 2>/dev/null || true # tolerate: 本地清场尽力——trap 兜底
-IMG_TAR=""; IMG_TGZ="" # 运讫置空——trap 幂等不再空打 ssh rm
-tmark 船运 ship_done
+# ── O-71080 registry/layer 化船运 ─────────────────────────────
+# registry 径（默认首选）：本机自建 registry:2（127.0.0.1:5000——
+#   鉴权/网络边界=localhost 绑定+SG 侧 ssh -R 临时隧道，无新凭据无
+#   公网口；OCI/公网 registry 中转径预留 O_REGISTRY_ADDR 覆写——
+#   OCI:5000 公网段待业主 security list 放行后可切）。docker push
+#   层 digest 寻址——未变层零重传（spec②天然满足）；SG pull 后本地
+#   tag 别名 o-core:<sha>——下游解析面零改（compose image/deployed_
+#   core_sha 正则/landpipe deploy_verify 全不感 registry 前缀）。
+# fallback 律（spec③）：registry 任一段败→escalate 告警+显式落回
+#   O-71070 分段旧船运——不静默降级为无验证部署；O_SHIP_VIA_REGISTRY=0
+#   直走旧径。构建/check/健康闸全保不跳（spec④）。
+REG_ADDR="${O_REGISTRY_ADDR:-127.0.0.1:5000}"
+REG_REPO="${O_REGISTRY_REPO:-o-core}"
+REG_NAME="${O_REGISTRY_NAME:-o-registry}"
+REG_TUN_PORT="${O_REGISTRY_TUNNEL_PORT:-15500}"
+SHIP_REG_WHY=""
+TUN_PID=""
+
+ship_registry() { # → rc0=registry 径成；rc1=败（SHIP_REG_WHY 载因由）
+  # ① registry 容器在场（缺席自起——registry:2 首拉一次性成本；
+  #    DELETE_ENABLED 保 manifest GC 径）
+  if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$REG_NAME"; then
+    docker rm -f "$REG_NAME" >/dev/null 2>&1 || true # tolerate: 清残容器尽力
+    docker run -d --name "$REG_NAME" --restart unless-stopped \
+      -e REGISTRY_STORAGE_DELETE_ENABLED=true \
+      -p 127.0.0.1:5000:5000 -v o-registry-data:/var/lib/registry \
+      registry:2 >/dev/null 2>&1 \
+      || { SHIP_REG_WHY="registry 容器起败（registry:2 拉/起）"; return 1; }
+  fi
+  # /v2/ 活性探——起后短暂就绪窗
+  local i ok=0
+  for i in 1 2 3 4 5; do
+    curl -sf --connect-timeout 2 "http://$REG_ADDR/v2/" >/dev/null 2>&1 && { ok=1; break; }
+    sleep 1
+  done
+  [ "$ok" = 1 ] || { SHIP_REG_WHY="registry /v2/ 不可达 $REG_ADDR"; return 1; }
+  # ② tag+push（sha+latest 双 ref 齐运同旧径语义；未变层 push 端按
+  #    digest 跳过零重传——registry 天然层去重）
+  docker tag "$TAG" "$REG_ADDR/$REG_REPO:$SHA" \
+    && docker tag o-core:latest "$REG_ADDR/$REG_REPO:latest" \
+    || { SHIP_REG_WHY="docker tag 败"; return 1; }
+  docker push "$REG_ADDR/$REG_REPO:$SHA" \
+    && docker push "$REG_ADDR/$REG_REPO:latest" \
+    || { SHIP_REG_WHY="docker push 败"; return 1; }
+  stg_mark registry_push ok "repo=$REG_REPO:$SHA"
+  # ③ SG 侧 ssh -R 临时隧道→registry（绑 SG localhost——docker pull
+  #    127.0.0.1 免 insecure-registries 配置）→pull→本地 tag 别名
+  ssh -R "127.0.0.1:$REG_TUN_PORT:127.0.0.1:5000" -N \
+    -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o BatchMode=yes \
+    "$SG" >/dev/null 2>&1 &
+  TUN_PID=$!
+  ok=0
+  for i in 1 2 3 4 5 6 7 8; do
+    ssh "$SG" "timeout 2 bash -c '</dev/tcp/127.0.0.1/$REG_TUN_PORT'" >/dev/null 2>&1 \
+      && { ok=1; break; }
+    sleep 1
+  done
+  if [ "$ok" != 1 ]; then
+    kill "$TUN_PID" 2>/dev/null || true; TUN_PID="" # tolerate: 隧道子壳清场尽力——成败由 return/SHIP_REG_WHY 承载
+    SHIP_REG_WHY="ssh -R 隧道未就绪（SG:$REG_TUN_PORT）"; return 1
+  fi
+  if ssh "$SG" "docker pull 127.0.0.1:$REG_TUN_PORT/$REG_REPO:$SHA \
+      && docker tag 127.0.0.1:$REG_TUN_PORT/$REG_REPO:$SHA o-core:$SHA \
+      && docker tag 127.0.0.1:$REG_TUN_PORT/$REG_REPO:latest o-core:latest"; then
+    stg_mark registry_pull ok "via=tunnel:$REG_TUN_PORT"
+    kill "$TUN_PID" 2>/dev/null || true; TUN_PID="" # tolerate: 隧道子壳清场尽力——成败由 return/SHIP_REG_WHY 承载
+    return 0
+  fi
+  kill "$TUN_PID" 2>/dev/null || true; TUN_PID="" # tolerate: 隧道子壳清场尽力——成败由 return/SHIP_REG_WHY 承载
+  SHIP_REG_WHY="SG docker pull/tag 败"; return 1
+}
+
+ship_legacy() { # O-71070 分段旧船运（registry fallback/显式关闭径）
+  echo "[deploy_image] 船运→SG（save→gzip→传→load 分段，双 ref 齐运）"
+  IMG_TAR="/tmp/o-core-ship-$SHA.tar"; IMG_TGZ="$IMG_TAR.gz"
+  docker save "$TAG" o-core:latest > "$IMG_TAR"
+  stg_mark docker_save ok "tar=$(du -m "$IMG_TAR" 2>/dev/null | cut -f1)MB"
+  gzip -1 "$IMG_TAR" # 产 .tar.gz 并自删 .tar
+  stg_mark compress ok
+  SHIP_BYTES=$(wc -c < "$IMG_TGZ" 2>/dev/null || echo 0)
+  ssh "$SG" "cat > /tmp/o-core-ship-$SHA.tar.gz" < "$IMG_TGZ"
+  stg_mark ssh_transfer ok "bytes=$SHIP_BYTES"
+  ssh "$SG" "gunzip -c /tmp/o-core-ship-$SHA.tar.gz | docker load && rm -f /tmp/o-core-ship-$SHA.tar.gz"
+  stg_mark sg_load ok
+  rm -f "$IMG_TAR" "$IMG_TGZ" 2>/dev/null || true # tolerate: 本地清场尽力——trap 兜底
+  IMG_TAR=""; IMG_TGZ="" # 运讫置空——trap 幂等不再空打 ssh rm
+}
+
+# O-71080 registry 留存窗（尾步尽力件）——manifest 只留本 sha+latest
+# （blob 由 garbage-collect 收无引用件；相邻部署共享层 blob 仍在引用=
+# 去重收益不受损——删 manifest 不删在用 blob）。败不翻部署 rc。
+registry_gc() {
+  docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$REG_NAME" || return 0
+  local tags tag dig keepd
+  tags=$(curl -sf --connect-timeout 3 "http://$REG_ADDR/v2/$REG_REPO/tags/list" 2>/dev/null \
+    | tr ',' '\n' | sed -n 's/.*"\([^"]*\)".*/\1/p' || true) # tolerate: 表列败=空→下行空转
+  keepd=$(curl -sfI --connect-timeout 3 \
+    -H 'Accept: application/vnd.docker.distribution.manifest.v2+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json' \
+    "http://$REG_ADDR/v2/$REG_REPO/manifests/$SHA" 2>/dev/null | tr -d '\r' \
+    | awk 'tolower($1)=="docker-content-digest:"{print $2}')
+  for tag in $tags; do
+    [ "$tag" = "latest" ] && continue
+    [ "$tag" = "$SHA" ] && continue
+    dig=$(curl -sfI --connect-timeout 3 \
+      -H 'Accept: application/vnd.docker.distribution.manifest.v2+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json' \
+      "http://$REG_ADDR/v2/$REG_REPO/manifests/$tag" 2>/dev/null | tr -d '\r' \
+      | awk 'tolower($1)=="docker-content-digest:"{print $2}')
+    [ -n "$dig" ] && [ "$dig" != "$keepd" ] \
+      && curl -sf -X DELETE --connect-timeout 3 "http://$REG_ADDR/v2/$REG_REPO/manifests/$dig" >/dev/null 2>&1 || true # tolerate: 单删败=下件兜底
+  done
+  docker exec "$REG_NAME" garbage-collect -m >/dev/null 2>&1 || true # tolerate: GC 败=blob 残留下轮再收
+}
+
+echo "[deploy_image] 船运→SG（registry 首选/${O_SHIP_VIA_REGISTRY:-1}）"
+if [ "${O_SHIP_VIA_REGISTRY:-1}" = 1 ] && ship_registry; then
+  tmark 船运 ship_done "registry"
+else
+  if [ "${O_SHIP_VIA_REGISTRY:-1}" = 1 ]; then
+    echo "⚠️  [deploy_image] registry 船运败（${SHIP_REG_WHY:-?}）——告警+显式回退分段旧船运（不静默降级）" >&2
+    if [ -x "$OPS_ESC_SH" ]; then
+      "$OPS_ESC_SH" DEPLOY "" "部署" "ship_registry_fallback" \
+        "部署/ship_registry_fallback/$SHA" \
+        "deploy_image $SHA registry 船运败（${SHIP_REG_WHY:-?}）回退 save|gzip|ssh|load 分段旧径——registry 面待修" \
+        >/dev/null 2>&1 || true # tolerate: 升件末环——写败不翻部署 rc
+    fi
+  fi
+  ship_legacy
+  tmark 船运 ship_done "legacy"
+fi
 ssh "$SG" "cd /opt/o && O_CORE_IMAGE=$TAG docker compose -f docker-compose.yml -f docker-compose.sg.yml up -d o-core"
 echo "[deploy_image] 产地尾拍——容器自报镜像："
 ssh "$SG" "docker inspect o-core --format '{{.Config.Image}}'"
@@ -307,6 +420,14 @@ bash scripts/docker_prune.sh \
 bash scripts/deploy_tree_sync.sh \
   || tail_fail "deploy_tree_sync" "源码树同步败（镜像已上，SG synced 树滞版——deploy_watch 下拍 reconcile 自愈，或手动补跑 scripts/deploy_tree_sync.sh）"
 stg_mark local_tail ok "tag_gc+docker_prune+tree_sync" # O-71070：本机保洁+树同步尾步段
+# O-71080 registry 留存窗尾步——manifest 只留本 sha+latest+GC 收无引用
+# blob（registry 容器缺席=skip 如实；败不翻部署 rc）。
+if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$REG_NAME"; then
+  registry_gc
+  stg_mark registry_gc ok
+else
+  stg_mark registry_gc skip "registry 容器缺席"
+fi
 tmark 全程 done
 
 echo "[deploy_image] done→$SG（部署锁 trap 已释）"

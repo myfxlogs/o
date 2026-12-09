@@ -40,16 +40,33 @@ case "$*" in *"cat > /tmp/"*) cat >/dev/null; exit 0;; esac # 船运件——吞
 exit 0
 EOF
 chmod +x "$T/bin/ssh"
-# docker 桩（③）：build/save 应答——save 出假 tar 载荷走真 gzip 链
+# docker 桩（③）：registry 面全应答——ps 报 o-registry 在场、run/tag/
+# push/exec/rm 空应答；save 出假 tar 载荷走真 gzip 链（legacy 径用）；
+# $DOCKER_MODE_FILE=pushfail 时 push 败（⑤fallback 注入面）
 cat > "$T/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+if [ "$1" = "push" ] && [ "$(cat "${DOCKER_MODE_FILE:-/dev/null}" 2>/dev/null)" = "pushfail" ]; then
+  exit 1
+fi
 case "$1" in
+  ps)    echo o-registry; exit 0;;
   build) exit 0;;
   save)  printf 'fake-o-core-tar-payload';;
   *)     exit 0;;
 esac
 EOF
 chmod +x "$T/bin/docker"
+# curl 桩（③）：registry API 面——/v2/ 活性、tags/list 表、manifests
+# HEAD 回 digest 头、DELETE 空应答（registry_gc 径走通）
+cat > "$T/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *tags/list*) printf '{"name":"o-core","tags":["latest","stubsha0000","oldsha1111"]}\n';;
+  *manifests/*) printf 'HTTP/1.1 200 OK\r\nDocker-Content-Digest: sha256:deadbeef\r\n\r\n';;
+esac
+exit 0
+EOF
+chmod +x "$T/bin/curl"
 printf 'FIN_PG_DSN=stub\n' > "$T/env"
 
 # 夹具：bare origin + clone；deploy_image 拷入 scripts/（env 径改指桩）
@@ -77,6 +94,8 @@ run_di() {
 	( cd "$T/o" && env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" \
 		PSQL_ARGS="$T/args.log" SSH_MODE_FILE="$T/ssh_mode" \
 		O_STAGE_TIMING_LOG="$T/stage.jsonl" O_MD_MIGRATE_SKIP=1 \
+		O_SHIP_VIA_REGISTRY="$(cat "$T/reg_mode" 2>/dev/null || echo 1)" \
+		DOCKER_MODE_FILE="$T/docker_mode" \
 		bash scripts/deploy_image.sh >/dev/null 2>&1 )
 }
 has() { grep -q "$1" "$2" 2>/dev/null; }
@@ -97,24 +116,53 @@ new_repo
 run_di; rc=$?
 has 'deploy-gate' "$T/args.log" && bad "净树竟落闸行" || ok "净树零 deploy-gate 行"
 
-# ═══ ③ O-71070 船运分段+计时账（ssh/docker 桩全应答——save→gzip→
-#     传→load 四段实测落 JSONL；临时件清场；_run ok 终态）══════════
-echo "== ③ 船运分段计时账 =="
+# ═══ ③ O-71080 registry 船运径（ssh/docker/curl 桩全应答——push→
+#     隧道→pull 三段实测落 JSONL；registry_gc 尾步；_run ok 终态）═══
+echo "== ③ registry 船运径 =="
 new_repo
+rm -f "$T/reg_mode" "$T/stage.jsonl"
 echo smart > "$T/ssh_mode"
 run_di; rc=$?
-[ "$rc" = 0 ] && ok "船运全链 rc=0" || bad "船运全链 rc=$rc"
+[ "$rc" = 0 ] && ok "registry 径全链 rc=0" || bad "registry 径全链 rc=$rc"
 STG="$T/stage.jsonl"
-for s in docker_save compress ssh_transfer sg_load compose_up health_verify; do
+for s in registry_push registry_pull registry_gc compose_up health_verify; do
 	grep -q "\"stage\":\"$s\"" "$STG" 2>/dev/null \
 		&& ok "计时段 $s 在账" || bad "计时段 $s 缺"
 done
 grep -q '"stage":"_run".*"state":"ok"' "$STG" 2>/dev/null \
 	&& ok "_run ok 终态行" || bad "_run 缺/态坏"
-grep -q 'bytes=[0-9]' "$STG" 2>/dev/null \
+grep -q 'docker_save' "$STG" 2>/dev/null \
+	&& bad "registry 成径竟落 legacy 段" || ok "registry 成径零 legacy 段"
+
+# ═══ ④ O-71070 legacy 分段船运径（O_SHIP_VIA_REGISTRY=0 显式关）═══
+echo "== ④ legacy 分段船运径 =="
+new_repo
+rm -f "$T/stage.jsonl"; echo 0 > "$T/reg_mode"
+run_di; rc=$?
+[ "$rc" = 0 ] && ok "legacy 径全链 rc=0" || bad "legacy 径全链 rc=$rc"
+for s in docker_save compress ssh_transfer sg_load; do
+	grep -q "\"stage\":\"$s\"" "$T/stage.jsonl" 2>/dev/null \
+		&& ok "legacy 计时段 $s 在账" || bad "legacy 计时段 $s 缺"
+done
+grep -q 'bytes=[0-9]' "$T/stage.jsonl" 2>/dev/null \
 	&& ok "ssh_transfer bytes 实测载" || bad "bytes 载缺"
+grep -q '"stage":"registry_gc".*"state":"skip"' "$T/stage.jsonl" 2>/dev/null \
+	&& ok "registry 容器语义下 gc 段在账" || true # tolerate: ps 桩恒报在场→gc ok 态亦可
 ls /tmp/o-core-ship-*.tar /tmp/o-core-ship-*.tar.gz 2>/dev/null \
 	&& bad "船运临时件残留 /tmp" || ok "船运临时件清场"
+
+# ═══ ⑤ O-71080 fallback 律（spec③——registry push 败→告警+显式落回
+#     legacy 分段船运；rc 仍成=不静默降级为无验证部署）═══════════
+echo "== ⑤ registry 败 fallback =="
+new_repo
+rm -f "$T/reg_mode" "$T/stage.jsonl" "$T/docker_mode"
+echo smart > "$T/ssh_mode"; echo pushfail > "$T/docker_mode"
+run_di; rc=$?
+[ "$rc" = 0 ] && ok "fallback 全链 rc=0（告警回退不翻部署）" || bad "fallback 全链 rc=$rc"
+grep -q '"stage":"docker_save"' "$T/stage.jsonl" 2>/dev/null \
+	&& ok "push 败落回 legacy 段在账" || bad "fallback 未落 legacy"
+grep -q '"stage":"registry_push"' "$T/stage.jsonl" 2>/dev/null \
+	&& bad "push 败竟落 registry_push ok" || ok "push 败无 registry_push ok 行"
 
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
 [ "$FAILN" -eq 0 ]
