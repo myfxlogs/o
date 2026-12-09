@@ -121,7 +121,7 @@ func (s *Sensor) deskDeliveredSweep(ctx context.Context) error {
 				return fmt.Errorf("落地簿记面读败: %w", err)
 			}
 		}
-		landed, sawSha := s.ticketLandState(ctx, id, landShas)
+		landed, sawSha, landTip := s.ticketLandState(ctx, id, landShas)
 		if !landed {
 			if sawSha || !s.ticketDeliverable(ctx, id) {
 				continue
@@ -139,7 +139,7 @@ func (s *Sensor) deskDeliveredSweep(ctx context.Context) error {
 			`INSERT INTO ops_event(seat,event,ticket,note)
 			 VALUES($1,'处置','工单',$2)`,
 			"落地件",
-			fmt.Sprintf("工单#%d 销——交付实据销（契形回执/处置@sha 在案+尖为master/部署祖先——desklife全域版）", id)); err != nil {
+			fmt.Sprintf("工单#%d 销——交付实据销（契形回执/处置@sha 在案+尖为master/部署祖先+落地尖=%s——desklife全域版O-71000）", id, landTip)); err != nil {
 			return fmt.Errorf("交付实据销行写败 id=%d: %w", id, err)
 		}
 	}

@@ -1,0 +1,13 @@
+[Unit]
+Description=o-escfile.service 机器升件自动立案环本体（O-70870——审计升件滤网→公池直立/候审面+闭环核查）
+# ConditionPathExists：脚本未并前单元不跑——零空跑失败噪音（canonhit 同先例）。
+ConditionPathExists=/opt/o/scripts/esc_auto_file.sh
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/o
+Environment=PATH=/home/mluser/.local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/bin/bash /opt/o/scripts/esc_auto_file.sh
+NoNewPrivileges=true
+TimeoutStartSec=300
+TimeoutStopSec=30

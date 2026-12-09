@@ -101,7 +101,12 @@ func (s *Sensor) ProbeDeskLandBeat(ctx context.Context) error {
 //
 // 无指纹/无落账=fail-closed 不销（票挂开归唤知验收/巡检——宁留不冤杀）。
 // O-70090 拆 sawSha 返回——无指纹票归非码支判（ticketDeliverable）。
-func (s *Sensor) ticketLandState(ctx context.Context, id int64, landShas map[string]bool) (landed, sawSha bool) {
+// O-71000 拆 landTip 返回——销案行须自载本次采纳的支尖全 sha
+// （审计/1206：泛词「尖为master/部署祖先」不可回放哪一尖哪行落地账）。
+// 字面配对 landTip=票面 sha（即落地件尖=同值）；祖先配对 landTip=
+// 簿记尖（40hex 在案取簿记尖=采纳支尖，非全 sha 退票面 sha——
+// 票面 sha 恒 40hex 由 deskNoteShas 钉死）。
+func (s *Sensor) ticketLandState(ctx context.Context, id int64, landShas map[string]bool) (landed, sawSha bool, landTip string) {
 	rows, err := s.pool.Query(ctx, `SELECT r.note FROM ops_event r
 		WHERE ((r.event ~ '完工|候审|施工收口|工单完工|回执'
 		  OR r.note ~ '^.{0,40}(完工回执|完工推支候审|候审回执|施工收口)'
@@ -110,7 +115,7 @@ func (s *Sensor) ticketLandState(ctx context.Context, id int64, landShas map[str
 		  AND (r.note ~ ('O-'||$1||'([^0-9]|$)') OR r.note ~ ('工单#'||$1||'([^0-9]|$)')
 		    OR r.ticket ~ ('^(O-|工单#)?'||$1||'$')))`, strconv.FormatInt(id, 10))
 	if err != nil {
-		return false, false // 读败 fail-closed 不销
+		return false, false, "" // 读败 fail-closed 不销
 	}
 	defer rows.Close()
 	seen := map[string]bool{}
@@ -134,7 +139,7 @@ func (s *Sensor) ticketLandState(ctx context.Context, id int64, landShas map[str
 			WHERE (l.seat='落地件' AND l.event='落地' AND l.note ~ ('(尖=|尖末=)'||$1||'([^0-9a-f]|$)'))
 			   OR (l.seat='DEPLOY' AND l.event='部署' AND l.note ~ 'rc=0' AND l.note ~ ('o-core:'||$2)))`,
 			sha, sha[:12]).Scan(&ok); err == nil && ok {
-			return true, true
+			return true, true, sha
 		}
 	}
 	// O-70300 祖先配对：字面未中→簿记面 sha 集逐枚祖先证（同 O-70260
@@ -148,10 +153,14 @@ func (s *Sensor) ticketLandState(ctx context.Context, id int64, landShas map[str
 				}
 				ok, err := desklifeAncestorFn(ctx, x, y)
 				if err == nil && ok {
-					return true, true
+					tip := x
+					if len(y) == 40 {
+						tip = y // 簿记尖全 sha 在案=采纳支尖实证，更强锚
+					}
+					return true, true, tip
 				}
 			}
 		}
 	}
-	return false, len(shas) > 0
+	return false, len(shas) > 0, ""
 }
