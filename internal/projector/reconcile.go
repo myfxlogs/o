@@ -63,6 +63,9 @@ func (r *Runner) Reconcile(ctx context.Context, full bool) error {
 	if err := r.projectMacro(ctx); err != nil {
 		return fmt.Errorf("macro diff: %w", err)
 	}
+	if err := r.projectMacroTS(ctx); err != nil {
+		return fmt.Errorf("macro_ts diff: %w", err)
+	}
 	if err := r.syncConfig(ctx); err != nil {
 		return fmt.Errorf("config 副本同步: %w", err)
 	}

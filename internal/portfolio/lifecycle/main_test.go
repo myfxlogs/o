@@ -59,6 +59,7 @@ func TestMain(m *testing.M) {
 			"md_eval_pulse",
 			"md_dcd_product",
 			"md_macro_event",
+			"md_macro_event_ts",
 			"md_mark_index",
 			"md_klines",
 			"md_signal",

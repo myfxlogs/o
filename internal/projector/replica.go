@@ -126,3 +126,66 @@ func (r *Runner) projectMacro(ctx context.Context) error {
 	}
 	return batchExec(ctx, r.sg, uMacro, batch)
 }
+
+// projectMacroTS 宏观精确时刻层全表 diff（O-99585——事件级小表 ~50-800 行，
+// received_ts 不参判=源 upsert 恒刷非内容面；event_ts/语义列全等才算同）。
+func (r *Runner) projectMacroTS(ctx context.Context) error {
+	mdRows, err := r.md.Query(ctx, qMacroTSAll)
+	if err != nil {
+		return fmt.Errorf("macro_ts md: %w", err)
+	}
+	type ev struct {
+		key, kind, title, ccy, impact, sdate, stime, tz, source string
+		ts                                                      *time.Time
+		recv                                                    time.Time
+	}
+	want := map[string]ev{}
+	defer mdRows.Close()
+	for mdRows.Next() {
+		var e ev
+		if err := mdRows.Scan(&e.key, &e.kind, &e.title, &e.ccy, &e.impact,
+			&e.sdate, &e.stime, &e.tz, &e.ts, &e.source, &e.recv); err != nil {
+			return err
+		}
+		want[e.key] = e
+	}
+	if err := mdRows.Err(); err != nil {
+		return err
+	}
+	have := map[string]ev{}
+	sgRows, err := r.sg.Query(ctx, qMacroTSAll)
+	if err != nil {
+		return fmt.Errorf("macro_ts sg: %w", err)
+	}
+	defer sgRows.Close()
+	for sgRows.Next() {
+		var e ev
+		if err := sgRows.Scan(&e.key, &e.kind, &e.title, &e.ccy, &e.impact,
+			&e.sdate, &e.stime, &e.tz, &e.ts, &e.source, &e.recv); err != nil {
+			return err
+		}
+		have[e.key] = e
+	}
+	if err := sgRows.Err(); err != nil {
+		return err
+	}
+	var batch [][]any
+	for k, e := range want {
+		if h, ok := have[k]; !ok || h.kind != e.kind || h.title != e.title ||
+			h.ccy != e.ccy || h.impact != e.impact || h.sdate != e.sdate ||
+			h.stime != e.stime || h.tz != e.tz || h.source != e.source ||
+			!timePtrEq(h.ts, e.ts) {
+			batch = append(batch, []any{e.key, e.kind, e.title, e.ccy, e.impact,
+				e.sdate, e.stime, e.tz, e.ts, e.source, e.recv})
+		}
+	}
+	return batchExec(ctx, r.sg, uMacroTS, batch)
+}
+
+// timePtrEq *time.Time 等值（nil 安全——event_ts 无时刻=NULL 如实判同）。
+func timePtrEq(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
+}

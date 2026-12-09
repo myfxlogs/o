@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 // T-0521 毕业判词桩测——锚①confGate：样本不足 fail-closed/同额稳流 LB>0 放/
@@ -316,5 +317,94 @@ func TestMacroEventGate(t *testing.T) {
 	}
 	if ok, _ := r.macroEventGate(ctx); !ok {
 		t.Fatal("昨日事件应放")
+	}
+}
+
+// macroTSIns 精确层种行 helper（event_ts=nil=未定时行；sdate=FF 原文）。
+func macroTSIns(t *testing.T, ctx context.Context, r *Runner, key string, ets *time.Time, sdate string) {
+	t.Helper()
+	if _, err := r.pool.Exec(ctx, `INSERT INTO md_macro_event_ts
+		(event_key,kind,title,src_date,src_time,src_tz,event_ts,source)
+		VALUES($1,'fomc','FOMC 利率决议',$2,'7:00pm','UTC',$3,'ffcal')`,
+		key, sdate, ets); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// macroTSOutsideTs 造「今日 UTC 且距 now>2h」的 event_ts——覆盖判定要求
+// 事件日=今日 UTC；now+3h 在 21:00Z 后跨日、now-3h 在 03:00Z 前跨日，
+// 按钟点选向保同日（|off|=3h 恒在 ±120min 窗外）。
+func macroTSOutsideTs() time.Time {
+	now := time.Now().UTC()
+	off := 3 * time.Hour
+	if now.Hour() >= 21 {
+		off = -3 * time.Hour
+	}
+	return now.Add(off)
+}
+
+// O-99585 验收锚：精确窗命中拦/窗外完备覆盖放/未定时行与日粒度兜底
+// fail-closed/day| 种子占位不否决精确覆盖。
+func TestMacroEventGatePreciseWindow(t *testing.T) {
+	r, ctx := frictionFixture(t)
+	defer func() {
+		r.pool.Exec(ctx, `DELETE FROM md_macro_event_ts`)
+		r.pool.Exec(ctx, `DELETE FROM md_macro_event`)
+	}()
+	ts := macroTSOutsideTs()
+
+	// ①窗内命中拦——event_ts=now() 恒在 ±120min 内（不判日期）
+	now := time.Now().UTC()
+	macroTSIns(t, ctx, r, "ffcal|t-hit", &now, now.Format("01-02-2006"))
+	if ok, why := r.macroEventGate(ctx); ok || !strings.Contains(why, "精确窗") {
+		t.Fatalf("窗内应拦 got ok=%v why=%s", ok, why)
+	}
+	r.pool.Exec(ctx, `DELETE FROM md_macro_event_ts`)
+
+	// ②边界 ±120min——+119min 拦 / +121min 放（窗外覆盖放行或日粒度
+	// 历空放行殊途同归 ok=true；跨日边缘两径皆放=确定性断言）
+	edgeIn := time.Now().UTC().Add(119 * time.Minute)
+	macroTSIns(t, ctx, r, "ffcal|t-e119", &edgeIn, edgeIn.Format("01-02-2006"))
+	if ok, _ := r.macroEventGate(ctx); ok {
+		t.Fatal("+119min 窗内应拦")
+	}
+	r.pool.Exec(ctx, `DELETE FROM md_macro_event_ts`)
+	edgeOut := time.Now().UTC().Add(121 * time.Minute)
+	macroTSIns(t, ctx, r, "ffcal|t-e121", &edgeOut, edgeOut.Format("01-02-2006"))
+	if ok, _ := r.macroEventGate(ctx); !ok {
+		t.Fatal("+121min 窗外应放")
+	}
+	r.pool.Exec(ctx, `DELETE FROM md_macro_event_ts`)
+
+	// ③窗外+完备覆盖放——事件今日 UTC 在册且距 now 3h；日粒度同日
+	// 在册亦放=精度收窄实证（旧径必拦）
+	macroTSIns(t, ctx, r, "ffcal|t-out", &ts, ts.Format("01-02-2006"))
+	if _, err := r.pool.Exec(ctx, `INSERT INTO md_macro_event(event_date,kind,title,source)
+		VALUES(current_date,'fomc','FOMC','seed')`); err != nil {
+		t.Fatal(err)
+	}
+	if ok, why := r.macroEventGate(ctx); !ok || !strings.Contains(why, "窗外") {
+		t.Fatalf("窗外完备覆盖应放 got ok=%v why=%s", ok, why)
+	}
+
+	// ④未定时行否决——同场景加 event_ts NULL 今日 ffcal 行→退日粒度拦
+	macroTSIns(t, ctx, r, "ffcal|t-untimed",
+		nil, time.Now().UTC().Format("01-02-2006"))
+	if ok, _ := r.macroEventGate(ctx); ok {
+		t.Fatal("未定时行在场应退日粒度拦")
+	}
+	r.pool.Exec(ctx, `DELETE FROM md_macro_event_ts WHERE event_key='ffcal|t-untimed'`)
+
+	// ⑤day| 种子占位不否决——加 day|<今日> NULL 行后仍窗外放
+	macroTSIns(t, ctx, r, "day|"+time.Now().UTC().Format("2006-01-02"),
+		nil, time.Now().UTC().Format("2006-01-02"))
+	if ok, why := r.macroEventGate(ctx); !ok || !strings.Contains(why, "窗外") {
+		t.Fatalf("day| 占位不应否决精确覆盖 got ok=%v why=%s", ok, why)
+	}
+	r.pool.Exec(ctx, `DELETE FROM md_macro_event_ts`)
+
+	// ⑥日粒度兜底原样——清精确层后当日行仍拦（fail-closed 不破）
+	if ok, why := r.macroEventGate(ctx); ok || !strings.Contains(why, "爆点日") {
+		t.Fatalf("日粒度兜底应拦 got ok=%v why=%s", ok, why)
 	}
 }

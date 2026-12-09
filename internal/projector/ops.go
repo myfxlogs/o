@@ -79,7 +79,10 @@ func (r *Runner) sgWake(ctx context.Context, ch string) error {
 		if err := r.refreshSets(ctx); err != nil {
 			return err
 		}
-		return r.projectMacro(ctx) // ~30 行全表 diff——廉价顺带（事件级表无独立写帧）
+		if err := r.projectMacro(ctx); err != nil { // ~30 行全表 diff——廉价顺带（事件级表无独立写帧）
+			return err
+		}
+		return r.projectMacroTS(ctx) // O-99585 精确时刻层同径顺带
 	case "ev_proposal":
 		return r.repairProposalStates(ctx)
 	case "ev_subreq": // T-0412 意图晋级帧（fin_0128 触发器——user_intent 行变即发）

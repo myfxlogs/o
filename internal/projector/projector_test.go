@@ -484,6 +484,54 @@ func TestMacroOverwriteDiff(t *testing.T) {
 	}
 }
 
+// TestMacroTSDiff O-99585 精确时刻层桥面：全表 diff 投影+event_ts
+// 变更覆写+received_ts 不参判（源恒刷非内容面）。
+func TestMacroTSDiff(t *testing.T) {
+	ctx := context.Background()
+	r, md, sg := runner(t)
+	ets := time.Date(2026, 12, 9, 19, 0, 0, 0, time.UTC)
+	if _, err := md.Exec(ctx, `INSERT INTO md_macro_event_ts
+		(event_key,kind,title,ccy,impact,src_date,src_time,src_tz,event_ts,source)
+		VALUES('ffcal|t1','fomc','FOMC 利率决议','USD','High','12-09-2026','7:00pm','UTC',$1,'ffcal'),
+		      ('day|2099-01-01','cpi','CPI 月度发布','','','2099-01-01','','',NULL,'seed')`, ets); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Reconcile(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, sg, "SELECT count(*) FROM md_macro_event_ts WHERE event_key IN ('ffcal|t1','day|2099-01-01')"); n != 2 {
+		t.Fatalf("macro_ts 应投影 2 行: %d", n)
+	}
+	var sgts time.Time
+	if err := sg.QueryRow(ctx, `SELECT event_ts FROM md_macro_event_ts WHERE event_key='ffcal|t1'`).Scan(&sgts); err != nil {
+		t.Fatal(err)
+	}
+	if !sgts.Equal(ets) {
+		t.Fatalf("event_ts 应等值搬运: %v", sgts)
+	}
+	// event_ts 变更=内容面→覆写
+	if _, err := md.Exec(ctx, `UPDATE md_macro_event_ts SET event_ts=$1 WHERE event_key='ffcal|t1'`,
+		ets.Add(30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Reconcile(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := sg.QueryRow(ctx, `SELECT event_ts FROM md_macro_event_ts WHERE event_key='ffcal|t1'`).Scan(&sgts); err != nil {
+		t.Fatal(err)
+	}
+	if !sgts.Equal(ets.Add(30 * time.Minute)) {
+		t.Fatalf("event_ts 变更应覆写: %v", sgts)
+	}
+	// received_ts 源恒刷不参判——SG 侧旧值不阻覆写已在上证；再证幂等零写
+	if err := r.Reconcile(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, sg, "SELECT count(*) FROM md_macro_event_ts WHERE event_key IN ('ffcal|t1','day|2099-01-01')"); n != 2 {
+		t.Fatalf("幂等重对账行数应稳: %d", n)
+	}
+}
+
 // TestGuardSequenceCollision 跨库 id 键空间切序守卫（T-0169 setval 前置——
 // md 新序列撞 SG legacy id=镜像覆写 legacy 行实害）。
 func TestGuardSequenceCollision(t *testing.T) {

@@ -86,6 +86,11 @@ const qEvalByID = `SELECT id,ts,inst_id,template,direction,gross_apr,net_apr,ver
 
 const qMacroAll = `SELECT event_date,kind,title,source FROM md_macro_event ORDER BY event_date`
 
+// O-99585：精确时刻层桥面——事件级小表全量 diff（received_ts 不参判，
+// 源 upsert 恒刷=语义列才是内容面；event_ts NULL=无时刻如实搬）。
+const qMacroTSAll = `SELECT event_key,kind,title,ccy,impact,src_date,src_time,src_tz,event_ts,source,received_ts
+	FROM md_macro_event_ts ORDER BY event_key`
+
 // dualwrite 旁写泵变体（T-0169 对拍期——无谓词全量搬运：SG 旧行为保真，旁写语义）。
 const qTicksDual = `SELECT ts,venue,inst_id,last,bid,ask,vol_24h,recv_ts FROM md_ticks WHERE ts>$1 ORDER BY ts`
 const qMarkIdxDual = `SELECT ts,venue,inst_id,channel,px,recv_ts FROM md_mark_index WHERE ts>$1 ORDER BY ts`
@@ -141,6 +146,13 @@ const uFunding = `INSERT INTO md_funding(ts,venue,inst_id,funding_rate,next_fund
 const uMacro = `INSERT INTO md_macro_event(event_date,kind,title,source)
 	VALUES($1::date,$2,$3,$4)
 	ON CONFLICT (event_date) DO UPDATE SET kind=EXCLUDED.kind,title=EXCLUDED.title,source=EXCLUDED.source`
+
+const uMacroTS = `INSERT INTO md_macro_event_ts(event_key,kind,title,ccy,impact,src_date,src_time,src_tz,event_ts,source,received_ts)
+	VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::timestamptz,$10,$11::timestamptz)
+	ON CONFLICT (event_key) DO UPDATE SET kind=EXCLUDED.kind,title=EXCLUDED.title,
+		ccy=EXCLUDED.ccy,impact=EXCLUDED.impact,src_date=EXCLUDED.src_date,
+		src_time=EXCLUDED.src_time,src_tz=EXCLUDED.src_tz,event_ts=EXCLUDED.event_ts,
+		source=EXCLUDED.source,received_ts=EXCLUDED.received_ts`
 
 const uProposal = `INSERT INTO fin_proposal(id,eval_id,inst_id,direction,net_apr,created_at,hypothesis_ref)
 	VALUES($1,$2,$3,$4,$5::numeric,$6::timestamptz,$7)

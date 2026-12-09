@@ -68,7 +68,7 @@ func New(md, sg *pgxpool.Pool, alert *notify.Alerter, mode string) (*Runner, err
 	// 投影搬运面八桥表须 ⊆ 册 bridge 行（册可超——app_config 第九桥副本走
 	// syncConfig 专径、fin_data_retention 分库独立账不经投影，见 T-0169）。
 	want := map[string]bool{"fin_opp_eval": true, "fin_proposal": true, "md_dcd_product": true,
-		"md_funding": true, "md_macro_event": true, "md_mark_index": true,
+		"md_funding": true, "md_macro_event": true, "md_macro_event_ts": true, "md_mark_index": true,
 		"md_signal": true, "md_ticks": true, "fin_venue_candidate": true,
 		"fin_opp_hypothesis": true, "fin_opp_template": true, "md_eval_pulse": true,
 		"md_regime_fact": true, "md_regime_memo": true,
