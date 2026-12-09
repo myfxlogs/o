@@ -135,24 +135,24 @@ func Enumerate(ctx context.Context, pool *pgxpool.Pool) ([]Cell, error) {
 		}
 	}
 	rows.Close()
-	// ② 提案占用（模板经 eval 归位——无名义贡献仅占格）。
-	prows, err := pool.Query(ctx, `SELECT e.template, p.inst_id, p.direction
+	// ② 提案占用（模板经 eval 归位——无名义贡献仅占格；venue 同源 admitProposals O-71010/canon drill-direction-venue-same-source）。
+	prows, err := pool.Query(ctx, `SELECT e.template, p.inst_id, p.direction, COALESCE(t.venue,'okx')
 		FROM fin_proposal p JOIN fin_opp_eval e ON e.id=p.eval_id
+		LEFT JOIN fin_opp_template t ON t.template=e.template
 		WHERE p.state IN ('fin_proposed','fin_armed')
 		ORDER BY CASE p.state WHEN 'fin_armed' THEN 0 ELSE 1 END, p.id`)
 	if err != nil {
 		return nil, fmt.Errorf("excell 提案占用读败: %w", err)
 	}
 	for prows.Next() {
-		var tmpl, inst, dir string
-		if err := prows.Scan(&tmpl, &inst, &dir); err != nil {
+		var tmpl, inst, dir, venue string
+		if err := prows.Scan(&tmpl, &inst, &dir, &venue); err != nil {
 			prows.Close()
 			return nil, err
 		}
-		vp, d := Normalize(tmpl, "", dir)
+		vp, d := Normalize(tmpl, venue, dir)
 		k := occ{tmpl, vp, d}
-		c := addCell(tmpl, vp, d)
-		_ = c
+		addCell(tmpl, vp, d)
 		if _, ok := reps[k][0]; !ok && len(notions[k]) == 0 {
 			reps[k][0] = inst // 提案-only 格代表 inst（名义位 0=占位键）
 		}
