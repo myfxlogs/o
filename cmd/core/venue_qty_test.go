@@ -29,6 +29,7 @@ func qtyTestPool(t *testing.T) (*pgxpool.Pool, context.Context) {
 		`DELETE FROM fin_execution e WHERE e.inst_id IN ('BTC-USDT','ETH-USDT','OKB-USDT')
 		  AND NOT EXISTS (SELECT 1 FROM fin_order_leg l WHERE l.execution_id=e.id)`,
 		`DELETE FROM md_equity_curve WHERE venue='ledger'`,
+		`DELETE FROM fin_transit_hold WHERE note='t-qty-transit'`,
 	} {
 		if _, err := pool.Exec(ctx, q); err != nil {
 			t.Fatal(err)
@@ -191,5 +192,44 @@ func TestStableQtyNAV(t *testing.T) {
 	got, err = stableQtyNAV(ctx, pool)
 	if err != nil || got != 0 {
 		t.Fatalf("零行 stableQtyNAV=%.4f err=%v 应 0 让位", got, err)
+	}
+}
+
+// TestFoldTransitHold 摆渡在途窗锚（O-71020 验收①——驳回③端到端
+// 补件）：fin_transit_hold 未到期额按 ccy 维回加进向量——venue 侧
+// 已扣+账侧挂账未核销期间同币种对称回加=proxy 序列连续；过期行/
+// pool=nil 让位不虚构。
+func TestFoldTransitHold(t *testing.T) {
+	pool, ctx := qtyTestPool(t)
+	// 摆渡窗实况：venue 读 {USDT:400,BTC:0.005}（BTC 在途 0.005 已扣），
+	// 挂账未到期 USDT 100（另一笔）+BTC 0.005（本笔）→回加后
+	// {USDT:500,BTC:0.01}——与摆渡前 {USDT:500,BTC:0.01} 全等=零假柱。
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_transit_hold(ccy,amt,until,note) VALUES
+		('USDT',100,now()+interval '60 seconds','t-qty-transit'),
+		('BTC',0.005,now()+interval '60 seconds','t-qty-transit'),
+		('ETH',9,now()-interval '1 hour','t-qty-transit')`); err != nil { // 过期行不回加
+		t.Fatal(err)
+	}
+	qty := map[string]float64{"USDT": 400, "BTC": 0.005}
+	if err := foldTransitHold(ctx, pool, qty); err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(qty["USDT"]-500) > 1e-9 || math.Abs(qty["BTC"]-0.01) > 1e-9 {
+		t.Fatalf("在途回加错: qty=%v 应 {USDT:500 BTC:0.01}（过期 ETH 行不得入）", qty)
+	}
+	if _, has := qty["ETH"]; has {
+		t.Fatal("过期挂账行误回加——until>now() 窗语义破")
+	}
+	// proxy 连续性：回加后向量×成本表→proxy 与摆渡前全等。
+	cost := map[string]spotCost{"BTC": {avg: 50000, covered: 0.02}}
+	pre := qtyProxyOf(map[string]float64{"USDT": 500, "BTC": 0.01}, cost)
+	post := qtyProxyOf(qty, cost)
+	if math.Abs(pre-post) > 1e-9 {
+		t.Fatalf("摆渡窗 proxy 假柱: pre=%.4f post=%.4f（应全等）", pre, post)
+	}
+	// pool=nil 让位——无账面宿主不虚构回加。
+	qty2 := map[string]float64{"USDT": 1}
+	if err := foldTransitHold(ctx, nil, qty2); err != nil || qty2["USDT"] != 1 {
+		t.Fatalf("pool=nil 让位破: qty=%v err=%v", qty2, err)
 	}
 }
