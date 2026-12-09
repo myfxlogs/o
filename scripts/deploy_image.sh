@@ -24,12 +24,26 @@ set -euo pipefail
 SG="${O_SG_HOST:-root@192.229.85.35}"
 LOCK_DIR=/opt/o/.deploy-lock
 cd "$(dirname "$0")/.."
+# O-71070 分段计时账——stage_timing.sh 源入；缺席=空桩降级不翻主径。
+if [ -f scripts/stage_timing.sh ]; then . scripts/stage_timing.sh; else stg_begin(){ :;}; stg_mark(){ :;}; stg_end(){ :;}; fi
+stg_begin deploy_image "${O_STAGE_TICKET:-}" "" # O_STAGE_TICKET=landpipe 传票号——deploy 内段可归票
 die() { echo "❌ [deploy_image] $1" >&2; exit 1; }
 
 # O-70730 计时分解面——各段耗时随行落 deploy.log（业主令「计时分解
 # 进收口行不许猜」：本件自此每部署自带分段实测，收口引日志不引估）。
 T0=$(date +%s)
-tmark() { echo "[deploy_image] ⏱ $1（累计 $(( $(date +%s) - T0 ))s）"; }
+# O-71070：tmark 双写——stdout 累计行照旧 + stg_mark 段界行落 JSONL
+# 账（$2=机读段名缺省=$1 中文标签；段时=自上段界至今）。
+tmark() { echo "[deploy_image] ⏱ $1（累计 $(( $(date +%s) - T0 ))s）"; stg_mark "${2:-$1}" ok; }
+
+# O-71070 船运行段临时件清场——本地 tar/tgz+SG 侧半成品（败径 EXIT
+# trap 兜底；成径 ship 段自清后置空=trap 幂等空打）。尽力不翻 rc。
+ship_tmp_cleanup() {
+  rm -f "${IMG_TAR:-}" "${IMG_TGZ:-}" 2>/dev/null || true # tolerate: 清场尽力——残件=/tmp 代谢兜底
+  [ -n "${IMG_TGZ:-}" ] && ssh -o ConnectTimeout=10 -o BatchMode=yes "$SG" \
+    "rm -f /tmp/o-core-ship-${SHA:-?}.tar.gz" >/dev/null 2>&1 || true # tolerate: SG 不可达/无件=静默
+  return 0
+}
 
 # 镜像面谱系证空判归 scripts/image_face_lib.sh（O-70730 抽库——
 # deploy_watch 滞差判同源共用，防双写漂；arm_faces_lib 同例）。
@@ -100,9 +114,11 @@ deploy_event() {
       >/dev/null 2>&1 \
       || echo "[deploy_image] ops_event 部署事件落簿败（管道完结线缺本拍，不影响部署 rc=$rc）" >&2
   fi
+  # O-71070：_run 终态行——EXIT trap 唯一收口径（闸拒/败/成/clean-skip 全覆盖）
+  stg_end "$([ "$rc" = 0 ] && echo ok || echo fail)" "rc=$rc image=${img:-?}"
 }
 LOCK_HELD=0
-trap 'deploy_event $?; release_lock' EXIT
+trap 'deploy_event $?; release_lock; ship_tmp_cleanup' EXIT
 
 # ── ① 出处闸 ────────────────────────────────────────────────
 DIRTY=$(git status --porcelain 2>/dev/null | head -8 | tr '\n' ';' | cut -c1-240)
@@ -126,8 +142,8 @@ SHA=$(git rev-parse --short=12 HEAD)
 TAG="o-core:$SHA"
 SEAT="${O_DEPLOY_SEAT:-$(whoami)}@$(hostname -s 2>/dev/null || hostname)"
 TOKEN="$SEAT-$$-$(date +%s)"
-tmark 出处闸
-tmark 证空判前
+tmark 出处闸 gate
+tmark 证空判前 face_check_pre
 
 # ── ②' 镜像面谱系证空闸（O-70730 部署分级根修——判式归
 # image_face_lib 与 deploy_watch 滞差判同源）：diff DEPLOYED..HEAD
@@ -139,7 +155,7 @@ tmark 证空判前
 DEPLOYED=$(deployed_core_sha "$(grep '^FIN_PG_DSN=' /opt/o-research/env 2>/dev/null | cut -d= -f2- | tr -d '"')")
 if [ -n "$DEPLOYED" ] && image_face_clean "$DEPLOYED"; then
   DEPLOY_IMAGE_TAG="clean-skip"
-  tmark 证空判
+  tmark 证空判 face_check
   DSN_CLEAN=$(grep '^FIN_PG_DSN=' /opt/o-research/env 2>/dev/null | cut -d= -f2- | tr -d '"')
   if [ -n "$DSN_CLEAN" ]; then
     timeout 15 psql "$DSN_CLEAN" -Atc \
@@ -151,11 +167,11 @@ if [ -n "$DEPLOYED" ] && image_face_clean "$DEPLOYED"; then
   # 本拍顺手幂等（水位在案=零 rsync 秒级）。
   bash scripts/deploy_tree_sync.sh \
     || tail_fail "deploy_tree_sync" "谱系证空径 tree_sync 败（deploy_watch 下拍 reconcile 自愈）"
-  tmark clean-skip完
+  tmark clean-skip完 clean_skip_done
   echo "[deploy_image] 谱系证空——镜像面零重建 sha=$SHA base=${DEPLOYED:0:12}（build/船运/swap/健康闸全跳），tree_sync+水位落"
   exit 0
 fi
-tmark 证空判
+tmark 证空判 face_check
 
 # ── ② SG 部署锁 ─────────────────────────────────────────────
 if ssh "$SG" "mkdir $LOCK_DIR" 2>/dev/null; then
@@ -174,18 +190,34 @@ else
 fi
 ssh "$SG" "printf 'seat=%s\nsha=%s\nts=%s\ntoken=%s\n' '$SEAT' '$SHA' \"\$(date -Is)\" '$TOKEN' > $LOCK_DIR/holder"
 echo "[deploy_image] 锁持 $LOCK_DIR holder=$SEAT sha=$SHA"
-tmark 锁
+tmark 锁 sg_lock
 
 # ── ③ SHA tag 留痕 ──────────────────────────────────────────
 echo "[deploy_image] 本机构建 $TAG（+latest 同层别名）"
 docker build -q -f Dockerfile.core -t "$TAG" -t o-core:latest .
-tmark build
-echo "[deploy_image] 船运→SG（gzip 流，双 ref 齐运）"
-docker save "$TAG" o-core:latest | gzip -1 | ssh "$SG" 'gunzip | docker load'
-tmark 船运
+tmark build docker_build
+# O-71070 分段计时——船运拆四段实测（save→压缩→传输→SG装载）：原
+# save|gzip|ssh|load 单管道段间不可分；落本地临时件换可测+字节账
+# （传输 bytes=wc -c 实测——O-71080 registry 船运对拍基线件）。
+# 败径 EXIT trap ship_tmp_cleanup 收本地+SG 半成品；成径自清置空。
+echo "[deploy_image] 船运→SG（save→gzip→传→load 分段，双 ref 齐运）"
+IMG_TAR="/tmp/o-core-ship-$SHA.tar"; IMG_TGZ="$IMG_TAR.gz"
+docker save "$TAG" o-core:latest > "$IMG_TAR"
+stg_mark docker_save ok "tar=$(du -m "$IMG_TAR" 2>/dev/null | cut -f1)MB"
+gzip -1 "$IMG_TAR" # 产 .tar.gz 并自删 .tar
+stg_mark compress ok
+SHIP_BYTES=$(wc -c < "$IMG_TGZ" 2>/dev/null || echo 0)
+ssh "$SG" "cat > /tmp/o-core-ship-$SHA.tar.gz" < "$IMG_TGZ"
+stg_mark ssh_transfer ok "bytes=$SHIP_BYTES"
+ssh "$SG" "gunzip -c /tmp/o-core-ship-$SHA.tar.gz | docker load && rm -f /tmp/o-core-ship-$SHA.tar.gz"
+stg_mark sg_load ok
+rm -f "$IMG_TAR" "$IMG_TGZ" 2>/dev/null || true # tolerate: 本地清场尽力——trap 兜底
+IMG_TAR=""; IMG_TGZ="" # 运讫置空——trap 幂等不再空打 ssh rm
+tmark 船运 ship_done
 ssh "$SG" "cd /opt/o && O_CORE_IMAGE=$TAG docker compose -f docker-compose.yml -f docker-compose.sg.yml up -d o-core"
 echo "[deploy_image] 产地尾拍——容器自报镜像："
 ssh "$SG" "docker inspect o-core --format '{{.Config.Image}}'"
+stg_mark compose_up ok # O-71070：compose up+产地尾拍段（健康闸前的换件步）
 
 # 健康闸：等 compose healthcheck 转 healthy（验收锚——部署后 o-core 健康，
 # 不绿禁收工；none=无 healthcheck 定义按过）。
@@ -196,7 +228,7 @@ for i in $(seq 1 18); do
   sleep 5
 done
 echo "[deploy_image] o-core 健康态=$st"
-tmark 健康闸
+tmark 健康闸 health_verify
 
 # 健康闸=部署主体成锚（工单#17818）：此后皆尾步——败记 TAIL_FAIL+升件，
 # 不翻 rc；deployed-sha 账只认 rc=0 部署行，尾步欠账走升件面追。
@@ -207,6 +239,7 @@ ssh "$SG" 'docker image prune -f --filter "until=72h" && echo "[deploy_image] pr
 # =镜像单调堆（2026-11-10 实证 43 枚 4.6G,+3G/高峰日）。同策近5+latest。
 ssh "$SG" 'bash /opt/o/scripts/image_tag_gc.sh' \
   || tail_fail "sg_tag_gc" "ssh image_tag_gc 败（tag 残留下轮再收）" # 保洁尽力件——败记尾步升件，部署成败不绑保洁
+stg_mark sg_tail ok "image_prune+tag_gc" # O-71070：SG 侧保洁尾步段
 
 # ── ⑤ OCI PG-md 迁移随窗步（T-0336）──────────────────────────
 # 病灶（T-0333 红②③在案）：本径原只船 SG o-core——PG-md 迁移从不随窗，
@@ -248,6 +281,7 @@ else
   source scripts/oci_ssh_route.sh "$MD_HOST" # OCI 路由自愈(直连死→SG跳板)
   pg_md_tail || tail_fail "pg_md_migrate" "OCI PG-md 迁移/水位断言败（欠账由升件面追）"
 fi
+stg_mark md_migrate "$([ "${O_MD_MIGRATE_SKIP:-0}" = 1 ] && echo skip || echo ok)" # O-71070：PG-md 随窗段（tail_fail 败不翻态——欠账在 TAIL_FAIL/升件面）
 
 # ── ⑥ 本机构建面 tag 保留窗（T-0466 件②）────────────────────
 # 一 commit 一 tag 永不删=镜像堆单调增长病灶（66 tag≈5G 实证）；
@@ -272,6 +306,7 @@ bash scripts/docker_prune.sh \
 # deploy_image 的应急径才实跑同步。尾步——败升件不翻部署结果。
 bash scripts/deploy_tree_sync.sh \
   || tail_fail "deploy_tree_sync" "源码树同步败（镜像已上，SG synced 树滞版——deploy_watch 下拍 reconcile 自愈，或手动补跑 scripts/deploy_tree_sync.sh）"
-tmark 全程
+stg_mark local_tail ok "tag_gc+docker_prune+tree_sync" # O-71070：本机保洁+树同步尾步段
+tmark 全程 done
 
 echo "[deploy_image] done→$SG（部署锁 trap 已释）"

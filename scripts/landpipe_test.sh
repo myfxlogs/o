@@ -166,6 +166,7 @@ run_lp() { # → 全链 env 注入跑 landpipe（参数=$1票 $2sha 余参直通
 	O_LP_CHECK_ALL="bash $T/bin/checkall_stub.sh" \
 	O_LP_PUSH="bash scripts/lp_push_stub.sh" O_LP_WT="$T/lpwt" \
 	O_LP_LOCK="$T/lp-${LP_TICKET:-x}.lock" O_LP_RESULT_DIR="$T/res" \
+	O_STAGE_TIMING_LOG="$T/stage_timing.jsonl" \
 	O_LP_DEPLOY="bash scripts/lp_deploy_stub.sh" \
 	O_LP_SG="stub@sg" O_LP_SSH="$T/bin/ssh_stub.sh" \
 	O_LP_FETCH="${LP_FETCH_CMD:-}" \
