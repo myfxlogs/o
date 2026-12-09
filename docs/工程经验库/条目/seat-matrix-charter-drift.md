@@ -6,7 +6,7 @@ kind: pitfall
 risk: medium
 status: verified
 keywords: [seat_ticket, 编制令, 权限矩阵, CTO, COS, 身份伪装, opstool]
-scope: [tools/opstool/seat_ticket.sh, tools/opstool/ticket_dispatch.sh, tools/opstool/seat_send.sh, tools/opstool/ticket_nudge_watch.sh]
+scope: [tools/opstool/seat_ticket.sh, tools/opstool/ticket_dispatch.sh, tools/opstool/seat_send.sh, tools/opstool/ticket_nudge_watch.sh, tools/opstool/cos_scan.sh]
 source: 工单O-99329——总工办编制修正案派票/废票签字归CTO，但opstool仍写死COS：dispatch仅COS、矩阵无CTO、send白名单无CTO，CTO只能冒用COS=明文禁止的身份伪装
 ---
 
@@ -43,3 +43,13 @@ source: 工单O-99329——总工办编制修正案派票/废票签字归CTO，�
 - seat_send 白名单 +CTO；nudge dispatched who COS→CTO；
 - 桩测三件补齐：send CTO 放行/矩阵 CTO 放行+越权拒/dispatch
   非CTO拒+CTO正径。
+
+## 复发面（O-99610，2026-12-10）
+
+`cos_scan.sh` deployed<24h 聚合件标题仍写「待 COS 终检 N票」——
+终检权属编制令已归 CTO（工程终检）/COS（仅资金风险裁决），
+通知口径未同步=同坑复发。判式「通知路由同属权限面」实证命中：
+修法=triage CSV 三分类（cos_required→P0升COS / cto_final·未列→
+P1归CTO / noise_closed 出队），标题改「待 CTO 分类终检」+三类
+计数入快照。**grep 同步面教训**：编制令落地后应全仓扫
+「COS 终检/待 COS/谁终检」类口径词，不只扫权限函数。
