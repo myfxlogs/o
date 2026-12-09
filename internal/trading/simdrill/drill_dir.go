@@ -62,7 +62,10 @@ func (d *Drill) runDirDrill(ctx context.Context, res Result, inst, templateRef s
 	dec := d.Gate.Check(ctx, risk.Intent{StrategyRef: drillStrat, Venue: "okx", InstID: inst,
 		Legs: []string{direction}, NotionalUSD: notional, Leverage: 1, Kind: "open"})
 	if !dec.Allow {
-		return res, fmt.Errorf("演习开仓被闸拒（%s）——判据/config 缺 fail-closed", dec.Reason)
+		// O-97417：闸拒落 verdict=fail 凭据（matrix 同事件语义——非机械败）。
+		res.Verdict = "fail"
+		res.Detail = "演习开仓被闸拒（" + dec.Reason + "）"
+		return d.writeDrill(ctx, res)
 	}
 	openExecID, err := runner.ExecuteDir(ctx, execution.Intent{DecisionID: dec.DecisionID,
 		StrategyRef: drillStrat, InstID: inst, NotionalUSD: notional,

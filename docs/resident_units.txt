@@ -62,6 +62,7 @@ o-overwatch|oci单元|6h|dev(models)|外监工哨拍壳——→tools/overwatch�
 o-pipewatchdog|oci单元|1min|dev(models)|pipewatch运行面reconcile拍壳——→scripts/pipewatch_reconcile.sh runtime/unit/gen/show/stale五面收敛（O-70160，旧黑箱pipeup/watchdog退役）
 o-research-dispatch|oci单元|15min|dev(models)|研究机触发拍壳——→scripts/cognition/dispatch_research.sh五触发唤研究席会话
 o-unit-watch|oci单元|5min|dev(models)|建制单元本机查件拍壳——→scripts/unit_watch.sh systemctl实查差分落账
+o-vcscreen|oci单元|6h|dev(models)|venue_inst_new机筛环拍壳——→scripts/venue_screen.sh OKX ticker实测流动性/波动→处置销账+survivor费算草稿+研究席投递（工单O-70890）
 o-wakebus|oci单元|常驻(事件驱ev_work+漏唤timer兜底)|dev(models)|工作面唤醒总线——LISTEN ev_work攒批窗→按行(event,note)路由踹o-*-dispatch/o-land-queue单元，派发器幂等自闸（工单O-32300，tools/wakebus+deploy/o-wakebus.service）
 #
 # ── 定时脚本 payload（13 件——deploy oneshot ExecStart scripts/*.sh）──
@@ -77,4 +78,5 @@ scripts/ops_relay.sh|定时脚本|15min/1min|dev(models)|RSI摆渡本体——�
 scripts/unit_watch.sh|定时脚本|5min|dev(models)|建制单元查件本体——ops.unit_registry期望×systemctl实查差分落账+beat覆写（o-unit-watch.service ExecStart）
 scripts/pipewatch_reconcile.sh|定时脚本|1min|dev(models)|pipewatch运行面reconcile本体——artifact/unit/gen/show/stale五面收敛+簿记（o-pipewatchdog.service ExecStart）
 scripts/canon_hit_stat.sh|定时脚本|周级|dev(models)|canon消费闸统计本体——双库条目×canon消费回执+git隐式引用三径命中聚合→量表行+零命中30d清单JSON+环比升件（o-canonhit.service ExecStart，O-70790 观测先行不硬闸）
+scripts/venue_screen.sh|定时脚本|6h|dev(models)|venue_inst_new机筛环本体——ops_esc_pending已知类新品帧×OKX tickers实测→下架/零成交/锚定(<1%range)/流动性不足(<$100k)处置销账(研究席·源普查径),survivor留pending+机筛注费算草稿+研究席desk票投递(在队不重复)+积压>50升件+量表闸（o-vcscreen.service ExecStart，O-70890；本体venue_screen.py同目录）
 scripts/esc_auto_file.sh|定时脚本|10min|dev(models)|机器升件自动立案环本体——ops_esc_pending审计格式升件→P1公池直立/P2P3候审面/尸斑豁免/幂等去重(dedup键=esc_scope+首位置文件)/防洪≤3/机立案票deployed闭环核查打回（o-escfile.service ExecStart，O-70870；本体esc_auto_file.py同目录）

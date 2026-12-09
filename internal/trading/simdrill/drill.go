@@ -209,7 +209,12 @@ func (d *Drill) leggedDrill(ctx context.Context, res Result, inst string, notion
 	dec := d.Gate.Check(ctx, risk.Intent{StrategyRef: drillStrat, Venue: "okx", InstID: inst,
 		Legs: gateLegs, NotionalUSD: notional, Leverage: 1, Kind: "open"})
 	if !dec.Allow {
-		return res, fmt.Errorf("演习开仓被闸拒（%s）——判据/config 缺 fail-closed", dec.Reason)
+		// O-97417：闸拒=策略/环境事实非机械败——matrix_exec.go 同事件语义
+		// 对齐：verdict=fail 凭据照落（detail 载拒词，毕业闸 fail-closed 消费；
+		// 升件抑音同 matrix 闸活性拒律），不再 error 空转无凭据。
+		res.Verdict = "fail"
+		res.Detail = "演习开仓被闸拒（" + dec.Reason + "）"
+		return d.writeDrill(ctx, res)
 	}
 	openExecID, err := runner.Execute(ctx, execution.Intent{DecisionID: dec.DecisionID,
 		StrategyRef: drillStrat, InstID: inst, NotionalUSD: notional, Legs: legs})
