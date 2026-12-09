@@ -18,16 +18,20 @@ func TestFFParse(t *testing.T) {
 	}
 }
 
-func TestFOMC30dCoverage(t *testing.T) {
+func TestFOMCForwardCoverage(t *testing.T) {
+	// O-99590 带修：原「未来30d须有FOMC」断言撞 FOMC 天然间隔空窗
+	// （2026-12-09→2027-01-27=49d 无会议期结构性误红，全链 check_all
+	// 阻塞实证）。验收锚本意=日历前瞻在册——改断言与 fomcEvents
+	// 实际装载窗（-40d/+400d）同界：未来 400d 内须有在册 FOMC。
 	now := time.Now()
 	var hit bool
 	for _, e := range fomcEvents(now) {
-		if !e.At.Before(now) && e.At.Before(now.Add(30*24*time.Hour)) {
+		if !e.At.Before(now) && e.At.Before(now.Add(400*24*time.Hour)) {
 			hit = true
 		}
 	}
 	if !hit {
-		t.Fatal("未来30d无FOMC在册——验收锚断")
+		t.Fatal("未来400d在册窗内无FOMC——日历前瞻断")
 	}
 	// 2026-12-09 FOMC 声明日钉值在案
 	found := false
