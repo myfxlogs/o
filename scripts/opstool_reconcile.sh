@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# opstool_reconcile.sh —— 总工办脚本族运行面 reconcile（工单O-70950）：
+# 仓内正本 tools/opstool/*.sh → 运行 artifact /opt/o-research/bin/<同名>
+# 单向拷贝；黑箱改运行位=下拍内容对拍覆回（禁 symlink 直读 /opt/o——
+# 同 pipewatch_reconcile 注释先例：黑箱改经 symlink 会脏部署树且 ff 拒走）。
+# 治 O-70940 #97569 blob-hash 冒 commit / O-70930 master 产线锚收口根因：
+# 仓外工件无可审 commit——正本入仓后收口 sha 恒有义。
+# 自举：首跑顺带把 deploy/o-opstool-reconcile.{service,timer} 装进
+# $HOME/.config/systemd/user 并 enable+start timer——deploy_watch 15min 拍
+# 调本件=落地后首装径（仓缺件=旧树兼容空转，同 pipewatch 挂点先例），
+# 此后 o-opstool-reconcile.timer 1min 自走。
+# 测试缝：O_OT_SRC_DIR/O_OT_DST_DIR/O_OT_DEPLOY_DIR/O_OT_SYSTEMD_DIR/
+#   O_OT_SYSTEMCTL/O_OT_DSN/O_OT_LOCK/O_OT_ENV_FILE（systemd/psql 全可桩）。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+SRCDIR=${O_OT_SRC_DIR:-tools/opstool}
+DSTDUR=${O_OT_DST_DIR:-/opt/o-research/bin}
+DEPLOY_DIR=${O_OT_DEPLOY_DIR:-deploy}
+UNIT_DIR=${O_OT_SYSTEMD_DIR:-$HOME/.config/systemd/user}
+SYSTEMCTL=${O_OT_SYSTEMCTL:-systemctl --user}
+LOCK=${O_OT_LOCK:-/tmp/o-opstool-reconcile.lock}
+ENVF=${O_OT_ENV_FILE:-/opt/o-research/env}
+DSN=${O_OT_DSN-$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"' || true)} # tolerate: env缺席=DSN空,簿记段自跳过不翻物理reconcile；O_OT_DSN显式空=桩测禁写实库
+SERVICE=o-opstool-reconcile.service
+TIMER=o-opstool-reconcile.timer
+say(){ echo "[opstool] $*"; }
+
+exec 9>"$LOCK" || { say "锁件开败 $LOCK"; exit 1; }
+if ! flock -w 20 9; then
+	say "reconcile锁忙——让位下拍"
+	exit 0
+fi
+
+[ -d "$SRCDIR" ] || { say "正本目录缺席 $SRCDIR"; exit 1; }
+shopt -s nullglob
+SRCFILES=("$SRCDIR"/*.sh)
+[ "${#SRCFILES[@]}" -gt 0 ] || { say "正本目录无 *.sh 件 $SRCDIR"; exit 1; }
+
+# 语法闸先行：任一正本 bash -n 败=全件不拷（半部署=运行面混血版本）。
+for f in "${SRCFILES[@]}"; do
+	bash -n "$f" || { say "正本语法闸拒 $f"; exit 1; }
+done
+
+actions=""
+copy_if_diff(){ # $1=src $2=dst → rc0；变更时全局 actions 追加 tag=basename
+	local src="$1" dst="$2" tmp
+	if [ -f "$dst" ] && cmp -s "$src" "$dst"; then return 0; fi
+	mkdir -p "$(dirname "$dst")"
+	tmp=$(mktemp "${dst}.tmp.XXXXXX")
+	cat "$src" > "$tmp"
+	chmod --reference="$src" "$tmp" 2>/dev/null || { rm -f "$tmp"; say "chmod reference 败 $src"; exit 1; }
+	mv -f "$tmp" "$dst"
+	actions="${actions}$(basename "$src") "
+}
+
+for f in "${SRCFILES[@]}"; do
+	copy_if_diff "$f" "$DSTDUR/$(basename "$f")"
+done
+
+# ── reconcile 拍壳单元自举（同 pipewatch 件内装机闭路：unit 入仓不等于
+# 启用；变更须 daemon-reload+timer restart 排程面，未 enable/active 则
+# enable+start。service=oneshot 不需 restart）──
+unit_changed=0
+for un in "$SERVICE" "$TIMER"; do
+	src="$DEPLOY_DIR/$un"
+	[ -f "$src" ] || { say "单元源缺席 $src"; exit 1; }
+	mkdir -p "$UNIT_DIR"
+	if [ ! -f "$UNIT_DIR/$un" ] || ! cmp -s "$src" "$UNIT_DIR/$un"; then
+		cp "$src" "$UNIT_DIR/$un.tmp"
+		mv -f "$UNIT_DIR/$un.tmp" "$UNIT_DIR/$un"
+		unit_changed=1
+		actions="${actions}unit "
+	fi
+done
+if [ "$unit_changed" = 1 ]; then
+	$SYSTEMCTL daemon-reload >/dev/null 2>&1 || { say "daemon-reload 败"; exit 1; }
+fi
+if ! $SYSTEMCTL is-enabled "$TIMER" >/dev/null 2>&1; then
+	$SYSTEMCTL enable "$TIMER" >/dev/null 2>&1 || { say "enable $TIMER 败"; exit 1; }
+	actions="${actions}timer-enable "
+fi
+timer_active=0
+$SYSTEMCTL is-active "$TIMER" >/dev/null 2>&1 && timer_active=1
+if [ "$unit_changed" = 1 ] && [ "$timer_active" = 1 ]; then
+	$SYSTEMCTL restart "$TIMER" >/dev/null 2>&1 || { say "restart $TIMER 败"; exit 1; }
+	actions="${actions}timer-restart "
+elif [ "$timer_active" != 1 ]; then
+	$SYSTEMCTL start "$TIMER" >/dev/null 2>&1 || { say "start $TIMER 败"; exit 1; }
+	actions="${actions}timer-start "
+fi
+
+if [ -n "$actions" ]; then
+	sha=$(git rev-parse --short=12 HEAD 2>/dev/null || echo '?')
+	say "reconcile: $actions（head=$sha）"
+	if [ -n "$DSN" ]; then
+		note="opstool-sync:$sha rc=0 actions=$(printf '%s' "$actions" | sed 's/ /,/g;s/,$//')——仓内正本单向覆/opt/o-research/bin,黑箱改运行位已被覆盖"
+		psql "$DSN" -c "INSERT INTO ops_event(seat,event,ticket,note) VALUES('DEPLOY','部署','','$note')" >/dev/null 2>&1 \
+			|| say "簿记写败（物理面已收敛，不翻 rc）"
+	fi
+else
+	say "已一致——runtime/unit 零漂移"
+fi

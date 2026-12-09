@@ -316,6 +316,16 @@ if [ -f scripts/pipewatch_reconcile.sh ]; then
 		esc "deploy_pipewatch_sync_fail" "部署/deploy_pipewatch_sync_fail: pipewatch reconcile rc=$PWRC（master=$SHORT）尾=$(echo "$PWOUT" | tail -2 | tr '\n' ' ' | utf8_clip 160)——监控运行面未按仓内正本收敛，归唤知会话查 systemd/tmux/拷贝径"
 	fi
 fi
+# ── 工单O-70950 总工办脚本族运行面 reconcile（与 pipewatch 同位：master
+# 收敛后、镜像面各早退判前——仓缺件=旧树兼容空转；首跑自举装
+# o-opstool-reconcile.timer，此后 1min 拍自走，黑箱改运行位下拍覆回）──
+if [ -f scripts/opstool_reconcile.sh ]; then
+	OTOUT=$(bash scripts/opstool_reconcile.sh 2>&1); OTRC=$?
+	echo "$OTOUT" | tail -2 | while read -r l; do say "$l"; done
+	if [ $OTRC -ne 0 ]; then
+		esc "deploy_opstool_sync_fail" "部署/deploy_opstool_sync_fail: opstool reconcile rc=$OTRC（master=$SHORT）尾=$(echo "$OTOUT" | tail -2 | tr '\n' ' ' | utf8_clip 160)——总工办脚本运行面未按仓内正本收敛，归唤知会话查 systemd/拷贝径"
+	fi
+fi
 # ── 工单#25903 脏树连拍升件（拒部 esc_row 与滞差探并行不替）：deploy-gate
 # 脏树拒* 行 45min(3拍窗)≥2→deploy_blocked 载 stray——连拍阈防瞬时脏
 # （单拍即升被否）；行计数唤起面无关，每拍必经段置（早退径全覆）。
