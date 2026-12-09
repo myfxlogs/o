@@ -10,13 +10,13 @@ LIVE=""
 while IFS= read -r line; do
 	file=${line%%:*}; rest=${line#*:}; text=${rest#*:}
 	case "$file" in
-		scripts/cognition/breaker_heal.sh|scripts/cognition/breaker_heal_test.sh) continue ;;
+		scripts/cognition/breaker_heal.sh|scripts/cognition/breaker_heal_test.sh|scripts/audit/asserts/budget-healer-live-caller.sh) continue ;;
 	esac
 	trim=$(printf '%s' "$text" | sed 's/^[[:space:]]*//')
 	case "$trim" in \#*|'') continue ;; esac
 	LIVE="$LIVE$line
 "
-done < <(git grep -n 'breaker_heal\.sh' -- '*.sh' '*.service' 2>/dev/null || true)
+done < <(git grep -n 'breaker_heal\.sh' -- '*.sh' '*.service' 2>/dev/null)
 if [ -z "$LIVE" ]; then
 	echo "assert RED: breaker_heal.sh 零非注释活调用点——dispatch.sh 除编后预算日界自愈/cognition_daily 成孤儿；budget_gate 仍宣称自愈在案但无任何现役拍壳执行"
 	exit 1
