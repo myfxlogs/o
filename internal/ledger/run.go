@@ -27,6 +27,10 @@ type Runner struct {
 	// O-36964：同读面附分量集（VenueParts——人话段「App实存分量相加」
 	// 原料，零扩 API 面；nil/缺键=分量读面缺白话段降级不虚构）。
 	bal func(ctx context.Context) (map[[2]string]float64, VenueParts, error)
+	// okxVerify okx 交易户 REST 余额兜底取证件（O-97743——WS 部分推送
+	// 帧缺席币种=证据不足非真零；ccy→cashBal+stgyEq 原生量；
+	// nil=不兜底照旧判）。
+	okxVerify func(ctx context.Context) (map[string]float64, error)
 	// earnings savings 累计收益读件（T-0055 利息入账源）。
 	earnings func(ctx context.Context) (map[string]float64, error)
 	pool     *pgxpool.Pool
@@ -60,6 +64,14 @@ func (r *Runner) WithEarnEarnings(fn func(ctx context.Context) (map[string]float
 // 第二返参=同读面分量集 O-36964 人话段原料，可返 nil）。
 func (r *Runner) WithBalances(fn func(ctx context.Context) (map[[2]string]float64, VenueParts, error)) *Runner {
 	r.bal = fn
+	return r
+}
+
+// WithOKXBalanceVerify 挂 okx 交易户 REST 余额兜底取证件（O-97743——
+// cmd 装配层接 /account/balance 现读；对账面账户域键缺席+台账有量
+// 时补证，nil=关）。
+func (r *Runner) WithOKXBalanceVerify(fn func(ctx context.Context) (map[string]float64, error)) *Runner {
+	r.okxVerify = fn
 	return r
 }
 

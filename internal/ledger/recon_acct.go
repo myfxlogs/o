@@ -25,6 +25,11 @@ type reconRow struct {
 	// 孤立负差被 open intent 源侧覆盖→不写腿不告警，delta 留账上
 	// 待目的侧到位守恒配对；到期未结清走 intent stuck 升件径）。
 	suppressed bool
+	// restVerify okx 交易户账户域键（O-97743——WS 部分推送帧
+	// event_update 只载变动币种，账户域键缺席+台账有量=缺席币种
+	// 嫌疑非真零；REST /account/balance 兜底取证，取证败让位不判
+	// 不得写 0 假差）。
+	restVerify bool
 }
 
 // reconRows 对拍行集装配（原 reconAccounts 前段原样——账户遍历/
@@ -130,7 +135,8 @@ func (r *Runner) reconRows(ctx context.Context, accts []AccountRow,
 				}
 			}
 			rs = append(rs, reconRow{acct: a.ID, venue: v, ccy: ccy, eq: ven[k],
-				net: net, vLocked: vLocked, lLocked: lLocked})
+				net: net, vLocked: vLocked, lLocked: lLocked,
+				restVerify: v == "okx" && tradingOf(v) == a.ID})
 		}
 	}
 	return rs
@@ -153,6 +159,45 @@ func (r *Runner) reconAccounts(ctx context.Context,
 	// O-49025：okx 三桶 USDT 搬移腿当拍簿记——venue 实读镜像先行，
 	// rs.net 原地回写使告警判据见镜像后净额（可见差腿簿非豁免）。
 	r.mirrorBucketTransfers(ctx, rs, accts, tol)
+	// O-97743：okx 交易户账户域键缺席+台账有量=部分推送帧缺席币种
+	// 嫌疑——REST /account/balance 兜底取证：REST 有值=按实读判
+	// （phantom 根修）；REST 证实缺席=真零照报真差；REST 败=证据
+	// 不足让位不判（suppressed 径——不得写 0 假差）。触发面=wl 白
+	// 名单键天然限目标持仓币；不门帧语义——缺席嫌疑独立于帧型成立，
+	// REST 只在异常键出现时发（稳态零调用）。
+	if r.okxVerify != nil {
+		var pend []*reconRow
+		for i := range rs {
+			x := &rs[i]
+			if !x.restVerify || x.suppressed || x.net == 0 {
+				continue
+			}
+			if _, ok := ven[[2]string{x.acct, x.ccy}]; ok {
+				continue
+			}
+			pend = append(pend, x)
+		}
+		if len(pend) > 0 {
+			if m, verr := r.okxVerify(ctx); verr != nil {
+				r.rej.Inc("recon_probe_failed")
+				log.Printf("WARN [ledger] okx REST 兜底取证败——%d 个缺席键证据不足让位不判: %v",
+					len(pend), verr)
+				for _, x := range pend {
+					x.suppressed = true
+				}
+			} else {
+				for _, x := range pend {
+					if v, ok := m[x.ccy]; ok {
+						x.eq = v
+						if vparts != nil {
+							k := [2]string{x.acct, x.ccy}
+							vparts[k] = append(vparts[k], BalPart{Name: "rest_fallback", Amount: v})
+						}
+					}
+				}
+			}
+		}
+	}
 	for _, x := range rs {
 		if x.suppressed {
 			continue // R4 源侧在途抑制——差显形归 intent 闭环/stuck 升件径
