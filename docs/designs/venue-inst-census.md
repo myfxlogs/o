@@ -83,3 +83,9 @@ XAAPL-USDT 2026-07-16、XIAOMI-USDT-SWAP 2026-08-12）：
 - 名册=接触面非「评估过」——eval 全覆盖品种首次接触（策略/持仓/网格）
   前仍视作名册盲会出帧一次，属设计语义非误报。
 - research_audit.sh 四触发审计面未含 vcenclass（shadow 度量后续票）。
+- tier1 `venue_inst_new` 帧消费面=O-70890 机筛环（`scripts/venue_screen.py`，
+  o-vcscreen.timer 6h）——OKX ticker 实测 volCcy24h/range24h：下架/零成交/
+  锚定(range<1%)/流动性不足(<$100k) 处置销账(研究席·源普查径)，survivor
+  留 pending=机筛后净面+机筛注费算草稿+研究席 desk 票投递(在队不重复)。
+  判据 env 可调；本普查面只产帧不判读，判读归机筛/研究席分层。
+
