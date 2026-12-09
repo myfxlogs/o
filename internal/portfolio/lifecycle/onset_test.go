@@ -325,14 +325,16 @@ func TestOnsetProbeOnePosition(t *testing.T) {
 	}
 }
 
-// mt5_dir_mom paper 不跳 probe（非 fasttrackTmpl∩——spec-10 只收
-// dir_perp_mom）……其晋升判据照原径（confGate/entryCondition 同吃）。
+// gold_donchian paper 不跳 probe（onset 族∩非 fasttrack——spec-10 只收
+// fasttrackTmplOK 集；O-71050 后 mt5_dir_mom 已入集改锚 gold_donchian：
+// onsetEntryTmpl 成员但 family_manifest terminal=paper_only 真单径未建）
+// ……其晋升判据照原径（confGate/entryCondition 同吃）。
 // 本锚=onset∩fasttrack 集合差分防误扩。
-func TestMt5DirMomPaperNotControlOnly(t *testing.T) {
+func TestGoldDonchianPaperNotControlOnly(t *testing.T) {
 	ctx, pool, cfg := setup(t)
 	var sid int64
 	if err := pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,criteria,direction,venue,entered_at)
-		VALUES('OM5m','mt5_dir_mom','paper',100,'{"min_hours":99,"min_net":99,"max_dd":0.001}'::jsonb,'long_perp','mt5',now()-interval '1 hours')
+		VALUES('OM5g','gold_donchian','paper',100,'{"min_hours":99,"min_net":99,"max_dd":0.001}'::jsonb,'long_perp','xmglobal',now()-interval '1 hours')
 		RETURNING id`).Scan(&sid); err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +345,7 @@ func TestMt5DirMomPaperNotControlOnly(t *testing.T) {
 	}
 	// 判据未满留 paper 是旧径（不因 control_only 跳判）——计数不增。
 	if got := int(r.rej.Snapshot()["lifecycle/paper_control_only"]) - before; got != 0 {
-		t.Fatalf("mt5_dir_mom 不吃 paper_control_only: delta=%d", got)
+		t.Fatalf("gold_donchian 不吃 paper_control_only: delta=%d", got)
 	}
 	var st string
 	if err := pool.QueryRow(ctx, "SELECT state FROM fin_strategy WHERE id=$1", sid).Scan(&st); err != nil || st != "paper" {

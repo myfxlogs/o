@@ -16,6 +16,7 @@ import (
 	"strconv"
 
 	"o/internal/platform/decision"
+	"o/internal/platform/excell"
 	"o/internal/platform/execfam"
 )
 
@@ -33,14 +34,29 @@ type admitProp struct {
 	hypRef     *int64 // O-54617 假想卡血缘锚（NULL=无血缘来源——史谱不补填合法零值）
 }
 
-// fasttrackTmpl 直通白名单=dir 族∩单腿 perp∩direction∈{long_perp,
-// short_perp}∩dirOpen 真单径在册（dirLegLabel/BuildDirLeg/ExecuteDir
-// 同吃）。mt5_dir_mom 例外不收——CFD 腿无方向真单径（venue=mt5/exness
-// 官名 meta 不入 BuildDirLeg perp 径）；xsec-perp-mom-basket 复合
-// direction 词表外 DirSide 闭集拒；mark-last-disloc-fade direction=
-// perp_fade 同拒——白名单外照走 paper 慢证明不株连。
-var fasttrackTmpl = map[string]bool{
-	"dir_perp_mom": true, "perp-trend-daily": true,
+// fasttrackTmplOK 直通资格=dir 族∩单腿 exec 形∩真单径在册，三面单源
+// 推导（O-71050 根修——原硬编码白名单「mt5_dir_mom 例外不收：CFD 腿
+// 无方向真单径」理由时序颠倒已被推翻：排除 commit fcb9e67be
+// 2026-11-26 07:27 早于 cfdOpen 真单径落位 354a84943 同日 16:13
+// O-41368；family_manifest 载 mt5_dir_mom=live/cfd_single/exness
+// 「live可达」在案）：
+//
+//	① execfam.LiveReachable=family_manifest terminal=live（真执行径
+//	  唯一真源——paper_only/骨架族结构性出局）；
+//	② excell.LegShapeOf 单腿形（ShapeOKXSingleLeg/ShapeCFDSingleLeg
+//	  ——双腿/篮/DCD/grid_bot/xvenue 形出局，同原「单腿 perp」语义）；
+//	③ direction∈{long_perp,short_perp} 词闸在 eligible() 另判——
+//	  xsec 篮复合词/funding-hedge 对腿词/perp_fade 异词全拒不株连。
+//
+// 现册推导集={dir_perp_mom,perp-trend-daily,mt5_dir_mom}——live 单腿
+// 形族恰为方向动量三族；未来族升 live+单腿形自动入册、降 paper_only
+// 自动出册，白名单语义随能力登记自校正不再手维护。
+func fasttrackTmplOK(tmpl string) bool {
+	if !execfam.LiveReachable(tmpl) {
+		return false
+	}
+	s, ok := excell.LegShapeOf(tmpl)
+	return ok && (s == excell.ShapeOKXSingleLeg || s == excell.ShapeCFDSingleLeg)
 }
 
 // fasttrackParams 直通阈件包（probe.fasttrack_*——fin_0265 种键
@@ -79,7 +95,7 @@ func fasttrackLoad(getF func(string) (float64, error), getB func(string) (bool, 
 // enabled∧方向∈{long,short}∧新鲜初现∧有空槽，不再看 net_apr≥score；
 // 他族沿用 score 判零变。槽位分配另归 allotFasttrack——本件不耗槽）。
 func (p *fasttrackParams) eligible(x admitProp, omax int64) bool {
-	if !p.enabled || !fasttrackTmpl[x.tmpl] {
+	if !p.enabled || !fasttrackTmplOK(x.tmpl) {
 		return false
 	}
 	if x.dir != "long_perp" && x.dir != "short_perp" {
