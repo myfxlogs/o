@@ -61,12 +61,14 @@ grep -q '勿手工重复踢' "$T/sent.log" && ok "载自动通知勿重复踢标
 	&& ok "票态落 rejected" || bad "票态未翻"
 
 echo "== ②assignee 空→原施工席兜底 =="
+# Devin 行=迁移期历史签字事实（O-99387 正名后在册旧签仍须可兜底——
+#   兜底机制按 transitions.seat 原样回读，与席位册正名无关）
 mkt O-T2 building ""
 mtr O-T2 accepted Devin "接票"
 mtr O-T2 building Devin "施工"
 st Land O-T2 rejected "驳回note-B[Land]"
 grep -q '^Devin|\[驳回返工\]O-T2' "$T/sent.log" \
-	&& ok "assignee 空兜底通知原施工席 Devin" || bad "兜底失败: $(cat "$T/sent.log")"
+	&& ok "assignee 空兜底通知原施工席 Devin(历史签)" || bad "兜底失败: $(cat "$T/sent.log")"
 
 echo "== ③同席同注重签=去重 =="
 B=$(sent_n 'O-T1')
@@ -105,7 +107,7 @@ st Dev O-T5 accepted "回退尝试[Dev]"
 
 echo "== ⑧CTO dispatched/dropped 正径放行（编制令 O-99329）=="
 mkt O-T6 open CTO
-st CTO O-T6 dispatched "派Devin——测试票[CTO]"
+st CTO O-T6 dispatched "派Dev2——测试票[CTO]"
 [ "$RC" = 0 ] && [ "$(sqlite3 "$DB" "SELECT state FROM tickets WHERE ticket='O-T6'")" = "dispatched" ] \
 	&& ok "CTO dispatched 签字落" || bad "CTO dispatched rc=$RC"
 st CTO O-T6 dropped "废票——测试[CTO]"
@@ -120,6 +122,22 @@ for s in accepted building closed reviewing rejected landed deployed; do
 done
 [ "$(sqlite3 "$DB" "SELECT state FROM tickets WHERE ticket='O-T7'")" = "building" ] \
 	&& ok "越权签零写——票态仍 building" || bad "越权签竟翻写"
+
+echo "== ⑩Dev2 施工席全链+Devin 正名后拒签（O-99387）=="
+mkt O-T8 dispatched Dev2
+st Dev2 O-T8 accepted "接票[Dev2]"
+[ "$RC" = 0 ] && ok "Dev2 accepted 签字落(assignee绑定过)" || bad "Dev2 accepted rc=$RC"
+st Dev2 O-T8 building "施工[Dev2]"
+[ "$RC" = 0 ] && ok "Dev2 building 签字落" || bad "Dev2 building rc=$RC"
+st Dev2 O-T8 closed "收口[Dev2]" deadbeef
+[ "$RC" = 0 ] && grep -q '^Land|\[复审队列\]O-T8' "$T/sent.log" \
+	&& ok "Dev2 closed 签字落+复审通知照发" || bad "Dev2 closed rc=$RC"
+st Devin O-T8 accepted "旧名尝试[Devin]"
+[ "$RC" = 2 ] && ok "Devin 矩阵拒签 rc=2(正名后非有效席)" || bad "Devin 未拒 rc=$RC"
+mkt O-T9 building Devin
+st Devin O-T9 building "旧名持票尝试[Devin]"
+[ "$RC" = 2 ] && [ "$(sqlite3 "$DB" "SELECT state FROM tickets WHERE ticket='O-T9'")" = "building" ] \
+	&& ok "Devin 持票席签字仍拒+零写" || bad "Devin 持票签竟过 rc=$RC"
 
 echo "──────────────────────────"
 echo "seat_ticket_reject_test: PASS=$PASS FAIL=$FAILN"

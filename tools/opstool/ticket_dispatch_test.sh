@@ -26,7 +26,7 @@ EOF
 chmod +x "$T/stub_st.sh"
 
 echo "== ①非CTO拒签 =="
-for badseat in COS Dev Devin Land machine; do
+for badseat in COS Dev Dev2 Devin Land machine; do
   RC=0
   SEAT_NAME="$badseat" O_TD_DB="$DB" O_TD_ST="$T/stub_st.sh" \
     bash "$HERE/ticket_dispatch.sh" O-TD9 Dev "越权派票" >/dev/null 2>&1 || RC=$?
@@ -39,11 +39,11 @@ done
 echo "== ②CTO 放行正径 =="
 RC=0
 SEAT_NAME=CTO O_TD_DB="$DB" O_TD_ST="$T/stub_st.sh" \
-  bash "$HERE/ticket_dispatch.sh" O-TD1 Devin "CTO测试票" P1 "/tmp/spec.md" >/dev/null 2>&1 || RC=$?
-[ "$RC" = 0 ] && ok "CTO dispatch rc=0" || bad "CTO dispatch rc=$RC"
-[ "$(sqlite3 "$DB" "SELECT assignee||'|'||state||'|'||prio FROM tickets WHERE ticket='O-TD1'")" = "Devin|open|P1" ] \
-  && ok "立案行 assignee/state/prio 落账" || bad "立案行缺/错"
-grep -q 'STUB|SEAT=CTO|ARGS=O-TD1 dispatched 派Devin——CTO测试票 spec=/tmp/spec.md\[CTO\]' "$T/st_calls.log" \
+  bash "$HERE/ticket_dispatch.sh" O-TD1 Dev2 "CTO测试票" P1 "/tmp/spec.md" >/dev/null 2>&1 || RC=$?
+[ "$RC" = 0 ] && ok "CTO dispatch→Dev2 rc=0" || bad "CTO dispatch rc=$RC"
+[ "$(sqlite3 "$DB" "SELECT assignee||'|'||state||'|'||prio FROM tickets WHERE ticket='O-TD1'")" = "Dev2|open|P1" ] \
+  && ok "立案行 assignee=Dev2/state/prio 落账" || bad "立案行缺/错"
+grep -q 'STUB|SEAT=CTO|ARGS=O-TD1 dispatched 派Dev2——CTO测试票 spec=/tmp/spec.md\[CTO\]' "$T/st_calls.log" \
   && ok "delegated dispatched 签+note载[CTO]" || bad "delegated 签缺/错: $(cat "$T/st_calls.log" 2>/dev/null)"
 
 echo "== ③缺参用法 =="

@@ -69,6 +69,9 @@ func (r *Runner) collectCalendar(c context.Context) error {
 					r.rej.Inc("write_err")
 					return err
 				}
+				// O-99178：精确时刻影子层双写（加法式——md_macro_event/闸零改；
+				// 败=rej+log 行跳不拖拍，同 parse_err 先例）。
+				r.writeMacroEventTS(c, e, kind)
 				continue
 			}
 		}
