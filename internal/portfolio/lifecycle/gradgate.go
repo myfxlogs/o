@@ -251,21 +251,6 @@ func (r *Runner) fundingEntryGate(ctx context.Context, inst, dir string) (bool, 
 	return true, fmt.Sprintf("rate=%.6f 同号", rate)
 }
 
-// macroEventGate 宏观爆点日判词：md_macro_event event_date=date 粒度——
-// 当日有 High 事件（fomc/cpi/nfp）=全天延开（爆点日成交价失位+尾部风险；
-// 日粒度无时刻窗可切——全天延开=保守同语义）。
-// 返回 (放?, 判词)；历空/读败=放行不虚构（历缺归数据缺探针显形非闸由）。
-func (r *Runner) macroEventGate(ctx context.Context) (bool, string) {
-	var kind, title string
-	var ev time.Time
-	err := r.pool.QueryRow(ctx, `SELECT kind,title,event_date FROM md_macro_event
-		WHERE event_date=current_date ORDER BY event_date LIMIT 1`).Scan(&kind, &title, &ev)
-	if err != nil {
-		return true, "当日无爆点事件（或历缺——放行不虚构）"
-	}
-	return false, fmt.Sprintf("宏观爆点日（%s %s@%s——事件日延开）", kind, title, ev.Format("01-02"))
-}
-
 // volEntryGate vol-sell/dcd 入场判词：inst 键（strangle 复合键拆双腿）各产品
 // 最新申报 APR（md_dcd_product 状态行=现值锚）≥提案立项 net_apr×volPctileReq
 // ——「进场收益率塌于立项承诺半值不卖波动率」。参照系=提案自记 net_apr：

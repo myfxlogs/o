@@ -102,6 +102,7 @@ var dsFeeds = []dsEntry{
 	// ── watch=false 登记不探段（普查覆盖率=全量，探测面按语义裁）──
 	{name: "md_liquidation", watch: false, note: "清算事件流稀疏——表级龄不判（时有时无=设计）"},
 	{name: "md_macro_event", watch: false, note: "O-60920 定案=健康设计静默——静态日历(event_date 语义无鲜度列)；ffcal 拉取活(9 行)+seed 30 行,未来 60d 有 5 事件;消费面 macro_remind/ctx/gradgate 在案"},
+	{name: "md_macro_event_ts", watch: false, note: "O-99585 第十桥表——FF周历事件驱动写(macroKind 三类周空=设计静默,received_ts 间歇陈不判);闸消费面 macroEventGate 精确窗,桥断 fail-closed 日粒度兜底不判死;桥存活面归 projector_silent+ctx 断供探针"},
 	{name: "md_calendar_pull", watch: false, note: "feedstale 探（观测盲/CALENDAR-FEED 24h）已覆"},
 	{name: "md_calendar_push", watch: false, note: "日历推送日志事件驱动"},
 	{name: "md_regime_fact", watch: false, note: "O-60920 定案=待议——analyst LLM 臂 11-09 停写(双侧同冻);写径=LLM 判词产 md_regime_fact/memo,机械 regime 量表面(regime/regime_due/digest 日拍)另链活;复活归 LLM 缝接通裁定非机械修"},

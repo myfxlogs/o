@@ -41,6 +41,7 @@ func TestMain(m *testing.M) {
 			"fin_report",
 			"md_equity_curve",
 			"md_macro_event",
+			"md_macro_event_ts",
 			"ops_event_act",
 			"ops_precedent",
 			"ops_decision",

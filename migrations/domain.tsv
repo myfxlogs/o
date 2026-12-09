@@ -166,5 +166,5 @@ fin_pipe_mv_state	fin
 fin_ticket_lifecycle_mv	fin
 fin_ticket_lifecycle_base	fin
 fin_mig_alloc	fin
-md_macro_event_ts	md
+md_macro_event_ts	bridge
 md_macro_window_audit	md
