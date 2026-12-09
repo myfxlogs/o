@@ -54,10 +54,13 @@ func defaultDesklifeAncestor(ctx context.Context, anc, desc string) (bool, error
 // 落成/落地行 尖=/尖末=/merge= 40hex 全量 + DEPLOY 部署 rc=0 o-core:
 // sha——字面配对仍走 ticketLandState SQL 精确径，本集只喂祖先判
 // （git 面缺席时本集加载白付一查，量小无感）。
+// O-99590：落定事实面收窄=^(落成|落地 |结案)——列车入列/落地败/
+// 落地暂缓非落定事实（desklife_landing 同判据——入队快照/败行尖
+// 不喂祖先配对，防「未落地即配对」假证成）。
 func (s *Sensor) deskLandShas(ctx context.Context) (map[string]bool, error) {
 	rows, err := s.pool.Query(ctx, `SELECT note FROM ops_event
 		WHERE ts > now()-interval '30 days'
-		  AND ((seat='落地件' AND event='落地' AND note ~ '落成')
+		  AND ((seat='落地件' AND event='落地' AND note ~ '^(落成|落地 |结案)')
 		    OR (seat='DEPLOY' AND event='部署' AND note ~ 'rc=0' AND note ~ 'o-core:'))`)
 	if err != nil {
 		return nil, err
@@ -106,14 +109,23 @@ func (s *Sensor) ProbeDeskLandBeat(ctx context.Context) error {
 // 字面配对 landTip=票面 sha（即落地件尖=同值）；祖先配对 landTip=
 // 簿记尖（40hex 在案取簿记尖=采纳支尖，非全 sha 退票面 sha——
 // 票面 sha 恒 40hex 由 deskNoteShas 钉死）。
-func (s *Sensor) ticketLandState(ctx context.Context, id int64, landShas map[string]bool) (landed, sawSha bool, landTip string) {
+// O-99590：①据行票号谓词同源 deskDeliveredSweep——ticket_no 臂
+// （O 代票 id≠O 号回执失明实证 #79307）+note 引证头锚 ^.{0,80}；
+// ②字面配对落定事实面收窄 ^(落成|落地 |结案)——列车入列/落地败
+// 行尖=同支尖字面命中会把「入队/败局」当落定证成（deskLandingSweep
+// 同判据——两径同源律）。
+func (s *Sensor) ticketLandState(ctx context.Context, id int64, ticketNo string, landShas map[string]bool) (landed, sawSha bool, landTip string) {
 	rows, err := s.pool.Query(ctx, `SELECT r.note FROM ops_event r
 		WHERE ((r.event ~ '完工|候审|施工收口|工单完工|回执'
 		  OR r.note ~ '^.{0,40}(完工回执|完工推支候审|候审回执|施工收口)'
 		  OR (r.event='处置' AND r.note ~ '^O-[0-9]+[^@]*@[0-9a-f]{9,40}'))
 		  AND r.note !~ '^复审过[[:space:]]*sha=' AND r.seat NOT IN ('复审席','落地件')
-		  AND (r.note ~ ('O-'||$1||'([^0-9]|$)') OR r.note ~ ('工单#'||$1||'([^0-9]|$)')
-		    OR r.ticket ~ ('^(O-|工单#)?'||$1||'$')))`, strconv.FormatInt(id, 10))
+		  AND (r.note ~ ('^.{0,80}O-'||$1||'([^0-9]|$)') OR r.note ~ ('^.{0,80}工单#'||$1||'([^0-9]|$)')
+		    OR r.ticket ~ ('^(O-|工单#)?'||$1||'$')
+		    OR ($2 <> '' AND (
+		      r.note ~ ('^.{0,80}O-'||$2||'([^0-9]|$)')
+		      OR r.ticket ~ ('^O-'||$2||'$')))))`,
+		strconv.FormatInt(id, 10), ticketNo)
 	if err != nil {
 		return false, false, "" // 读败 fail-closed 不销
 	}
@@ -136,7 +148,8 @@ func (s *Sensor) ticketLandState(ctx context.Context, id int64, landShas map[str
 		var ok bool
 		if err := s.pool.QueryRow(ctx, `SELECT EXISTS(
 			SELECT 1 FROM ops_event l
-			WHERE (l.seat='落地件' AND l.event='落地' AND l.note ~ ('(尖=|尖末=)'||$1||'([^0-9a-f]|$)'))
+			WHERE (l.seat='落地件' AND l.event='落地' AND l.note ~ '^(落成|落地 |结案)'
+			   AND l.note ~ ('(尖=|尖末=)'||$1||'([^0-9a-f]|$)'))
 			   OR (l.seat='DEPLOY' AND l.event='部署' AND l.note ~ 'rc=0' AND l.note ~ ('o-core:'||$2)))`,
 			sha, sha[:12]).Scan(&ok); err == nil && ok {
 			return true, true, sha

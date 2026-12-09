@@ -53,7 +53,7 @@ case "$sql" in
 	*self_state*) printf '%s\n' "SS:部署x/未决2/工单3/NAV12000/闸净" ;;
 	*'部署'*) printf '%s\n' "DEP:deploy abc123 rc=0" ;;
 	*ops_esc_pending*) printf '%s\n' "#9 断流/x(v85)" ;;
-	*NOT\ closed*) printf '%s\n' "#11 O-60720 唤起经济" ;;
+	*closed*IS*NOT*TRUE*|*NOT\ closed*) printf '%s\n' "#11 O-60720 唤起经济" ;;
 	*fin_cmc_write_intent*) printf '%s\n' "armed-1 Sell/open@0.30" ;;
 	*会话收口*) printf '%s\n' "CO:上轮收口 note" ;;
 	INSERT*|UPDATE*|SELECT*) echo "1" ;;

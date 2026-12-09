@@ -333,7 +333,7 @@ mergeable() { # $1=tip → rc0=对 origin/master 净合（merge-tree 预检，�
 landed_closed() { # $1=支名 [$2=tip全sha] → rc0=票已落地结案应跳支
 	local br="$1" tip="${2:-}" tid bre row dts note shas s anc cts
 	[ -n "$DSN" ] || return 1
-	tid=$(printf '%s' "$br" | sed -n 's|^[a-z][a-z]*/\([0-9][0-9]*\)-.*|\1|p' | head -1) # tolerate: 无票号前缀=空→不结案（BRE形同review_diag——[a-z]+的+在BRE是字面量）
+	tid=$(printf '%s' "$br" | sed -n 's|^[a-z][a-z]*/[oO]\{0,1\}\([0-9][0-9]*\)-.*|\1|p' | head -1) # tolerate: 无票号前缀=空→不结案（BRE形同review_diag——[a-z]+的+在BRE是字面量；O-99590补o前缀支名族 fix/o70440-x）
 	printf '%s' "$tid" | grep -qE '^[0-9]+$' || return 1
 	bre=$(printf '%s' "$br" | sed 's/[][\\.*^$()+?{}|]/\\&/g') # tolerate: sed 恒 rc0——纯转义器非闸
 	row=$(q "SELECT extract(epoch from ts)::bigint||'|'||left(regexp_replace(note,E'[\\n\\r]',' ','g'),300) FROM ops_event /* lc:landed */
@@ -430,7 +430,7 @@ review_diag() { # $1=br $2=tip全sha $3=rc(3|4) → stdout="cause|evidence"
 	# tid 缺席（无票号前缀支）退化支名单键。rc3=回执侧先判（作者席
 	# 不可证挡在复审判之前）；rc4=复审侧四分。
 	local br="$1" tip="$2" rrc="$3" tid bre assoc="" out cnt ev
-	tid=$(printf '%s' "$br" | sed -n 's|^[a-z][a-z]*/\([0-9][0-9]*\)-.*|\1|p' | head -1) # tolerate: 无票号前缀=空
+	tid=$(printf '%s' "$br" | sed -n 's|^[a-z][a-z]*/[oO]\{0,1\}\([0-9][0-9]*\)-.*|\1|p' | head -1) # tolerate: 无票号前缀=空（O-99590补o前缀支名族）
 	bre=$(printf '%s' "$br" | sed 's/[][\\.*^$()+?{}|]/\\&/g')
 	if printf '%s' "$tid" | grep -qE '^[0-9]+$'; then
 		# O-70960 票关联分层（同 landpipe lp:bind:assoc 判据）：ticket 列
@@ -845,7 +845,7 @@ if [ -n "$STRANDED" ] && [ -n "$DSN" ]; then
 	RWFIL=""
 	for sb in $STRANDED; do
 		bn="${sb%%(*}" # 剔(面外)/(依赖未合)标缀取裸支名
-		tid=$(printf '%s' "$bn" | sed -n 's|^[a-z][a-z]*/\([0-9][0-9]*\)-.*|\1|p' | head -1) # tolerate: 无票号前缀=空→不剔保守向
+		tid=$(printf '%s' "$bn" | sed -n 's|^[a-z][a-z]*/[oO]\{0,1\}\([0-9][0-9]*\)-.*|\1|p' | head -1) # tolerate: 无票号前缀=空→不剔保守向（O-99590补o前缀支名族）
 		rw=0
 		if printf '%s' "$tid" | grep -qE '^[0-9]+$'; then
 			rw=$(q "WITH rj AS (
@@ -889,7 +889,7 @@ if [ -n "$STRANDED" ]; then
 		charsetok=0
 		printf '%s' "$bn" | grep -qE '^[A-Za-z0-9._/-]+$' && charsetok=1
 		if [ "$charsetok" = 1 ] && [ -n "$DSN" ] && [ -n "$btip" ]; then
-			tid=$(printf '%s' "$bn" | sed -n 's|^[a-z][a-z]*/\([0-9][0-9]*\)-.*|\1|p' | head -1)
+			tid=$(printf '%s' "$bn" | sed -n 's|^[a-z][a-z]*/[oO]\{0,1\}\([0-9][0-9]*\)-.*|\1|p' | head -1)
 			tidpred=""
 			printf '%s' "$tid" | grep -qE '^[0-9]+$' 				&& tidpred="(SELECT count(*) FROM ops_event WHERE event='认领' AND note ~ '工单#${tid}([^0-9]|\$)' AND COALESCE(substring(ticket from '^(?:O-|工单#)?([0-9]+)'),'') IN ('','${tid}') AND ts > now()-interval '24 hours')"
 			[ -n "$tidpred" ] || tidpred="0"
@@ -1129,30 +1129,43 @@ if (cd "$REPO" && bash -c "$PUSH_CMD origin $FINAL:master" 9>&- >/dev/null 2>&1)
 		[ -n "$br" ] && fact "落成 支=$br 尖=$tip merge=$msha——deploy_watch接力ff+部署(列车$LN支)"
 	done <<< "$LANDED"
 	# 落成自动销票细胞（工单O-33182）：支名+commit面+合并commit面三源
-	# 并集提 O-<id>/工单#<id> 号集→desk闸(未销∧未挂起∧非裁定)∧完工回执
+	# 并集提 O-<id>/工单#<id>/o<id> 号集→desk闸(未销∧未挂起∧非裁定)∧完工回执
 	# 闸→seat=落地件 处置销行——「落成≠销案」簿记断尾根修（#32269/#32295
 	# 码齐票挂实证）。取代旧「工单#机械合支随合即销」无闸径（工单#24624
 	# 件——无回执强销/susp·rulable误销洞同修：多段epic干一半不冤杀）。
 	# ORIG_M 空=区间退化整段跳（巡检旧径兜）。
+	# O-99590 三修：①号集补 o<id> 无横杠形——fix/o70440-x 现行支名族
+	#   旧提取只认 O-<id>/工单#<id> 结构性失明（#79307 O-70440 落成+
+	#   部署毕仍挂开实证）；②JOIN 双键 d.id=n.tid OR d.ticket_no=n.tid
+	#   ——O 代票 desk.id≠O 号，ticket_no 臂补回执/支名只载 O 号的票；
+	#   SELECT 改取 d.id——销行 工单#<desk.id> 落 rid 域正确票行
+	#   （写提取号=O 号会锚错行/落空）；③EXISTS 谓词与 desklife
+	#   deskDeliveredSweep 逐字同源——note 引证头锚 ^.{0,80}（回执行尾
+	#   「参照 O-N 先例」散文引证不再充当交付实据）+ticket_no 臂
+	#   （O- 前缀形，工单#<ticket_no> 不配——工单# 词位=行 id 域）。
 	SEEN_TID=" "
 	while [ -n "$ORIG_M" ] && read -r br tip msha _bgfl; do
 		[ -n "$br" ] || continue
 		TSET=$( { printf '%s\n' "$br"
 			git -C "$REPO" log --format=%B "$ORIG_M..$tip" 2>/dev/null
 			git -C "$REPO" log -1 --format=%B "$msha" 2>/dev/null; } \
-			| grep -oE '(^|[^[:alnum:]])O-[0-9]+|工单#[0-9]+' \
+			| grep -oE '(^|[^[:alnum:]])O-[0-9]+|工单#[0-9]+|(^|[^[:alnum:]])[oO][0-9]+' \
 			| grep -oE '[0-9]+' | sort -un ) # tolerate: 提取面败/空集=跳支不销
 		[ -n "$TSET" ] || continue
 		CLOSESET=$(q "WITH nums AS (SELECT unnest(ARRAY[$(printf '%s' "$TSET" | paste -sd, -)]) AS tid)
-			SELECT n.tid FROM nums n JOIN ops_ticket_desk d ON d.id=n.tid
+			SELECT DISTINCT d.id FROM nums n JOIN ops_ticket_desk d
+			  ON (d.id=n.tid OR d.ticket_no::bigint=n.tid)
 			WHERE d.closed IS NOT TRUE AND d.susp_until IS NULL AND d.rulable IS NOT TRUE
 			  AND EXISTS (SELECT 1 FROM ops_event r
 			    WHERE ((r.event ~ '完工|候审|施工收口|工单完工|回执'
 			      OR r.note ~ '^.{0,40}(完工回执|完工推支候审|候审回执|施工收口)'
 			      OR (r.event='处置' AND r.note ~ '^O-[0-9]+[^@]*@[0-9a-f]{9,40}'))
 			      AND r.note !~ '^复审过[[:space:]]*sha=' AND r.seat NOT IN ('复审席','落地件')
-			      AND (r.note ~ ('O-'||n.tid||'([^0-9]|$)') OR r.note ~ ('工单#'||n.tid||'([^0-9]|$)')
-			        OR r.ticket ~ ('^(O-|工单#)?'||n.tid||'$')))")
+			      AND ((r.note ~ ('^.{0,80}O-'||d.id||'([^0-9]|$)') OR r.note ~ ('^.{0,80}工单#'||d.id||'([^0-9]|$)')
+			        OR r.ticket ~ ('^(O-|工单#)?'||d.id||'$'))
+			        OR (COALESCE(d.ticket_no,'') <> '' AND (
+			          r.note ~ ('^.{0,80}O-'||d.ticket_no||'([^0-9]|$)')
+			          OR r.ticket ~ ('^O-'||d.ticket_no||'$')))))))")
 		DID=""
 		for tid in $CLOSESET; do
 			case "$SEEN_TID" in *" $tid "*) continue;; esac # tolerate: case 空集不匹配=放行首见

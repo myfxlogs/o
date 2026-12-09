@@ -36,7 +36,7 @@ case "$sql" in
 		echo "#9 断流/x(v85)" ;;
 	*self_state*) echo "SS:部署abc/未决2/工单3/NAV12000/闸净" ;;
 	*'部署'*) echo "DEP:deploy abc123 rc=0 @12-03 10:00" ;;
-	*NOT\ closed*) echo "#11 O-59241 唤起经济" ;;
+	*closed*IS*NOT*TRUE*|*NOT\ closed*) echo "#11 O-59241 唤起经济" ;;
 	*会话收口*) echo "CO:上轮收口 note 未决=候审支2" ;;
 	*) echo "" ;;
 esac

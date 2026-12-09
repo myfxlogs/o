@@ -93,13 +93,20 @@ case "$sql" in
   *rok:shas*) printf '%s' "${T_ROK_SHAS:-}";;     # O-70260 祖先语义——可接受复审sha集候选行（支关联闸形行 sha 列表；缺省空=仅尖本体）
   *ops_ticket_desk*unnest*|*unnest*ops_ticket_desk*)
     # 落成自动销票 desk∧回执闸桩（工单O-33182）：T_DESK_ROWS 行形
-    # tid\tclosed(t/f/'')\tsusp(t/f)\trulable(t/f)\treceipt(t/f)——
-    # 同 SQL 闸语义评估：未销∧未挂起∧非裁定∧有完工回执→返 tid
+    # tid\tclosed(t/f/'')\tsusp(t/f)\trulable(t/f)\treceipt(t/f)[\ttno]
+    # ——同 SQL 闸语义评估：未销∧未挂起∧非裁定∧有完工回执→返 tid。
+    # O-99590：第六列 tno=desk.ticket_no——提取号集对 d.id∨d.ticket_no
+    # 双键命中（O 代票 id≠O 号），命中后返 d.id（销行锚 desk.id 域）；
+    # 五列旧行=tno 缺席退化 id 单键（存量案零改语义）。
     if [ -n "${T_DESK_ROWS:-}" ] && [ -f "$T_DESK_ROWS" ]; then
       _tids=$(printf '%s' "$sql" | grep -oE 'ARRAY\[[0-9,]+\]' | grep -oE '[0-9]+')
-      while IFS=$'\t' read -r dtid dclosed dsusp drulable drcpt; do
+      while IFS=$'\t' read -r dtid dclosed dsusp drulable drcpt dtno; do
         [ -n "$dtid" ] || continue
-        printf '%s\n' "$_tids" | grep -qx "$dtid" || continue
+        _hit=0
+        printf '%s\n' "$_tids" | grep -qx "$dtid" && _hit=1
+        [ "$_hit" = 0 ] && [ -n "$dtno" ] \
+          && printf '%s\n' "$_tids" | grep -qx "$dtno" && _hit=1
+        [ "$_hit" = 0 ] && continue
         [ "$dclosed" = "t" ] && continue
         [ "$dsusp" = "t" ] && continue
         [ "$drulable" = "t" ] && continue
@@ -789,6 +796,35 @@ run_lq T_REVIEW_OK=1 T_DESK_ROWS="$T/desk_rows.tsv"
 _sumcsv2=$(grep '落成自动销 支=' "$T/psql.log" | grep -oE '票=[0-9,]+' | head -1)
 case "$_sumcsv2" in *9201*9202*|*9202*9201*) ok "全放行csv双票俱在" ;; *) bad "全放行csv异常: $_sumcsv2" ;; esac
 ! grep -q 'ops_esc' "$T/psql.log" && ok "全放行零升件" || bad "全放行竟升件"
+
+# ═══ O-99590：o前缀支名+ticket_no双键+NULL closed 可见 ═══
+echo "== 落成自动销 O-99590 双键/ticket_no/NULLclosed =="
+new_case
+# 案A：支名 fix/o99001-alpha（o前缀无横杠——旧提取失明族）→提取号
+#   99001→desk 行 id=89301 tno=99001（O代票 id≠O号）→销行须写
+#   工单#89301（d.id 域）非 99001。
+# 案B：commit 面 O-99002 → desk 行 id=89302 tno=99002 同上。
+# 案C：closed=NULL（NULL 态——旧视图 NULL 票裸 NOT closed 失明族；
+#   TSV 空字段经 IFS=tab 坍缩不可表 NULL，桩以 NULL 字面量建模=非t即未销）
+#   → IS NOT TRUE 语义下照销（支 fix/o99003-nc 提 99003）。
+# 案D：tno 不命中负例——支名 o99004 提 99004，desk 行 id=89304
+#   tno=88888（别票 O 号）→零销行。
+mk_branch_msg "$T/o" fix/o99001-alpha feat_oa.txt "wip o前缀支名票"
+mk_branch_msg "$T/o" fix/otno-commit feat_ob.txt "wip refs O-99002 收口"
+mk_branch_msg "$T/o" fix/o99003-nc feat_oc.txt "wip refs O-99003"
+mk_branch_msg "$T/o" fix/o99004-mismatch feat_od.txt "wip o前缀异号"
+for b in fix/o99001-alpha fix/otno-commit fix/o99003-nc fix/o99004-mismatch; do
+  _t=$(tip_of "$T/o" "$b"); stamp "$T/o" "$_t"
+done
+: > "$T/desk_rows.tsv"
+printf '89301\tf\tf\tf\tt\t99001\n89302\tf\tf\tf\tt\t99002\n89303\tNULL\tf\tf\tt\t99003\n89304\tf\tf\tf\tt\t88888\n' >> "$T/desk_rows.tsv"
+rm -f "$T/psql.log"
+run_lq T_REVIEW_OK=1 T_DESK_ROWS="$T/desk_rows.tsv"
+[ "$(grep -c "工单#89301 销" "$T/psql.log")" -eq 1 ] && ok "o前缀支名→ticket_no命中→销行写d.id=89301" || bad "89301销行数=$(grep -c '工单#89301 销' "$T/psql.log")"
+[ "$(grep -c "工单#89302 销" "$T/psql.log")" -eq 1 ] && ok "O-N commit面→ticket_no命中→销行写d.id=89302" || bad "89302销行数=$(grep -c '工单#89302 销' "$T/psql.log")"
+[ "$(grep -c "工单#89303 销" "$T/psql.log")" -eq 1 ] && ok "closed=NULL票照销(空closed=未销)" || bad "89303销行数=$(grep -c '工单#89303 销' "$T/psql.log")"
+[ "$(grep -c "工单#89304 销" "$T/psql.log")" -eq 0 ] && [ "$(grep -c "工单#99004 销" "$T/psql.log")" -eq 0 ] && ok "tno异号零销行(双键不误配)" || bad "89304/99004竟销"
+! grep -q "工单#99001 销\|工单#99002 销\|工单#99003 销" "$T/psql.log" && ok "销行不写O号域(只写d.id)" || bad "销行误写O号"
 
 # ═══ 正例3：迁移重号自动修（工单#43867②）═══
 # 夹具仓 master 已有 fin_0001_old.sql——支带入 fin_0001_new.sql 同链

@@ -35,7 +35,7 @@ sec() {
 SELF_STATE=$(q "SELECT left(note,240) FROM ops_event WHERE event='量表' AND ticket='self_state' ORDER BY id DESC LIMIT 1")
 DEPLOY=$(q "SELECT left(note,110)||' @'||to_char(ts,'MM-DD HH24:MI') FROM ops_event WHERE event='部署' ORDER BY id DESC LIMIT 1")
 PEND_ESC=$(q "SELECT '#'||id||' '||COALESCE(esc_class,'?')||'/'||COALESCE(esc_scope,'?')||'(v'||COALESCE(valence,0)||')' FROM ops_esc_pending ORDER BY valence DESC, id LIMIT 6")
-OPEN_T=$(q "SELECT '#'||id||' '||left(replace(note,E'\n',' '),70) FROM ops_ticket_desk WHERE NOT closed AND tier<>'pool' ORDER BY filed_ts LIMIT 6")
+OPEN_T=$(q "SELECT '#'||id||' '||left(replace(note,E'\n',' '),70) FROM ops_ticket_desk WHERE closed IS NOT TRUE AND tier<>'pool' ORDER BY filed_ts LIMIT 6")
 ARMED=$(q "SELECT CASE WHEN to_regclass('fin_cmc_write_intent') IS NULL THEN '(表缺席)'
 	ELSE COALESCE((SELECT string_agg(intent_id||' '||direction||'/'||mode||'@'||COALESCE(trigger_price::text,'市价'),'; ')
 		FROM fin_cmc_write_intent WHERE state='armed'),'无') END")

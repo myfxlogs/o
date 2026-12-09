@@ -92,8 +92,11 @@ func deskNoteShas(note string) []string {
 }
 
 // deskRowTids 据行票号三源提取（note O-N∥工单#N ∨ ticket 列整值
-// ——与 ticketLandState 票号三源谓词同口径；散文引用多票各记一笔
-// 与 EXISTS 逐票判同暴露面）。
+// ——ticketLandState 票号谓词同族口径；O-99590 后 EXISTS 支收窄=
+// note 引证头锚 ^.{0,80}+ticket_no 臂，本提取面有意保持全量——
+// dangling 是检出面非销闸，散文引用多票各记一笔=多查不错放
+// （fail-visible 向）；ticket_no→desk.id 解耦属 O 代票同族盲区，
+// 检出漏报方向保守不误报，另案处理）。
 func deskRowTids(note, ticket string) []int64 {
 	seen := map[int64]bool{}
 	var out []int64

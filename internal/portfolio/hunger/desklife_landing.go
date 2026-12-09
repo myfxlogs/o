@@ -36,12 +36,16 @@ var (
 // ticketNums 票→支名候选号集：desk.id 本体 + ticket_no(O号票面——
 // O代票支名/回执载O号非行id，号集缺一即失配) + note 内 O-/工单# 号
 // （「待派 O-60950」类票支号=O 号非 desk.id——多源缺一不可）。
+// O-99590：note 引证收窄=首个命中单条——「工单#A…工单#B」多引叙事
+// 票把 B 也收进支名候选，B 支落成即误销本票（#12643/#17112/#19499
+// 引证误销案族同源面；首引=主语位约定与 ops_act_parse rel0 同律，
+// 深位引证不再充当支名指纹）。
 func ticketNums(id int64, note, ticketNo string) []string {
 	set := map[string]bool{strconv.FormatInt(id, 10): true}
 	if ticketNo != "" {
 		set[ticketNo] = true
 	}
-	for _, m := range deskTicketNum.FindAllStringSubmatch(note, -1) {
+	if m := deskTicketNum.FindStringSubmatch(note); m != nil {
 		for _, g := range m[1:] {
 			if g != "" {
 				set[g] = true
@@ -57,9 +61,13 @@ func ticketNums(id int64, note, ticketNo string) []string {
 
 // branchHasNum 支名路径段命中票号——(^|/)num([^0-9]|$)：前导必须
 // 段界（/或首），尾界非数字——sha/长号内嵌子串不误中。
+// O-99590：段内号可带 o/O 前缀（fix/o70440-x 现行支名族——旧判据
+// 只认纯数字段界，o 前缀支名结构性失明：#79307 O-70440 落成+部署
+// 毕仍挂开实证）；[oO]? 可选不破坏纯数字段兼容，段界锚防 o170440
+// 类长号误中（o 后仍须全号+非数字尾界）。
 func branchHasNum(branch string, nums []string) bool {
 	for _, n := range nums {
-		if regexp.MustCompile(`(^|/)` + n + `([^0-9]|$)`).MatchString(branch) {
+		if regexp.MustCompile(`(^|/)[oO]?` + n + `([^0-9]|$)`).MatchString(branch) {
 			return true
 		}
 	}
@@ -90,14 +98,26 @@ func (s *Sensor) deskLandingSweep(ctx context.Context) error {
 		}
 		return out, rows.Err()
 	}
+	// O-99590 落定事实面收窄：落地件/落地 行 note 前缀白名单
+	// ^(落成|落地 |结案)——列车入列（入队快照非落地）、落地败
+	// （合并失败）、落地暂缓皆非落定事实；旧全量装载把入队/败局
+	// 行尖=当落定证成（与 fin_ticket_lifecycle ev 分类
+	// 'train'/'reject'/'landed' 同判据——两径同源律；「落地 」
+	// 尾空格形=手工合实证行 落地 支=X 合=sha 在案——lifecycle
+	// landed 集漏此形，本扫面如实收，视图侧缺口另案）。落地败
+	// 行另入 rejects 面——同支败行新于落成=返修在飞不销（旧径
+	// 败行尖=字面命中假证成）。
 	lands, err := load(`SELECT ts, note FROM ops_event
 		WHERE ts > now()-interval '30 days'
-		  AND (event='落成' OR (seat='落地件' AND event='落地'))`)
+		  AND (event='落成' OR (seat='落地件' AND event='落地'
+		    AND note ~ '^(落成|落地 |结案)'))`)
 	if err != nil {
 		return fmt.Errorf("落定事实面读败: %w", err)
 	}
 	rejects, err := load(`SELECT ts, note FROM ops_event
-		WHERE ts > now()-interval '30 days' AND event='落地拒'`)
+		WHERE ts > now()-interval '30 days'
+		  AND (event='落地拒' OR (seat='落地件' AND event='落地'
+		    AND note ~ '^落地败'))`)
 	if err != nil {
 		return fmt.Errorf("落地拒面读败: %w", err)
 	}
