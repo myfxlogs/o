@@ -87,6 +87,9 @@ var depBlindWhitelist = map[string]string{
 	// 裁决#3630 钦定——钱径新径灰度铁律，彩排过前 eval 零产=闸后预期态
 	// 非断供）：四对产者在产而消费者零视野属合法产而未读，注册豁免
 	// （升件#8982/84/86/88 同根，处置证据=app_config 实测+族沉默销例#8846）。
+	// O-99620：理由键绑动态前提——depExemptPremiseDead 每拍实读闸态，
+	// 闸开=前提灭失豁免自动失效失明照报（静态豁免压真失明升件#97253-56
+	// 在案实证：闸=true 已开而豁免行每拍照压）。
 	"signal:carry_diff→xvenue-carry":    "xvenue_open_gate",
 	"signal:xvenue_spread→xvenue-carry": "xvenue_open_gate",
 	"signal:mt5_swap→xvenue-carry":      "xvenue_open_gate",
@@ -154,7 +157,7 @@ func (s *Sensor) ProbeDeps(ctx context.Context) error {
 // probeDep 单对活性对账：豁免面先判（注册式——豁免对同窗落「依赖对豁免」
 // 行非暗吞）→产者/消费者窗内行数→失明判定→签名去重→失明行+升件。
 func (s *Sensor) probeDep(ctx context.Context, p depPair) error {
-	if reason, ok := depBlindExempt(p.sig); ok {
+	if reason, ok := depBlindExempt(p.sig); ok && !s.depExemptPremiseDead(reason) {
 		return s.depExemptRow(ctx, p, reason)
 	}
 	// 腿对让位面：唯一需求源=晋级提名 open 行→subreq 对专管（同键超龄

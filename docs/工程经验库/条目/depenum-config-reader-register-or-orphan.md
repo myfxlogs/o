@@ -47,3 +47,17 @@ evidence_refs:
 
 - check: 新 app_config 键实读后 depConfigReaders 未登记，但 depblind/facesnap 零升件
 - falsifies_when: 上条件成立 → 存在第二读面注册径（如 depenum 自动派生），本条「手动登记唯一册」结论失效
+
+## 复发实录（O-99620——同坑第三发，机械闸补位）
+
+2026-12-09 审计RED①再实证：shadow 族五 beat（evladder_beat
+`evidence.ladder.*`／riskcap_beat+riskaudit_book2 `riskcap.*`／
+ladderexec_book `c2.active`／allocin_beat `allocin.*`／
+allocshadow_beat `allocator.*`——O-54608/O-70510/O-54610/O-54616/
+O-60750 五票同批落）码面实读+写域册在册而读面册全缺席→depblind
+假孤儿对升件 #81269（12-08）/#98028 续烧。处置=五域补册+
+**机械闸补位**：`TestAuditDepConfigReadersCoverage`（audit_1209_
+depreaders_test.go，AUDIT_RED=1 显跑锚）扫仓 `.Get*("域.` 字面量
+对拍册——此后漏登自红不再靠夜班探针撞出。教训加层：手动登记
+清单防不住成批落地（五票一批漏五域），**读面册登记必须配仓扫
+断言**——注册表类册面一律问「对拍闸在哪」。
