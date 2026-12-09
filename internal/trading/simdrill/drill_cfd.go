@@ -85,7 +85,12 @@ func (d *Drill) runCFDDrill(ctx context.Context, res Result, inst string, notion
 		Legs: [2]execution.Leg{{Venue: cfdVenue, InstID: inst, Side: side,
 			Sz: trimFloat(lots), Notional: notional, CtVal: cs}}})
 	if err != nil {
-		return res, fmt.Errorf("演习开仓执行败: %w", err)
+		// O-71130：execution/venue 定态拒落 fail 凭据（leggedDrill 同事件
+		// 语义——error 空转=毕业闸盲区）。
+		res.Verdict = "fail"
+		res.Detail = d.fail(ctx, res,
+			"演习开仓执行败: "+execRejectDetail(ctx, d.Pool, openExecID, err))
+		return d.writeDrill(ctx, res)
 	}
 	res.OpenExecID = openExecID
 	var posID int64

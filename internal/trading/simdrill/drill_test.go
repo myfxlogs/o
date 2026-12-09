@@ -10,6 +10,7 @@ import (
 	"o/internal/platform/testutil"
 	"o/internal/risk"
 	"o/internal/store/pgstore"
+	"o/internal/trading/execution"
 	"o/internal/trading/simvenue"
 )
 
@@ -284,7 +285,8 @@ func TestDrillCloseRejectedEscalation(t *testing.T) {
 }
 
 // 开仓部分成交（venue 态机 partial→production 消费）：flow.go 消费
-// partially_filled=未即时成交不造仓——leg ack 行+exec failed+演习机械败上抛。
+// partially_filled=未即时成交不造仓——leg ack 行+exec failed+O-71130
+// 演习 verdict=fail 凭据落账（可定态失败非机械败——error 空转=毕业闸盲区）。
 func TestDrillPartialFillOpenAck(t *testing.T) {
 	ctx, d := setup(t)
 	d.Venue.WithPlan("CORE-USDT", simvenue.Plan{FillRatio: 0.5})
@@ -293,9 +295,17 @@ func TestDrillPartialFillOpenAck(t *testing.T) {
 		`SELECT id FROM fin_strategy WHERE template_ref='simdrill-gate' LIMIT 1`).Scan(&stratID); err != nil {
 		t.Fatal(err)
 	}
-	_, err := d.Run(ctx, stratID)
-	if err == nil || !strings.Contains(err.Error(), "开仓执行败") {
-		t.Fatalf("部分成交开仓应机械败上抛: %v", err)
+	res, err := d.Run(ctx, stratID)
+	if err != nil {
+		t.Fatalf("partial 开仓=定态失败应落 fail 凭据非机械败: %v", err)
+	}
+	if res.Verdict != "fail" {
+		t.Fatalf("部分成交开仓应 verdict=fail: %s detail=%s", res.Verdict, res.Detail)
+	}
+	var dv string
+	if err := d.Pool.QueryRow(ctx, `SELECT verdict FROM fin_exec_drill
+		WHERE strategy_ref=$1 ORDER BY id DESC LIMIT 1`, stratID).Scan(&dv); err != nil || dv != "fail" {
+		t.Fatalf("partial 开仓须落 fin_exec_drill fail 凭据: %q err=%v", dv, err)
 	}
 	// 腿 ack 行留痕（T-0107 live 确认轨语义——venue 态机经产线缝可重放）。
 	var legState, execState string
@@ -309,22 +319,54 @@ func TestDrillPartialFillOpenAck(t *testing.T) {
 }
 
 // 拒单槽序×演习径：开仓腿违网格=venue 拒（51005）→leg failed 行携拒码
-// ——「订单会不会出错」在纸面就能找到（业主令）。
+// +O-71130：execution/venue 定态拒落 fin_exec_drill verdict=fail 凭据
+// （detail 载 exec/腿 venue_err_*）——「订单会不会出错」在纸面就能找到
+// （业主令）；修前=error 空转无凭据=毕业闸盲区（#288659/#288755 实证）。
+// O-71130 注：Run 腿构已走 spotQuoteSz 网格对齐——小数 lotSz 下裸 half
+// 人造 51005 已根修（对齐桩=TestDrillFundingQuoteGridAlign）。本桩直造
+// leggedDrill 注入修前同款裸 half TgtQuote 腿（lotSz=3 破网格）——验收
+// 契约=「venue 51005 定态拒→fail 凭据非 error 空转」，与腿构径解耦。
 func TestDrillOpenRejectedLegReceipt(t *testing.T) {
 	ctx, d := setup(t)
-	// 破坏网格：现货腿 lotSz 改 3——quote 买 25 额≈2000 base 等当量/3=不落网格
+	// 破坏网格：现货腿 lotSz 改 3——裸 half=25 额≈2000 base 等当量/3=不落网格
 	//（合约量自 lotSz 派生恒在网格——破网格只能破现货腿）。
-	inst, _ := d.Venue.Instrument("CORE-USDT")
-	inst.LotSz = 3
-	d.Venue.WithInstrument(inst)
+	spotInst, _ := d.Venue.Instrument("CORE-USDT")
+	spotInst.LotSz = 3
+	d.Venue.WithInstrument(spotInst)
+	swapInst, _ := d.Venue.Instrument("CORE-USDT-SWAP")
 	var stratID int64
 	if err := d.Pool.QueryRow(ctx,
 		`SELECT id FROM fin_strategy WHERE template_ref='simdrill-gate' LIMIT 1`).Scan(&stratID); err != nil {
 		t.Fatal(err)
 	}
-	_, err := d.Run(ctx, stratID)
-	if err == nil || !strings.Contains(err.Error(), "开仓执行败") {
-		t.Fatalf("违网格开腿应拒: %v", err)
+	half := 25.0
+	contracts := math.Floor(half/(swapInst.CtVal*swapInst.Px)/swapInst.LotSz+1e-9) * swapInst.LotSz
+	// 修前同款腿构：现货 TgtQuote Sz=裸 half（无 spotQuoteSz 对齐）——
+	// 复现 #288659/#288755 生产拒径，验 fail 凭据落账契约。
+	legs := [2]execution.Leg{
+		{Venue: "okx", InstID: spotInst.InstID, Side: "buy", TgtQuote: true,
+			Sz: trimFloat(half), Notional: half},
+		{Venue: "okx", InstID: swapInst.InstID, Side: "sell",
+			Sz: trimFloat(contracts), Notional: half},
+	}
+	res := Result{StrategyRef: stratID, Verdict: "pass", InstID: "CORE-USDT-SWAP"}
+	res, err := d.leggedDrill(ctx, res, "CORE-USDT-SWAP", 50, legs,
+		[]string{"spot_long", "perp_short"}, swapInst, spotInst)
+	if err != nil {
+		t.Fatalf("venue 拒=定态失败非机械败——应 verdict=fail 非 error: %v", err)
+	}
+	if res.Verdict != "fail" {
+		t.Fatalf("违网格开腿应 verdict=fail: %s detail=%s", res.Verdict, res.Detail)
+	}
+	// 凭据落账：fin_exec_drill verdict=fail 且 detail 载 51005+exec/腿锚。
+	var dv, dd string
+	if err := d.Pool.QueryRow(ctx, `SELECT verdict,detail FROM fin_exec_drill
+		WHERE strategy_ref=$1 ORDER BY id DESC LIMIT 1`, stratID).Scan(&dv, &dd); err != nil {
+		t.Fatalf("执行拒绝须落 fin_exec_drill 凭据: %v", err)
+	}
+	if dv != "fail" || !strings.Contains(dd, simvenue.RejOffGrid) ||
+		!strings.Contains(dd, "exec=#") || !strings.Contains(dd, "venue_err=") {
+		t.Fatalf("凭据形误: verdict=%s detail=%s", dv, dd)
 	}
 	// 拒码入 leg 行（venue_err_code 禁吞——回执一等事件）。
 	var code string
@@ -396,5 +438,47 @@ func TestDrillGateRejectFailCredential(t *testing.T) {
 	}
 	if verdict != "fail" || !strings.Contains(detail, "演习开仓被闸拒") {
 		t.Fatalf("凭据: verdict=%s detail=%s", verdict, detail)
+	}
+}
+
+// O-71130：单钻 funding 现货 TgtQuote 腿 quote-grid 对齐——OKB 类小数
+// lotSz 品种下裸 half 会造 q=sz/px 不落网格人造 51005（#288659/#288755
+// 实证）；对齐后全径绿且腿量=网格内最大额（实成略低如实，Notional 声明
+// 不变）。断言=verdict=pass+腿 sz/px 恰落 lotSz 整数倍且<half。
+func TestDrillFundingQuoteGridAlign(t *testing.T) {
+	ctx, d := setup(t)
+	// OKB 仿真件：px=3.7 lotSz=0.001——half=25→q=6.756756…不落 0.001 网格；
+	// spotQuoteSz 对齐=floor(25/0.0037)=6756 格→24.9972（q=6.756 恰落格）。
+	// SWAP 腿 CtVal=1/Px=3.7/LotSz=0.1→contracts=6.7（自 lotSz 派生恒在格）。
+	d.Venue = simvenue.New().
+		WithInstrument(simvenue.Instrument{InstID: "OKB-USDT", InstType: "SPOT",
+			LotSz: 0.001, MinSz: 0.001, TickSz: 0.0001, TakerFee: 0.001, Px: 3.7}).
+		WithInstrument(simvenue.Instrument{InstID: "OKB-USDT-SWAP", InstType: "SWAP",
+			LotSz: 0.1, MinSz: 0.1, TickSz: 0.0001, CtVal: 1, CtValCcy: "OKB",
+			TakerFee: 0.0005, Px: 3.7}).
+		WithBalance("USDT", 1000)
+	var stratID int64
+	if err := d.Pool.QueryRow(ctx,
+		`INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,venue)
+		 VALUES('OKB-USDT-SWAP','simdrill-gate','probe',50,'okx') RETURNING id`).Scan(&stratID); err != nil {
+		t.Fatal(err)
+	}
+	res, err := d.Run(ctx, stratID)
+	if err != nil {
+		t.Fatalf("网格对齐后不应机械败: %v", err)
+	}
+	if res.Verdict != "pass" {
+		t.Fatalf("小数 lotSz 品种全径应绿（修前裸 half=人造 51005）: verdict=%s detail=%s",
+			res.Verdict, res.Detail)
+	}
+	// 腿量断言：现货腿 sz（quote 计价）/px 恰为 lotSz 整数倍且<half=25。
+	var sz float64
+	if err := d.Pool.QueryRow(ctx, `SELECT sz FROM fin_order_leg
+		WHERE execution_id=$1 AND leg_no=1`, res.OpenExecID).Scan(&sz); err != nil {
+		t.Fatal(err)
+	}
+	q := sz / 3.7
+	if math.Abs(q/0.001-math.Round(q/0.001)) > 1e-6 || sz >= 25 {
+		t.Fatalf("现货腿量未落 0.001 网格或未对齐下取整: sz=%.8f q=%.8f", sz, q)
 	}
 }
