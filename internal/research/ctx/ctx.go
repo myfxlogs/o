@@ -173,6 +173,10 @@ func (r *Runner) TickOnce(c context.Context) error {
 		writefail.Report(c, "research/ctx", "工单#22873", "RESEARCH-TICK/ctx-probe", "断供探针拍: "+err.Error())
 		r.rej.Inc("probe_err")
 	}
+	if err := r.macroShadowAudit(c); err != nil { // O-99178 影子窗对照末拍（只读+upsert 不连坐）
+		log.Printf("[ctx] 宏观影子窗审计拍败（下拍续试）: %v", err)
+		r.rej.Inc("probe_err")
+	}
 	return nil
 }
 
