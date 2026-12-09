@@ -25,7 +25,8 @@ type fakeAPI struct {
 	fundingAvail                                  float64
 	manualRedeem                                  bool // true=赎回到账由测试手工推进（异步部分到账桩）
 	redeemHook                                    func(float64)
-	balOverride                                   string // 非""=SavingsBalance 原文覆写（⑦锚：pendingAmt 在途形）
+	afterTransfer                                 func(from, to string, amt float64) // O-71040 确定性注入缝——AssetTransfer 落账后同步回调（替定时注入）
+	balOverride                                   string                             // 非""=SavingsBalance 原文覆写（⑦锚：pendingAmt 在途形）
 	redeems, purchases, stateQueries              []float64
 	transfers                                     []string // "from->to:amt"
 }
@@ -63,6 +64,9 @@ func (f *fakeAPI) AssetTransfer(ctx context.Context, ccy string, amt float64, fr
 		if to == okxexec.AcctFunding {
 			f.fundingAvail += amt
 		}
+	}
+	if f.afterTransfer != nil {
+		f.afterTransfer(from, to, amt)
 	}
 	return "phT777", "tr123", f.transferErr
 }
@@ -563,21 +567,23 @@ func TestRedeemAsyncPartialBatchesNoResubmit(t *testing.T) {
 	fake.redeemHook = func(float64) { fake.settleRedeem(2.25) }
 	ctx, w, fake := setupW(t, fake, map[string]string{"earn.redeem_buffer_bps": "50"})
 	defer w.pool.Exec(ctx, "DELETE FROM fin_risk_decision WHERE intent->>'kind'='transfer'")
-	w.redeemSettleWait = 300 * time.Millisecond
+	w.redeemSettleWait = 2 * time.Second // sched-exempt-ok：确定性注入后仅剩安全界——成径两轮即返，窗只兜真挂死
 	w.redeemSettlePoll = time.Millisecond
-	done := make(chan struct{})
-	go func() {
-		select {
-		case <-time.After(8 * time.Millisecond): // sched-exempt-ok：测试桩延迟到账注入（一次性定时非周期调度）
-			fake.settleRedeem(450)
-		case <-done:
+	// O-71040 确定性注入：首笔 funding→trading 划转（=2.25 partial 实锤）
+	// 落账后同步 settle 450 尾批——事件驱动替 8ms 定时注入时敏假设，
+	// 并发负载下定时器无 8ms 调度保证=假红根因（O-70870/O-70980
+	// check_all 实证）。settled 闸防第二批划转回调二次注入。
+	settled := false
+	fake.afterTransfer = func(from, to string, amt float64) {
+		if settled || from != okxexec.AcctFunding {
+			return
 		}
-	}()
+		settled = true
+		fake.settleRedeem(450)
+	}
 	if err := w.RedeemToTrading(ctx, 450); err != nil {
-		close(done)
 		t.Fatalf("分批到账最终应赎回成: %v", err)
 	}
-	close(done)
 	if len(fake.redeems) != 1 || fmt.Sprintf("%.4f", fake.redeems[0]) != "452.2500" {
 		t.Fatalf("SavingsRedeem 应只发一次 452.25: %v", fake.redeems)
 	}
@@ -603,8 +609,13 @@ func TestRedeemAsyncPartialTimeoutLeavesEvidence(t *testing.T) {
 	fake.redeemHook = func(float64) { fake.settleRedeem(2.25) }
 	ctx, w, fake := setupW(t, fake, map[string]string{"earn.redeem_buffer_bps": "50"})
 	defer w.pool.Exec(ctx, "DELETE FROM fin_risk_decision WHERE intent->>'kind'='transfer'")
-	w.redeemSettleWait = 8 * time.Millisecond
-	w.redeemSettlePoll = time.Millisecond
+	// O-71040：超时窗放大到 500ms——产品 deadline=time.Now() 本质墙钟
+	// 不可事件化（spec③留痕径）；窗须容「首轮迭代=2 fake 读+1 笔
+	// transfer(PG 写)」在并发负载下的最坏调度延迟，8ms 实证不够
+	// （同族 flake 同源）。轮询后 movable 恒 0=纯内存迭代，窗长
+	// 只加真实耗时不加竞态面。
+	w.redeemSettleWait = 500 * time.Millisecond
+	w.redeemSettlePoll = 5 * time.Millisecond
 	if err := w.RedeemToTrading(ctx, 450); err == nil {
 		t.Fatal("450 未到账应 fail-closed 上抛")
 	}
