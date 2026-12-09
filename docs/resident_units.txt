@@ -55,6 +55,7 @@ o-mirror-push|oci单元|15min+绿戳path事件|dev(models)|镜面推拍壳——
 o-branchclean|oci单元|30min|dev(models)|支树卫生清扫拍壳——→scripts/branchclean.sh ancestor-of-master支删+worktree三断言拆（工单O-70190，deploypipe清理面独立宿主）
 o-docker-prune|oci单元|1h|dev(models)|buildkit cache封顶剪枝拍壳——→scripts/docker_prune.sh builder prune --max-used-space LRU（工单O-70250，deploy_image尾步同件共用）
 o-canonhit|oci单元|周级|dev(models)|canon消费闸统计拍壳——→scripts/canon_hit_stat.sh 零命中30d条目清单+量表行+环比升件（工单O-70790，观测先行不硬闸）
+o-escfile|oci单元|10min|dev(models)|机器升件自动立案环拍壳——→scripts/esc_auto_file.sh 审计升件滤网→公池直立/候审面+竣工闭环核查（工单O-70870）
 o-ops-relay|oci单元|15min(:8错峰)|dev(models)|RSI工作面摆渡拍壳——→scripts/ops_relay.sh收口/审计行→业主屏
 o-ops-relay-urgent|oci单元|1min|dev(models)|RSI急件摆渡拍壳——→scripts/ops_relay.sh urgent，P1/环死/部署升件即发
 o-overwatch|oci单元|6h|dev(models)|外监工哨拍壳——→tools/overwatch监账扫+飞书活卡原刷（部署前工具未落=静默退）
@@ -80,3 +81,4 @@ scripts/pipewatch_reconcile.sh|定时脚本|1min|dev(models)|pipewatch运行面r
 scripts/opstool_reconcile.sh|定时脚本|1min|dev(models)|总工办脚本族reconcile本体——tools/opstool/*.sh→/opt/o-research/bin单向拷贝+bash-n语法闸+reconcile单元自举+簿记（o-opstool-reconcile.service ExecStart，O-70950）
 scripts/canon_hit_stat.sh|定时脚本|周级|dev(models)|canon消费闸统计本体——双库条目×canon消费回执+git隐式引用三径命中聚合→量表行+零命中30d清单JSON+环比升件（o-canonhit.service ExecStart，O-70790 观测先行不硬闸）
 scripts/venue_screen.sh|定时脚本|6h|dev(models)|venue_inst_new机筛环本体——ops_esc_pending已知类新品帧×OKX tickers实测→下架/零成交/锚定(<1%range)/流动性不足(<$100k)处置销账(研究席·源普查径),survivor留pending+机筛注费算草稿+研究席desk票投递(在队不重复)+积压>50升件+量表闸（o-vcscreen.service ExecStart，O-70890；本体venue_screen.py同目录）
+scripts/esc_auto_file.sh|定时脚本|10min|dev(models)|机器升件自动立案环本体——ops_esc_pending审计格式升件→P1公池直立/P2P3候审面/尸斑豁免/幂等去重(dedup键=esc_scope+首位置文件)/防洪≤3/机立案票deployed闭环核查打回（o-escfile.service ExecStart，O-70870；本体esc_auto_file.py同目录）
