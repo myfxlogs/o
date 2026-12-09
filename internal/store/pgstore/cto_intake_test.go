@@ -404,7 +404,34 @@ func TestOpsCtoIntakePGSemantics(t *testing.T) {
 	if _, err := triage("desk", deskR, "cto_auto", `{"evidence":"x"}`); err == nil {
 		t.Fatal("有效 receipt desk 缺省应拒")
 	}
+
+	// ── ⑩b desk receipt→intake state=closed（O-99680 幽灵open根修锚：
+	// 写闸 receipt 终态 vs 读面 open 判据漂移——读面对齐后 receipt 案
+	// 归 closed 态不再产「看得见分不了」的 open/null；须在 reopen
+	// 分诊前断——分诊行自身 act='note' 翻 latest 后 receipt 不再是
+	// 末态，view/写闸同归「可分诊」一致态）──
+	qDKState := func(dk string) string {
+		var s string
+		if err := pool.QueryRow(ctx,
+			`SELECT state FROM ops_cto_intake WHERE dedupe_key=$1`, dk).Scan(&s); err != nil {
+			t.Fatalf("intake state %s: %v", dk, err)
+		}
+		return s
+	}
+	if st := qDKState(fmt.Sprintf("desk:%d", deskR)); st != "closed" {
+		t.Fatalf("receipt desk intake 应 state=closed got %s", st)
+	}
 	mustTriage("desk", deskR, "cto_auto", `{"evidence":"x","reopen":true,"reopen_reason":"误收口重审"}`)
+	if st := qDKState(fmt.Sprintf("desk:%d", deskR)); st != "triaged" {
+		t.Fatalf("reopen 分诊后 desk 应 state=triaged（读写一致复活）got %s", st)
+	}
+	// receipt 后 reopen act 翻 latest → 回 open（与写闸 reopen 同判据不误伤）
+	deskRR := insDesk("desk靶receipt复开")
+	insDisp(fmt.Sprintf("工单#%d 回执——验收收讫", deskRR))
+	insDisp(fmt.Sprintf("工单#%d 复开——误收口重审", deskRR))
+	if st := qDKState(fmt.Sprintf("desk:%d", deskRR)); st != "open" {
+		t.Fatalf("reopen 后 desk 应回 open got %s", st)
+	}
 	deskC := insDesk("desk靶closed")
 	insDisp(fmt.Sprintf("工单#%d 销——完结", deskC))
 	if _, err := triage("desk", deskC, "cto_auto", `{"evidence":"x"}`); err == nil {
