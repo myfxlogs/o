@@ -220,7 +220,7 @@ func TestBridgeLegLevelCoverage(t *testing.T) {
 // 透传（审计面），非 Earn 腿保持 nil。
 func TestBridgeEarnReconPassthrough(t *testing.T) {
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), dogeRows(), epochTS, "t")
+		RatMust("295.40620018"), dogeRows(), epochTS, "t", zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}

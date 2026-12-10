@@ -549,7 +549,7 @@ func TestWriteInputEarnRecon(t *testing.T) {
 
 	recon, err := ReconstructEarnEpochPrincipal(
 		RatMust("295.40620018"), dogeRows(), reconEpoch,
-		"forensics-doge")
+		"forensics-doge", zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
@@ -589,5 +589,173 @@ func TestWriteInputEarnRecon(t *testing.T) {
 	if !bytes.Contains(raw, []byte("EpochPrincipalQty")) ||
 		!bytes.Contains(raw, []byte("forensics-doge")) {
 		t.Fatalf("earn_recon 内容异常: %s", raw)
+	}
+}
+
+// TestWriteStrikeStateMachine CTO 裁定②——official 后禁覆写
+// （schema 触发器+writepath 双层 fail-closed）：
+//
+//	· official→shadow/rejected 恒拒且 strike+input 原样不动；
+//	· official→official 异 hash 须 RestrikeEvidence 显式锚；
+//	· 同 hash=幂等重放原样不动；
+//	· 非 official→任意态放行（正常推进）。
+func TestWriteStrikeStateMachine(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	nd := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	seedBaseline(t, pool)
+
+	mkReq := func(legs []InputLeg) StrikeRequest {
+		return StrikeRequest{
+			NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
+			EnumerationBasis: EnumVenueDirect,
+			BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+			Legs: legs, UnitsOutstanding: RatMust("10000"),
+		}
+	}
+	legs1 := []InputLeg{storeLeg()}
+	a1, err := Assemble(mkReq(legs1))
+	if err != nil {
+		t.Fatalf("Assemble1: %v", err)
+	}
+	if err := WriteStrike(ctx, pool, mkReq(legs1), a1); err != nil {
+		t.Fatalf("WriteStrike official 首写: %v", err)
+	}
+	countInputs := func() int {
+		var n int
+		if err := pool.QueryRow(ctx,
+			`SELECT count(*) FROM fin_perf_nav_input WHERE nav_date=$1`,
+			"2026-12-18").Scan(&n); err != nil {
+			t.Fatalf("input count: %v", err)
+		}
+		return n
+	}
+	if n := countInputs(); n != 1 {
+		t.Fatalf("input rows=%d want 1", n)
+	}
+
+	// ① 同 hash 幂等重放→原样不动（不触发态机闸）
+	if err := WriteStrike(ctx, pool, mkReq(legs1), a1); err != nil {
+		t.Fatalf("幂等重放应过: %v", err)
+	}
+
+	// ② official→shadow 拒——strike+input 原样不动
+	shadowReq := mkReq(legs1)
+	shadowReq.Intraday = true
+	shadowA, err := Assemble(shadowReq)
+	if err != nil {
+		t.Fatalf("Assemble shadow: %v", err)
+	}
+	if shadowA.State != StrikeShadow {
+		t.Fatalf("shadow state=%s", shadowA.State)
+	}
+	if err := WriteStrike(ctx, pool, shadowReq, shadowA); err == nil {
+		t.Fatal("official→shadow 应拒")
+	}
+	got, _ := GetStrike(ctx, pool, nd)
+	if got.State != StrikeOfficial || got.TotalNetAssetsUSD.Cmp(RatMust("10000")) != 0 {
+		t.Fatalf("覆写后 state=%s net=%v——official 被污染", got.State, got.TotalNetAssetsUSD)
+	}
+	if got.RestrikeEvidence != "" {
+		t.Fatalf("幂等重放不应写 restrike_evidence=%q", got.RestrikeEvidence)
+	}
+	if n := countInputs(); n != 1 {
+		t.Fatalf("拒写后 input rows=%d want 1（原样不动）", n)
+	}
+
+	// ③ official→rejected 拒
+	rejReq := mkReq(legs1)
+	rejReq.Missing = []MissingLeg{{Venue: "xm", Asset: "USD",
+		ScopeState: ScopeActive, Reason: "read_fail"}}
+	rejA, err := Assemble(rejReq)
+	if err != nil {
+		t.Fatalf("Assemble rej: %v", err)
+	}
+	if err := WriteStrike(ctx, pool, rejReq, rejA); err == nil {
+		t.Fatal("official→rejected 应拒")
+	}
+	got, _ = GetStrike(ctx, pool, nd)
+	if got.State != StrikeOfficial {
+		t.Fatalf("rejected 覆写后 state=%s", got.State)
+	}
+
+	// ④ official→official 异 hash 无 restrike_evidence 拒
+	legs2 := []InputLeg{storeLeg(), leg("xm", "110660304", "USD", "500", "0", "1", ScopeActive)}
+	a2, err := Assemble(mkReq(legs2))
+	if err != nil {
+		t.Fatalf("Assemble2: %v", err)
+	}
+	if a2.InputSnapshotHash == a1.InputSnapshotHash {
+		t.Fatal("异腿集 hash 应变")
+	}
+	if err := WriteStrike(ctx, pool, mkReq(legs2), a2); err == nil {
+		t.Fatal("official 重述无 evidence 应拒")
+	}
+	got, _ = GetStrike(ctx, pool, nd)
+	if got.TotalNetAssetsUSD.Cmp(RatMust("10000")) != 0 {
+		t.Fatalf("拒写后 net=%v want 10000（原样不动）",
+			RatDecimal(got.TotalNetAssetsUSD, 8))
+	}
+
+	// ⑤ schema 触发器兜底——绕过 writepath 直 UPDATE 同拒
+	if _, err := pool.Exec(ctx,
+		`UPDATE fin_perf_nav_strike SET state='shadow' WHERE nav_date='2026-12-18'`); err == nil {
+		t.Fatal("触发器应拒 official→shadow 直 UPDATE")
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE fin_perf_nav_strike SET nav_per_unit=9 WHERE nav_date='2026-12-18'`); err == nil {
+		t.Fatal("触发器应拒 official→official 无 restrike_evidence 直 UPDATE")
+	}
+
+	// ⑥ official→official 异 hash 带 RestrikeEvidence→放行留痕
+	restrikeReq := mkReq(legs2)
+	restrikeReq.RestrikeEvidence = "ops_event#102400-restatement-anchor"
+	if err := WriteStrike(ctx, pool, restrikeReq, a2); err != nil {
+		t.Fatalf("带 evidence 重述应过: %v", err)
+	}
+	got, err = GetStrike(ctx, pool, nd)
+	if err != nil {
+		t.Fatalf("GetStrike: %v", err)
+	}
+	if got.State != StrikeOfficial ||
+		got.TotalNetAssetsUSD.Cmp(RatMust("10500")) != 0 {
+		t.Fatalf("重述后 state=%s net=%v want official/10500",
+			got.State, RatDecimal(got.TotalNetAssetsUSD, 8))
+	}
+	if got.RestrikeEvidence != "ops_event#102400-restatement-anchor" {
+		t.Fatalf("restrike_evidence=%q 未留痕", got.RestrikeEvidence)
+	}
+	if n := countInputs(); n != 2 {
+		t.Fatalf("重述后 input rows=%d want 2", n)
+	}
+
+	// ⑦ 非 official→任意态放行（shadow→official 正常推进）
+	nd2 := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	shadowReq2 := StrikeRequest{
+		NavDate: nd2, StrikeTS: nd2, ScopeVersion: "v1",
+		EnumerationBasis: EnumVenueDirect,
+		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+		Legs: legs1, UnitsOutstanding: RatMust("10000"), Intraday: true,
+	}
+	shadowA2, err := Assemble(shadowReq2)
+	if err != nil {
+		t.Fatalf("Assemble shadow2: %v", err)
+	}
+	if err := WriteStrike(ctx, pool, shadowReq2, shadowA2); err != nil {
+		t.Fatalf("shadow 首写: %v", err)
+	}
+	officialReq2 := mkReq(legs1)
+	officialReq2.NavDate = nd2
+	officialReq2.StrikeTS = nd2
+	a3, err := Assemble(officialReq2)
+	if err != nil {
+		t.Fatalf("Assemble3: %v", err)
+	}
+	if err := WriteStrike(ctx, pool, officialReq2, a3); err != nil {
+		t.Fatalf("shadow→official 推进应过: %v", err)
+	}
+	got2, _ := GetStrike(ctx, pool, nd2)
+	if got2.State != StrikeOfficial {
+		t.Fatalf("nd2 state=%s want official", got2.State)
 	}
 }

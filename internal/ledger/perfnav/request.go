@@ -115,7 +115,13 @@ type StrikeRequest struct {
 	UnresolvedAccruedItems     []string
 	// PhantomWriteoffs 账本幻影核销声明（COS 补证③ BTT/SHIB 型）——
 	// venue 直读无此资产的账本残差显式核销留痕，不构成资本。
-	PhantomWriteoffs   []PhantomWriteoff
+	PhantomWriteoffs []PhantomWriteoff
+	// RestrikeEvidence official→official 重述证据锚（CTO 裁定②——
+	// 同日 official 存在后重述须显式 restrike evidence；空=禁覆写。
+	// shadow/rejected_incomplete→任意态不受此限；official→
+	// shadow/rejected_incomplete 恒禁——schema 触发器+writepath
+	// 双层 fail-closed）。
+	RestrikeEvidence   string
 	UnitsOutstanding   *big.Rat // 必需>0——0/负=无法份额化→rejected
 	Intraday           bool     // true=shadow 面（不得写 official）
 	ValuationConf      string   // high/medium/low——epoch 种子=shadow_pending

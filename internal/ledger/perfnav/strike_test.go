@@ -564,3 +564,170 @@ func TestAssemblePhantomFeeGate(t *testing.T) {
 		t.Fatalf("bill 缺席 state=%s want rejected", a4.State)
 	}
 }
+
+// TestSnapshotHashSingleFieldSensitivity CTO 裁定③——snapshot_hash
+// 全覆盖：valuation_model/confidence/price_source/post_epoch_flow/
+// recon_note/shadow_base_proven/earn_recon/evidence_ref 等腿级
+// 字段+枚举基/intraday/strike 级声明任一单字段变更=hash 必变
+// （漏一字段=该字段漂移不被快照感知=replay 幂等判据失效）。
+func TestSnapshotHashSingleFieldSensitivity(t *testing.T) {
+	base := req("10000", []InputLeg{
+		leg("okx", "main", "USDT", "10000", "0", "1", ScopeActive),
+		leg("okx", "earn", "DOGE", "295.4", "0", "0.05", ScopeActive),
+	})
+	a0, err := Assemble(base)
+	if err != nil {
+		t.Fatalf("Assemble base: %v", err)
+	}
+	h0 := a0.InputSnapshotHash
+	if h0 == "" {
+		t.Fatal("base hash 空")
+	}
+	tru := true
+	mutations := map[string]func(*StrikeRequest){
+		"venue":         func(r *StrikeRequest) { r.Legs[0].Venue = "binance" },
+		"account_id":    func(r *StrikeRequest) { r.Legs[0].AccountID = "sub" },
+		"asset":         func(r *StrikeRequest) { r.Legs[0].Asset = "BTC" },
+		"asset_qty":     func(r *StrikeRequest) { r.Legs[0].AssetQty = RatMust("9999") },
+		"liability_qty": func(r *StrikeRequest) { r.Legs[0].LiabilityQty = RatMust("1") },
+		"price_usd":     func(r *StrikeRequest) { r.Legs[0].PriceUSD = RatMust("2") },
+		"source_type":   func(r *StrikeRequest) { r.Legs[0].SourceType = SrcLedger },
+		"scope_state":   func(r *StrikeRequest) { r.Legs[0].ScopeState = ScopeRetired },
+		"net_group":     func(r *StrikeRequest) { r.Legs[0].NetGroup = "g1" },
+		"net_role":      func(r *StrikeRequest) { r.Legs[0].NetRole = NetComponent },
+		"leg_key":       func(r *StrikeRequest) { r.Legs[0].LegKey = "k1" },
+		"capital_class": func(r *StrikeRequest) { r.Legs[0].CapitalClass = CapIlliquidDust },
+		"scope_deployable": func(r *StrikeRequest) {
+			r.Legs[0].ScopeDeployable = false
+		},
+		"valuation_model": func(r *StrikeRequest) {
+			r.Legs[0].ValuationModel = ValNotionalShadow
+		},
+		"confidence": func(r *StrikeRequest) { r.Legs[0].Confidence = ConfLow },
+		"price_source": func(r *StrikeRequest) {
+			r.Legs[0].PriceSource = "okx_public_1h_close:2026-12-09T23:00Z"
+		},
+		"post_epoch_flow": func(r *StrikeRequest) {
+			v := false
+			r.Legs[0].PostEpochFlow = &v
+		},
+		"recon_note": func(r *StrikeRequest) {
+			r.Legs[0].ReconNote = "o33206_rebase_net_leg"
+		},
+		"shadow_base_proven": func(r *StrikeRequest) {
+			r.Legs[0].ShadowBaseProven = &tru
+		},
+		"evidence_ref": func(r *StrikeRequest) {
+			r.Legs[0].EvidenceRef = "ev-1"
+		},
+		"source_ts": func(r *StrikeRequest) {
+			r.Legs[0].SourceTS = testTS.Add(time.Hour)
+		},
+		"pre_epoch_exists": func(r *StrikeRequest) {
+			f := false
+			r.Legs[0].PreEpochExists = &f
+		},
+		"earn_recon": func(r *StrikeRequest) {
+			r.Legs[1].EarnRecon = &EarnEpochRecon{
+				InventoryQty:       RatMust("295.4"),
+				EpochPrincipalQty:  RatMust("295.3"),
+				PrincipalQtyProven: true,
+				EvidenceRef:        "forensics-x",
+			}
+		},
+		"phantom_writeoff": func(r *StrikeRequest) {
+			r.PhantomWriteoffs = []PhantomWriteoff{{
+				Venue: "okx", Asset: "BTT",
+				LedgerClaim: RatMust("320000"), FeeQty: RatMust("320000"),
+				FeeBillRef: "bill#1", Reason: "fee_repair",
+			}}
+		},
+		"accrued_income": func(r *StrikeRequest) {
+			r.UnresolvedAccruedIncomeUSD = RatMust("1.5")
+		},
+		"accrued_items": func(r *StrikeRequest) {
+			r.UnresolvedAccruedItems = []string{"okx/USDT/earn"}
+		},
+		"baseline_id": func(r *StrikeRequest) { r.BaselineID = "baseline:other" },
+		"baseline_status": func(r *StrikeRequest) {
+			r.BaselineStatus = BaselineShadow
+		},
+		"enumeration_basis": func(r *StrikeRequest) {
+			r.EnumerationBasis = EnumLedgerChain
+		},
+		"intraday":       func(r *StrikeRequest) { r.Intraday = true },
+		"scope_version":  func(r *StrikeRequest) { r.ScopeVersion = "v2" },
+		"valuation_conf": func(r *StrikeRequest) { r.ValuationConf = "low" },
+		"risk_adj": func(r *StrikeRequest) {
+			r.RiskAdjEquityUSD = RatMust("9999")
+		},
+		"deployed_capital": func(r *StrikeRequest) {
+			r.DeployedCapitalUSD = RatMust("8000")
+		},
+		"units_outstanding": func(r *StrikeRequest) {
+			r.UnitsOutstanding = RatMust("9999")
+		},
+		"missing_legs": func(r *StrikeRequest) {
+			r.Missing = []MissingLeg{{Venue: "xm", Asset: "USD",
+				ScopeState: ScopeActive, Reason: "read_fail"}}
+		},
+	}
+	for name, mut := range mutations {
+		r := base // 浅拷贝请求面（Legs 下方重建防共享底层数组）
+		r.Legs = append([]InputLeg(nil), base.Legs...)
+		mut(&r)
+		a, err := Assemble(r)
+		if err != nil {
+			t.Fatalf("%s: Assemble: %v", name, err)
+		}
+		if a.InputSnapshotHash == h0 {
+			t.Fatalf("字段 %s 变更 hash 不变——snapshot 覆盖漏面", name)
+		}
+	}
+}
+
+// TestSnapshotHashReplayStability CTO 裁定③——重放稳定：同输入
+// 集合（腿序打乱/EarnRecon 独立重建同值）→同 hash；rejected
+// 装配同样落 hash（幂等重放判据覆盖全态）。
+func TestSnapshotHashReplayStability(t *testing.T) {
+	tru := true
+	mkLegs := func() []InputLeg {
+		l1 := leg("okx", "main", "USDT", "10000", "0", "1", ScopeActive)
+		l1.ShadowBaseProven = &tru
+		l2 := leg("okx", "earn", "DOGE", "295.4", "0", "0.05", ScopeActive)
+		return []InputLeg{l1, l2}
+	}
+	r1 := req("10500", mkLegs())
+	a1, err := Assemble(r1)
+	if err != nil {
+		t.Fatalf("Assemble1: %v", err)
+	}
+	// 腿序打乱+独立重建同值腿→hash 必同
+	r2 := req("10500", []InputLeg{mkLegs()[1], mkLegs()[0]})
+	a2, err := Assemble(r2)
+	if err != nil {
+		t.Fatalf("Assemble2: %v", err)
+	}
+	if a1.InputSnapshotHash != a2.InputSnapshotHash {
+		t.Fatal("腿序变 hash 变——规范序列化未生效")
+	}
+	// rejected 装配也落 hash（replay 幂等判据覆盖 rejected 态）
+	r3 := req("10500", mkLegs())
+	r3.Missing = []MissingLeg{{Venue: "xm", Asset: "USD",
+		ScopeState: ScopeActive, Reason: "read_fail"}}
+	a3, err := Assemble(r3)
+	if err != nil {
+		t.Fatalf("Assemble3: %v", err)
+	}
+	if a3.State != StrikeRejectedIncomplete {
+		t.Fatalf("state=%s want rejected_incomplete", a3.State)
+	}
+	if a3.InputSnapshotHash == "" {
+		t.Fatal("rejected 装配 hash 空——replay 判据缺面")
+	}
+	// missing 声明入 hash——同腿集不同 missing=异快照（official→
+	// rejected 覆写判定依赖，store 态机闸 fail-closed 前提）
+	if a3.InputSnapshotHash == a1.InputSnapshotHash {
+		t.Fatal("missing 声明变 hash 不变——读败声明面漏入快照")
+	}
+}

@@ -7,12 +7,16 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // store.go —— fin_perf_nav_* 权威面落账（O-99995）。写径幂等：
 // strike/input 按 nav_date 重写（DELETE+INSERT 同事务——重试/
-// 补 strike 不双行）；flow 按 dedupe_key 幂等（NULL 不撞唯一）；
+// 补 strike 不双行）+态机守卫（CTO 裁定②：同 hash 幂等重放原样
+// 不动；official 后 shadow/rejected 禁覆写、official 重述须
+// RestrikeEvidence——事务内先判态再写+schema 触发器双层
+// fail-closed）；flow 按 dedupe_key 幂等（NULL 不撞唯一）；
 // attribution 按 nav_date UPSERT。numeric(38,18) 经 RatDecimal
 // 定点串入、string 读出 ParseRat 回环——float 永不入权威径。
 
@@ -71,6 +75,36 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 	if err != nil {
 		return err
 	}
+	// ── strike 态机闸（CTO 裁定② fail-closed——事务内先判存量态
+	// 再写；schema 触发器兜底双层）：
+	//   · 同 nav_date 已有行且 input_snapshot_hash 相同=幂等重放
+	//     →原样不动（strike+input 均不写）；
+	//   · 旧态=official：新态≠official 恒拒（shadow/rejected 禁
+	//     覆写 official——strike+input 原样不动）；新态=official
+	//     须 RestrikeEvidence 显式锚（重述证据）；
+	//   · 旧态非 official：shadow/rejected→任意态放行（正常推进）。
+	var oldState, oldHash string
+	err = tx.QueryRow(ctx,
+		`SELECT state, input_snapshot_hash FROM fin_perf_nav_strike
+		 WHERE nav_date=$1 FOR UPDATE`, nd).Scan(&oldState, &oldHash)
+	if err != nil && err != pgx.ErrNoRows {
+		return fmt.Errorf("perfnav: strike state check: %w", err)
+	}
+	if err == nil {
+		if oldHash == a.InputSnapshotHash {
+			return nil // 幂等重放——输入快照未变原样不动
+		}
+		if oldState == string(StrikeOfficial) {
+			if a.State != StrikeOfficial {
+				return fmt.Errorf("perfnav: strike %s 已 official 禁覆写为 %s",
+					nd, a.State)
+			}
+			if req.RestrikeEvidence == "" {
+				return fmt.Errorf("perfnav: strike %s official 重述须 restrike_evidence 显式锚",
+					nd)
+			}
+		}
+	}
 	// official strike 引用核验（CTO 裁定——baseline 与 flow 分模型；
 	// official 不得引用 shadow baseline：声明面之外 DB 实核，
 	// caller 谎报 status 也写不进）。
@@ -96,8 +130,8 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 		 owner_total_assets_usd, managed_deployable_capital_usd,
 		 unresolved_valuation_usd, unresolved_accrued_income_usd,
 		 unresolved_accrued_items, phantom_writeoffs,
-		 missing_legs, input_snapshot_hash)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+		 missing_legs, input_snapshot_hash, restrike_evidence)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
 		ON CONFLICT (nav_date) DO UPDATE SET
 		 strike_ts=EXCLUDED.strike_ts, scope_version=EXCLUDED.scope_version,
 		 enumeration_basis=EXCLUDED.enumeration_basis,
@@ -118,7 +152,8 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 		 unresolved_accrued_items=EXCLUDED.unresolved_accrued_items,
 		 phantom_writeoffs=EXCLUDED.phantom_writeoffs,
 		 missing_legs=EXCLUDED.missing_legs,
-		 input_snapshot_hash=EXCLUDED.input_snapshot_hash`,
+		 input_snapshot_hash=EXCLUDED.input_snapshot_hash,
+		 restrike_evidence=EXCLUDED.restrike_evidence`,
 		nd, req.StrikeTS, req.ScopeVersion, string(req.EnumerationBasis),
 		req.BaselineID,
 		numStr(a.TotalAssetsUSD), numStr(a.TotalLiabUSD), numStr(a.TotalNetAssetsUSD),
@@ -127,7 +162,8 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 		numStr(req.RiskAdjEquityUSD), numStr(req.DeployedCapitalUSD),
 		numStr(a.OwnerTotalAssetsUSD), numStr(a.ManagedDeployableCapitalUSD),
 		numStr(a.UnresolvedValUSD), numStr(a.UnresolvedAccruedIncomeUSD),
-		accruedItemsJSON, phantomJSON, missJSON, a.InputSnapshotHash)
+		accruedItemsJSON, phantomJSON, missJSON, a.InputSnapshotHash,
+		req.RestrikeEvidence)
 	if err != nil {
 		return fmt.Errorf("perfnav: strike upsert: %w", err)
 	}

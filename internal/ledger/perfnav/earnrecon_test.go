@@ -2,6 +2,7 @@ package perfnav
 
 import (
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 )
@@ -12,6 +13,12 @@ import (
 // 禁 raw 累计 earnings 直加）。
 
 var reconEpoch = time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+
+// zeroFlow 零流核验夹具——DOGE/FIL post-epoch bill/cashflow
+// 零流量在 spec/forensics 在案（USDT 申购案为反例锚）。
+func zeroFlow() EarnFlowCheck {
+	return EarnFlowCheck{ZeroFlowVerified: true, FlowEvidenceRef: "forensics-zero-flow"}
+}
 
 func lhRow(ts, amt, earnings, rate string) LendingHistoryRow {
 	return LendingHistoryRow{
@@ -53,7 +60,7 @@ func dogeRows() []LendingHistoryRow {
 func TestEarnReconDOGERealRows(t *testing.T) {
 	recon, err := ReconstructEarnEpochPrincipal(
 		RatMust("295.40620018"), dogeRows(), reconEpoch,
-		"forensics/okx_savings_lending_history_202610T0711Z.json")
+		"forensics/okx_savings_lending_history_202610T0711Z.json", zeroFlow())
 	if err != nil {
 		t.Fatalf("ReconstructEarnEpochPrincipal: %v", err)
 	}
@@ -95,7 +102,7 @@ func TestEarnReconFILRealRows(t *testing.T) {
 		lhRow("2026-12-10T01:01:33+00:00", "0.6064396240800363", "0.00000022", "0.0038"),
 	}
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("0.60644117"), rows, reconEpoch, "forensics-fil")
+		RatMust("0.60644117"), rows, reconEpoch, "forensics-fil", zeroFlow())
 	if err != nil {
 		t.Fatalf("ReconstructEarnEpochPrincipal: %v", err)
 	}
@@ -126,7 +133,7 @@ func TestEarnReconEpochBoundary(t *testing.T) {
 		lhRow("2026-12-10T01:00:00+00:00", "100.51", "0.01", "0.02"), // 首个 post-epoch 行
 	}
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("100.51"), rows, reconEpoch, "t")
+		RatMust("100.51"), rows, reconEpoch, "t", zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
@@ -153,7 +160,7 @@ func TestEarnReconNoPostEpochRows(t *testing.T) {
 		lhRow("2026-12-09T23:00:00+00:00", "100.5", "0.5", "0.02"),
 	}
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("100.5"), rows, reconEpoch, "t")
+		RatMust("100.5"), rows, reconEpoch, "t", zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
@@ -171,26 +178,33 @@ func TestEarnReconNoPostEpochRows(t *testing.T) {
 // TestEarnReconGuards 负值/缺字段显式拒——行证据与读数矛盾
 // 不得静默出数。
 func TestEarnReconGuards(t *testing.T) {
-	if _, err := ReconstructEarnEpochPrincipal(nil, nil, reconEpoch, "t"); err == nil {
+	if _, err := ReconstructEarnEpochPrincipal(nil, nil, reconEpoch, "t", zeroFlow()); err == nil {
 		t.Fatal("inventory nil 应拒")
 	}
 	bad := []LendingHistoryRow{{TS: time.Time{}, Earnings: big.NewRat(1, 1)}}
-	if _, err := ReconstructEarnEpochPrincipal(RatMust("1"), bad, reconEpoch, "t"); err == nil {
+	if _, err := ReconstructEarnEpochPrincipal(RatMust("1"), bad, reconEpoch, "t", zeroFlow()); err == nil {
 		t.Fatal("row ts zero 应拒")
 	}
 	noEarn := []LendingHistoryRow{{
 		TS: mustTime("2026-12-10T01:00:00+00:00"), Amt: RatMust("1"),
 	}}
-	if _, err := ReconstructEarnEpochPrincipal(RatMust("1"), noEarn, reconEpoch, "t"); err == nil {
+	if _, err := ReconstructEarnEpochPrincipal(RatMust("1"), noEarn, reconEpoch, "t", zeroFlow()); err == nil {
 		t.Fatal("row earnings nil 应拒")
 	}
-	// 扣减超 inventory→负本金显式拒
+	// 扣减超 inventory→负本金降级 unproven（行证据与读数矛盾——
+	// recon 是证据面，负值精确值比无值更误导；fail-closed 同
+	// 流量闸律）
 	neg := []LendingHistoryRow{
 		lhRow("2026-12-10T01:00:00+00:00", "1", "0", "0.02"),
 		lhRow("2026-12-10T02:00:00+00:00", "1", "5", "0.02"),
 	}
-	if _, err := ReconstructEarnEpochPrincipal(RatMust("1"), neg, reconEpoch, "t"); err == nil {
-		t.Fatal("epoch principal 负值应拒")
+	negRecon, err := ReconstructEarnEpochPrincipal(RatMust("1"), neg, reconEpoch, "t", zeroFlow())
+	if err != nil {
+		t.Fatalf("负值案不应 error 应 recon: %v", err)
+	}
+	if negRecon.PrincipalQtyProven || negRecon.EpochPrincipalQty != nil ||
+		negRecon.PrincipalUnprovenRsn != "epoch_principal_negative_after_deductions" {
+		t.Fatalf("负本金应 unproven: %+v", negRecon)
 	}
 }
 
@@ -201,7 +215,7 @@ func TestEarnReconGuards(t *testing.T) {
 // postFirstInterest，绝不=inventory 双计）。
 func TestEarnReconNoDoubleCount(t *testing.T) {
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), dogeRows(), reconEpoch, "t")
+		RatMust("295.40620018"), dogeRows(), reconEpoch, "t", zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
@@ -237,7 +251,7 @@ func TestEarnReconNoDoubleCount(t *testing.T) {
 // =inventory（首行应计若混本金必双计超界）。
 func TestEarnReconAssemblyNoDoubleCount(t *testing.T) {
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), dogeRows(), reconEpoch, "t")
+		RatMust("295.40620018"), dogeRows(), reconEpoch, "t", zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
@@ -266,5 +280,110 @@ func TestEarnReconAssemblyNoDoubleCount(t *testing.T) {
 	invNet := RatMul(recon.InventoryQty, RatMust("0.04936"))
 	if a.TotalNetAssetsUSD.Cmp(invNet) == 0 {
 		t.Fatal("net=inventory×价——post-first 应计疑似误计入 epoch")
+	}
+}
+
+// TestEarnReconFlowGate CTO 裁定①——post-epoch 本金流闸：
+// USDT 03:07→04:07 amt 跳变含 118.90425409 Earn 申购实证——
+// 未核/未建模禁输出精确 EpochPrincipalQty；建模流按带方向
+// 净额扣减；零流核验须带证据锚。
+func TestEarnReconFlowGate(t *testing.T) {
+	// 案a：未核未建模→unproven，principal=nil 不出精确值
+	recon, err := ReconstructEarnEpochPrincipal(
+		RatMust("295.40620018"), dogeRows(), reconEpoch, "t",
+		EarnFlowCheck{})
+	if err != nil {
+		t.Fatalf("Reconstruct: %v", err)
+	}
+	if recon.PrincipalQtyProven || recon.EpochPrincipalQty != nil {
+		t.Fatal("未核流应 unproven——EpochPrincipalQty 禁精确值")
+	}
+	if recon.PrincipalUnprovenRsn == "" {
+		t.Fatal("unproven 原因应显式")
+	}
+	// accrued/postFirst 行证据面仍在（行事实不受流量闸影响）
+	if recon.EpochAccruedQty == nil || recon.RowsSubtracted != 7 {
+		t.Fatal("流量闸不应吞行证据面")
+	}
+
+	// 案b：零流 verified 但无证据锚→仍 unproven（fail-closed）
+	recon2, err := ReconstructEarnEpochPrincipal(
+		RatMust("295.40620018"), dogeRows(), reconEpoch, "t",
+		EarnFlowCheck{ZeroFlowVerified: true})
+	if err != nil {
+		t.Fatalf("Reconstruct2: %v", err)
+	}
+	if recon2.PrincipalQtyProven {
+		t.Fatal("零流无证据锚应 unproven")
+	}
+
+	// 案c：建模本金流（USDT 申购型）——净流入从 inventory 扣除
+	recon3, err := ReconstructEarnEpochPrincipal(
+		RatMust("295.40620018"), dogeRows(), reconEpoch, "t",
+		EarnFlowCheck{NetPrincipalFlow: RatMust("118.90425409"),
+			FlowEvidenceRef: "fin_venue_bill#usdt-sub-0307"})
+	if err != nil {
+		t.Fatalf("Reconstruct3: %v", err)
+	}
+	// principal=295.40620018−0.00007448−118.90425409
+	want := new(big.Rat).Sub(
+		new(big.Rat).Sub(RatMust("295.40620018"), RatMust("0.00007448")),
+		RatMust("118.90425409"))
+	if !recon3.PrincipalQtyProven || recon3.EpochPrincipalQty.Cmp(want) != 0 {
+		t.Fatalf("建模流 principal=%v want %s",
+			recon3.EpochPrincipalQty, RatDecimal(want, 8))
+	}
+
+	// 案d：zero_verified 与非零建模流并存=矛盾显式拒
+	if _, err := ReconstructEarnEpochPrincipal(
+		RatMust("1"), dogeRows(), reconEpoch, "t",
+		EarnFlowCheck{ZeroFlowVerified: true, FlowEvidenceRef: "x",
+			NetPrincipalFlow: RatMust("5")}); err == nil {
+		t.Fatal("flow 矛盾声明应拒")
+	}
+}
+
+// TestEarnReconUnprovenAssemblyGate CTO 裁定①下游闸——official
+// strike 遇 unproven EarnRecon 腿=rejected_incomplete（按腿
+// 必需性 fail-closed）；intraday shadow 豁免。
+func TestEarnReconUnprovenAssemblyGate(t *testing.T) {
+	recon, err := ReconstructEarnEpochPrincipal(
+		RatMust("295.40620018"), dogeRows(), reconEpoch, "t",
+		EarnFlowCheck{}) // 未核流——unproven
+	if err != nil {
+		t.Fatalf("Reconstruct: %v", err)
+	}
+	earnLeg := leg("okx", "earn", "DOGE", "295.4", "0", "0.04936", ScopeActive)
+	earnLeg.LegKey = "earn_principal:doge"
+	earnLeg.EarnRecon = recon
+
+	// official（非 intraday）：unproven→rejected_incomplete
+	a, err := Assemble(req("295.4", []InputLeg{earnLeg}))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a.State != StrikeRejectedIncomplete {
+		t.Fatalf("state=%s want rejected_incomplete（unproven 禁 official）", a.State)
+	}
+	found := false
+	for _, m := range a.MissingLegs {
+		if strings.HasPrefix(m.Reason, "earn_principal_flow_unproven:") &&
+			m.Venue == "okx" && m.AccountID == "earn" && m.Asset == "DOGE" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing leg 缺 earn_principal_flow_unproven: %+v", a.MissingLegs)
+	}
+
+	// intraday shadow 豁免（探索面不挡）
+	shadow := req("295.4", []InputLeg{earnLeg})
+	shadow.Intraday = true
+	a2, err := Assemble(shadow)
+	if err != nil {
+		t.Fatalf("Assemble2: %v", err)
+	}
+	if a2.State != StrikeShadow {
+		t.Fatalf("intraday state=%s want shadow", a2.State)
 	}
 }

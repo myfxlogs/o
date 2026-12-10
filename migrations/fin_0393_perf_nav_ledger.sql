@@ -84,10 +84,42 @@ CREATE TABLE IF NOT EXISTS fin_perf_nav_strike (
 	phantom_writeoffs         jsonb NOT NULL DEFAULT '[]'::jsonb,
 	missing_legs             jsonb NOT NULL DEFAULT '[]'::jsonb,
 	input_snapshot_hash      text NOT NULL DEFAULT '',
+	-- official→official 重述证据锚（CTO 裁定②——重述行留痕；
+	-- 空=首次写/非重述）。态机守卫见 fin_perf_nav_strike_guard。
+	restrike_evidence        text NOT NULL DEFAULT '',
 	created_at               timestamptz NOT NULL DEFAULT now()
 );
+-- strike 态机守卫（CTO 裁定②——schema 层 fail-closed 兜底，
+-- writepath 事务内先判态再写为第一层）：
+--   · OLD.state='official' 且 NEW.state<>'official' → 拒
+--     （shadow/rejected_incomplete 禁覆写 official——strike+
+--     input 原样不动）；
+--   · OLD.state='official' 且 NEW.state='official' 且
+--     NEW.restrike_evidence='' → 拒（official 重述须显式
+--     restrike evidence）；
+--   · 旧态非 official→任意态放行（正常推进）。
+-- 幂等重放（同 input_snapshot_hash）由 writepath 在 UPDATE 前
+-- 短路返回，不触发本守卫。
+CREATE OR REPLACE FUNCTION fin_perf_nav_strike_guard() RETURNS trigger AS $$
+BEGIN
+	IF OLD.state = 'official' AND NEW.state <> 'official' THEN
+		RAISE EXCEPTION 'perf_nav_strike: official 禁降级覆写为 % (nav_date=%)',
+			NEW.state, OLD.nav_date;
+	END IF;
+	IF OLD.state = 'official' AND NEW.state = 'official'
+		AND NEW.restrike_evidence = '' THEN
+		RAISE EXCEPTION 'perf_nav_strike: official 重述须 restrike_evidence (nav_date=%)',
+			OLD.nav_date;
+	END IF;
+	RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS fin_perf_nav_strike_guard_trg ON fin_perf_nav_strike;
+CREATE TRIGGER fin_perf_nav_strike_guard_trg
+	BEFORE UPDATE ON fin_perf_nav_strike
+	FOR EACH ROW EXECUTE FUNCTION fin_perf_nav_strike_guard();
 COMMENT ON TABLE fin_perf_nav_strike IS
-	'O-99995 official performance NAV strike（每日 UTC 00:00 钉死 strike_ts；state=rejected_incomplete=缺active必需腿/枚举依据非venue_direct不写official值——value列NULL+missing_legs审计；intraday只写shadow面不得写official；enumeration_basis=输入枚举权威声明 venue_direct唯一合法official基——ledger盲区链双向失真实证禁复用；owner_total_assets_usd/managed_deployable_capital_usd=当期资本分层current语义分列（CTO术语红线：base词位钉死归epoch/restatement基准本金，禁当期净资产冒充_base）——residual_nondeployable·illiquid_or_dust 腿计owner_total不进deployable，managed=active∧scope开∧class=deployable三重相交，禁一数兼任冲突口径 COS#102063；unresolved_accrued_income=Earn应计重建失败额显式列（earnings=lifetime累计字段非未兑付余额，raw禁直加 COS#102094）；phantom_writeoffs=账本残差修账声明面（COS#102123定案 BTT/SHIB型：ledger残差精确等于2025 withdrawal raw fee同额=未簿费用缺腿非资产——修账=费用补簿+归零+bill证据链；FeeQty同额+FeeBillRef在案才成立否则rejected_incomplete；不列unresolved asset不虚增base不作资产核销）';
+	'O-99995 official performance NAV strike（每日 UTC 00:00 钉死 strike_ts；state=rejected_incomplete=缺active必需腿/枚举依据非venue_direct不写official值——value列NULL+missing_legs审计；intraday只写shadow面不得写official；enumeration_basis=输入枚举权威声明 venue_direct唯一合法official基——ledger盲区链双向失真实证禁复用；owner_total_assets_usd/managed_deployable_capital_usd=当期资本分层current语义分列（CTO术语红线：base词位钉死归epoch/restatement基准本金，禁当期净资产冒充_base）——residual_nondeployable·illiquid_or_dust 腿计owner_total不进deployable，managed=active∧scope开∧class=deployable三重相交，禁一数兼任冲突口径 COS#102063；unresolved_accrued_income=Earn应计重建失败额显式列（earnings=lifetime累计字段非未兑付余额，raw禁直加 COS#102094）；phantom_writeoffs=账本残差修账声明面（COS#102123定案 BTT/SHIB型：ledger残差精确等于2025 withdrawal raw fee同额=未簿费用缺腿非资产——修账=费用补簿+归零+bill证据链；FeeQty同额+FeeBillRef在案才成立否则rejected_incomplete；不列unresolved asset不虚增base不作资产核销）；restrike_evidence=official重述证据锚（CTO裁定②——同日official存在后shadow/rejected禁覆写，official→official重述须显式证据；schema触发器fin_perf_nav_strike_guard+writepath双层fail-closed，幂等重放同hash原样不动）';
 
 CREATE TABLE IF NOT EXISTS fin_perf_nav_input (
 	id                  bigserial PRIMARY KEY,
@@ -206,7 +238,7 @@ INSERT INTO fin_surface_lifecycle(surface,accumulates,consumer_ref,terminal_path
    'append-only——epoch/restatement 各插新行；shadow→official 禁 UPDATE 翻态；退役=基金纪元终结 DROP'),
   ('fin_perf_nav_strike', true,
    'internal/ledger/perfnav strike 日结写读；official NAV 消费面待 O-99980 scope SSOT 接线',
-   'nav_date 主键 upsert——每日官方/影子 strike 原地重算覆盖；退役=基金纪元终结 DROP'),
+   'nav_date 主键 upsert+态机守卫——同hash幂等重放原样不动；official后shadow/rejected禁覆写、official重述须restrike_evidence（触发器+writepath双层）；退役=基金纪元终结 DROP'),
   ('fin_perf_nav_input', true,
    'strike 同迁移明细腿留痕；复盘/对账直读',
    '随 strike upsert 重写（nav_date+venue+account+asset 键集整删重插）；退役随 strike'),

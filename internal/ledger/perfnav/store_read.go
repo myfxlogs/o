@@ -68,6 +68,9 @@ type StrikeRow struct {
 	PhantomWriteoffs           []PhantomWriteoff
 	MissingLegs                []MissingLeg
 	InputSnapshotHash          string
+	// RestrikeEvidence official→official 重述证据锚（CTO 裁定②——
+	// 空=首次写/非重述；非空=重述行留痕）。
+	RestrikeEvidence string
 }
 
 func GetStrike(ctx context.Context, pool *pgxpool.Pool, navDate time.Time) (*StrikeRow, error) {
@@ -76,16 +79,17 @@ func GetStrike(ctx context.Context, pool *pgxpool.Pool, navDate time.Time) (*Str
 	var state, basis, bl string
 	var ta, tl, tn, un, npu, ot, md, uv, uai any
 	var missJSON, accItemsJSON, phantomJSON []byte
-	var hash string
+	var hash, restrike string
 	err := pool.QueryRow(ctx, `SELECT nav_date, state, enumeration_basis, baseline_id,
 		total_assets_usd, total_liabilities_usd, total_net_assets_usd,
 		units_outstanding, nav_per_unit, owner_total_assets_usd,
 		managed_deployable_capital_usd, unresolved_valuation_usd,
 		unresolved_accrued_income_usd, unresolved_accrued_items,
-		phantom_writeoffs, missing_legs, input_snapshot_hash
+		phantom_writeoffs, missing_legs, input_snapshot_hash,
+		restrike_evidence
 		FROM fin_perf_nav_strike WHERE nav_date=$1`, nd).Scan(
 		&r.NavDate, &state, &basis, &bl, &ta, &tl, &tn, &un, &npu, &ot, &md, &uv,
-		&uai, &accItemsJSON, &phantomJSON, &missJSON, &hash)
+		&uai, &accItemsJSON, &phantomJSON, &missJSON, &hash, &restrike)
 	if err == pgx.ErrNoRows {
 		return nil, nil
 	}
@@ -96,6 +100,7 @@ func GetStrike(ctx context.Context, pool *pgxpool.Pool, navDate time.Time) (*Str
 	r.EnumerationBasis = basis
 	r.BaselineID = bl
 	r.InputSnapshotHash = hash
+	r.RestrikeEvidence = restrike
 	for dst, src := range map[**big.Rat]any{
 		&r.TotalAssetsUSD: ta, &r.TotalLiabUSD: tl, &r.TotalNetAssetsUSD: tn,
 		&r.UnitsOutstanding: un, &r.NavPerUnit: npu,

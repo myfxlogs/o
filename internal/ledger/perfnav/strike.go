@@ -1,12 +1,8 @@
 package perfnav
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"math/big"
-	"sort"
-	"strings"
 )
 
 // strike.go —— official NAV strike 装配（spec①③④⑤⑥ 验收面）：
@@ -109,7 +105,43 @@ func Assemble(req StrikeRequest) (*StrikeAssembly, error) {
 			Reason:     "baseline_not_official:" + req.BaselineID,
 		})
 	}
+	// ── 完备性闸⑦：Earn 本金流未核/未建模腿（CTO 裁定①——
+	// amt 跳变可含申购/赎回本金流，非纯利息滚入；USDT 实证
+	// 118.90425409 Earn 申购）。collector 已建 EarnRecon 但
+	// PrincipalQtyProven=false=禁输出精确 EpochPrincipalQty——
+	// 按腿必需性 fail-closed→rejected_incomplete；intraday
+	// shadow 探索面豁免（shadow 本就不得转正）。
+	if !req.Intraday {
+		for _, cl := range a.Counted {
+			l := cl.Leg
+			if !cl.Counted || !cl.InScope || l.EarnRecon == nil {
+				continue
+			}
+			if !l.EarnRecon.PrincipalQtyProven {
+				rs := l.EarnRecon.PrincipalUnprovenRsn
+				if rs == "" {
+					rs = "unproven"
+				}
+				a.MissingLegs = append(a.MissingLegs, MissingLeg{
+					Venue: l.Venue, AccountID: l.AccountID, Asset: l.Asset,
+					ScopeState: l.ScopeState,
+					Reason:     "earn_principal_flow_unproven:" + rs,
+				})
+			}
+		}
+	}
 	rejected := len(a.MissingLegs) > 0
+	// 输入快照哈希无条件落（含 rejected——replay 幂等判据须覆盖
+	// 全输入面：腿+幻影+应计+baseline+枚举基+intraday+strike 级
+	// 声明；同 hash⇒同 state⇒store no-op 安全）。
+	a.InputSnapshotHash = snapshotHash(req.Legs, req.Missing,
+		req.PhantomWriteoffs,
+		req.UnresolvedAccruedIncomeUSD, req.UnresolvedAccruedItems,
+		req.BaselineID, req.BaselineStatus,
+		req.EnumerationBasis, req.Intraday,
+		req.ScopeVersion, req.ValuationConf,
+		req.RiskAdjEquityUSD, req.DeployedCapitalUSD,
+		req.UnitsOutstanding)
 
 	// ── 计费：counted∩active 腿 asset/liability 分向量求和 ──
 	assets := new(big.Rat)
@@ -169,9 +201,6 @@ func Assemble(req StrikeRequest) (*StrikeAssembly, error) {
 	} else {
 		a.State = StrikeOfficial
 	}
-	a.InputSnapshotHash = snapshotHash(req.Legs, req.PhantomWriteoffs,
-		req.UnresolvedAccruedIncomeUSD, req.UnresolvedAccruedItems,
-		req.BaselineID, req.BaselineStatus)
 	return a, nil
 }
 
@@ -229,51 +258,4 @@ func legKey(l InputLeg) string {
 		k += "#" + l.LegKey
 	}
 	return k
-}
-
-// snapshotHash 输入快照哈希——规范序列化腿全集+幻影核销+应计未决
-// sha256（重放/审计锚：同输入集合同 hash；含非计费腿与声明面——
-// 快照=事实面非计费面）。
-func snapshotHash(legs []InputLeg, phantoms []PhantomWriteoff,
-	accruedUSD *big.Rat, accruedItems []string,
-	baselineID string, baselineStatus BaselineStatus) string {
-	sorted := make([]InputLeg, len(legs))
-	copy(sorted, legs)
-	sort.Slice(sorted, func(i, j int) bool {
-		a, b := legKey(sorted[i]), legKey(sorted[j])
-		if a != b {
-			return a < b
-		}
-		return RatDecimal(sorted[i].AssetQty, 8) < RatDecimal(sorted[j].AssetQty, 8)
-	})
-	var sb strings.Builder
-	for _, l := range sorted {
-		pre := "u" // 未声明=unknown
-		if l.PreEpochExists != nil {
-			if *l.PreEpochExists {
-				pre = "t"
-			} else {
-				pre = "f"
-			}
-		}
-		fmt.Fprintf(&sb, "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d|%s\n",
-			l.Venue, l.AccountID, l.Asset,
-			RatDecimal(l.AssetQty, 18), RatDecimal(l.LiabilityQty, 18),
-			RatOrNil(l.PriceUSD).RatString(),
-			l.SourceType, l.ScopeState, l.NetGroup, l.NetRole, l.LegKey,
-			l.CapitalClass, scopeDeployableStr(l.ScopeDeployable),
-			l.SourceTS.Unix(), pre)
-	}
-	// 幻影核销+应计未决声明面入 hash——声明变更=输入快照变更
-	for _, p := range phantoms {
-		fmt.Fprintf(&sb, "PHANTOM|%s|%s|%s|%s|%s|%s|%s|%s\n",
-			p.Venue, p.AccountID, p.Asset,
-			RatOrNil(p.LedgerClaim).RatString(), RatOrNil(p.FeeQty).RatString(),
-			p.FeeBillRef, p.Reason, p.EvidenceRef)
-	}
-	fmt.Fprintf(&sb, "ACCRUED|%s|%s\n",
-		RatOrNil(accruedUSD).RatString(), strings.Join(accruedItems, ","))
-	fmt.Fprintf(&sb, "BASELINE|%s|%s\n", baselineID, baselineStatus)
-	sum := sha256.Sum256([]byte(sb.String()))
-	return hex.EncodeToString(sum[:])
 }
