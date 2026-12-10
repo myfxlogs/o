@@ -180,9 +180,14 @@ oci_deploy_event() {
 	return 0
 }
 STAGE_DIR="/tmp/o-oci-stage.$$"; mkdir -p "$STAGE_DIR"
-trap 'rc=$?; oci_deploy_event "$rc"; rm -rf "$STAGE_DIR"; release_lock' EXIT
+# O-99800 锁释放序根修（#81906 同型）：release_lock 先于 oci_deploy_event——
+# 完工投件双 timeout 窗内进程死=锁滞留顶租约；释锁时间敏感先行。
+trap 'rc=$?; release_lock; rm -rf "$STAGE_DIR"; oci_deploy_event "$rc"' EXIT
 declare -A STAGED
 for a in "${ARMS[@]}"; do
+  # O-99800 租约续期（#81906 同型审计）：臂 build+scp+健康闸长跑可超
+  # 1800s 陈锁界——持锁期每臂 touch 续租，活锁恒鲜死锁自陈。
+  [ "${LOCK_HELD:-0}" = 1 ] && $SSH $SSHOPT "$OCI" "touch $LOCK_DIR" >/dev/null 2>&1 || true # tolerate: 续租败=回落创建时刻陈锁判兜底
   bin="$STAGE_DIR/${UNIT[$a]}"
   echo "[deploy_oci] 本地 arm64 build ${CMD[$a]} → ${UNIT[$a]} (sha=$SHA)"
   CGO_ENABLED=0 GOARCH=arm64 GOOS=linux go build -trimpath -o "$bin" "${CMD[$a]}"

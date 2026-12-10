@@ -81,7 +81,7 @@ WHERE id>$(cat "$WM" 2>/dev/null || echo 0)
   AND ts<now()-interval '60 seconds' AND (
   event='求助值守'
   OR (seat='审计席' AND event='升件' AND note LIKE '%P1%')
-  OR (event='升件' AND esc_scope IN ('deploy_lag','deploy_blocked',
+  OR (event IN ('升件','候票','观测') AND esc_scope IN ('deploy_lag','deploy_blocked',
     'cognition_dead','cognition_spawn_fail','audit_spawn_fail','audit_stall')))
 ORDER BY id")
 	;;

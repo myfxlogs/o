@@ -34,7 +34,12 @@ die() { echo "❌ [deploy_image] $1" >&2; exit 1; }
 T0=$(date +%s)
 # O-71070：tmark 双写——stdout 累计行照旧 + stg_mark 段界行落 JSONL
 # 账（$2=机读段名缺省=$1 中文标签；段时=自上段界至今）。
-tmark() { echo "[deploy_image] ⏱ $1（累计 $(( $(date +%s) - T0 ))s）"; stg_mark "${2:-$1}" ok; }
+# O-99800 租约形审计（#81906「.lock租约形审计」）：陈锁判据=锁目录
+# mtime 龄>1800s——活部署长跑（build+船运可超 30min）会被误判陈锁
+# 被抢=并发部署。持锁期每 tmark touch 一次续租：活锁恒鲜、死锁
+# 30min 自陈——租约语义=「进程活证」非「目录创建时刻」。
+tmark() { echo "[deploy_image] ⏱ $1（累计 $(( $(date +%s) - T0 ))s）"; stg_mark "${2:-$1}" ok;
+	[ "${LOCK_HELD:-0}" = 1 ] && ssh "$SG" "touch $LOCK_DIR" >/dev/null 2>&1 || true; } # tolerate: 续租败=租约回落创建时刻陈锁判，30min 兜底不翻主径
 
 # O-71070 船运行段临时件清场——本地 tar/tgz+SG 侧半成品+registry 隧道
 # 子壳（败径 EXIT trap 兜底；成径 ship 段自清后置空=trap 幂等空打）。
@@ -119,8 +124,12 @@ deploy_event() {
   # O-71070：_run 终态行——EXIT trap 唯一收口径（闸拒/败/成/clean-skip 全覆盖）
   stg_end "$([ "$rc" = 0 ] && echo ok || echo fail)" "rc=$rc image=${img:-?}"
 }
+# O-99800 锁释放序根修（#81906 实证）：release_lock 提到 deploy_event 前——
+# 完工投件（feishu/psql 双 timeout 最坏 ~30s）在释锁前跑，投件慢/进程死
+# 窗口内锁滞留顶 1800s 租约（70570 完工未释锁实证）。释锁=时间敏感面
+# 先行，投件=尽力面后随；deploy_event 自身全路径 ||true/||echo 恒 rc0。
 LOCK_HELD=0
-trap 'deploy_event $?; release_lock; ship_tmp_cleanup' EXIT
+trap 'rc=$?; release_lock; deploy_event "$rc"; ship_tmp_cleanup' EXIT
 
 # ── ① 出处闸 ────────────────────────────────────────────────
 DIRTY=$(git status --porcelain 2>/dev/null | head -8 | tr '\n' ';' | cut -c1-240)

@@ -55,6 +55,10 @@ cd / # 测试壳驻 /——wt_busy /proc cwd 实证才不把本树判活
 mk_branch() { # $1=支名 $2=文件名 $3=内容 → 支尖 sha
 	git -C "$T/repo" checkout -qb "$1" "$BASE" 2>/dev/null || { git -C "$T/repo" checkout -q "$1" && git -C "$T/repo" reset -q --hard "$BASE"; }
 	echo "$3" > "$T/repo/$2" && git -C "$T/repo" add "$2" && git -C "$T/repo" commit -qm "work $1"
+	# O-99800：产线收口支必推远端（landpipe digest 僵尸壳判据=
+	# origin/$br 缺席+本地壳在）——桩面同构推送，local-only 支在产线
+	# 属异常态非正道。
+	git -C "$T/repo" push -q origin "$1" 2>/dev/null || true # tolerate: 推送败=下行 sha 仍返（digest 桩案不依赖远端支在案）
 	git -C "$T/repo" rev-parse HEAD
 }
 
@@ -623,6 +627,25 @@ exec 9>"$T/lp-x.lock" && flock -n 9 || { bad "在途锁预置失败"; }
 OUT=$(run_lp --digest --dry-run); RC=$?
 exec 9>&-
 [ "$RC" = 0 ] && echo "$OUT" | grep -q '跳 O-90073.*在途' && ok "在途锁预检跳(不烧spawn预算)" || { bad "在途锁未跳"; echo "$OUT"; }
+
+# ══ O-99800 僵尸壳预检③b（#81411 实证：远端支删+本地壳残留→支尖判过
+# →sync merge 撞「内容已上游」冲突白烧 spawn 预算）══
+# 案A 支亡未上游——远端支删、本地壳在、cherry 非空→跳过待人工不烧预算
+LP_TICKET=O-90074; BR=fix/90074-zombie; SHA=$(mk_branch "$BR" w74.txt branch74)
+LP_DIGEST_CAND="O-90074|$BR|$SHA|direct|$(( $(date +%s) - 400 ))|110"
+git -C "$T/repo" push -q origin ":refs/heads/$BR" 2>/dev/null # 远端支删——本地壳 refs/heads/$BR 残留
+OUT=$(run_lp --digest --dry-run); RC=$?
+[ "$RC" = 0 ] && echo "$OUT" | grep -q '跳 O-90074.*僵尸壳.*支亡' && ok "僵尸壳支亡预检跳(不烧spawn预算)" || { bad "僵尸壳支亡未跳"; echo "$OUT"; }
+# 案B 票已落地——支内容经 cherry-pick 等价上游(cherry 空)+远端支删→死件跳过
+LP_TICKET=O-90075; BR=fix/90075-landed; SHA=$(mk_branch "$BR" w75.txt branch75)
+git -C "$T/repo" checkout -q master && git -C "$T/repo" reset -q --hard origin/master \
+	&& git -C "$T/repo" -c core.editor=true cherry-pick "$SHA" >/dev/null 2>&1 \
+	&& git -C "$T/repo" push -q origin master && git -C "$T/repo" fetch -q origin
+# cherry-pick 产生同 patch-id 新尖——origin/master 已含等价补丁→cherry 空
+git -C "$T/repo" push -q origin ":refs/heads/$BR" 2>/dev/null
+LP_DIGEST_CAND="O-90075|$BR|$SHA|direct|$(( $(date +%s) - 400 ))|111"
+OUT=$(run_lp --digest --dry-run); RC=$?
+[ "$RC" = 0 ] && echo "$OUT" | grep -q '跳 O-90075.*僵尸壳.*票已落地' && ok "僵尸壳已落地预检跳(cherry空死件)" || { bad "僵尸壳已落地未跳"; echo "$OUT"; }
 
 echo "════ landpipe_test: $PASS ok / $FAILN fail ════"
 [ "$FAILN" = 0 ]

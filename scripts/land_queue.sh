@@ -76,15 +76,19 @@ fact() { # 落地事实行——seat=落地件 event=落地；$1=note（不升�
 esc() { # 可处置败类升件——无头世界静默晾死根修（工单#deploy-pipe-tax②）：
 	# 同 deploy_watch escEdgeU dedup 语义（同 scope 24h 内未销才抑）。
 	# $1=scope（按支分词——多支同卡各自升件不互抑） $2=note
+	# O-99800 写径归一（#99258/99259 实证）：原直插 event='升件' 绕过
+	# ops_triage_event 三桶分诊——部署类机判件错投「升件」业主桶，且与
+	# ops_esc 径（候票/观测）同 scope 双写径 dedup 互盲。改走 ops_esc()
+	# 库内函件（deploy_watch esc() 同式——分诊/去重/cooldown/budget 闸
+	# 全继承）；scope 级未销预检保留且三桶化（候票/观测桶同权在案）。
 	local scope="$1" note="$2" s n
 	s=$(sqlq "$scope"); n=$(sqlq "$note")
 	[ -n "$DSN" ] || return 0
-	q "SELECT count(*) FROM ops_event e WHERE e.event='升件' AND e.esc_scope='$s'
+	q "SELECT count(*) FROM ops_event e WHERE e.event IN ('升件','候票','观测') AND e.esc_scope='$s'
 		AND e.ts>now()-interval '24 hours'
 		AND NOT EXISTS (SELECT 1 FROM ops_event x2 WHERE x2.ts>e.ts
 			AND x2.note ~ ('升件#'||e.id::text||'([^0-9]|$)'))" | grep -qx 0 \
-	&& "$PSQL" "$DSN" -c "INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)
-		VALUES('探测席','升件','','$n','部署','$s')" >/dev/null 2>&1 || true # tolerate: 升件写败只剩下拍重试，无二级径
+	&& "$PSQL" "$DSN" -qAt -c "SELECT ops_esc('探测席','','部署','$s','部署/${s}:','$n')" >/dev/null 2>&1 || true # tolerate: 升件写败只剩下拍重试，无二级径
 }
 lq_cut_chars() { # $1=字符上限——GNU cut -c 即使 C.utf8 仍按字节切
 	# （实证 ❌ 被切成非法 UTF-8 半成品）；gawk substr 在 UTF-8 locale 按字符界。
@@ -936,10 +940,10 @@ fi
 # 已从「戳陈前再喊」改为「聚合提醒节拍」，逐支持续信号由「落地拒」
 # 事实行承担（24h/支同尖同因节流，拒因枚举+证据位机读）。
 if [ -n "$STRANDED" ] && [ -n "$DSN" ]; then
-	LAST_NOTE=$(q "SELECT note FROM ops_event WHERE event='升件'
+	LAST_NOTE=$(q "SELECT note FROM ops_event WHERE event IN ('升件','候票','观测')
 		AND esc_scope='landq_starved' ORDER BY id DESC LIMIT 1" 2>/dev/null)
 	LAST_AGE_S=$(q "SELECT COALESCE(EXTRACT(EPOCH FROM now()-max(ts))::int,99999)
-		FROM ops_event WHERE event='升件' AND esc_scope='landq_starved'" 2>/dev/null)
+		FROM ops_event WHERE event IN ('升件','候票','观测') AND esc_scope='landq_starved'" 2>/dev/null)
 	NEED=0
 	for sb in $STRANDED; do
 		case "$LAST_NOTE" in *"${sb%%(*}"*) ;; *) NEED=1;; esac # 剔(面外)/(依赖未合)标缀取裸支名对拍

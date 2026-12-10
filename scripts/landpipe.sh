@@ -319,6 +319,22 @@ lp_digest() {
 		local btip
 		btip=$(git rev-parse --verify -q "refs/heads/$br" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$br" 2>/dev/null || true) # tolerate: 双缺=空串落下行判拒（支尖漂移跳因）
 		[ "$btip" = "$bsha" ] || { say "跳 $tid——支尖漂移 tip=${btip:-无}≠收口sha（等新收口行）"; skipped=$((skipped+1)); continue; }
+		# 预检③b 僵尸壳（O-99800/#81411 实证：远端支已删+本地壳残留→
+		# 支尖判过→sync merge 撞「内容已上游」冲突白烧 spawn 预算）。
+		# 判据=origin/$br 不可解（digest fetch --prune 后=远端真态）
+		# 且本地壳在：cherry 无+=补丁集已全上游=票已落地死件跳过；
+		# cherry 有+=支亡未上游——不自动续命，跳过待人工重推/结案。
+		if ! git rev-parse --verify -q "origin/$br" >/dev/null 2>&1 \
+			&& git rev-parse --verify -q "refs/heads/$br" >/dev/null 2>&1; then
+			# cherry 输出 +/- 行：+ = 上游无等价补丁（未落），- = patch-id
+			# 等价已上游；空=全祖先。无 + 行=补丁集已全上游=票已落地。
+			if ! git cherry origin/master "$bsha" 2>/dev/null | grep -q '^+'; then
+				say "跳 $tid——僵尸壳：远端支$br缺席且补丁集已全上游(cherry无+)=票已落地"
+			else
+				say "跳 $tid——僵尸壳：远端支$br缺席本地壳在(cherry有+)=支亡待人工重推/结案"
+			fi
+			skipped=$((skipped+1)); continue
+		fi
 		# 预检④ 复审过祖先预检——无复审不烧 check_all（landpipe step5 同判据预滤）
 		local rok=0 rs BRE
 		BRE=$(bre_esc "$br")
@@ -355,7 +371,7 @@ lp_digest() {
 			ORDER BY id DESC LIMIT 1")
 		if printf '%s' "$last" | grep -q 'state=fail'; then
 			case "$last" in
-				*合冲突*|*收口sha漂移*|*支尖漂移*|*无支名/sha*|*非\ direct*|*字符集外*|*仓径不可达*)
+				*合冲突*|*收口sha漂移*|*支尖漂移*|*无支名/sha*|*非\ direct*|*字符集外*|*仓径不可达*|*票已落地*|*远端支*缺席*)
 					say "跳 $tid——败因属人工裁决类不自动重试：${last:0:120}"; skipped=$((skipped+1)); continue;;
 			esac
 		fi

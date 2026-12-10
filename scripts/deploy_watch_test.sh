@@ -99,6 +99,11 @@ case "$sql" in
     pre=$(printf '%s' "$sql" | sed -n "s/.*note LIKE '\([^']*\)%.*/\1/p")
     { [ -n "$pre" ] && grep 'VALUES' "$pok" 2>/dev/null | grep -qF "$pre"; } \
       && echo 1 || echo 0;;
+  *IN*\'升件\',\'候票\',\'观测\'*esc_scope=*)
+    # O-99800 三桶化 esc_pending（#99259 实证：ops_esc 分诊落候票/观测
+    # 桶，event='升件' 单词判据漏计=esc缺假火）——桩面同词面应答。
+    scp=$(printf '%s' "$sql" | sed -n "s/.*esc_scope='\([^']*\)'.*/\1/p")
+    { grep 'VALUES' "$pok" 2>/dev/null || true; } | grep -c ",'$scp')" || true;; # tolerate: pok 首拍未建/零 VALUES 行=正常空面,吞 grep rc1 取零计数
   *event=\'升件\'*esc_scope=*)
     scp=$(printf '%s' "$sql" | sed -n "s/.*esc_scope='\([^']*\)'.*/\1/p")
     { grep 'VALUES' "$pok" 2>/dev/null || true; } | grep -c ",'$scp')" || true;; # tolerate: pok 首拍未建/零 VALUES 行=正常空面,吞 grep rc1 取零计数
