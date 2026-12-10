@@ -113,12 +113,17 @@ SELECT '"'"'LANDFAIL|'"'"'||n||'"'"'|'"'"'||mx FROM
   (SELECT count(*) n, COALESCE(max(id),0) mx FROM ops_event
    WHERE event='"'"'落地'"'"' AND note ~ '"'"'deploy=fail'"'"'
      AND ts>now()-interval '"'"'24 hours'"'"') x;
-SELECT concat_ws('"'"'|'"'"','"'"'INTAKE'"'"',open_n,p1,tmo,blk,maxage_h) FROM
-  (SELECT count(*) FILTER (WHERE state NOT IN ('"'"'closed'"'"','"'"'promoted'"'"')) open_n,
+SELECT concat_ws('"'"'|'"'"','"'"'INTAKE'"'"',untr,tri,wcos,wown,blk,prom,closed,p1,tmo,maxage_h) FROM
+  (SELECT count(*) FILTER (WHERE state='"'"'open'"'"') untr,
+          count(*) FILTER (WHERE state='"'"'triaged'"'"') tri,
+          count(*) FILTER (WHERE state='"'"'waiting_cos'"'"') wcos,
+          count(*) FILTER (WHERE state='"'"'waiting_owner'"'"') wown,
+          count(*) FILTER (WHERE state='"'"'blocked'"'"') blk,
+          count(*) FILTER (WHERE state='"'"'promoted'"'"') prom,
+          count(*) FILTER (WHERE state='"'"'closed'"'"') closed,
           count(*) FILTER (WHERE prio=1 AND state NOT IN ('"'"'closed'"'"','"'"'promoted'"'"')) p1,
           count(*) FILTER (WHERE timeout_ts<now() AND state NOT IN ('"'"'closed'"'"','"'"'promoted'"'"')) tmo,
-          count(*) FILTER (WHERE state='"'"'blocked'"'"') blk,
-          COALESCE(max(EXTRACT(EPOCH FROM now()-first_seen))::int/3600,0) maxage_h
+          COALESCE((max(EXTRACT(EPOCH FROM now()-first_seen)) FILTER (WHERE state NOT IN ('"'"'closed'"'"','"'"'promoted'"'"')))::int/3600,0) maxage_h
    FROM ops_cto_intake) x;'
 
 collect_pg_rows() {
@@ -180,7 +185,7 @@ if [ -s "$DEPLOYED_FILE" ]; then
       "清单:$clist——CTO 整理事实包后 COS 终检" "c$cn.h$dh"
   fi
 fi
-while IFS='|' read -r tag f1 f2 f3 f4 f5; do
+while IFS='|' read -r tag f1 f2 f3 f4 f5 f6 f7 f8 f9 f10; do
   case "$tag" in
     ESC)
       # valence>=80=P0 立即；>=55=P1 聚合；余=快照面不通知
@@ -199,16 +204,18 @@ while IFS='|' read -r tag f1 f2 f3 f4 f5; do
       [ "${f1:-0}" -gt 0 ] 2>/dev/null && emit "landpipe:deployfail24h" P1 \
         "24h landpipe deploy=fail 共 $f1 笔" "最新ops_event#$f2" "n$f1.m$f2";;
     INTAKE)
-      # O-99560 票B门铃：open>0 且有可动作面（prio1/超时/阻塞）才响——
-      # 纯 open 常态积压不轰炸（CTO 启动/空闲自跑 ctointake top 取真单）；
-      # 门铃非清单本体，指路 ctointake.sh top。
-      if [ "${f1:-0}" -gt 0 ] 2>/dev/null && \
-         [ $(( ${f2:-0} + ${f3:-0} + ${f4:-0} )) -gt 0 ] 2>/dev/null; then
+      # O-99560 票B门铃+O-99670 五段口径：INTAKE|untriaged|triaged|
+      # waiting_cos|waiting_owner|blocked|promoted|closed|prio1|timeout|
+      # maxage_h——可动作面=非终态五段和(untr+tri+wcos+wown+blk)，
+      # prio1/超时/阻塞任一>0才响（纯在途常态不轰炸）；禁 open 总数
+      # 混淆未处理与在途。门铃非清单本体，指路 ctointake.sh top。
+      if [ $(( ${f1:-0}+${f2:-0}+${f3:-0}+${f4:-0}+${f5:-0} )) -gt 0 ] && \
+         [ $(( ${f8:-0}+${f9:-0}+${f5:-0} )) -gt 0 ] 2>/dev/null; then
         # 指路须在 title——P1 聚合件剥 detail（' — ' 后全删），放 detail=永不到席
         emit "intake:backlog" P1 \
-          "CTO intake 积压 open=$f1 prio1=$f2 超时=$f3 阻塞=$f4 最老${f5}h——ctointake.sh top" \
-          "门铃非清单本体——明细 share/cos_scan/latest.md" \
-          "o$f1.p$f2.t$f3.b$f4"
+          "CTO intake 积压 untriaged=$f1 triaged=$f2 waiting_cos=$f3 prio1=$f8 超时=$f9 阻塞=$f5 最老${f10}h——ctointake.sh top" \
+          "在途余段 waiting_owner=$f4 promoted=$f6 closed=$f7——门铃非清单本体——明细 share/cos_scan/latest.md" \
+          "u$f1.t$f2.w$f3.wo$f4.b$f5.p$f6.c$f7.p1$f8.to$f9.m$f10"
       fi;;
   esac
 done < <(collect_pg_rows)
