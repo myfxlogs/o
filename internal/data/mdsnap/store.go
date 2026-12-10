@@ -53,7 +53,7 @@ type minAggRow struct {
 	sellVol    float64
 }
 
-// bookSnapRow md_books5 行件（bids/asks=jsonb 原文数组）。
+// bookSnapRow md_books5_snap 行件（bids/asks=jsonb 原文数组）。
 type bookSnapRow struct {
 	instID     string
 	venueTs    time.Time
@@ -121,7 +121,7 @@ func (c *Collector) insertBatch(ctx context.Context, rows []writeItem) error {
 			n++
 		case wiSnap:
 			r := it.snap
-			b.Queue(`INSERT INTO md_books5(ts,venue,inst_id,bids,asks,snap_minute)
+			b.Queue(`INSERT INTO md_books5_snap(ts,venue,inst_id,bids,asks,snap_minute)
 				VALUES($1,'okx',$2,$3::jsonb,$4::jsonb,$5)`,
 				r.venueTs, r.instID, string(r.bids), string(r.asks), r.snapMinute)
 			n++

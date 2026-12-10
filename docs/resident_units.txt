@@ -23,7 +23,7 @@
 # ── cmd 入口（12 件——cmd/ 现盘全量，逐件定类）──────────────────────
 cmd/billrecon|cmd入口|日拍cron+手动|SG o-core镜像|账实核销环日级对账探——fin_venue_bill未投影源行重投影核销+日报落账+缺口升件（O-70820，宿主cron壳=scripts/bill_recon.sh）
 cmd/cmcweb|cmd入口|常驻|SG o-cmcweb容器|CMC 浏览器采集中继——无头Chrome跑真platform，CDP旁录app WS帧→:8080本地中继喂o-core WsClient
-cmd/collector|cmd入口|常驻|OCI o-collecto|采集面外置蒸馏件——OKX全宇宙WS+MT5桥→md_*直写盒本机PG-md；sigdist五族血统/鲜度闸；BTC链上入金盯（esplora零凭据→ops_event证据链 O-47513）；T0易腐面mdsnap（books5 1min快照+trades事件/top10+1m聚合全cohort→md_books5/md_trades_raw/md_trades_1m，cohort=实证榜证据落app_config+ops_event O-100006）
+cmd/collector|cmd入口|常驻|OCI o-collecto|采集面外置蒸馏件——OKX全宇宙WS+MT5桥→md_*直写盒本机PG-md；sigdist五族血统/鲜度闸；BTC链上入金盯（esplora零凭据→ops_event证据链 O-47513）；T0易腐面mdsnap（books5 1min快照+trades事件/top10+1m聚合全cohort→md_books5_snap/md_trades_raw/md_trades_1m，cohort=实证榜证据落app_config+ops_event O-100006）
 cmd/core|cmd入口|常驻|SG o-core容器|O单二进制钱径本体——ConnectRPC+健康端点+钱径全谱+30s roster beat（1号员工）
 cmd/eventbus|cmd入口|常驻|OCI o-eventbus|事件总线服务端——MD本地+FIN隧道双DSN 3s轮询→Watch server-stream扇出127.0.0.1:15436
 cmd/feishubridge|cmd入口|常驻|dev o-feishu-bridge|飞书交互端——条件请求卡推+钮回调+文本口令三径入，业主域窄门结案
