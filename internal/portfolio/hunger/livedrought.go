@@ -201,8 +201,10 @@ func (s *Sensor) parkBaseline(ctx context.Context) (string, error) {
 		// 读败不炸整卡（上游各段读败自有上抛位，本段降级为缺段如实载，
 		// 败因截短入段保诊断锚）。
 		msg := err.Error()
-		if len(msg) > 80 {
-			msg = msg[:80]
+		// O-99870：rune 截——判词载 msg 入 live_drought 升件 INSERT，
+		// 字节截劈开 UTF-8 多字节符=SQLSTATE 22021 写败（#79168 同型）。
+		if rs := []rune(msg); len(rs) > 80 {
+			msg = string(rs[:80])
 		}
 		return "停泊基线缺(fin_park_baseline读败:" + msg + ")", nil
 	}
