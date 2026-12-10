@@ -876,6 +876,26 @@ func TestSchemaAppendOnlyGuards(t *testing.T) {
 		t.Fatal("baseline DELETE 应被 append-only 触发器拒")
 	}
 
+	// 案a2：TRUNCATE 语句级闸（CTO 预审——TRUNCATE 不触发行级
+	// 触发器，append-only 必须独立 BEFORE TRUNCATE 语句级闸）
+	if _, err := pool.Exec(ctx, `TRUNCATE fin_perf_nav_baseline`); err == nil {
+		t.Fatal("baseline TRUNCATE 应被语句级触发器拒")
+	}
+	if _, err := pool.Exec(ctx, `TRUNCATE fin_perf_nav_flow`); err == nil {
+		t.Fatal("flow TRUNCATE 应被语句级触发器拒")
+	}
+	// 挂载断言：pg_trigger 在册（tgtype bit5=TRUNCATE，32）
+	var nTrg int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_trigger
+		WHERE tgrelid IN ('fin_perf_nav_baseline'::regclass,
+			'fin_perf_nav_flow'::regclass)
+		  AND NOT tgisinternal AND (tgtype::int & 32) <> 0`).Scan(&nTrg); err != nil {
+		t.Fatalf("trigger catalog: %v", err)
+	}
+	if nTrg != 2 {
+		t.Fatalf("BEFORE TRUNCATE 触发器挂载=%d want 2", nTrg)
+	}
+
 	// 案b：restatement 链 CHECK——kind=restatement 无回指=孤儿拒
 	if _, err := pool.Exec(ctx, `INSERT INTO fin_perf_nav_baseline
 		(baseline_id, nav_date, kind, status, capital_base_usd,

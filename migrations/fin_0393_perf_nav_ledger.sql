@@ -83,6 +83,17 @@ DROP TRIGGER IF EXISTS fin_perf_nav_baseline_append_only_trg ON fin_perf_nav_bas
 CREATE TRIGGER fin_perf_nav_baseline_append_only_trg
 	BEFORE UPDATE OR DELETE ON fin_perf_nav_baseline
 	FOR EACH ROW EXECUTE FUNCTION fin_perf_nav_append_only_guard();
+-- TRUNCATE=语句级不触发行级触发器——append-only 必须独立
+-- 语句级闸（CTO 预审——TRUNCATE 可整表绕过 UPDATE/DELETE 闸）。
+CREATE OR REPLACE FUNCTION fin_perf_nav_append_only_truncate_guard() RETURNS trigger AS $$
+BEGIN
+	RAISE EXCEPTION 'perf_nav %: append-only——TRUNCATE 禁', TG_TABLE_NAME;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS fin_perf_nav_baseline_truncate_trg ON fin_perf_nav_baseline;
+CREATE TRIGGER fin_perf_nav_baseline_truncate_trg
+	BEFORE TRUNCATE ON fin_perf_nav_baseline
+	FOR EACH STATEMENT EXECUTE FUNCTION fin_perf_nav_append_only_truncate_guard();
 
 CREATE TABLE IF NOT EXISTS fin_perf_nav_strike (
 	nav_date                 date PRIMARY KEY,
@@ -232,6 +243,10 @@ DROP TRIGGER IF EXISTS fin_perf_nav_flow_append_only_trg ON fin_perf_nav_flow;
 CREATE TRIGGER fin_perf_nav_flow_append_only_trg
 	BEFORE UPDATE OR DELETE ON fin_perf_nav_flow
 	FOR EACH ROW EXECUTE FUNCTION fin_perf_nav_append_only_guard();
+DROP TRIGGER IF EXISTS fin_perf_nav_flow_truncate_trg ON fin_perf_nav_flow;
+CREATE TRIGGER fin_perf_nav_flow_truncate_trg
+	BEFORE TRUNCATE ON fin_perf_nav_flow
+	FOR EACH STATEMENT EXECUTE FUNCTION fin_perf_nav_append_only_truncate_guard();
 
 CREATE TABLE IF NOT EXISTS fin_perf_nav_attribution (
 	nav_date               date NOT NULL,
