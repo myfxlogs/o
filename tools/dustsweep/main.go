@@ -1,7 +1,12 @@
-// dustsweep 粉尘归集件（T-0080：venue 非 USDT 小额余额→USDT——POST
-// /api/v5/asset/convert-dust 一次性运营动作非周期环；PENGU 业主令豁免不进单；
-// mutating 钱径=手动触发钦定面；账行经 venue_bill 来源行锚非虚写）。
-// 用法：DB_DSN=… O_MASTER_KEY_FILE=… dustsweep [-ccy ETC,TRX] [-dry=false]
+// dustsweep 粉尘归集件（T-0080：venue 非 USDT 小额余额→USDT——mutating
+// 一次性运营动作非周期环；PENGU 业主令豁免不进单）。
+// O-100010③根修：convert-dust-assets 2024-10-17 已下线，改走钦定替代
+// Easy convert（/trade/easy-convert，单限5币/币额<$10，source=1 trading
+// |2 funding——src=2 funding 尘免划转直兑，proceeds 恒落 trading 户）。
+// 超额币须先 asset/transfer 摆交易户再走 asset/convert（dustop 件）。
+// 账行=venue_bill sync 自动捕 type=27/28 账腿（2026-12-10 实证在跑），
+// 本件不再手工落行防双计。
+// 用法：DB_DSN=… O_MASTER_KEY_FILE=… dustsweep [-ccy ETC,TRX] [-src 1|2] [-to USDT] [-dry=false]
 package main
 
 import (
@@ -11,7 +16,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -22,6 +26,8 @@ import (
 
 func main() {
 	ccyList := flag.String("ccy", "ETC,TRX", "粉尘币清单（逗号分——PENGU 豁免不进）")
+	src := flag.String("src", "1", "资金源 1=trading 2=funding")
+	toCcy := flag.String("to", "USDT", "兑入主流币")
 	dry := flag.Bool("dry", true, "默认干跑——-dry=false 真扫（mutating 二次确认）")
 	flag.Parse()
 	ctx := context.Background()
@@ -40,57 +46,39 @@ func main() {
 	}
 	ccys := strings.Split(*ccyList, ",")
 	if *dry {
-		fmt.Printf("[dry] convert-dust 干跑——ccy=%v（-dry=false 真扫）\n", ccys)
+		fmt.Printf("[dry] easy-convert 干跑——src=%s to=%s ccy=%v（-dry=false 真扫）\n", *src, *toCcy, ccys)
 		return
 	}
-	body, _ := json.Marshal(map[string]any{"ccy": ccys})
-	raw, err := cli.Post(ctx, "/api/v5/asset/convert-dust", body)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "convert-dust 败:", err)
-		os.Exit(1)
-	}
-	var resp struct {
-		Code string `json:"code"`
-		Msg  string `json:"msg"`
-		Data []struct {
-			Ccy string `json:"ccy"`
-			Amt string `json:"amt"`
-		} `json:"data"`
-	}
-	if uerr := json.Unmarshal(raw, &resp); uerr != nil {
-		fmt.Fprintln(os.Stderr, "回包解败:", uerr)
-		os.Exit(1)
-	}
-	if resp.Code != "0" {
-		fmt.Fprintf(os.Stderr, "convert-dust 拒: %s %s\n", resp.Code, resp.Msg)
-		os.Exit(1)
-	}
 	var total float64
-	for _, d := range resp.Data {
-		total += okxexec.ParseF(d.Amt)
-		fmt.Printf("%s → %s USDT\n", d.Ccy, d.Amt)
-	}
-	// 账行=venue_bill 来源行（raw 携回包）+cashflow trade_pnl 关联——dust 原在
-	// venue 权益（非 USDT 侧），转 USDT 后账需补行与对账豁免（T-0081）对齐。
-	if total > 0 {
-		var bid int64
-		billID := fmt.Sprintf("dust-%d", time.Now().UnixNano())
-		if err := pool.QueryRow(ctx, `INSERT INTO fin_venue_bill
-			(bill_id,ts,inst_id,inst_type,ccy,type,sub_type,bal_chg,fee,pnl,sz,px,raw)
-			VALUES($1,now(),'DUST','SWAP','USDT','convert','dust_sweep',$2,0,$2,0,0,$3)
-			RETURNING id`, billID, total, raw).Scan(&bid); err != nil {
-			fmt.Fprintln(os.Stderr, "bill 行落账败:", err)
-			os.Exit(1)
+	for i := 0; i < len(ccys); i += 5 {
+		chunk := ccys[i:min(i+5, len(ccys))]
+
+		body, _ := json.Marshal(map[string]any{"fromCcy": chunk, "toCcy": *toCcy, "source": *src})
+		raw, err := cli.Post(ctx, "/api/v5/trade/easy-convert", body)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "easy-convert %v 败: %v\n", chunk, err)
+			continue
 		}
-		if _, err := pool.Exec(ctx, `INSERT INTO fin_cashflow
-			(kind,venue,ccy,amount,position_ref,source_ref,source_table,occurred_at)
-			VALUES('trade_pnl','okx','USDT',$1,NULL,$2,'fin_venue_bill',now())`,
-			total, bid); err != nil {
-			fmt.Fprintln(os.Stderr, "cashflow 入账败:", err)
-			os.Exit(1)
+		var resp struct {
+			Data []struct {
+				FromCcy    string `json:"fromCcy"`
+				FillFromSz string `json:"fillFromSz"`
+				FillToSz   string `json:"fillToSz"`
+				Status     string `json:"status"`
+			} `json:"data"`
+		}
+		if uerr := json.Unmarshal(raw, &resp); uerr != nil {
+			fmt.Fprintln(os.Stderr, "回包解败:", uerr, string(raw))
+			continue
+		}
+		for _, d := range resp.Data {
+			fmt.Printf("%s %s → %s %s (%s)\n", d.FromCcy, d.FillFromSz, d.FillToSz, *toCcy, d.Status)
+			if d.Status == "filled" || d.Status == "running" {
+				total += okxexec.ParseF(d.FillToSz)
+			}
 		}
 	}
-	fmt.Printf("归集总 %.4f USDT（bill+cashflow 行已落）@ %s\n", total, time.Now().UTC().Format(time.RFC3339))
+	fmt.Printf("归集名义 %.4f %s——账行由 venue_bill sync 自动捕（type=28/27）\n", total, *toCcy)
 }
 
 func okxCreds(ctx context.Context, pool *pgxpool.Pool, mk []byte) okxexec.Credentials {

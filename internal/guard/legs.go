@@ -21,6 +21,8 @@ type leg struct {
 	szUnit            string  // T-0107 量纲语义位：base/quote/contract/lot（T-0145 mt5 手数）；空=历史未消歧
 	qtyBase           float64 // venue 实填币量（accFillSz）——spot 盯市唯一真源
 	ticket            int64   // T-0145：venue 仓凭据（MT5 ticket——hedge 户 OrderClose 必携；无票 venue=0）
+	fee               float64 // venue 实返费（负=扣——O-100010 基币计费现货腿实收量净额化原料）
+	feeCcy            string  // 费计价币（BTC-USDT 类对=基币 BTC——qtyBase 毛量≠实收量）
 }
 
 func (ls legSet) labels() []string {
@@ -84,7 +86,7 @@ func (ls legSet) of(inst string) (leg, bool) {
 
 func (w *Warden) legs(ctx context.Context, execID int64) legSet {
 	rows, err := w.pool.Query(ctx,
-		`SELECT inst_id, side, sz, venue, sz_unit, qty_base, venue_ticket FROM fin_order_leg WHERE execution_id=$1 ORDER BY leg_no`, execID)
+		`SELECT inst_id, side, sz, venue, sz_unit, qty_base, venue_ticket, COALESCE(fee,0), COALESCE(fee_ccy,'') FROM fin_order_leg WHERE execution_id=$1 ORDER BY leg_no`, execID)
 	if err != nil {
 		w.rej.Inc("facts_missing")
 		return legSet{one: true}
@@ -96,7 +98,7 @@ func (w *Warden) legs(ctx context.Context, execID int64) legSet {
 		var su *string
 		var qb *float64
 		var tk *int64
-		if err := rows.Scan(&l.inst, &l.side, &l.sz, &l.venue, &su, &qb, &tk); err != nil {
+		if err := rows.Scan(&l.inst, &l.side, &l.sz, &l.venue, &su, &qb, &tk, &l.fee, &l.feeCcy); err != nil {
 			w.rej.Inc("facts_missing")
 			return legSet{one: true}
 		}
