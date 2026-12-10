@@ -100,26 +100,33 @@ func CollectCashLegs(rows []CashRow, scope ScopeFunc, px PriceFunc) ([]InputLeg,
 	return legs, bad
 }
 
-// CollectPositionLegs 合约持仓腿装配——SWAP/FUTURES/OPTION/
-// MARGIN 行→腿：AssetQty=pos 带号（net 模式负=空头敞口——
-// venue eq 口径原样）；估值走 markPx→px fallback 链由调用侧
-// 预解析进 posPx（collector 不二次猜价）；LegKey="pos:"+
-// instID+":"+posSide 源生键优先（position_ref/instId 族）。
+// CollectPositionLegs 衍生品持仓腿装配——SWAP/FUTURES/OPTION/
+// MARGIN 行→MTM 腿（CTO 2026-12-11 B1 裁：腿的经济值=MTM=upl，
+// 名义敞口非财富；嵌名义=对冲现货腿双计）：
+//   - AssetQty=pos 带号合约数（qty 维=仓敞口语义——net_group
+//     对冲聚合存在意义=敞口对消归因，禁压成 upl 额）；
+//   - PriceUSD=upl×settleCcyUSD/pos（每合约 MTM 作价——price
+//     语义非市价，PriceSource="venue_upl_mtm" 显式标签化解，
+//     下游按标签消费不并按市价读）；腿值恒=upl×ccyUSD；
+//   - settleCcy→USD：usdPeg 币=1，余走 px 件；价缺=PriceUSD
+//     nil→完备性闸② rejected_incomplete（fail-closed 不绕闸）；
+//   - upl 空/坏值=解析败计 bad（venue 在持行 upl 必有——缺席
+//     =方言异常显式列不静默当零）。
+//
+// LegKey="pos:"+posID 源生键优先（venue 仓位号唯一），posID
+// 缺席回退 "pos:"+instID+":"+posSide。
 type PositionRow struct {
 	Venue     string
 	AccountID string
 	InstID    string
-	InstType  string
-	Pos       string // signed——原值透传
+	PosID     string // venue 仓位号（源生键优先）
+	Pos       string // signed 合约数——原值透传
 	PosSide   string
-	Ccy       string // 结算币（保证金腿归属提示——USD 估值不混）
-	MarkPx    string
+	SettleCcy string // upl 币域（结算/保证金币）
+	Upl       string // 未实现盈亏原值（settleCcy 带号）
 	TS        time.Time
 }
 
-// CollectPositionLegs 持仓腿装配——qty 解析败计 bad 跳过；
-// PriceUSD 优先调用侧预解 markPx（PositionRow.MarkPx 非空时
-// 直接当价——maker 价源=venue mark 现成实证），空则走 px 件。
 func CollectPositionLegs(rows []PositionRow, scope ScopeFunc, px PriceFunc) ([]InputLeg, []string) {
 	legs := make([]InputLeg, 0, len(rows))
 	bad := []string{}
@@ -132,6 +139,24 @@ func CollectPositionLegs(rows []PositionRow, scope ScopeFunc, px PriceFunc) ([]I
 			bad = append(bad, fmt.Sprintf("%s/%s/%s pos=%q", r.Venue, r.AccountID, r.InstID, r.Pos))
 			continue
 		}
+		upl, err := ParseRat(strings.TrimSpace(r.Upl))
+		if err != nil || upl == nil {
+			bad = append(bad, fmt.Sprintf("%s/%s/%s upl=%q", r.Venue, r.AccountID, r.InstID, r.Upl))
+			continue
+		}
+		ccyUSD := big.NewRat(1, 1)
+		if !usdPeg[r.SettleCcy] {
+			if px == nil {
+				bad = append(bad, fmt.Sprintf("%s/%s/%s settle_ccy=%s 无价源", r.Venue, r.AccountID, r.InstID, r.SettleCcy))
+				continue
+			}
+			q, ok := px(r.Venue, r.AccountID, r.SettleCcy)
+			if !ok || q.Px == nil {
+				bad = append(bad, fmt.Sprintf("%s/%s/%s settle_ccy=%s 未定价", r.Venue, r.AccountID, r.InstID, r.SettleCcy))
+				continue
+			}
+			ccyUSD = q.Px
+		}
 		sv := ScopeView{}
 		if scope != nil {
 			sv = scope(r.AccountID)
@@ -140,26 +165,22 @@ func CollectPositionLegs(rows []PositionRow, scope ScopeFunc, px PriceFunc) ([]I
 		if !sv.Registered {
 			st = ScopePending
 		}
-		leg := InputLeg{
+		key := "pos:" + r.InstID + ":" + r.PosSide
+		if strings.TrimSpace(r.PosID) != "" {
+			key = "pos:" + strings.TrimSpace(r.PosID)
+		}
+		// 每合约 MTM 作价：upl(settleCcy)×ccyUSD ÷ pos(合约)——
+		// pos 带号约掉，腿值恒=upl×ccyUSD（pos=0 行上方已滤）。
+		perContract := new(big.Rat).Mul(upl, ccyUSD)
+		perContract.Quo(perContract, qty)
+		legs = append(legs, InputLeg{
 			Venue: r.Venue, AccountID: r.AccountID, Asset: r.InstID,
-			AssetQty: qty, SourceType: SrcVenueAPI, SourceTS: r.TS,
-			LegKey:     "pos:" + r.InstID + ":" + r.PosSide,
-			ScopeState: st, ValuationModel: ValSpotMark,
+			AssetQty: qty, PriceUSD: perContract,
+			PriceSource: fmt.Sprintf("venue_upl_mtm:%s@%s", r.InstID, r.TS.UTC().Format(time.RFC3339)),
+			SourceType:  SrcVenueAPI, SourceTS: r.TS,
+			LegKey: key, ScopeState: st, ValuationModel: ValSpotMark,
 			Confidence: ConfHigh, ScopeDeployable: sv.Deployable && st == ScopeActive,
-		}
-		if r.MarkPx != "" {
-			if p, err := ParseRat(strings.TrimSpace(r.MarkPx)); err == nil && p != nil {
-				leg.PriceUSD = p
-				leg.PriceSource = fmt.Sprintf("venue_mark_px:%s@%s", r.InstID, r.TS.UTC().Format(time.RFC3339))
-			}
-		}
-		if leg.PriceUSD == nil && px != nil {
-			if q, ok := px(r.Venue, r.AccountID, r.InstID); ok {
-				leg.PriceUSD = q.Px
-				leg.PriceSource = q.Source
-			}
-		}
-		legs = append(legs, leg)
+		})
 	}
 	return legs, bad
 }
