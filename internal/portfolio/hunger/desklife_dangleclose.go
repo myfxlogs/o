@@ -107,8 +107,10 @@ func (s *Sensor) deskCloseVerdicts(ctx context.Context) (map[int64]string, error
 			if i := strings.Index(seg, "|"); i >= 0 {
 				seg = seg[:i]
 			}
-			if len(seg) > 150 {
-				seg = seg[:150]
+			// O-99870：rune 截——字节截可劈开 UTF-8 多字节符产非法串
+			// （verdict 现仅内存判读不入库，同类病灶顺手根修防再流入）。
+			if rs := []rune(seg); len(rs) > 150 {
+				seg = string(rs[:150])
 			}
 			// verdict 首句————/；/; 前截（判词分句界）
 			cut := len(seg)

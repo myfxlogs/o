@@ -227,8 +227,11 @@ func (s *Sensor) deskDecay(ctx context.Context, days int64) error {
 		if note != nil {
 			n = *note
 		}
-		if len(n) > 60 {
-			n = n[:60]
+		// O-99870：字节截断会劈开 UTF-8 多字节符（#79168 实证
+		// SQLSTATE 22021 写败）——按 rune 截（replay.go/miner_draft
+		// 同例）。
+		if rs := []rune(n); len(rs) > 60 {
+			n = string(rs[:60])
 		}
 		if _, err := s.pool.Exec(ctx,
 			`INSERT INTO ops_event(seat,event,ticket,note,esc_class,esc_scope)

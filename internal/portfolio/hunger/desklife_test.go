@@ -2,7 +2,9 @@ package hunger
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -298,6 +300,39 @@ func TestDesklifeDecayOnce(t *testing.T) {
 	}
 	if n := desklifeEscCount(t, pool, deskStaleEscClass, scope); n != 1 {
 		t.Fatalf("desk_stale 二拍=%d want 1（单次）", n)
+	}
+}
+
+// O-99870 锚桩：desk_stale 升件 note 截段含跨字节界多字节符——
+// 字节截（旧 n[:60]）产非法 UTF-8→INSERT 22021 写败（#79168 实证
+// 「invalid byte sequence … 0xe5 0xe2 0x80」）；rune 截后升件须落。
+// 票 note=「工单/foo-utf8: 」17B+20×「测」3B=77B/33rune——字节 60
+// 正劈第 15 个「测」首字节，旧径必败、新径不截（33rune<60）全须保真。
+func TestDesklifeDecayUTF8Boundary(t *testing.T) {
+	s, pool := desklifeFixture(t)
+	ctx := context.Background()
+	note := "工单/foo-utf8: " + strings.Repeat("测", 20)
+	if len(note) != 77 {
+		t.Fatalf("夹具笔误 len=%d want 77（17B前缀+60B汉字）", len(note))
+	}
+	id := seedDesklifeTicket(t, pool, note, 20)
+	if err := s.ProbeDeskLifecycle(ctx); err != nil {
+		t.Fatalf("ProbeDeskLifecycle 败（旧径 22021 回潮）: %v", err)
+	}
+	if n := desklifeEscCount(t, pool, deskStaleEscClass, itoa(id)); n != 1 {
+		t.Fatalf("desk_stale 升件=%d want 1", n)
+	}
+	var got string
+	if err := pool.QueryRow(ctx,
+		`SELECT note FROM ops_event WHERE esc_class=$1 AND esc_scope=$2`,
+		deskStaleEscClass, itoa(id)).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatal("升件 note 非法 UTF-8——截断病灶未愈")
+	}
+	if !strings.Contains(got, strings.Repeat("测", 5)) {
+		t.Fatalf("升件 note 截段丢字: %q", got)
 	}
 }
 
