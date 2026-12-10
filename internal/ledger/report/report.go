@@ -6,12 +6,22 @@ package report
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"o/internal/platform/capscope"
 )
+
+// isNoSuchTable 42P01 域缺席判（迁移未铺=键缺席如实非读败）。
+func isNoSuchTable(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "42P01"
+}
 
 // Bounds 期界。
 type Bounds struct{ Start, End time.Time }
@@ -166,6 +176,18 @@ func Gen(ctx context.Context, pool *pgxpool.Pool, period string, b Bounds, annua
 	}
 	m["opened"], m["closed"] = opened, closed
 	m["proposed"], m["rejected"], m["active"], m["alerts"], m["capital_flows"] = proposed, rejected, active, alerts, capital
+	// O-99980 spec⑥：资本范围四态明细随报表出账——active/retired/
+	// excluded/pending 逐 scope 列示（禁止只给总额；excluded 腿如
+	// Binance 负归属须显式列示非静默消失）。册缺席（迁移未铺）=
+	// 键缺席如实不出；读败=注记显形不假零。
+	if snap, err := capscope.Snapshot(ctx, pool); err == nil {
+		m["capital_scope"] = snap
+	} else if !isNoSuchTable(err) {
+		if note != "" {
+			note += "；"
+		}
+		note += "资本范围快照读败（scope 四态明细缺席——读败≠零）"
+	}
 	if _, err := pool.Exec(ctx, `INSERT INTO fin_report(period,period_start,period_end,metrics,note)
 		VALUES($1,$2,$3,$4,$5) ON CONFLICT(period,period_start) DO UPDATE
 		SET period_end=EXCLUDED.period_end,metrics=EXCLUDED.metrics,note=EXCLUDED.note,generated_at=now()`,

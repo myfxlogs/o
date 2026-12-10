@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/jackc/pgx/v5"
+
 	"o/internal/platform/decision"
 	"o/internal/platform/excell"
 	"o/internal/platform/execfam"
@@ -169,36 +171,51 @@ func (r *Runner) commitMint(ctx context.Context, x admitProp, state string,
 	}
 	critJ, _ := json.Marshal(crit)
 	var sid int64
-	err := r.pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,proposal_ref,state,notional_usd,criteria,direction,venue,hypothesis_ref)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
-		ON CONFLICT (venue,inst_id,direction,template_ref) WHERE state<>'retired' DO NOTHING
-		RETURNING id`, x.inst, x.tmpl, x.id, state, notional, critJ, x.dir, x.venue, x.hypRef).Scan(&sid)
-	if err != nil {
-		if err.Error() == "no rows in result set" {
-			if _, err := r.pool.Exec(ctx,
-				"UPDATE fin_proposal SET state='fin_armed' WHERE id=$1", x.id); err != nil {
-				return false, err
+	absorbed := false
+	// O-99910：开户三写原子化——fin_strategy+fin_strategy_transition+
+	// fin_proposal armed 同事务；任一写败整体回滚不留半开户孤儿行。
+	// chargePaperFriction/decision.WriteEsc 写败本就容忍（记账附属非开户本体），
+	// 维持提交后径不入事务。
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,proposal_ref,state,notional_usd,criteria,direction,venue,hypothesis_ref)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+			ON CONFLICT (venue,inst_id,direction,template_ref) WHERE state<>'retired' DO NOTHING
+			RETURNING id`, x.inst, x.tmpl, x.id, state, notional, critJ, x.dir, x.venue, x.hypRef).Scan(&sid)
+		if err != nil {
+			if err.Error() == "no rows in result set" {
+				if _, err := tx.Exec(ctx,
+					"UPDATE fin_proposal SET state='fin_armed' WHERE id=$1", x.id); err != nil {
+					return err
+				}
+				absorbed = true
+				return nil
 			}
-			log.Printf("[lifecycle] %s %s 同键 active 行在挂——提案 armed 复用不叠仓", x.inst, x.dir)
-			return true, nil
+			r.rej.Inc("write_err")
+			return err
 		}
-		r.rej.Inc("write_err")
+		reason := "验证官提案过阈→paper 沙箱开户"
+		if isFT {
+			reason = "验证官提案过阈+强度极值→probe 直通小仓（fasttrack——跳 paper 证明窗，执行侧闸原样）"
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO fin_strategy_transition(strategy_id,from_state,to_state,reason)
+			VALUES($1,'proposed',$2,$3)`, sid, state, reason); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			"UPDATE fin_proposal SET state='fin_armed' WHERE id=$1", x.id); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
 		return false, err
 	}
-	reason := "验证官提案过阈→paper 沙箱开户"
-	if isFT {
-		reason = "验证官提案过阈+强度极值→probe 直通小仓（fasttrack——跳 paper 证明窗，执行侧闸原样）"
-	}
-	if _, err := r.pool.Exec(ctx, `INSERT INTO fin_strategy_transition(strategy_id,from_state,to_state,reason)
-		VALUES($1,'proposed',$2,$3)`, sid, state, reason); err != nil {
-		return false, err
+	if absorbed {
+		log.Printf("[lifecycle] %s %s 同键 active 行在挂——提案 armed 复用不叠仓", x.inst, x.dir)
+		return true, nil
 	}
 	if !isFT {
 		r.chargePaperFriction(ctx, sid, x.venue, x.inst, notional) // T-0521：开户即扣估计往返摩擦（paper 径专属——probe 真钱仓不估沙箱成本）
-	}
-	if _, err := r.pool.Exec(ctx,
-		"UPDATE fin_proposal SET state='fin_armed' WHERE id=$1", x.id); err != nil {
-		return false, err
 	}
 	payload := map[string]any{
 		"proposal_id": x.id, "eval_id": x.evalID, "net_apr": x.netApr,

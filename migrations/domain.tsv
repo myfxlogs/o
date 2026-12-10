@@ -38,6 +38,7 @@ fin_order_leg	fin
 fin_position	fin
 fin_external_position	fin
 fin_account	fin
+fin_capital_scope	fin
 fin_cashflow	fin
 fin_ledger_snapshot	fin
 fin_locked_snap	fin

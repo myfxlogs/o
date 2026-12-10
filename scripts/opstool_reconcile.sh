@@ -61,10 +61,14 @@ done
 # 启用；变更须 daemon-reload+timer restart 排程面，未 enable/active 则
 # enable+start。service=oneshot 不需 restart）──
 # O-99770：单元对清单化——o-opstool-reconcile=必需件（源缺席 exit 1，
-#   reconcile 自身生命线不容缺）；o-cto-dispatch=可选件（旧树 deploy/
-#   尚无本对件=整对跳过不翻 reconcile——部署树未含=本票未落地）。
+#   reconcile 自身生命线不容缺）；o-cto-dispatch/o-escfile=可选件（旧树
+#   deploy/ 尚无本对件=整对跳过不翻 reconcile——部署树未含=本票未落地）。
+# O-99960：o-escfile 入册——O-70870 落地后单元对零安装静默死亡实证
+#   （立案环 12-09 01:47 后零拍，unit 文件在 deploy/ 但 systemd 面从未
+#   装机；reconcile 收养=落地后下拍自举+停摆自愈，unit_watch 注册表
+#   另案登记差分）。
 unit_changed=0; timers_seen=""; changed_timers=""
-for ub in o-opstool-reconcile o-cto-dispatch; do
+for ub in o-opstool-reconcile o-cto-dispatch o-escfile; do
 	pair_ok=1; pair_chg=0
 	for un in "$ub.service" "$ub.timer"; do
 		[ -f "$DEPLOY_DIR/$un" ] || pair_ok=0

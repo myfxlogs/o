@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log"
 	"strconv"
 	"time"
@@ -14,7 +13,7 @@ import (
 
 	"o/internal/gen/dashboardv1"
 	"o/internal/ledger"
-	legfunding "o/internal/ledger/funding"
+	"o/internal/platform/capscope"
 )
 
 // moneyRow 组装（T-0095 v2：零遗留概念——集合外托管行不组装不返不渲染；
@@ -97,19 +96,34 @@ func msDay(ms string) string {
 // 类别——productId/ordId/名义/行权/到期/年化全入 label〔note 位=读件缺专用，
 // 非空即无额行，持仓行不占用〕；usd=名义×md_ticks 估值入 NAV；读件缺/读败
 // =note 行显形不假零）。
-func (c coreService) dcdRows(ctx context.Context, o *dashboardv1.OverviewResponse) {
+func (c coreService) dcdRows(ctx context.Context, o *dashboardv1.OverviewResponse, scopes *capscope.Index) {
 	ords, ok := c.dcdOrds(ctx)
 	if !ok {
 		o.Money = append(o.Money, &dashboardv1.MoneyRow{
 			Venue: "okx", Section: "结构性持仓", Label: "读件缺", Note: "读件缺"})
 		return
 	}
+	// O-99980：okx:dcd scope 计入裁定同源（excluded/retired 时持仓
+	// 行显式列 excluded 不进 NavTotal——与 mt5/binance 腿同律）。
+	var exclNote string
+	if scopes != nil {
+		if sc, ok2 := scopes.Resolve("okx:dcd"); ok2 && !sc.Included(capscope.IncludeNAV) {
+			exclNote = "excluded·" + sc.Lifecycle + " scope裁定不计NAV"
+		}
+	}
 	for _, od := range ords {
 		sz := okxexec.ParseF(od.NotionalSz)
 		u := valCcy(ctx, c.pool, od.NotionalCcy, sz)
-		o.NavTotal += u
-		o.Money = append(o.Money, moneyRow("okx", "结构性持仓", od.NotionalCcy,
-			od.ProductID, sz, u))
+		if exclNote == "" {
+			o.NavTotal += u
+		}
+		r := moneyRow("okx", "结构性持仓", od.NotionalCcy,
+			od.ProductID, sz, u)
+		if exclNote != "" {
+			r.Note = exclNote
+			r.NoteKind = moneyNoteExcludedScope
+		}
+		o.Money = append(o.Money, r)
 	}
 }
 
@@ -119,6 +133,20 @@ func (c coreService) dcdRows(ctx context.Context, o *dashboardv1.OverviewRespons
 // T-0101 dcd 结构性持仓区）。交易户=WS 帧 eqUsd，资金户/Earn=REST 活读
 // amt 估值（缺户=0 不误报）；读件缺/读败=显「读件缺」不假零。
 func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewResponse) {
+	// O-99980：资本范围 SSOT（fin_capital_scope）——各腿计入与否统一
+	// 经 capscope 裁定，fin_account/roster 不再作资本判据。册读败=
+	// 「读件缺」显形+按旧径全计（SSOT 缺席≠剔除证据——账面读件败
+	// 不该把 NAV 打零；未登记 scope=fail-closed 不计入）。
+	scopes, serr := capscope.Load(ctx, c.pool)
+	if serr != nil {
+		log.Printf("WARN: 资本范围册读败（scope 裁定不可得——按旧径计+显读件缺）: %v", serr)
+		o.Money = append(o.Money, &dashboardv1.MoneyRow{
+			Venue: "scope", Section: "资本范围", Label: "读件缺", Note: "读件缺"})
+		scopes = nil
+	}
+	scopeOK := func(accountID string) bool {
+		return scopes == nil || scopes.Included(accountID, capscope.IncludeNAV)
+	}
 	// T-0100 ①②：NAV 与三区卡面=基金的钱口径账户域作用（FundCcy 唯一真源）
 	// ——交易户=USDT∪open 腿基币；资金户/Earn=USDT∪停泊溯源币（residual_park
 	// 凭据）；域外同币（Earn 利息尘/腿基币渗漏）=托管尘不返不渲染不入 NAV。
@@ -143,9 +171,21 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 			} `json:"details"`
 		}
 		if json.Unmarshal(frame, &top) == nil {
+			tradingIn := scopeOK("okx:trading")
 			for _, d := range top.Details {
 				v, _ := strconv.ParseFloat(d.EqUsd, 64)
 				if v == 0 || !fundT[d.Ccy] {
+					continue
+				}
+				if !tradingIn {
+					nat, _ := strconv.ParseFloat(d.Eq, 64)
+					if nat == 0 {
+						nat = v
+					}
+					r := moneyRow("okx", "交易户", d.Ccy, d.Ccy, nat, v)
+					r.Note = "excluded·scope裁定不计NAV"
+					r.NoteKind = moneyNoteExcludedScope
+					o.Money = append(o.Money, r)
 					continue
 				}
 				nat, _ := strconv.ParseFloat(d.Eq, 64)
@@ -162,11 +202,19 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 	// USDT/USD 直入，其余按 md_ticks 最新价折算（无 tick=0 不入 NAV 仍上卡）。
 	if c.fundingLive != nil {
 		if fb, err := c.fundingLive(ctx); err == nil {
+			fundingIn := scopeOK("okx:funding")
 			for ccy, v := range fb {
 				if v == 0 || !fundF[ccy] {
 					continue
 				}
 				u := valCcy(ctx, c.pool, ccy, v)
+				if !fundingIn {
+					r := moneyRow("okx", "资金户", ccy, ccy, v, u)
+					r.Note = "excluded·scope裁定不计NAV"
+					r.NoteKind = moneyNoteExcludedScope
+					o.Money = append(o.Money, r)
+					continue
+				}
 				o.NavTotal += u
 				o.Money = append(o.Money, moneyRow("okx", "资金户", ccy,
 					ccy, v, u))
@@ -179,11 +227,19 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 	}
 	if c.earnLive != nil {
 		if eb, err := c.earnLive(ctx); err == nil {
+			earnIn := scopeOK("okx:earn")
 			for ccy, v := range eb {
 				if v == 0 || !fundE[ccy] {
 					continue
 				}
 				u := valCcy(ctx, c.pool, ccy, v)
+				if !earnIn {
+					r := moneyRow("okx", "Earn", ccy, ccy, v, u)
+					r.Note = "excluded·scope裁定不计NAV"
+					r.NoteKind = moneyNoteExcludedScope
+					o.Money = append(o.Money, r)
+					continue
+				}
 				o.NavTotal += u
 				o.Money = append(o.Money, moneyRow("okx", "Earn", ccy,
 					ccy, v, u))
@@ -195,7 +251,7 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 		}
 	}
 	// O-47514：binance 现货区（归属折算见 binanceMoneyRows——行棘轮拆件）。
-	c.binanceMoneyRows(ctx, o)
+	c.binanceMoneyRows(ctx, o, scopes)
 	// T-0096：MT5 入户（专属券商户全计）——逐真实账号一行；读件缺/读败
 	// =「读件缺」行不藏（禁假零）；nav_total += MT5 净值合计。
 	// O-70760 三层语义归位：venue=域「cfd」（树级——MT5 系全归 CFD 域，
@@ -216,10 +272,20 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 		// 死腿剔除照写 NAV；暂态读败照 miss 照挡不动。显形行不动（诚实）。
 		if IsVenueDead(aerr) {
 			miss.Note = "读件缺·" + venueDeadMark
+			miss.NoteKind = moneyNoteDeadVenue
 		}
 		o.Money = append(o.Money, miss)
 	} else {
 		for _, a := range accts {
+			acctID := a.Venue + ":" + a.Login // scope 键=fin_account.account_id 形
+			if scopes != nil && !scopes.Included(acctID, capscope.IncludeNAV) {
+				sc, _ := scopes.Resolve(acctID)
+				r := moneyRow("cfd", cfdBrokerCN(a.Venue), "USD",
+					"户 "+a.Login, a.Equity, a.Equity)
+				markExcludedLeg(r, sc.Lifecycle)
+				o.Money = append(o.Money, r)
+				continue
+			}
 			o.NavTotal += a.Equity
 			o.Money = append(o.Money, moneyRow("cfd", cfdBrokerCN(a.Venue), "USD",
 				"户 "+a.Login, a.Equity, a.Equity))
@@ -227,57 +293,5 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 	}
 	// T-0101：结构性持仓区（dcd LIVE 单=已部署产品持仓=基金的钱第三类别，
 	// 行组装见 money_card.go dcdRows——区 0 行不误导，读件缺显形不假零）。
-	c.dcdRows(ctx, o)
-}
-
-// binanceMoneyRows binance 现货区行组装（O-47514——/api/v3/account 全额
-// 余额活读；业主归属=全额−应付份额 fin_partner_payable 有符号合计折算
-// ——合伙人 2/3 不入 NAV 业主钦定口径；凭据缺席=venue 未接入零行让位，
-// 读败/应付读败=「读件缺」显形不假零不藏——note 非空=navBy 缺腿闸
-// 照挡 NAV 本拍不写，与 funding/Earn/MT5 腿同律）。
-func (c coreService) binanceMoneyRows(ctx context.Context, o *dashboardv1.OverviewResponse) {
-	if c.binanceLive == nil {
-		return
-	}
-	bb, err := c.binanceLive(ctx)
-	if err != nil {
-		log.Printf("WARN: binance 余额活读败（钱在哪卡显读件缺）: %v", err)
-		o.Money = append(o.Money, &dashboardv1.MoneyRow{
-			Venue: "binance", Section: "现货", Label: "读件缺", Note: "读件缺"})
-		return
-	}
-	missBin := false
-	for ccy, full := range bb {
-		if full == 0 {
-			continue
-		}
-		// 本 venue 面钦定域=BTC（挖矿收入币——spec「BTC 余额→money
-		// tree」；他币余额/空投尘非本票面不显形，扩面另票）。
-		if ccy != "BTC" {
-			continue
-		}
-		payable, perr := legfunding.PartnerPayable(ctx, c.pool, "binance", ccy)
-		if perr != nil {
-			log.Printf("WARN: binance 应付读败（归属折算不可得——显读件缺）: %v", perr)
-			missBin = true
-			break
-		}
-		// NAV 归属=全额−应付（spec 钦定）；应付<0=核销超计提（出金超
-		// 累计 2/3——合伙人预付/非分成出金歧义 reconcile 面显形），
-		// 负应付非「合伙人钱在场内」——归属折算按 0 下限防幻影 NAV
-		// （台账仍记有符号真值，PartnerPayable 读件不动）。
-		payAdj := payable
-		if payAdj < 0 {
-			payAdj = 0
-		}
-		owner := full - payAdj
-		u := valCcy(ctx, c.pool, ccy, owner)
-		o.NavTotal += u
-		o.Money = append(o.Money, moneyRow("binance", "现货", ccy,
-			fmt.Sprintf("%s 全额%.8f·应付%.8f", ccy, full, payable), owner, u))
-	}
-	if missBin {
-		o.Money = append(o.Money, &dashboardv1.MoneyRow{
-			Venue: "binance", Section: "现货", Label: "读件缺", Note: "读件缺"})
-	}
+	c.dcdRows(ctx, o, scopes)
 }

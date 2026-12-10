@@ -7,6 +7,8 @@ import (
 	"math"
 	"sort"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // transitSideSpec 单侧凭据判据（bill type+符号方向）。
@@ -109,9 +111,30 @@ func matchTransitExact(items []transitWorkItem, bills []transitEvidenceRow,
 
 // auditTransitReattr 凭据重归因审计行（ops_event 量表面——seat/event
 // 对与 fee_dust 量表同制；只在 id 集真实变化时落，一次错配一次行）。
+// 主分配径维持 autocommit+warn 降级（凭据归因主写成败不依赖审计行）。
 func (r *Runner) auditTransitReattr(ctx context.Context, it transitIntent,
-	old transitEvidenceSet, srcIDs, dstIDs []int64, newSrc, newDst float64, state string) {
-	note, _ := json.Marshal(map[string]any{
+	old transitEvidenceSet, srcIDs, dstIDs []int64, newSrc, newDst float64, state string,
+	extra map[string]any) {
+	if err := r.writeTransitReattr(ctx, r.pool, it, old, srcIDs, dstIDs,
+		newSrc, newDst, state, extra); err != nil {
+		log.Printf("WARN [ledger] transit 重归因审计行写败 #%d: %v", it.id, err)
+	}
+}
+
+// transitWriteExecer 审计行写径抽象——*pgxpool.Pool（autocommit）与
+// pgx.Tx（同事务）同形 Exec（O-100000 仲裁原子性：intent 重写与
+// transit_reattr 审计行同事务成败，写败上抛回滚不留半账）。
+type transitWriteExecer interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+}
+
+// writeTransitReattr 审计行写件——败上抛不吞：tx 径由调用方整批
+// 回滚（有账无审计中间态结构性消除）；pool 径由 auditTransitReattr
+// 壳降级 warn 保持既有 fire-and-forget 语义。
+func (r *Runner) writeTransitReattr(ctx context.Context, q transitWriteExecer,
+	it transitIntent, old transitEvidenceSet, srcIDs, dstIDs []int64,
+	newSrc, newDst float64, state string, extra map[string]any) error {
+	noteMap := map[string]any{
 		"intent": it.id, "decision": it.decisionID, "op": it.op,
 		"venue": it.venue, "ccy": it.ccy, "amt": it.amt,
 		"src_acct": it.srcAcct, "dst_acct": it.dstAcct, "state": state,
@@ -119,12 +142,15 @@ func (r *Runner) auditTransitReattr(ctx context.Context, it transitIntent,
 			"src_settled": it.srcSettled, "dst_settled": it.dstSettled},
 		"new": map[string]any{"src": srcIDs, "dst": dstIDs,
 			"src_settled": newSrc, "dst_settled": newDst},
-	})
-	if _, err := r.pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note)
-		VALUES('探测席','量表','transit_reattr',$1)`,
-		"tr|"+string(note)); err != nil {
-		log.Printf("WARN [ledger] transit 重归因审计行写败 #%d: %v", it.id, err)
 	}
+	for k, v := range extra {
+		noteMap[k] = v
+	}
+	note, _ := json.Marshal(noteMap)
+	_, err := q.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note)
+		VALUES('探测席','量表','transit_reattr',$1)`,
+		"tr|"+string(note))
+	return err
 }
 
 // idsReleased old 集有任一 id 落出 new 集=凭据被释/换手（重归因
@@ -240,4 +266,15 @@ func containsI64(xs []int64, x int64) bool {
 		}
 	}
 	return false
+}
+
+// withoutI64 集合差（保序——O-99997 仲裁让渡移除单 bill 用）。
+func withoutI64(xs []int64, x int64) []int64 {
+	out := make([]int64, 0, len(xs))
+	for _, v := range xs {
+		if v != x {
+			out = append(out, v)
+		}
+	}
+	return out
 }

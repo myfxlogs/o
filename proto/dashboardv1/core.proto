@@ -126,6 +126,10 @@ message MoneyRow {
   double usd = 6;      // USD 估值（交易户=eqUsd，资金户/Earn=amt估值，MT5=净值）
   string venue = 7;    // 一级 venue（T-0096：okx/mt5/…——未来新增所同构复制）
   string note = 8;     // 旁注（读件缺等——空=正常行；非空=如实标注不显金额）
+  string note_kind = 9;// 机读注记类（O-100001：""=默认读败语义 note 非空即缺腿；
+                       // excluded_scope=scope 裁定信息行——显式列示不计 NAV
+                       // 不阻断缺腿闸；dead_venue=结构死 venue 信息行同律；
+                       // 字符串 note 只作展示，语义判据走本字段不靠前缀）
 }
 message StaffRow { string name = 1; string duty = 2; int32 state = 3; } // 0绿1琥珀2红
 message WatchRequest {}

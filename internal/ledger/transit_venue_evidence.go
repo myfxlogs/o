@@ -65,32 +65,35 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 			oldest = it.initiatedAt
 		}
 	}
-	if oldest.IsZero() {
-		return // 全员超龄 stuck——窗内零凭据可补，跳过扫描
-	}
-	rows, err := r.pool.Query(ctx, `SELECT id,bill_id,ts,type,bal_chg::float8
-		FROM fin_venue_bill
-		WHERE inst_type='ASSET' AND ccy='USDT'
-		AND type IN ('75','76','130','131') AND ts >= $1
-		ORDER BY ts,id`, oldest.Add(-2*time.Minute))
-	if err != nil {
-		r.rej.Inc("recon_probe_failed")
-		log.Printf("WARN [ledger] transit venue 凭据读败——本拍让位: %v", err)
-		return
-	}
-	defer rows.Close()
+	// O-100000：oldest 零值（全员超龄 stuck）只免新 bill 扫描窗——
+	// 不早退：ownEv/billByID/仲裁尾段仍须跑。72h 界只管新凭据参赛，
+	// 不管既有 frozen 锁证归位；frozen bill 全走 ownEv ANY 兜底
+	// 不依赖本拍扫描窗。
 	var bills []transitEvidenceRow
 	billTs := map[int64]time.Time{}
-	for rows.Next() {
-		var b transitEvidenceRow
-		if err := rows.Scan(&b.id, &b.billID, &b.ts, &b.typ, &b.balChg); err == nil {
-			bills = append(bills, b)
-			billTs[b.id] = b.ts
+	if !oldest.IsZero() {
+		rows, err := r.pool.Query(ctx, `SELECT id,bill_id,ts,type,bal_chg::float8
+			FROM fin_venue_bill
+			WHERE inst_type='ASSET' AND ccy='USDT'
+			AND type IN ('75','76','130','131') AND ts >= $1
+			ORDER BY ts,id`, oldest.Add(-2*time.Minute))
+		if err != nil {
+			r.rej.Inc("recon_probe_failed")
+			log.Printf("WARN [ledger] transit venue 凭据读败——本拍让位: %v", err)
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var b transitEvidenceRow
+			if err := rows.Scan(&b.id, &b.billID, &b.ts, &b.typ, &b.balChg); err == nil {
+				bills = append(bills, b)
+				billTs[b.id] = b.ts
+			}
 		}
 	}
-	if len(bills) == 0 {
-		return
-	}
+	// bills 空不早退——O-99997：frozen 锁证可全在窗外（ownEv ANY
+	// 兜底集），eligible 饿死时仲裁尾段仍须跑；主分配面对空 bills
+	// 自然产空集不碍事。
 	ownEv := map[int64]transitEvidenceSet{}
 	evRows, err := r.pool.Query(ctx, `SELECT id,evidence FROM fin_transit_intent WHERE evidence<>'{}'::jsonb`)
 	if err == nil {
@@ -103,6 +106,29 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 			}
 		}
 		evRows.Close()
+	}
+	// O-99997：billByID=扫描窗 bills ∪ ownEv 引用 bill ANY 兜底——
+	// closed 锁证可在窗外（仲裁 rightful-owner/让渡覆盖/settled 回冲
+	// 都要 |bal_chg|），缺行按零额保守处理（nonVenue 方向=保守不丢）。
+	billByID := map[int64]transitEvidenceRow{}
+	for _, b := range bills {
+		billByID[b.id] = b
+	}
+	var evBillIDs []int64
+	for _, ev := range ownEv {
+		evBillIDs = append(evBillIDs, append(append([]int64{}, ev.Src...), ev.Dst...)...)
+	}
+	if len(evBillIDs) > 0 {
+		if erows, err := r.pool.Query(ctx, `SELECT id,bill_id,ts,type,bal_chg::float8
+			FROM fin_venue_bill WHERE id = ANY($1)`, evBillIDs); err == nil {
+			for erows.Next() {
+				var b transitEvidenceRow
+				if err := erows.Scan(&b.id, &b.billID, &b.ts, &b.typ, &b.balChg); err == nil {
+					billByID[b.id] = b
+				}
+			}
+			erows.Close()
+		}
 	}
 
 	// ── 分区：可重归因集 vs 冻结集 ──
@@ -126,9 +152,9 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 			dst: transitSideSpec{dstType, dstPos}, same: same})
 		eligibleIDs[it.id] = true
 	}
-	if len(items) == 0 {
-		return
-	}
+	// O-100000：items 空不早退——matchTransitExact/主分配环对空集
+	// 自然零操作，阶段三仲裁尾段仍须可达（零 eligible+超龄 stuck
+	// 饿死形态下 frozen 锁证归位不依赖本拍新 bill 参赛）。
 	locked := map[int64]bool{}
 	for iid, ev := range ownEv {
 		if eligibleIDs[iid] {
@@ -152,6 +178,7 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 	for id := range takenBill {
 		used[id] = true
 	}
+	starved := false // O-99997：eligible 证据缺侧+结清缺口→触发锁证仲裁
 	for ii := range items {
 		w := &items[ii]
 		it := w.it
@@ -170,8 +197,15 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 			dstSum = math.Max(dstSum, srcSum)
 		}
 		old := ownEv[it.id]
-		newSrc := math.Max(it.srcSettled, srcSum)
-		newDst := math.Max(it.dstSettled, dstSum)
+		// O-99997 settled↔evidence 回冲：settled=非凭据残量+当前证据
+		// 凭据和（reconcileTransitSettled）——旧 math.Max 残迹会让
+		// 凭据被释后 settled 留陈旧额（#35 空证据非零 settled 病灶）。
+		newSrc := reconcileTransitSettled(it.srcSettled, old.Src, srcSum, billByID, it.amt)
+		newDst := reconcileTransitSettled(it.dstSettled, old.Dst, dstSum, billByID, it.amt)
+		if (len(srcIDs) == 0 && it.amt-newSrc > tol) ||
+			(len(dstIDs) == 0 && it.amt-newDst > tol) {
+			starved = true
+		}
 		state := it.state
 		if state == "open" || state == "partial" {
 			state = "open"
@@ -211,9 +245,39 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 		// old⊄new（有旧凭据落出新集）才落 ops_event 量表行；纯增量
 		// 补证（old⊆new）与首归因（old 空）非错配不审，不刷行。
 		if idsReleased(old.Src, srcIDs) || idsReleased(old.Dst, dstIDs) {
-			r.auditTransitReattr(ctx, *it, old, srcIDs, dstIDs, newSrc, newDst, state)
+			r.auditTransitReattr(ctx, *it, old, srcIDs, dstIDs, newSrc, newDst, state, nil)
 		}
 		it.srcSettled, it.dstSettled, it.state, it.evidence, it.lastEvidenceAt = newSrc, newDst, state, blob, last
 		log.Printf("[ledger] 在途 intent #%d venue凭据结清 src=%.4f dst=%.4f state=%s", it.id, newSrc, newDst, state)
+	}
+	// ── 阶段三：冻结锁证仲裁（O-99997）——starved eligible 的 rightful
+	// bill 被 closed intent 冻结锁死时，按 rightful-owner 判据让渡归位
+	// +双边 evidence/settled 同事务重写+审计行；不预断因果窗。
+	// 超龄 stuck 同判：72h 界只管新 bill 参赛，不管旧锁证归位——
+	// rightful-owner 窗按 bill.ts↔initiated_at 判定与当前龄无关，
+	// 部署晚于界外 #35/#41 类存量仍可被让渡救回闭环。
+	for i := range intents {
+		it := &intents[i]
+		if eligibleIDs[it.id] || it.state != "stuck" {
+			continue
+		}
+		srcT, _, _, _, _ := transitEvidenceTypes(*it)
+		if srcT == "" {
+			continue // op 外 intent 空证据=设计内非饿死
+		}
+		var ev transitEvidenceSet
+		if len(it.evidence) > 0 {
+			_ = json.Unmarshal(it.evidence, &ev)
+		}
+		if len(ev.Src)+len(ev.Dst) > 0 {
+			continue
+		}
+		if it.amt-it.srcSettled > tol || it.amt-it.dstSettled > tol {
+			starved = true
+			break
+		}
+	}
+	if starved {
+		r.arbitrateLockedEvidence(ctx, eligibleIDs, billByID, tol)
 	}
 }
