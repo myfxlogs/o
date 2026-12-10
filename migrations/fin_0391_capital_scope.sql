@@ -38,6 +38,7 @@ COMMENT ON COLUMN fin_capital_scope.scope_id IS 'scope 键=fin_account.account_i
 COMMENT ON COLUMN fin_capital_scope.lifecycle_state IS 'active|retired|excluded|pending——退役是一等事件非字符串约定';
 COMMENT ON COLUMN fin_capital_scope.capital_role IS 'o_capital|owner_operated|legacy|pending_decision——业主口径角色';
 COMMENT ON COLUMN fin_capital_scope.decision_role IS 'trade_allowed|observe_only|no_decision——决策权属';
+COMMENT ON COLUMN fin_capital_scope.include_in_deployable_capital IS 'scope 级资本资格开关（CTO 2026-12-10 接口裁定）——true 仅表本 scope 资产可进入可部署资本评估候选集，不得解释为 scope 内全资产 deployable；official managed deployable=本列 ∧ O-99995 asset 级 capital_class 相交后才成立';
 
 CREATE INDEX IF NOT EXISTS fin_capital_scope_venue ON fin_capital_scope(venue, lifecycle_state);
 
@@ -59,7 +60,8 @@ VALUES
   ('okx:dcd','okx','okx:dcd','','active','o_capital','trade_allowed',true,true,true,NULL,NULL,'owner_directive','业主2026-12-10资本口径','OKX DCD期权=O资本','O-99980'),
   -- XM=活跃 CFD o_capital
   ('xmglobal:110660304','xmglobal','xmglobal:110660304','110660304','active','o_capital','trade_allowed',true,true,true,NULL,NULL,'owner_directive','业主2026-12-10资本口径','XM活跃CFD户=O资本','O-99980'),
-  -- Exness=业主裁定退役——fin_account active 错标由本行纠偏（NAV/业绩不再计入）
+  -- Exness=业主裁定退役——资本面剔除（fin_account operational 保持
+  -- active 不动：归户/活跃集语义不归本票，封户走 Retire 操作员径）
   ('exness:3001157','exness','exness:3001157','3001157','retired','o_capital','no_decision',false,false,false,now(),now(),'owner_directive','业主2026-12-10 Exness退役裁定','Exness已退役——历史审计保留,活资本剔除,残余权益待处理','O-99980'),
   -- Binance=excluded（暂时不参与——负归属腿不得进 capital/performance,纳入须书面通知）
   ('binance:main','binance','binance:main','','excluded','pending_decision','no_decision',false,false,false,NULL,NULL,'owner_directive','业主2026-12-10补正 Binance=excluded','Binance现货暂时不参与——负归属腿过滤验收锚','O-99980'),
@@ -76,9 +78,8 @@ VALUES
   ('tron:legacy','tron','tron:legacy','','excluded','legacy','no_decision',false,false,false,NULL,NULL,'owner_directive','O-99980 SSOT 播种','tron未归属冻结残余——待归属裁定','O-99980')
 ON CONFLICT (scope_id) DO NOTHING;
 
--- 错标纠偏：fin_account operational metadata 对齐 SSOT 退役事实——
--- exness:3001157 业主裁定退役，账册 state active→closed（fin_0258
--- 终态词；账户身份不可变只翻状态）。binance excluded 系资本裁定
--- 非账户死——operational active 保留（venue 仍可读）。
-UPDATE fin_account SET state='closed'
-WHERE account_id='exness:3001157' AND state='active';
+-- operational metadata 不回写：fin_account.state 保持 operational
+-- 真值（active/disabled=归户触发器+FundCcy/recon 活跃集判据）——
+-- 资本退役≠账户归属改道；账户封闭走 capscope.Retire 操作员径
+-- （零引用核+roster 联动+审计），禁迁移静默代办（landpipe verify
+-- 实证：closed 使 exness 归户落 legacy+活跃集掉册=6 测红）。

@@ -403,10 +403,11 @@ func TestMain(m *testing.M) {
 	})
 }
 
-// O-99980 验收锚：Exness 案例——fin_account 行虽被迁移对齐 closed，
-// scope=retired 是资本判据：mt5Live 仍回 exness:3001157 活读行时
-// equity 不进 NavTotal、行显式列 excluded·retired（验收①：NAV 不计
-// 入+错标由 scope_audit_beat 升——探针 SQL 面已覆）。
+// O-99980 验收锚：Exness 案例——fin_account operational 保持 active
+// （归户/活跃集语义不动），scope=retired 是资本判据：mt5Live 仍回
+// exness:3001157 活读行时 equity 不进 NavTotal、行显式列
+// excluded·retired（验收①：NAV 不计入——operational 态与资本
+// 生命周期解耦，探针①只升 SSOT 无覆盖缺席面）。
 func TestOverviewExnessRetiredExcluded(t *testing.T) {
 	ctx := context.Background()
 	pool := testutil.Pool(t)

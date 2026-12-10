@@ -152,3 +152,69 @@ func TestSnapshotFourStates(t *testing.T) {
 		t.Fatal("binance:main 应在 excluded 桶显式列示（负归属腿过滤对应面）")
 	}
 }
+
+// TestDeployableCapitalScopeGrainOnly CTO 2026-12-10 接口裁定验收锚：
+// include_in_deployable_capital=scope 级资本资格开关——真值只表本
+// scope 可进可部署资本评估候选集，非 scope 内逐资产 deployable 判据
+// （official managed deployable=本列 ∧ O-99995 asset 级
+// capital_class 相交后才成立）。机器锚=谓词正交性：同 venue 两
+// scope 可独立置位，IncDeploy 不随 IncNAV/IncPerf 派生、不随 venue
+// 粒度聚合——消费面若把 scope 级 true 当全资产 deployable 即违约。
+func TestDeployableCapitalScopeGrainOnly(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	// 同 venue 两 scope：A=IncDeploy true 但 IncNAV/IncPerf false
+	// （资格开关独立轴——非「全计入即全可部署」派生）；B=全 false。
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_capital_scope
+		(scope_id,venue,account_id,lifecycle_state,capital_role,decision_role,
+		 include_in_nav,include_in_performance,include_in_deployable_capital,source,note)
+		VALUES
+		('zzdep:a','zzdep','zzdep:a','active','o_capital','observe_only',
+		 false,false,true,'test','deployable资格独立轴'),
+		('zzdep:b','zzdep','zzdep:b','active','o_capital','observe_only',
+		 false,false,false,'test','对照面')`); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := Load(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sa, ok := idx.Resolve("zzdep:a")
+	if !ok {
+		t.Fatal("zzdep:a scope 未载")
+	}
+	if !sa.Included(IncludeDeployableCapital) {
+		t.Fatal("IncDeploy=true 应 Included(IncludeDeployableCapital)=true")
+	}
+	if sa.Included(IncludeNAV) || sa.Included(IncludePerformance) {
+		t.Fatal("IncDeploy 不得派生 NAV/业绩计入——三面谓词正交独立轴")
+	}
+	sb, ok := idx.Resolve("zzdep:b")
+	if !ok {
+		t.Fatal("zzdep:b scope 未载")
+	}
+	if sb.Included(IncludeDeployableCapital) {
+		t.Fatal("同 venue 邻 scope 不得被 venue 粒度聚合带上 deployable 资格")
+	}
+	// Snapshot 面直读原值——消费面拿到的是 scope 级资格位，逐资产
+	// deployable 判定（∩asset capital_class）属 O-99995 下游职责。
+	snap, err := Snapshot(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saw bool
+	for _, s := range snap["active"] {
+		if s.ScopeID == "zzdep:a" {
+			saw = true
+			if !s.IncDeploy {
+				t.Fatal("Snapshot 须直读 scope 级资格位不做资产级推导")
+			}
+		}
+	}
+	if !saw {
+		t.Fatal("zzdep:a 未入 active 快照桶")
+	}
+}

@@ -2,10 +2,13 @@
 // fin_capital_scope=资本判据唯一权威后，fin_account/fin_venue_roster
 // 降 operational metadata——两册与 SSOT 漂移=错标在烧（Exness 实证：
 // fin_account active 宣称活资本而业主已裁定退役，NAV 静默漏腿）。
-// 四错标面升件：①账册 active 但 scope 缺席/非 active；②scope active
-// 但账册无 active 配对；③roster active 但 scope 全非 active；
-// ④scope active+trade_allowed 但 venue 无 roster active 配对（凭据/
-// 可读面缺席同族——roster=venue 可读性 operational 面）。
+// 四错标面升件：①账册 active 但 scope 缺席（SSOT 无覆盖=隐式多源
+// 回潮）；②scope active 但账册无 active 配对；③roster active 但
+// scope 全非 active；④scope active+trade_allowed 但 venue 无 roster
+// active 配对（凭据/可读面缺席同族——roster=venue 可读性
+// operational 面）。operational 态与资本生命周期解耦——fin_account
+// active+scope retired 系合法分歧（Exness 实证形：账户 operational
+// 真值保留，资本判据归 scope），不报。
 package main
 
 import (
@@ -19,29 +22,30 @@ import (
 // escEdgeUV 升件（指纹=scope_id 集——同因同签抑火复绿销）。
 // fin_capital_scope 缺席/读败=查询败早退（探针自身盲不假报）。
 func (c coreService) scopeAuditBeat(ctx context.Context, deadSince map[string]time.Time) {
-	// ① fin_account active ↔ scope retired/缺席——excluded/pending 系
-	// 业主资本裁定非错标（binance excluded 但账户 operational active
-	// 设计内不报）；retired=账户已退役账册仍宣称活=Exness 实证病灶形。
+	// ① fin_account active 但 scope 缺席——SSOT 无覆盖的活跃账户
+	// =隐式多源回潮（新账户登记漏资本裁定）。operational 态与资本
+	// 生命周期解耦：active+retired/excluded/pending 均合法分歧不报
+	// （binance excluded、exness retired 但账册 operational active
+	// 设计内——退役≠归属改道，封户走 Retire 操作员径）。
 	rows, err := c.pool.Query(ctx,
-		`SELECT a.account_id, COALESCE(s.lifecycle_state,'<缺席>')
-		 FROM fin_account a
+		`SELECT a.account_id FROM fin_account a
 		 LEFT JOIN fin_capital_scope s ON s.scope_id=a.account_id
-		 WHERE a.state='active'`)
+		 WHERE a.state='active' AND s.scope_id IS NULL`)
 	if err != nil {
 		return
 	}
 	var misAcct []string
 	for rows.Next() {
-		var acct, life string
-		if rows.Scan(&acct, &life) == nil && (life == "retired" || life == "<缺席>") {
-			misAcct = append(misAcct, acct+"="+life)
+		var acct string
+		if rows.Scan(&acct) == nil {
+			misAcct = append(misAcct, acct+"=<缺席>")
 		}
 	}
 	rows.Close()
 	if len(misAcct) > 0 {
 		fp := "acct:" + strings.Join(misAcct, ",")
 		c.escEdgeUV(ctx, deadSince, "对账", "capital_scope_account", fp, true, func() string {
-			return fmt.Sprintf("资本范围错标：fin_account active 但 scope 非 active/缺席——%s（SSOT=fin_capital_scope，账册 active 不再作资本判据）",
+			return fmt.Sprintf("资本范围错标：fin_account active 但 scope 缺席（SSOT 无覆盖）——%s（SSOT=fin_capital_scope，账册 active 不再作资本判据）",
 				strings.Join(misAcct, "、"))
 		})
 	} else {

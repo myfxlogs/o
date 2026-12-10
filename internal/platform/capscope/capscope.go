@@ -19,20 +19,26 @@ type IncludeKind int
 const (
 	IncludeNAV IncludeKind = iota
 	IncludePerformance
+	// IncludeDeployableCapital scope 级资本资格谓词（CTO 2026-12-10
+	// 接口裁定）——true=本 scope 可进可部署资本评估候选集；逐资产
+	// 可部署性须再与 O-99995 asset 级 capital_class 相交，消费面
+	// 不得把本谓词 true 直接解释为全资产 deployable。
 	IncludeDeployableCapital
 )
 
 // Scope 单行资本范围裁定。
 type Scope struct {
-	ScopeID       string
-	Venue         string
-	AccountID     string
-	Login         string
-	Lifecycle     string // active|retired|excluded|pending
-	CapitalRole   string // o_capital|owner_operated|legacy|pending_decision
-	DecisionRole  string // trade_allowed|observe_only|no_decision
-	IncNAV        bool
-	IncPerf       bool
+	ScopeID      string
+	Venue        string
+	AccountID    string
+	Login        string
+	Lifecycle    string // active|retired|excluded|pending
+	CapitalRole  string // o_capital|owner_operated|legacy|pending_decision
+	DecisionRole string // trade_allowed|observe_only|no_decision
+	IncNAV       bool
+	IncPerf      bool
+	// IncDeploy scope 级资本资格（非逐资产 deployable 判据——official
+	// managed deployable=本位 ∧ O-99995 asset capital_class 相交）。
 	IncDeploy     bool
 	EffectiveFrom time.Time
 	EffectiveTo   *time.Time

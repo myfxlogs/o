@@ -126,8 +126,11 @@ type ScopeSnap struct {
 	CapitalRole string `json:"capital_role"`
 	IncNAV      bool   `json:"include_in_nav"`
 	IncPerf     bool   `json:"include_in_performance"`
-	IncDeploy   bool   `json:"include_in_deployable_capital"`
-	Note        string `json:"note,omitempty"`
+	// IncDeploy scope 级资本资格开关——非 scope 内逐资产 deployable
+	// 判据（official managed deployable 须 ∩ O-99995 asset
+	// capital_class，CTO 2026-12-10 接口裁定）。
+	IncDeploy bool   `json:"include_in_deployable_capital"`
+	Note      string `json:"note,omitempty"`
 }
 
 // Snapshot 资本范围四态快照（spec⑥——active/retired/excluded/pending
