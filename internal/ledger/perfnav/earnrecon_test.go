@@ -483,6 +483,102 @@ func TestEarnReconFlowDetailGate(t *testing.T) {
 		t.Fatalf("混合流 principal=%v want %s",
 			reconD.EpochPrincipalQty, RatDecimal(wantD, 8))
 	}
+	// PrincipalFlows 留痕=canonical 排序（CTO 六轮③——入参序
+	// 不影响序列化；本案 in 流 ts 较早应排前）
+	if len(reconD.PrincipalFlows) != 2 ||
+		reconD.PrincipalFlows[0].Direction != EarnFlowIn ||
+		reconD.PrincipalFlows[1].Direction != EarnFlowOut {
+		t.Fatalf("PrincipalFlows 未 canonical 排序: %+v", reconD.PrincipalFlows)
+	}
+}
+
+// TestEarnReconFlowWindowGate CTO 六轮阻断回归——流窗
+// (epochTS, inventoryCutoffTS] 判定+evidence_ref 唯一+canonical
+// 排序三闸（实证错数：epoch 前申购误扣 7301.08→7291.08、
+// cutoff 后赎回误加回→7311.08、重复流双扣 52.67→105.35）。
+func TestEarnReconFlowWindowGate(t *testing.T) {
+	inv := RatMust("7301.1803054741155594")
+	// 案a：epoch 前申购流（ts=epoch 前）→窗外 fail-closed 拒
+	// ——旧行为把它从 inventory 扣=本金系统性低估 10
+	preFlow := EarnFlowCheck{Flows: []EarnPrincipalFlow{{
+		Asset: "USDT", TS: mustTime("2026-12-09T23:30:00Z"),
+		Direction: EarnFlowIn, Qty: RatMust("10"), EvidenceRef: "bill#pre",
+	}}}
+	if _, err := ReconstructEarnEpochPrincipal(
+		inv, reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
+		preFlow); err == nil {
+		t.Fatal("epoch 前流应拒——窗外不属本 epoch 本金面")
+	}
+	// 案b：cutoff 后赎回流（ts>inventoryCutoff）→窗外拒——旧行
+	// 为为它加回 10（out 负向净额反向抬升本金）
+	postFlow := EarnFlowCheck{Flows: []EarnPrincipalFlow{{
+		Asset: "USDT", TS: mustTime("2026-12-10T07:00:00Z"),
+		Direction: EarnFlowOut, Qty: RatMust("10"), EvidenceRef: "bill#post",
+	}}}
+	if _, err := ReconstructEarnEpochPrincipal(
+		inv, reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
+		postFlow); err == nil {
+		t.Fatal("cutoff 后流应拒——读数后流不属本 epoch 面")
+	}
+	// 案c：evidence_ref 重复（分页重叠双扣险——52.67683134 重复
+	// 计两次=net 105.35）→fail-closed 拒
+	dupRef := EarnFlowCheck{Flows: []EarnPrincipalFlow{
+		{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
+			Direction: EarnFlowIn, Qty: RatMust("52.67683134"),
+			EvidenceRef: "fin_venue_bill#ab-dup"},
+		{Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
+			Direction: EarnFlowIn, Qty: RatMust("52.67683134"),
+			EvidenceRef: "fin_venue_bill#ab-dup"},
+	}}
+	if _, err := ReconstructEarnEpochPrincipal(
+		inv, reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
+		dupRef); err == nil {
+		t.Fatal("evidence_ref 重复应拒——分页双扣险")
+	}
+	// 案d：边界正锚——flow.ts=epochTS+1s 与 =cutoff 均在窗内
+	// （(epoch,cutoff] 左开右闭）；canonical 排序：入参倒序
+	// →PrincipalFlows 升序同构
+	boundary := EarnFlowCheck{Flows: []EarnPrincipalFlow{
+		{Asset: "USDT", TS: reconCutoff,
+			Direction: EarnFlowIn, Qty: RatMust("1"), EvidenceRef: "bill#edge-hi"},
+		{Asset: "USDT", TS: reconEpoch.Add(time.Second),
+			Direction: EarnFlowOut, Qty: RatMust("2"), EvidenceRef: "bill#edge-lo"},
+	}}
+	reconB, err := ReconstructEarnEpochPrincipal(
+		inv, reconCutoff, usdtRows(), reconEpoch, "USDT", "t", boundary)
+	if err != nil {
+		t.Fatalf("窗边界正锚应过: %v", err)
+	}
+	if len(reconB.PrincipalFlows) != 2 ||
+		!reconB.PrincipalFlows[0].TS.Equal(reconEpoch.Add(time.Second)) ||
+		!reconB.PrincipalFlows[1].TS.Equal(reconCutoff) {
+		t.Fatalf("PrincipalFlows 未 canonical 升序: %+v", reconB.PrincipalFlows)
+	}
+	// 派生净额=−2+1=−1（out 先 in 后按 ts 排序不影响净额）
+	if reconB.NetPrincipalFlowQty == nil ||
+		reconB.NetPrincipalFlowQty.Cmp(RatMust("-1")) != 0 {
+		t.Fatalf("净额=%v want -1", reconB.NetPrincipalFlowQty)
+	}
+	// 案e：同集换序→PrincipalFlows 序列化同构（hash 稳定锚）
+	rev := EarnFlowCheck{Flows: []EarnPrincipalFlow{
+		usdtSubFlow().Flows[1], usdtSubFlow().Flows[0],
+	}}
+	rev.NetPrincipalFlow = RatMust("118.90425409")
+	reconR, err := ReconstructEarnEpochPrincipal(
+		inv, reconCutoff, usdtRows(), reconEpoch, "USDT", "t", rev)
+	if err != nil {
+		t.Fatalf("换序案应过: %v", err)
+	}
+	reconF, err := ReconstructEarnEpochPrincipal(
+		inv, reconCutoff, usdtRows(), reconEpoch, "USDT", "t", usdtSubFlow())
+	if err != nil {
+		t.Fatalf("正序案应过: %v", err)
+	}
+	if len(reconR.PrincipalFlows) != 2 || len(reconF.PrincipalFlows) != 2 ||
+		reconR.PrincipalFlows[0].EvidenceRef != reconF.PrincipalFlows[0].EvidenceRef ||
+		reconR.PrincipalFlows[1].EvidenceRef != reconF.PrincipalFlows[1].EvidenceRef {
+		t.Fatal("换序后 PrincipalFlows 序不同——hash 稳定性破")
+	}
 }
 
 // TestEarnReconUnprovenAssemblyGate CTO 裁定①下游闸——official

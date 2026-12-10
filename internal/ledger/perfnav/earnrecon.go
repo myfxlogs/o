@@ -160,9 +160,10 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 	if strings.TrimSpace(evidenceRef) == "" {
 		return nil, fmt.Errorf("perfnav: earn recon evidence_ref 缺席——行证据源锚必填")
 	}
-	// 本金流逐流明细核验（CTO 四轮②——净额仅派生，逐流
-	// asset/ts/direction/qty/evidence_ref 齐备才算证据）。
-	netFlow, flowProven, err := resolveEarnFlows(flow, asset)
+	// 本金流逐流明细核验（CTO 四轮②+六轮——净额仅派生，逐流
+	// asset/ts/direction/qty/evidence_ref 齐备+流窗 (epoch,cutoff]
+	// +evidence_ref 唯一才算证据）。
+	netFlow, canonFlows, flowProven, err := resolveEarnFlows(flow, asset, epochTS, inventoryTS)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +221,7 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 			EvidenceRef:          evidenceRef,
 		}
 		setPreAnchor(recon, pre)
-		return finishPrincipal(recon, netFlow, flowProven, flow.Flows, contRsn), nil
+		return finishPrincipal(recon, netFlow, flowProven, canonFlows, contRsn), nil
 	}
 
 	recon := &EarnEpochRecon{
@@ -248,7 +249,7 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 		}
 		recon.RowsSubtracted++
 	}
-	return finishPrincipal(recon, netFlow, flowProven, flow.Flows, contRsn), nil
+	return finishPrincipal(recon, netFlow, flowProven, canonFlows, contRsn), nil
 }
 
 // finishPrincipal 本金面收口——连续性+流量双闸（CTO 裁定①②+四轮②）：
