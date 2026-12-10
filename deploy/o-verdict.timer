@@ -1,0 +1,10 @@
+[Unit]
+Description=o-verdict.timer 裁定机拍（15min 扫 fin_econ_lesson pending 阈唤裁定席会话）
+
+[Timer]
+OnBootSec=7min
+OnUnitActiveSec=15min
+Unit=o-verdict-dispatch.service
+
+[Install]
+WantedBy=timers.target
