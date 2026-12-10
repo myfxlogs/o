@@ -1,9 +1,12 @@
 package newsguard
 
 import (
+	"context"
 	"encoding/xml"
 	"testing"
 	"time"
+
+	"o/internal/platform/testutil"
 )
 
 // 黑名单词表判定面——黑天鹅级命中/行情波动词不命中（误报率核心质量账）。
@@ -105,4 +108,40 @@ func TestParseRSSDateMulti(t *testing.T) {
 		}
 	}
 	_ = time.Now // 占位防未用导入
+}
+
+// O-100013 裁②双案：黑天鹅升件真落→已见键记 probe_info（canonical URL
+// hash，30d 穿日界）→同 URL 二扫不再火；族窗 dedup 拦下的异 URL 不记
+// 已见键（窗过后仍可补火=不削真阳性）；异族真新件照常报。
+func TestEmitBlackSwanURLDedupCrossDay(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	d := New(pool)
+	mk := func(link, title, hash string) newsItem {
+		return newsItem{Feed: "coindesk", Title: title, Link: link, Hash: hash, At: time.Now()}
+	}
+	piN := func(skey string) int {
+		var n int
+		if err := pool.QueryRow(ctx,
+			`SELECT count(*) FROM probe_info WHERE src='新闻' AND skey=$1`, skey).Scan(&n); err != nil {
+			t.Fatalf("probe_info count: %v", err)
+		}
+		return n
+	}
+	dup := mk("https://x.com/black1", "Protocol exploited for $100M in hot wallet breach", "hblack1")
+	d.emit(ctx, []newsItem{dup})
+	d.emit(ctx, []newsItem{dup}) // 同 URL 二扫——已见键抑不重火
+	if n := piN("新闻/coindesk/hblack1"); n != 1 {
+		t.Fatalf("黑天鹅已见键 rows=%d want=1", n)
+	}
+	neo := mk("https://x.com/black2", "Major exchange declares insolvency, freezes customer funds", "hblack2")
+	d.emit(ctx, []newsItem{neo})
+	if n := piN("新闻/coindesk/hblack2"); n != 1 {
+		t.Fatalf("真新件(异族)已见键 rows=%d want=1——真阳性被削", n)
+	}
+	neo2 := mk("https://x.com/black3", "Another protocol exploited for $200M", "hblack3")
+	d.emit(ctx, []newsItem{neo2})
+	if n := piN("新闻/coindesk/hblack3"); n != 0 {
+		t.Fatalf("族窗dedup拦下件不应记已见键 rows=%d——补火面被误吞", n)
+	}
 }

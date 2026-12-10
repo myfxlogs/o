@@ -200,7 +200,21 @@ func (d *Detector) emit(ctx context.Context, items []newsItem) {
 			// escpost 内部 UndamagedExists 同事务对账，批内重复同被抑）
 			note := fmt.Sprintf("新闻黑天鹅 %s 族——%s｜%s｜%s",
 				fam, it.Feed, it.Title, it.Link)
-			escpost.Insert(ctx, d.pool, "新闻黑天鹅", "新闻黑天鹅/"+fam, note, escWindow)
+			inserted, ierr := escpost.Insert(ctx, d.pool, "新闻黑天鹅", "新闻黑天鹅/"+fam, note, escWindow)
+			if ierr != nil {
+				log.Printf("[新闻护] 黑天鹅升件写败 %s/%s: %v", it.Feed, it.Hash, ierr)
+				continue
+			}
+			// O-100013：真升件记已见键——去重键=canonical URL hash（probeinfo
+			// 30d 记忆穿日界），同 URL 跨日不再复升（自问#103472 三火实证）。
+			// 族窗内被 dedup/票抑/经济闸拦下的 URL 不记——窗过后仍可补火
+			// （不削真阳性）；信息档 infoN 帽不占（升件非信息档）。
+			if inserted {
+				if rerr := probeinfo.Record(ctx, d.pool, "新闻", scope, note); rerr != nil {
+					log.Printf("[新闻护] 黑天鹅已见键写败 %s: %v", scope, rerr)
+				}
+				existing[scope] = true
+			}
 			continue // 黑天鹅帧不另落信息档（升件行已载全要素）
 		}
 		// 信息档——probe_info 专用表（O-60840 容量裁定：信息档不入
