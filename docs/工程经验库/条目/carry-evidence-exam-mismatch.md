@@ -8,11 +8,13 @@ keywords: [收租族, funding-hedge, 证据分轨, 考题错配, confGate, min_h
 scope: [internal/portfolio/lifecycle/paper.go, internal/portfolio/lifecycle/carrytrack.go, internal/platform/execfam/evidenceclass.go, internal/portfolio/lifecycle/openprobe.go]
 summary: 收租族收益=外在发布数据×数量（资金费率/基差收敛/权利金APR/停泊利率），非方向预测命题——拿方向族判据（48h墙钟+置信下界t检验）考核收租族=拿预测考题审结构命题，收租兵永毕不了业机器永不上岗；分轨后收租轨=执行成本实证（结算样本数/净捕获稳定性/费率界，且必须真仓真单）
 first_seen: 2026-12-08
-last_verified: 2026-12-08
+last_verified: 2026-12-10
 skills: []
 evidence_refs:
   - type: ticket
     ref: O-70590
+  - type: ticket
+    ref: O-99730
   - type: doc
     ref: internal/platform/execfam/evidenceclass.go
   - type: doc
@@ -73,10 +75,17 @@ carry；新增模板未入册=沿用方向轨判据面（fail-safe 不放宽）�
 ## 适用边界
 
 分轨只裁生命周期晋级判据；开仓侧闸（entryCondition/lifetimeOK/
-cellGate/shapeGate/演习凭据/并发帽）两轨同构不豁免。carryLiveGate
-现只收 funding_settle 结算流——DCD 权利金/价差收敛族的「执行成
-本实证」口径待各族专属实收分量接入时扩展（现行为=样本不足拦，
-fail-closed 不虚构覆盖）。
+cellGate/shapeGate/演习凭据/并发帽）两轨同构不豁免。
+
+O-99730 已落地族感知实收册（`execfam.CarryIncomeSpecOf`）：
+carryLiveGate 样本=Legs 逐腿 kind 集（funding_settle/interest，
+持仓中产样本）+Pos 平仓仓净额 kind 集（spot_buy/sell 对敲+
+trade_pnl 收敛终值，state='closed' 才产样本——本金腿对敲自抵
+防逐腿计数污染）；原生币腿按 md_ticks <ccy>-USDT 现价折 USD，
+折不出 fail-closed。残余欠账如实注：perp_quarter_spread perp 腿
+bill 归仓缺口（inst 键≠仓键→position_ref NULL）、DCD 息不可拆
+分混 dcd_in、earn 停泊息 account 级 NULL——均为证据欠账方向
+（偏阻不偏放），修复归各自归仓链票。
 
 ## 伴生量表（T-0332）
 

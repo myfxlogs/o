@@ -45,3 +45,52 @@ var evidenceClass = map[string]string{
 	// grid_spot 留 ""——网格族自有撮合证据面（grid_paper_evidence 判据族），
 	// 非纯收租非纯方向，归轨与否归其专属判据件裁定。
 }
+
+// ── O-99730 收租族实收分量册（carryLiveGate 族感知扩轨）：template→
+// fin_cashflow 收租实收口径——该族租金的真实落账形（写者实证锚，
+// 禁第二份平行清单漂移——族属判据同文件同源）。
+//
+//	口径锚（kind 写者全谱核证）：
+//	funding_settle=OKX bills subType173/174 资金费实收（perp 腿族——
+//	  funding-hedge 主租；腿级计数持仓中也产样本）；
+//	interest=DCD 结算息腿（dcdlegs dcdSettleWrite yieldSz 拆分腿——
+//	  本金腿 dcd_in/dcd_out=transfer 非租金不入册；earn 停泊息同
+//	  kind 但 position_ref=NULL 归仓链天然排除）；
+//	trade_pnl=bill Pnl 衍生品实现盈亏（SWAP/FUTURES/OPTION 型）；
+//	spot_buy/spot_sell=现货腿本金现金流（legCash USDT 毛额——
+//	  买负卖正，仓级对敲后净额=现货侧实现盈亏=收敛租金成分，
+//	  逐腿计数会把本金负额当独立负样本污染→归 Pos 仓级净额径）。
+//
+// 币种口径：实收腿 ccy 可为原生币（DCD settleCcy=标的本位 BTC/ETH
+// 实证在案）——消费面按 md_ticks <ccy>-USDT 现价折 USD（carrytrack
+// 折算径），本册只管 kind 分量不管币种。
+type CarryIncomeSpec struct {
+	Legs []string // 逐腿实收样本 kind 集——周期流/结算息（funding_settle/
+	// interest）：腿级计数，持仓中也产样本（资金费按结算周期落账）。
+	Pos []string // 平仓仓净额 kind 集——收敛终值族（spot_buy/sell 对敲
+	// 本金+trade_pnl 衍生品实现盈亏）：仓级 Σ=收敛租金全谱，
+	// 仅 state='closed' 仓产样本（持仓中本金未对敲=未实现不冒充实收）。
+}
+
+var carryIncome = map[string]CarryIncomeSpec{
+	"funding-hedge":           {Legs: []string{"funding_settle"}}, // perp funding bills 实收（#288755 live 实证径）
+	"xvenue-carry":            {Legs: []string{"funding_settle"}}, // okx perp 腿 funding 实收；mt5 CFD swap 端无 fin_cashflow 径=语义登记非全量（非 Drillable 不入闸面）
+	"stake-carry":             {Legs: []string{"funding_settle"}}, // 质押腿收益未入 cashflow 域（paper=参考簿记）——perp 空腿 funding 为唯一实收分量；非 Drillable 不入闸面
+	"stable-park-usdg":        {Legs: []string{"interest"}},       // earn 停泊息语义登记（account 级 position_ref=NULL——仓归因链天然不收；非 Drillable 不入闸面）
+	"staking-defi-parking":    {Legs: []string{"interest"}},       // 同上
+	"dcd_call":                {Legs: []string{"interest"}},       // DCD 结算息腿（yieldSz 拆分——本金腿 dcd_in 不入；不可拆分时息混 dcd_in=口径欠账如实注）
+	"dcd_put":                 {Legs: []string{"interest"}},
+	"vol_sell_strangle":       {Legs: []string{"interest"}}, // vol_sell=DCD 产品径同 settle 机械（ShapeDCD）
+	"vol_sell_single_call":    {Legs: []string{"interest"}},
+	"quarter_basis_long":      {Pos: []string{"spot_buy", "spot_sell", "trade_pnl"}},          // 现货多+期货空：仓级净额=现货对敲盈亏+期货实现盈亏=基差收敛全谱（逐腿计=本金污染）
+	"perp_quarter_spread":     {Legs: []string{"funding_settle"}, Pos: []string{"trade_pnl"}}, // perp 腿 funding 周期流+双腿收敛终值；perp 腿 bill 归仓缺口（inst 键≠仓键）=证据欠账 fail-closed 如实注
+	"quarter-calendar-spread": {Pos: []string{"trade_pnl"}},                                   // 双 FUTURES 腿收敛终值（无资金费——dated 合约不付 funding；副腿归仓缺口同上如实注）
+	"sprd-atomic-basis":       {Pos: []string{"trade_pnl"}},                                   // 原子价差收敛终值语义登记（骨架族非 Drillable 不入闸面）
+}
+
+// CarryIncomeSpec 收租族实收口径（ok=false=册缺——消费面 fail-closed
+// 视「实收口径未登记」拦，不虚构覆盖同 EvidenceClass 未定轨语义）。
+func CarryIncomeSpecOf(template string) (CarryIncomeSpec, bool) {
+	s, ok := carryIncome[template]
+	return s, ok
+}
