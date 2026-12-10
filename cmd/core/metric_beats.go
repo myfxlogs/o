@@ -34,4 +34,5 @@ func (c coreService) metricBeats(ctx context.Context, deadSince map[string]time.
 	c.instcensusEscCheck(ctx)           // venue 新品普查（O-60810——instrument集×名册对拍升件;feed_esc棘轮线满迁本群,同拍同序）
 	c.scopeAuditBeat(ctx, deadSince)    // 资本范围 SSOT 错标对拍（O-99980——fin_account/roster×fin_capital_scope 三册交叉升件）
 	c.perfnavStrikeBeat(ctx)            // performance NAV strike（O-100003——UTC00:00 official 窗+intraday shadow 4h 拍；读件缺席整让位）
+	c.perfnavReportBeat(ctx)            // performance NAV report 分列行（O-100003 B6——六指标+scope 四态 ops_event 量表）
 }

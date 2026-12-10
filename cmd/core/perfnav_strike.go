@@ -112,6 +112,9 @@ func (c coreService) perfnavWriteStrike(ctx context.Context,
 			navDate.Format("2006-01-02"), a.State, err)
 		return
 	}
+	if !intraday && a.State == perfnav.StrikeOfficial {
+		c.perfnavWriteAttribution(ctx, navDate) // B6 portfolio 归因
+	}
 	if intraday {
 		perfnavBeat.mu.Lock()
 		perfnavBeat.lastShadowNav = navDate.Format("2006-01-02")
