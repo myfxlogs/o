@@ -4,11 +4,11 @@ id: grant-not-in-migration-silent-dead
 kind: pitfall
 risk: high
 status: verified
-keywords: [GRANT, permission denied, 迁移, roster_rw, projector_rw, 静默哑死, "|| echo 0", fin_econ_lesson, md_regime, fin_partner_payable, md_account_events, review_rw, fin_llm_usage]
+keywords: [GRANT, permission denied, 迁移, roster_rw, projector_rw, 静默哑死, "|| echo 0", fin_econ_lesson, md_regime, fin_partner_payable, md_account_events, review_rw, fin_llm_usage, qtywatch, fin_0394]
 scope: [migrations, internal/projector, scripts/meta, SG/OCI 消费凭据面]
-summary: 新表迁移只 CREATE 不 GRANT——消费角色（projector_rw/roster_rw）零权，读径 error 被兜底吞成「零行/skip」静默哑死，fin_0100/fin_0102 三犯实证；fin_0284×review_rw 2026-12-01 再犯；fin_0316×roster_rw 2026-12-03 五犯（只授审计角漏实际读写角色）
+summary: 新表迁移只 CREATE 不 GRANT——消费角色（projector_rw/roster_rw）零权，读径 error 被兜底吞成「零行/skip」静默哑死，fin_0100/fin_0102 三犯实证；fin_0284×review_rw 2026-12-01 再犯；fin_0316×roster_rw 2026-12-03 五犯（只授审计角漏实际读写角色）；fin_0394×review_rw 2026-12-10 六犯（同表异消费角色——fin_0170 授 reconview 两角漏 qtywatch 实际消费角）
 first_seen: 2026-11-03
-last_verified: 2026-12-03
+last_verified: 2026-12-10
 skills: [生产取证, 协议面取证]
 evidence_refs:
   - type: doc
@@ -19,6 +19,8 @@ evidence_refs:
     ref: fin_0284 fin_partner_payable 漏 review_rw SELECT——OCI o-research 实连 permission denied，Binance DCI 545 件全列 coins_absent；md_account_events 流缓存读面同漏权（2026-12-01）
   - type: server_fact
     ref: fin_0316 fin_llm_usage 只授 o_fin_ro 漏 roster_rw SELECT/INSERT+fin_llm_usage_id_seq USAGE——FIN_PG_DSN 实际读写角色零权，run.sh 水印读败/budget_gate 日计数读败/INSERT permission denied rc=3，认知恢复被阻断（2026-12-03，fin_0320 补授）
+  - type: server_fact
+    ref: qtywatch 臂 recon 链五表漏 review_rw SELECT（fin_account/fin_order_leg/fin_risk_decision/fin_known_residual/fin_transit_hold）——fin_0170 授 roster_rw/o_fin_ro=reconview 消费面，OCI o-research FIN_PG_DSN=review_rw 实消费角零权，ReconSets 读败 permission denied 自 2026-12-08 连刷两日、roster heartbeat 在案=进程活≠扫描成观测盲区（2026-12-10，fin_0394 补最小五对+scanFail writefail 自报根修）
 ---
 
 ## 情境
@@ -43,6 +45,15 @@ evidence_refs:
   授权给了「看得见的角色」漏了「干活的角色」，fail-closed 链
   （usage_unreadable/usage_write_failed/budget_gate 读败）把漏权
   放大成认知恢复全阻断；fin_0320 补最小三件。
+- fin_0394 qtywatch recon 面五表（2026-12-10）：fin_0170 已把
+  fin_risk_decision/fin_cashflow 授给 roster_rw+o_fin_ro——但那是
+  reconview 消费面；qtywatch 臂同五表经 FIN_PG_DSN=review_rw 消费
+  （ReconSets→FundCcy/AccountRows/ParkedAmt/DcdBaselineAmt/
+  NativeBaselineAmt+costReplay+ledgerQty+venueQty）零权。
+  **同表异消费角色=「授过」不等于「授对」**——迁移审「这表授了
+  谁」必须枚举**全部**消费 DSN 角色面，不只首个登记消费角；
+  且 roster heartbeat 在案把「进程活」误当「扫描成」放大盲区
+  两日（观测臂拍败须 writefail 自报，heartbeat 非成功证据）。
 
 ## 根因
 

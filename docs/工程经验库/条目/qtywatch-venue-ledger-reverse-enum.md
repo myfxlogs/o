@@ -11,7 +11,7 @@ mech: [盲区显形]
 immune_layer: [观测面]
 summary: O-70660 裁 Q4 件——venue→ledger 反向枚举观测臂：既有 recon 白名单（FundCcy/wl）是 ledger 驱动，venue 持仓而账本零足迹的币（空投/未建账/册外）结构性隐身；qtywatch 臂以 venue 全币种快照（okxQtyNAV 三分量+transit 同构）对账本 {ccy:qty} 向量（fin_cashflow+parked/dcdBase/nativeBase 同源 ReconSets）逐币对拍，数量差超阈/无价照报升件；成本缺失币（腿账 covered 不足）数量异动以本臂量表快照为基线告警——纯观测零闸，判据码零动
 first_seen: 2026-12-08
-last_verified: 2026-12-08
+last_verified: 2026-12-10
 skills: []
 evidence_refs:
   - type: ticket
@@ -68,3 +68,21 @@ ledger recon（recon_acct.go）枚举面=wlSet 白名单（FundCcy 账户域键
   合计（okx 拆账粒度本表不载——venue_qty.go 同谓词沿用）；qty 豁免
   venue 级折叠 vs recon account_id 精确扣；USD 豁免仅静态行（跟踪
   行归 recon 本体判读）。
+
+## 消费角色授权验收边界（O-99998 补）
+
+- **fin 池消费面=review_rw 最小 SELECT 五表**（fin_0394 canonical
+  在案）：fin_account/fin_order_leg/fin_risk_decision/
+  fin_known_residual/fin_transit_hold——ReconSets（FundCcy/
+  AccountRows/ParkedAmt/DcdBaselineAmt/NativeBaselineAmt）+
+  costReplay+ledgerQty+venueQty 分量⑤ 实读面；fin_position/
+  fin_cashflow/ops_event/ops_event_act 既有权；app_config 属
+  escpost EscGate fail-open 容忍读面**不授**（授予=全域激活
+  复火冷却/日预算经济闸=越最小面）。新接 fin_* 表进臂=同迁移
+  补 GRANT，禁手工补权。
+- **heartbeat≠扫描成**：roster BeatLoop 只证进程活——拍败自报
+  走 writefail.Report（esc_class='写败' scope=RESEARCH-TICK/
+  qtywatch 24h 同 scope 去重，peer 臂同式）；验收扫描恢复以
+  ops_event `seat='research/qtywatch' event='量表'
+  ticket='qtywatch_okx'` 快照行为准，journal 无 permission
+  denied 为辅证——「无成功行」先查拍败自报面再定性。
