@@ -172,8 +172,9 @@ type perfnavGroupDelta struct {
 }
 
 // perfnavGroupDeltas 两期 official 腿按 net_group 分组的净值
-// 变动——组在 t 出现 t−1 缺席=全额新组值；反向=全额消亡。
-// net_counted=false 的 component 腿不计费同 strike 口径不入分解。
+// 变动——计费口径同 strike（net_counted∧scope_state='active'，
+// 与 WriteStrike TotalNetAssetsUSD 对账成立）；组在 t 出现
+// t−1 缺席=全额新组值；反向=全额消亡。
 func perfnavGroupDeltas(ctx context.Context, pool *pgxpool.Pool,
 	prevND, curND string) ([]perfnavGroupDelta, error) {
 	rows, err := pool.Query(ctx, `SELECT
@@ -182,6 +183,7 @@ func perfnavGroupDeltas(ctx context.Context, pool *pgxpool.Pool,
 			- liability_value_usd::numeric)::text net
 		FROM fin_perf_nav_input
 		WHERE nav_date IN ($1,$2) AND net_counted
+			AND scope_state='active'
 		GROUP BY 1, 2`, prevND, curND)
 	if err != nil {
 		return nil, err
