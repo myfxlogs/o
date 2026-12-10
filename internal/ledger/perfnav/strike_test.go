@@ -731,3 +731,39 @@ func TestSnapshotHashReplayStability(t *testing.T) {
 		t.Fatal("missing 声明变 hash 不变——读败声明面漏入快照")
 	}
 }
+
+// TestOwnerDirectiveBasisGate CTO 裁定①回归——owner_directive
+// 种子基不得过 official 枚举基闸（假标 venue_direct=假证据；
+// 只有真实全量 venue direct 枚举证据才可写 venue_direct）。
+func TestOwnerDirectiveBasisGate(t *testing.T) {
+	r := req("10000", []InputLeg{
+		leg("okx", "main", "USDT", "10000", "0", "1", ScopeActive),
+	})
+	r.EnumerationBasis = EnumOwnerDirective
+	a, err := Assemble(r)
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a.State != StrikeRejectedIncomplete {
+		t.Fatalf("state=%s want rejected_incomplete（owner_directive 禁 official）",
+			a.State)
+	}
+	found := false
+	for _, m := range a.MissingLegs {
+		if m.Reason == "enumeration_basis_not_venue_direct:owner_directive" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing legs=%+v want enumeration_basis reason", a.MissingLegs)
+	}
+	// intraday shadow 面豁免（探索面不受枚举基闸）
+	r.Intraday = true
+	a2, err := Assemble(r)
+	if err != nil {
+		t.Fatalf("Assemble2: %v", err)
+	}
+	if a2.State != StrikeShadow {
+		t.Fatalf("intraday state=%s want shadow", a2.State)
+	}
+}

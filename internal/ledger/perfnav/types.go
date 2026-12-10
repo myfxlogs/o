@@ -100,7 +100,13 @@ type EnumerationBasis string
 const (
 	EnumVenueDirect EnumerationBasis = "venue_direct" // venue 直读全量枚举——official 唯一合法基
 	EnumLedgerChain EnumerationBasis = "ledger_chain" // 盲区链枚举——禁 official
-	EnumUnspecified EnumerationBasis = ""             // 未声明——official 视同不完备
+	// EnumOwnerDirective 业主指令种子基——epoch 种子 shadow
+	// strike 的真值枚举基（CTO 裁定——种子向量=业主口径
+	// 12354.2889@1.0 非 venue/account/asset 全量直读枚举，
+	// 假标 venue_direct=假证据；shadow 种子不得过 official
+	// 枚举基闸）。
+	EnumOwnerDirective EnumerationBasis = "owner_directive"
+	EnumUnspecified    EnumerationBasis = "" // 未声明——official 视同不完备
 )
 
 // CapitalClass 资本归属分类（COS 裁定 ops_event#102063——official
@@ -202,7 +208,7 @@ type InputLeg struct {
 // CountedLeg 计费腿视图——InputLeg+计费标志（dedup/scope 判后）。
 type CountedLeg struct {
 	Leg     InputLeg
-	Counted bool // false=net_group 去重落选 component（明细留痕不计费）
+	Counted bool // false=net_group 去重落选 component（明细留痕不计费；落库列名 net_counted——CTO 裁定③：最终计入=Counted∧InScope，禁单凭 counted 误判）
 	InScope bool // false=scope 非 active（列示不计入）
 }
 

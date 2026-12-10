@@ -74,17 +74,37 @@ type EarnEpochRecon struct {
 	FirstPostEpochTS     time.Time // 首个 post-epoch 行 ts（零值=无）
 	RowsSubtracted       int       // 实际扣减行数=post-epoch 行总数（含首行）
 	NetPrincipalFlowQty  *big.Rat  // 已建模本金流净额（nil=未建模/零流核验）
-	EvidenceRef          string    // 行证据源标识（例 forensics 文件/端点+拉取时点）
+	// InventoryCutoffTS inventory 读取时点/cutoff（CTO 裁定②——
+	// 行证据边界：row.ts>cutoff 的结算利息不属于 inventory 读数，
+	// 混入=本金系统性低估；forensics 实证 cutoff=06:35:19Z 时
+	// 07:02 rows 不得计入）。
+	InventoryCutoffTS time.Time
+	EvidenceRef       string // 行证据源标识（例 forensics 文件/端点+拉取时点）
 }
 
 // ReconstructEarnEpochPrincipal 逐小时行→epoch 数量重建。
 // rows 可乱序（API 降序返回）——内部按 TS 升序归一；只取
-// ts>epochTS 的行参与判定。返回 nil recon+nil error 当无任何
-// post-epoch 行（inventory 即 epoch 数量近似，accrued 无证据
-// 留 nil——不猜零）。
-func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, rows []LendingHistoryRow, epochTS time.Time, evidenceRef string, flow EarnFlowCheck) (*EarnEpochRecon, error) {
+// epochTS<ts<=inventoryTS 的行参与判定。
+//
+// inventoryTS=inventory 读取时点/cutoff（CTO 裁定②——必填
+// 证据锚：forensics 实证 inventory cutoff=06:35:19Z 而拉取
+// 含 07:02 rows，直传会把读数后结算利息误扣→本金系统性低
+// 估）。零值=无 cutoff 不得计算精确本金→显式拒；row.ts>
+// cutoff=越界行→显式拒（fail-closed——collector 须先按
+// cutoff 过滤并留机器可读过滤证据，禁静默混用）。
+//
+// 连续性/完整性判据（CTO 裁定②+补证——结算时刻漂移，实证
+// 相邻间隔 54.4–66.6min/median≈60min，禁整点/严格 60min）：
+// post-epoch 行从首行到 cutoff 的覆盖窗内，相邻间隔与尾段
+// （cutoff−末行）均不得超过 max(90min,1.5×间隔中位数)——
+// 缺段/零 post-epoch 行=未证明完整→PrincipalQtyProven=
+// false（recon 证据面仍在，不输出精确本金）。
+func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time, rows []LendingHistoryRow, epochTS time.Time, evidenceRef string, flow EarnFlowCheck) (*EarnEpochRecon, error) {
 	if inventoryQty == nil {
 		return nil, fmt.Errorf("perfnav: earn recon inventory_qty nil")
+	}
+	if inventoryTS.IsZero() {
+		return nil, fmt.Errorf("perfnav: earn recon inventory cutoff 缺席——无 cutoff 不得计算精确本金")
 	}
 	// 本金流建模一致性：ZeroFlowVerified 与 NetPrincipalFlow 互斥
 	// 声明——同给非零流=输入矛盾显式拒。
@@ -100,6 +120,10 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, rows []LendingHistoryR
 		if r.Earnings == nil {
 			return nil, fmt.Errorf("perfnav: earn recon row %s earnings nil", r.TS.UTC().Format(time.RFC3339))
 		}
+		if r.TS.After(inventoryTS) {
+			return nil, fmt.Errorf("perfnav: earn recon row %s 越界 inventory_cutoff %s——collector 须先按 cutoff 过滤并留证据，禁静默混用",
+				r.TS.UTC().Format(time.RFC3339), inventoryTS.UTC().Format(time.RFC3339))
+		}
 		sorted = append(sorted, r)
 	}
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].TS.Before(sorted[j].TS) })
@@ -110,17 +134,19 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, rows []LendingHistoryR
 			post = append(post, r)
 		}
 	}
+	contRsn := continuityGapReason(post, inventoryTS)
 	if len(post) == 0 {
 		// 无 post-epoch 结算行——无滚入证据，inventory 即 epoch
-		// 数量近似；accrued 无行证据=nil 不猜零。本金仍须过
-		// 流量闸（post-epoch 申赎不产生结算行也会污染 amt）。
+		// 数量近似；accrued 无行证据=nil 不猜零；连续性未证明
+		// →PrincipalQtyProven=false（API 缺段与真无结算不可分）。
 		recon := &EarnEpochRecon{
 			InventoryQty:         new(big.Rat).Set(inventoryQty),
 			PostEpochInterestQty: new(big.Rat),
 			PostFirstInterestQty: new(big.Rat),
+			InventoryCutoffTS:    inventoryTS,
 			EvidenceRef:          evidenceRef,
 		}
-		return finishPrincipal(recon, flow), nil
+		return finishPrincipal(recon, flow, contRsn), nil
 	}
 
 	recon := &EarnEpochRecon{
@@ -128,6 +154,7 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, rows []LendingHistoryR
 		PostEpochInterestQty: new(big.Rat),
 		PostFirstInterestQty: new(big.Rat),
 		FirstPostEpochTS:     post[0].TS,
+		InventoryCutoffTS:    inventoryTS,
 		EvidenceRef:          evidenceRef,
 	}
 	// 首行=epoch 前最后一小时应计——单列 epoch 应计计一次，
@@ -141,10 +168,59 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, rows []LendingHistoryR
 		}
 		recon.RowsSubtracted++
 	}
-	return finishPrincipal(recon, flow), nil
+	return finishPrincipal(recon, flow, contRsn), nil
 }
 
-// finishPrincipal 本金面收口——流量闸裁定（CTO 裁定①）：
+// continuityGapReason 覆盖窗连续性判据——返回 ""=已证完整，
+// 非空=unproven 原因。判据（CTO 补证钉死）：结算时刻漂移，
+// 相邻间隔阈值=max(90min,1.5×间隔中位数)——实证间隔
+// 54.4–66.6min/median≈60min，90min 下沿零缺段；覆盖窗=
+// [首个 post-epoch 行, inventory_cutoff]：相邻间隔超阈=中段
+// 缺段，cutoff−末行超阈=尾段缺段（应结算行缺席）。首行之前
+// （epoch→首行）不在判据窗内——首行即 post-epoch 首个证据。
+func continuityGapReason(post []LendingHistoryRow, cutoff time.Time) string {
+	if len(post) == 0 {
+		return "no_post_epoch_settlement_rows"
+	}
+	var deltas []time.Duration
+	for i := 1; i < len(post); i++ {
+		deltas = append(deltas, post[i].TS.Sub(post[i-1].TS))
+	}
+	threshold := continuityThreshold(deltas)
+	for i, d := range deltas {
+		if d > threshold {
+			return fmt.Sprintf("mid_gap_%s@%s>threshold_%s",
+				d, post[i].TS.UTC().Format(time.RFC3339), threshold)
+		}
+	}
+	if tail := cutoff.Sub(post[len(post)-1].TS); tail > threshold {
+		return fmt.Sprintf("tail_gap_%s>threshold_%s",
+			tail, threshold)
+	}
+	return ""
+}
+
+// continuityThreshold 相邻间隔阈值=max(90min,1.5×中位数)——
+// 中位数自数据推导适配结算 cadence 漂移（禁写死 60min）；
+// 无间隔（单行）=90min 下限。
+func continuityThreshold(deltas []time.Duration) time.Duration {
+	const floor = 90 * time.Minute
+	if len(deltas) == 0 {
+		return floor
+	}
+	s := make([]time.Duration, len(deltas))
+	copy(s, deltas)
+	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
+	th := s[len(s)/2] * 3 / 2
+	if th < floor {
+		th = floor
+	}
+	return th
+}
+
+// finishPrincipal 本金面收口——连续性+流量双闸（CTO 裁定①②）：
+//   - continuityRsn 非空：覆盖窗缺段/无 post-epoch 行=未证明
+//     完整→unproven（优先——结构性证据缺口先于流量判定）；
 //   - NetPrincipalFlow 非 nil：已建模净流入额外扣除（申购正/
 //     赎回负——inventory 含 post-epoch 本金流必须剔出）；
 //   - ZeroFlowVerified：净流=0 直接扣息后值；
@@ -152,8 +228,14 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, rows []LendingHistoryR
 //     =false+显式原因，禁输出精确值（fail-closed）。
 //
 // 负值复核在建模扣除后统一执行。
-func finishPrincipal(recon *EarnEpochRecon, flow EarnFlowCheck) *EarnEpochRecon {
+func finishPrincipal(recon *EarnEpochRecon, flow EarnFlowCheck, continuityRsn string) *EarnEpochRecon {
 	recon.NetPrincipalFlowQty = cloneRat(flow.NetPrincipalFlow)
+	if continuityRsn != "" {
+		recon.EpochPrincipalQty = nil
+		recon.PrincipalQtyProven = false
+		recon.PrincipalUnprovenRsn = "post_epoch_continuity_unproven:" + continuityRsn
+		return recon
+	}
 	flowProven := flow.FlowEvidenceRef != "" &&
 		(flow.ZeroFlowVerified || flow.NetPrincipalFlow != nil)
 	switch {

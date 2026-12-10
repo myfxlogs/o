@@ -20,6 +20,11 @@ func zeroFlow() EarnFlowCheck {
 	return EarnFlowCheck{ZeroFlowVerified: true, FlowEvidenceRef: "forensics-zero-flow"}
 }
 
+// reconCutoff forensics 手工实证形态 inventory cutoff=06:35:19Z
+// （CTO 裁定②——07:11Z 拉取含 07:02 rows，collector 须先按
+// cutoff 过滤；DOGE/FIL 真行锚在本契约下复现既有数字）。
+var reconCutoff = mustTime("2026-12-10T06:35:19Z")
+
 func lhRow(ts, amt, earnings, rate string) LendingHistoryRow {
 	return LendingHistoryRow{
 		TS:       mustTime(ts),
@@ -59,7 +64,7 @@ func dogeRows() []LendingHistoryRow {
 // =inventory（与 forensics calc 逐字段对拍）。
 func TestEarnReconDOGERealRows(t *testing.T) {
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), dogeRows(), reconEpoch,
+		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch,
 		"forensics/okx_savings_lending_history_202610T0711Z.json", zeroFlow())
 	if err != nil {
 		t.Fatalf("ReconstructEarnEpochPrincipal: %v", err)
@@ -102,7 +107,7 @@ func TestEarnReconFILRealRows(t *testing.T) {
 		lhRow("2026-12-10T01:01:33+00:00", "0.6064396240800363", "0.00000022", "0.0038"),
 	}
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("0.60644117"), rows, reconEpoch, "forensics-fil", zeroFlow())
+		RatMust("0.60644117"), reconCutoff, rows, reconEpoch, "forensics-fil", zeroFlow())
 	if err != nil {
 		t.Fatalf("ReconstructEarnEpochPrincipal: %v", err)
 	}
@@ -133,7 +138,7 @@ func TestEarnReconEpochBoundary(t *testing.T) {
 		lhRow("2026-12-10T01:00:00+00:00", "100.51", "0.01", "0.02"), // 首个 post-epoch 行
 	}
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("100.51"), rows, reconEpoch, "t", zeroFlow())
+		RatMust("100.51"), mustTime("2026-12-10T02:00:00Z"), rows, reconEpoch, "t", zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
@@ -153,19 +158,24 @@ func TestEarnReconEpochBoundary(t *testing.T) {
 	}
 }
 
-// TestEarnReconNoPostEpochRows 无 post-epoch 行——inventory 即
-// epoch 数量近似，accrued 无证据=nil 不猜零。
+// TestEarnReconNoPostEpochRows 无 post-epoch 行——连续性未证明
+// （API 缺段与真无结算不可分）→PrincipalQtyProven=false；
+// accrued 无行证据=nil 不猜零；行证据面仍在。
 func TestEarnReconNoPostEpochRows(t *testing.T) {
 	rows := []LendingHistoryRow{
 		lhRow("2026-12-09T23:00:00+00:00", "100.5", "0.5", "0.02"),
 	}
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("100.5"), rows, reconEpoch, "t", zeroFlow())
+		RatMust("100.5"), mustTime("2026-12-10T02:00:00Z"), rows, reconEpoch, "t", zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
-	if recon.EpochPrincipalQty.Cmp(RatMust("100.5")) != 0 {
-		t.Fatal("无 post-epoch 行 principal 应=inventory")
+	if recon.PrincipalQtyProven || recon.EpochPrincipalQty != nil {
+		t.Fatal("无 post-epoch 行应 unproven——连续性未证明禁精确本金")
+	}
+	if !strings.Contains(recon.PrincipalUnprovenRsn, "no_post_epoch_settlement_rows") {
+		t.Fatalf("unproven 原因=%q want no_post_epoch_settlement_rows",
+			recon.PrincipalUnprovenRsn)
 	}
 	if recon.EpochAccruedQty != nil {
 		t.Fatal("无 post-epoch 行 accrued 应 nil（无证据不猜零）")
@@ -178,17 +188,17 @@ func TestEarnReconNoPostEpochRows(t *testing.T) {
 // TestEarnReconGuards 负值/缺字段显式拒——行证据与读数矛盾
 // 不得静默出数。
 func TestEarnReconGuards(t *testing.T) {
-	if _, err := ReconstructEarnEpochPrincipal(nil, nil, reconEpoch, "t", zeroFlow()); err == nil {
+	if _, err := ReconstructEarnEpochPrincipal(nil, time.Time{}, nil, reconEpoch, "t", zeroFlow()); err == nil {
 		t.Fatal("inventory nil 应拒")
 	}
 	bad := []LendingHistoryRow{{TS: time.Time{}, Earnings: big.NewRat(1, 1)}}
-	if _, err := ReconstructEarnEpochPrincipal(RatMust("1"), bad, reconEpoch, "t", zeroFlow()); err == nil {
+	if _, err := ReconstructEarnEpochPrincipal(RatMust("1"), mustTime("2026-12-10T02:00:00Z"), bad, reconEpoch, "t", zeroFlow()); err == nil {
 		t.Fatal("row ts zero 应拒")
 	}
 	noEarn := []LendingHistoryRow{{
 		TS: mustTime("2026-12-10T01:00:00+00:00"), Amt: RatMust("1"),
 	}}
-	if _, err := ReconstructEarnEpochPrincipal(RatMust("1"), noEarn, reconEpoch, "t", zeroFlow()); err == nil {
+	if _, err := ReconstructEarnEpochPrincipal(RatMust("1"), mustTime("2026-12-10T02:00:00Z"), noEarn, reconEpoch, "t", zeroFlow()); err == nil {
 		t.Fatal("row earnings nil 应拒")
 	}
 	// 扣减超 inventory→负本金降级 unproven（行证据与读数矛盾——
@@ -198,7 +208,7 @@ func TestEarnReconGuards(t *testing.T) {
 		lhRow("2026-12-10T01:00:00+00:00", "1", "0", "0.02"),
 		lhRow("2026-12-10T02:00:00+00:00", "1", "5", "0.02"),
 	}
-	negRecon, err := ReconstructEarnEpochPrincipal(RatMust("1"), neg, reconEpoch, "t", zeroFlow())
+	negRecon, err := ReconstructEarnEpochPrincipal(RatMust("1"), mustTime("2026-12-10T02:00:00Z"), neg, reconEpoch, "t", zeroFlow())
 	if err != nil {
 		t.Fatalf("负值案不应 error 应 recon: %v", err)
 	}
@@ -215,7 +225,7 @@ func TestEarnReconGuards(t *testing.T) {
 // postFirstInterest，绝不=inventory 双计）。
 func TestEarnReconNoDoubleCount(t *testing.T) {
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), dogeRows(), reconEpoch, "t", zeroFlow())
+		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch, "t", zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
@@ -251,7 +261,7 @@ func TestEarnReconNoDoubleCount(t *testing.T) {
 // =inventory（首行应计若混本金必双计超界）。
 func TestEarnReconAssemblyNoDoubleCount(t *testing.T) {
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), dogeRows(), reconEpoch, "t", zeroFlow())
+		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch, "t", zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
@@ -290,7 +300,7 @@ func TestEarnReconAssemblyNoDoubleCount(t *testing.T) {
 func TestEarnReconFlowGate(t *testing.T) {
 	// 案a：未核未建模→unproven，principal=nil 不出精确值
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), dogeRows(), reconEpoch, "t",
+		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch, "t",
 		EarnFlowCheck{})
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
@@ -308,7 +318,7 @@ func TestEarnReconFlowGate(t *testing.T) {
 
 	// 案b：零流 verified 但无证据锚→仍 unproven（fail-closed）
 	recon2, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), dogeRows(), reconEpoch, "t",
+		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch, "t",
 		EarnFlowCheck{ZeroFlowVerified: true})
 	if err != nil {
 		t.Fatalf("Reconstruct2: %v", err)
@@ -319,7 +329,7 @@ func TestEarnReconFlowGate(t *testing.T) {
 
 	// 案c：建模本金流（USDT 申购型）——净流入从 inventory 扣除
 	recon3, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), dogeRows(), reconEpoch, "t",
+		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch, "t",
 		EarnFlowCheck{NetPrincipalFlow: RatMust("118.90425409"),
 			FlowEvidenceRef: "fin_venue_bill#usdt-sub-0307"})
 	if err != nil {
@@ -336,7 +346,7 @@ func TestEarnReconFlowGate(t *testing.T) {
 
 	// 案d：zero_verified 与非零建模流并存=矛盾显式拒
 	if _, err := ReconstructEarnEpochPrincipal(
-		RatMust("1"), dogeRows(), reconEpoch, "t",
+		RatMust("1"), reconCutoff, dogeRows(), reconEpoch, "t",
 		EarnFlowCheck{ZeroFlowVerified: true, FlowEvidenceRef: "x",
 			NetPrincipalFlow: RatMust("5")}); err == nil {
 		t.Fatal("flow 矛盾声明应拒")
@@ -348,7 +358,7 @@ func TestEarnReconFlowGate(t *testing.T) {
 // 必需性 fail-closed）；intraday shadow 豁免。
 func TestEarnReconUnprovenAssemblyGate(t *testing.T) {
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), dogeRows(), reconEpoch, "t",
+		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch, "t",
 		EarnFlowCheck{}) // 未核流——unproven
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
@@ -385,5 +395,84 @@ func TestEarnReconUnprovenAssemblyGate(t *testing.T) {
 	}
 	if a2.State != StrikeShadow {
 		t.Fatalf("intraday state=%s want shadow", a2.State)
+	}
+}
+
+// TestEarnReconCutoffContract CTO 裁定②——inventory cutoff/行
+// 边界契约：零 cutoff 显式拒；row.ts>cutoff 显式拒（forensics
+// 实证形态：cutoff=06:35:19Z、rows 含 07:02 不得计入）；覆盖
+// 窗连续性缺段/尾段缺段→unproven；结算时刻漂移（54–67min
+// 间隔）不误伤（DOGE/FIL 真行锚在各测试复现）。
+func TestEarnReconCutoffContract(t *testing.T) {
+	// 案a：零 inventoryTS→显式拒（无 cutoff 不得计算精确本金）
+	if _, err := ReconstructEarnEpochPrincipal(
+		RatMust("1"), time.Time{}, dogeRows(), reconEpoch, "t",
+		zeroFlow()); err == nil {
+		t.Fatal("零 cutoff 应拒")
+	}
+
+	// 案b：forensics 实证形态——全量 8 post-epoch 行含 07:02:05
+	// +cutoff=06:35:19Z→显式拒（collector 须先过滤留证据）
+	full := append(dogeRows(), lhRow(
+		"2026-12-10T07:02:05+00:00", "295.4061915864192868",
+		"0.00000859", "0.0003"))
+	if _, err := ReconstructEarnEpochPrincipal(
+		RatMust("295.40620018"), reconCutoff, full, reconEpoch, "t",
+		zeroFlow()); err == nil {
+		t.Fatal("row.ts>cutoff 应拒——07:02 利息不得计入")
+	}
+	// 过滤后 7 行（collector 契约）→复现既有锚
+	recon, err := ReconstructEarnEpochPrincipal(
+		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch,
+		"t", zeroFlow())
+	if err != nil {
+		t.Fatalf("过滤后应过: %v", err)
+	}
+	if !recon.PrincipalQtyProven ||
+		recon.EpochPrincipalQty.Cmp(RatMust("295.40612570")) != 0 {
+		t.Fatalf("cutoff 契约下 principal=%v want 295.40612570",
+			recon.EpochPrincipalQty)
+	}
+	if !recon.InventoryCutoffTS.Equal(reconCutoff) {
+		t.Fatal("InventoryCutoffTS 未落证据面")
+	}
+
+	// 案c：中段缺段——抽掉 03:03:35 行→间隔~121min>阈→unproven
+	gapped := []LendingHistoryRow{}
+	for _, r := range dogeRows() {
+		if !r.TS.Equal(mustTime("2026-12-10T03:03:35+00:00")) {
+			gapped = append(gapped, r)
+		}
+	}
+	reconG, err := ReconstructEarnEpochPrincipal(
+		RatMust("295.40620018"), reconCutoff, gapped, reconEpoch, "t",
+		zeroFlow())
+	if err != nil {
+		t.Fatalf("缺段案应 recon 非 error: %v", err)
+	}
+	if reconG.PrincipalQtyProven || reconG.EpochPrincipalQty != nil {
+		t.Fatal("中段缺段应 unproven 禁精确本金")
+	}
+	if !strings.Contains(reconG.PrincipalUnprovenRsn, "mid_gap_") {
+		t.Fatalf("unproven 原因=%q want mid_gap", reconG.PrincipalUnprovenRsn)
+	}
+	// accrued/postFirst 行证据面仍在（缺段不吞已证事实）
+	if reconG.EpochAccruedQty == nil || reconG.RowsSubtracted != 6 {
+		t.Fatal("缺段案行证据面应保留")
+	}
+
+	// 案d：尾段缺段——cutoff 推到 08:30（末行 06:04→尾段~146min
+	// >阈）→unproven（应结算行缺席不可与真无结算分）
+	reconT, err := ReconstructEarnEpochPrincipal(
+		RatMust("295.40620018"), mustTime("2026-12-10T08:30:00Z"),
+		dogeRows(), reconEpoch, "t", zeroFlow())
+	if err != nil {
+		t.Fatalf("尾段案应 recon: %v", err)
+	}
+	if reconT.PrincipalQtyProven {
+		t.Fatal("尾段缺段应 unproven")
+	}
+	if !strings.Contains(reconT.PrincipalUnprovenRsn, "tail_gap_") {
+		t.Fatalf("unproven 原因=%q want tail_gap", reconT.PrincipalUnprovenRsn)
 	}
 }

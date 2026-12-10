@@ -116,6 +116,21 @@ func TestWriteStrikeRoundtrip(t *testing.T) {
 	if preSet != 1 || preNull != 3 {
 		t.Fatalf("pre_epoch_exists set=%d null=%d want 1/3（三态列落账）", preSet, preNull)
 	}
+	// CTO 裁定③ counted 语义钉死——excluded 腿 net_counted=true
+	// （dedup 标志）但 scope_state=excluded：最终计入须
+	// net_counted∧scope_state='active'，消费者禁单凭
+	// net_counted 误判（mixed-scope 回归锚）。
+	var exCounted bool
+	var exScope string
+	if err := pool.QueryRow(ctx,
+		`SELECT net_counted, scope_state FROM fin_perf_nav_input
+		 WHERE nav_date='2026-12-11' AND asset='BTC'`).Scan(&exCounted, &exScope); err != nil {
+		t.Fatalf("excluded 腿读回: %v", err)
+	}
+	if !exCounted || exScope != "excluded" {
+		t.Fatalf("excluded 腿 net_counted=%v scope=%q——dedup 标志与 scope 态必须分列",
+			exCounted, exScope)
+	}
 
 	// 幂等重写：同 nav_date 再写不双行
 	if err := WriteStrike(ctx, pool, StrikeRequest{
@@ -368,6 +383,13 @@ func TestEpochSeedPresent(t *testing.T) {
 	if got.BaselineID != "epoch:2026-12-10" {
 		t.Fatalf("epoch strike baseline_id=%q want epoch:2026-12-10", got.BaselineID)
 	}
+	// CTO 裁定①：seed strike enumeration_basis=真值 owner_directive
+	// ——shadow 向量非 venue/account/asset 全量直读枚举，假标
+	// venue_direct=假证据（回归：seed 不得冒充 official 枚举基）。
+	if got.EnumerationBasis != string(EnumOwnerDirective) {
+		t.Fatalf("epoch enumeration_basis=%q want owner_directive（非 venue_direct 假证据）",
+			got.EnumerationBasis)
+	}
 	bl, err := GetBaseline(ctx, pool, "epoch:2026-12-10")
 	if err != nil {
 		t.Fatalf("GetBaseline epoch: %v", err)
@@ -519,14 +541,14 @@ func TestWriteStrikeDCDLegKey(t *testing.T) {
 	}
 	var nRows, nCounted, nComp int
 	if err := pool.QueryRow(ctx, `SELECT count(*),
-		count(*) FILTER (WHERE counted),
-		count(*) FILTER (WHERE net_role='component' AND NOT counted)
+		count(*) FILTER (WHERE net_counted),
+		count(*) FILTER (WHERE net_role='component' AND NOT net_counted)
 		FROM fin_perf_nav_input WHERE nav_date='2026-12-16'`).
 		Scan(&nRows, &nCounted, &nComp); err != nil {
 		t.Fatal(err)
 	}
 	if nRows != 4 || nCounted != 1 || nComp != 3 {
-		t.Fatalf("input rows=%d counted=%d comp_notcounted=%d want 4/1/3",
+		t.Fatalf("input rows=%d net_counted=%d comp_notcounted=%d want 4/1/3",
 			nRows, nCounted, nComp)
 	}
 	// leg_key 留痕可读回区分
@@ -548,7 +570,7 @@ func TestWriteInputEarnRecon(t *testing.T) {
 	nd := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
 
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), dogeRows(), reconEpoch,
+		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch,
 		"forensics-doge", zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)

@@ -168,7 +168,7 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 		return fmt.Errorf("perfnav: strike upsert: %w", err)
 	}
 
-	// input 明细重写——全量腿留痕（counted=false=dedup 落选、
+	// input 明细重写——全量腿留痕（net_counted=false=dedup 落选、
 	// scope≠active=列示不计入；scope_state 列自带四态可见性）。
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM fin_perf_nav_input WHERE nav_date=$1`, nd); err != nil {
@@ -186,7 +186,7 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 			(nav_date, venue, account_id, asset, asset_qty, liability_qty,
 			 price_usd, asset_value_usd, liability_value_usd, source_type,
 			 source_ts, pre_epoch_exists, scope_state, valuation_model,
-			 confidence, net_group, net_role, leg_key, counted,
+			 confidence, net_group, net_role, leg_key, net_counted,
 			 capital_class, scope_deployable, price_source,
 			 post_epoch_flow, recon_note, shadow_base_proven, earn_recon, evidence_ref)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
