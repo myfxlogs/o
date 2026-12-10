@@ -65,27 +65,30 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 			oldest = it.initiatedAt
 		}
 	}
-	if oldest.IsZero() {
-		return // 全员超龄 stuck——窗内零凭据可补，跳过扫描
-	}
-	rows, err := r.pool.Query(ctx, `SELECT id,bill_id,ts,type,bal_chg::float8
-		FROM fin_venue_bill
-		WHERE inst_type='ASSET' AND ccy='USDT'
-		AND type IN ('75','76','130','131') AND ts >= $1
-		ORDER BY ts,id`, oldest.Add(-2*time.Minute))
-	if err != nil {
-		r.rej.Inc("recon_probe_failed")
-		log.Printf("WARN [ledger] transit venue 凭据读败——本拍让位: %v", err)
-		return
-	}
-	defer rows.Close()
+	// O-100000：oldest 零值（全员超龄 stuck）只免新 bill 扫描窗——
+	// 不早退：ownEv/billByID/仲裁尾段仍须跑。72h 界只管新凭据参赛，
+	// 不管既有 frozen 锁证归位；frozen bill 全走 ownEv ANY 兜底
+	// 不依赖本拍扫描窗。
 	var bills []transitEvidenceRow
 	billTs := map[int64]time.Time{}
-	for rows.Next() {
-		var b transitEvidenceRow
-		if err := rows.Scan(&b.id, &b.billID, &b.ts, &b.typ, &b.balChg); err == nil {
-			bills = append(bills, b)
-			billTs[b.id] = b.ts
+	if !oldest.IsZero() {
+		rows, err := r.pool.Query(ctx, `SELECT id,bill_id,ts,type,bal_chg::float8
+			FROM fin_venue_bill
+			WHERE inst_type='ASSET' AND ccy='USDT'
+			AND type IN ('75','76','130','131') AND ts >= $1
+			ORDER BY ts,id`, oldest.Add(-2*time.Minute))
+		if err != nil {
+			r.rej.Inc("recon_probe_failed")
+			log.Printf("WARN [ledger] transit venue 凭据读败——本拍让位: %v", err)
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var b transitEvidenceRow
+			if err := rows.Scan(&b.id, &b.billID, &b.ts, &b.typ, &b.balChg); err == nil {
+				bills = append(bills, b)
+				billTs[b.id] = b.ts
+			}
 		}
 	}
 	// bills 空不早退——O-99997：frozen 锁证可全在窗外（ownEv ANY
@@ -149,9 +152,9 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 			dst: transitSideSpec{dstType, dstPos}, same: same})
 		eligibleIDs[it.id] = true
 	}
-	if len(items) == 0 {
-		return
-	}
+	// O-100000：items 空不早退——matchTransitExact/主分配环对空集
+	// 自然零操作，阶段三仲裁尾段仍须可达（零 eligible+超龄 stuck
+	// 饿死形态下 frozen 锁证归位不依赖本拍新 bill 参赛）。
 	locked := map[int64]bool{}
 	for iid, ev := range ownEv {
 		if eligibleIDs[iid] {
