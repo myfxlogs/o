@@ -83,6 +83,25 @@ if [ "$(cat "$T/dst/unmanaged.sh")" = keep ]; then
 else
 	bad "非管理面被误删/改写"; fi
 
+# ── 案4b O-99960：可选对件在册即收养——o-escfile 对件落 systemd 面 ──
+T4=$(mkfix); mkenv "$T4"
+cp deploy/o-escfile.service deploy/o-escfile.timer "$T4/deploy/"
+OUT4=$(bash scripts/opstool_reconcile.sh 2>&1); RC4=$?
+if [ $RC4 = 0 ] && [ -f "$T4/units/o-escfile.timer" ] && [ -f "$T4/units/o-escfile.service" ] \
+	&& grep -q "enable o-escfile.timer" "$OT_STUB_LOG" \
+	&& grep -q "start o-escfile.timer" "$OT_STUB_LOG"; then
+	ok "可选对件收养：o-escfile.service/.timer 落 units+enable+start"
+else
+	bad "可选对件收养 rc=$RC4 out=$OUT4 units=$(ls "$T4/units" 2>/dev/null)"; fi
+# 对件缺席=整对跳过不翻 reconcile（旧树兼容面不回退）
+T4b=$(mkfix); mkenv "$T4b"
+OUT4b=$(bash scripts/opstool_reconcile.sh 2>&1); RC4b=$?
+if [ $RC4b = 0 ] && [ ! -f "$T4b/units/o-escfile.timer" ] \
+	&& ! grep -q "o-escfile" "$OT_STUB_LOG" 2>/dev/null; then
+	ok "对件缺席跳过：deploy 无 o-escfile.*=零动作零翻"
+else
+	bad "对件缺席跳过 rc=$RC4b out=$OUT4b"; fi
+
 # ── 案5 语法闸：正本 bash -n 败=全件不拷 ──
 T2=$(mkfix); mkenv "$T2"
 printf '#!/bin/bash\nif then\n' > "$T2/src/bad.sh"
