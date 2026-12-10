@@ -1,8 +1,19 @@
 ---
+schema_version: 2
 id: hash-serialization-lossless-canonical
-title: 幂等哈希序列化两问——时间精度无损+无序集合canonical（秒粒度碰撞/换序异hash实证）
-kind: pit
-date: 2026-12-10
+kind: pitfall
+status: verified
+risk: high
+keywords: [snapshot_hash, 幂等哈希, RFC3339Nano, Unix秒截断, canonical sort, 无序集合, phantoms]
+scope: [internal/ledger/perfnav, 幂等判据, input_snapshot_hash]
+immune_layer: [机制防呆]
+summary: 幂等哈希序列化两问——时间精度无损（Unix()秒粒度碰撞→RFC3339Nano）+无序集合 canonical sort（换序异 hash 污染重放判据）。
+first_seen: 2026-12-10
+last_verified: 2026-12-10
+skills: []
+evidence_refs:
+  - type: doc
+    ref: internal/ledger/perfnav/snapshot.go
 source: O-99995 perfnav snapshotHash（CTO 四轮补②——bea87285 驳回轮）
 ---
 

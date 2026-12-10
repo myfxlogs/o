@@ -1,8 +1,19 @@
 ---
+schema_version: 2
 id: suspect-window-no-self-certify
-title: 嫌疑窗口不得自证——连续性阈值硬上限+head锚点闸（缺段会把median推高自我放宽）
-kind: pit
-date: 2026-12-10
+kind: pitfall
+status: verified
+risk: high
+keywords: [连续性阈值, median自适应, 循环证据, head_gap, pre-epoch锚点, EarnRecon, 缺段]
+scope: [internal/ledger/perfnav, OKX Earn, lending-history]
+immune_layer: [机制防呆]
+summary: 嫌疑窗口不得自证——连续性阈值若从同批嫌疑行算 median，系统性隔行缺失会把阈值推高自我放宽；须 90min 硬上限+pre-epoch 锚点/head_gap 全链闸。
+first_seen: 2026-12-10
+last_verified: 2026-12-10
+skills: []
+evidence_refs:
+  - type: doc
+    ref: internal/ledger/perfnav/earnrecon_continuity.go
 source: O-99995 perfnav EarnRecon（CTO 三轮阻断#102642——aff59baa 驳回轮）
 ---
 

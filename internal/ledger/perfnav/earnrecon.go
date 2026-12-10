@@ -46,21 +46,44 @@ type LendingHistoryRow struct {
 	Rate     *big.Rat  // 本行利率快照（证据面，不参与计算）
 }
 
-// EarnFlowCheck epoch 后本金流核验（CTO 裁定①——amt 跳变可含
-// Earn 申购/赎回等本金流，非纯利息滚入：USDT 实证 03:07→04:07
-// amt 跳变含 118.90425409 Earn 申购）。collector 契约：
+// EarnFlowDirection 逐流本金流方向（CTO 四轮②裁定——流量须带
+// 方向/时点/evidence 逐流结构，禁净额+单 ref 冒充）。
+type EarnFlowDirection string
+
+const (
+	EarnFlowIn  EarnFlowDirection = "in"  // 申购/充值——amt 净增
+	EarnFlowOut EarnFlowDirection = "out" // 赎回/提出——amt 净减
+)
+
+// EarnPrincipalFlow 逐流本金流明细——amt 跳变可含 Earn 申购/
+// 赎回等本金流（USDT 实证 03:07→04:07 amt 跳变含申购），非纯
+// 利息滚入。每流四要素齐备才算证据：asset（=recon 币种）/
+// ts（流时点）/direction/qty（本金量正值）/evidence_ref
+// （bill/cashflow 行锚）。
+type EarnPrincipalFlow struct {
+	Asset       string            // 币种（强制= recon asset——异币流显式拒）
+	TS          time.Time         // 流发生时点（必填非零）
+	Direction   EarnFlowDirection // in|out
+	Qty         *big.Rat          // 本金量（asset 数量面，正值）
+	EvidenceRef string            // 逐流证据锚（bill/cashflow/amt跳变行）
+}
+
+// EarnFlowCheck epoch 后本金流核验（CTO 裁定①+四轮②——逐流
+// 结构取代净额+单 ref）：
 //   - ZeroFlowVerified=true：已核 post-epoch 本金流=零
-//     （fin_venue_bill/fin_cashflow 对拍证据，FlowEvidenceRef
-//     必填锚）；
-//   - NetPrincipalFlow 非 nil：已核本金流净额按带方向/evidence
-//     建模（申购/充值正、赎回/提出负）——从 inventory 额外扣除；
-//   - 二者皆无=未核/未建模→EpochPrincipalQty=nil 禁输出精确值
-//     （PrincipalQtyProven=false——按腿必需性走 unproven/
-//     rejected_incomplete，不得静默出近似当精确）。
+//     （FlowEvidenceRef 集合级证据锚必填——bill/cashflow 对拍）；
+//   - Flows 非空：逐流明细建模——每流 asset/ts/direction/qty/
+//     evidence_ref 齐备；净额仅派生=Σin−Σout，禁手喂净额冒充；
+//   - NetPrincipalFlow 可选交叉校验——非 nil 时必须=明细派生
+//     净额（不一致=输入矛盾显式拒）；无明细只给净额=不充分
+//     证据显式拒（CTO 四轮②：净额+单 ref 不满足）；
+//   - 皆无/证据缺=未核/未建模→EpochPrincipalQty=nil 禁输出
+//     精确值（PrincipalQtyProven=false——fail-closed）。
 type EarnFlowCheck struct {
 	ZeroFlowVerified bool
-	NetPrincipalFlow *big.Rat // 净流入 amt 的本金量（正=申购入金）
-	FlowEvidenceRef  string   // 流量核验证据锚（bill/cashflow 对拍）
+	Flows            []EarnPrincipalFlow // 逐流本金流明细（带方向/时点/evidence）
+	NetPrincipalFlow *big.Rat            // 可选交叉校验——须=Σ派生净额
+	FlowEvidenceRef  string              // 零流核验集合级证据锚
 }
 
 // EarnEpochRecon Earn epoch 数量重建结果——collector 以
@@ -76,7 +99,11 @@ type EarnEpochRecon struct {
 	PostFirstInterestQty *big.Rat  // 首行之后各行 earnings 合计=post-first interest（恒等式第三项）
 	FirstPostEpochTS     time.Time // 首个 post-epoch 行 ts（零值=无）
 	RowsSubtracted       int       // 实际扣减行数=post-epoch 行总数（含首行）
-	NetPrincipalFlowQty  *big.Rat  // 已建模本金流净额（nil=未建模/零流核验）
+	NetPrincipalFlowQty  *big.Rat  // 已建模本金流净额（仅派生=Σin−Σout；nil=未建模/零流核验）
+	// PrincipalFlows 逐流本金流明细留痕（CTO 五轮——billId/
+	// clientId/方向/时点逐流证据随 earn_recon jsonb 落账可审
+	// 计；申购时刻≠结算行时刻，流 ts=bill 侧时点）。
+	PrincipalFlows []EarnPrincipalFlow
 	// InventoryCutoffTS inventory 读取时点/cutoff（CTO 裁定②——
 	// 行证据边界：row.ts>cutoff 的结算利息不属于 inventory 读数，
 	// 混入=本金系统性低估；forensics 实证 cutoff=06:35:19Z 时
@@ -133,11 +160,11 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 	if strings.TrimSpace(evidenceRef) == "" {
 		return nil, fmt.Errorf("perfnav: earn recon evidence_ref 缺席——行证据源锚必填")
 	}
-	// 本金流建模一致性：ZeroFlowVerified 与 NetPrincipalFlow 互斥
-	// 声明——同给非零流=输入矛盾显式拒。
-	if flow.ZeroFlowVerified && flow.NetPrincipalFlow != nil && flow.NetPrincipalFlow.Sign() != 0 {
-		return nil, fmt.Errorf("perfnav: earn recon flow 矛盾——zero_verified 与 net_principal_flow=%s 并存",
-			RatDecimal(flow.NetPrincipalFlow, 18))
+	// 本金流逐流明细核验（CTO 四轮②——净额仅派生，逐流
+	// asset/ts/direction/qty/evidence_ref 齐备才算证据）。
+	netFlow, flowProven, err := resolveEarnFlows(flow, asset)
+	if err != nil {
+		return nil, err
 	}
 	sorted := make([]LendingHistoryRow, 0, len(rows))
 	for _, r := range rows {
@@ -193,7 +220,7 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 			EvidenceRef:          evidenceRef,
 		}
 		setPreAnchor(recon, pre)
-		return finishPrincipal(recon, flow, contRsn), nil
+		return finishPrincipal(recon, netFlow, flowProven, flow.Flows, contRsn), nil
 	}
 
 	recon := &EarnEpochRecon{
@@ -221,45 +248,43 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 		}
 		recon.RowsSubtracted++
 	}
-	return finishPrincipal(recon, flow, contRsn), nil
+	return finishPrincipal(recon, netFlow, flowProven, flow.Flows, contRsn), nil
 }
 
-// finishPrincipal 本金面收口——连续性+流量双闸（CTO 裁定①②）：
+// finishPrincipal 本金面收口——连续性+流量双闸（CTO 裁定①②+四轮②）：
 //   - continuityRsn 非空：覆盖窗缺段/无 post-epoch 行=未证明
 //     完整→unproven（优先——结构性证据缺口先于流量判定）；
-//   - NetPrincipalFlow 非 nil：已建模净流入额外扣除（申购正/
+//   - netFlow 非 nil：逐流明细派生净流入额外扣除（申购正/
 //     赎回负——inventory 含 post-epoch 本金流必须剔出）；
-//   - ZeroFlowVerified：净流=0 直接扣息后值；
+//   - flowProven=零流核验（净流=0 直接扣息后值）；
 //   - 皆无：unproven——EpochPrincipalQty=nil+PrincipalQtyProven
 //     =false+显式原因，禁输出精确值（fail-closed）。
 //
 // 负值复核在建模扣除后统一执行。
-func finishPrincipal(recon *EarnEpochRecon, flow EarnFlowCheck, continuityRsn string) *EarnEpochRecon {
-	recon.NetPrincipalFlowQty = cloneRat(flow.NetPrincipalFlow)
+func finishPrincipal(recon *EarnEpochRecon, netFlow *big.Rat, flowProven bool, flows []EarnPrincipalFlow, continuityRsn string) *EarnEpochRecon {
+	recon.NetPrincipalFlowQty = cloneRat(netFlow)
+	recon.PrincipalFlows = flows
 	if continuityRsn != "" {
 		recon.EpochPrincipalQty = nil
 		recon.PrincipalQtyProven = false
 		recon.PrincipalUnprovenRsn = "post_epoch_continuity_unproven:" + continuityRsn
 		return recon
 	}
-	flowProven := flow.FlowEvidenceRef != "" &&
-		(flow.ZeroFlowVerified || flow.NetPrincipalFlow != nil)
-	switch {
-	case !flowProven:
+	if !flowProven {
 		// 未核/未建模/无证据锚——禁输出精确本金（fail-closed）。
 		recon.EpochPrincipalQty = nil
 		recon.PrincipalQtyProven = false
 		recon.PrincipalUnprovenRsn = "post_epoch_principal_flow_unverified_or_unmodeled"
 		return recon
-	case flow.NetPrincipalFlow != nil:
+	}
+	if netFlow != nil {
 		recon.EpochPrincipalQty = new(big.Rat).Sub(
 			new(big.Rat).Sub(recon.InventoryQty, recon.PostEpochInterestQty),
-			flow.NetPrincipalFlow)
-		recon.PrincipalQtyProven = true
-	default:
+			netFlow)
+	} else {
 		recon.EpochPrincipalQty = new(big.Rat).Sub(recon.InventoryQty, recon.PostEpochInterestQty)
-		recon.PrincipalQtyProven = true
 	}
+	recon.PrincipalQtyProven = true
 	if recon.EpochPrincipalQty.Sign() < 0 {
 		// 负值=行证据/流量建模与读数矛盾——降级 unproven 不出错
 		// （recon 本身是证据面，负值精确值比无值更误导）。

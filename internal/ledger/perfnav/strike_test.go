@@ -818,3 +818,61 @@ func TestOwnerDirectiveBasisGate(t *testing.T) {
 		t.Fatalf("intraday state=%s want shadow", a2.State)
 	}
 }
+
+// TestAssembleStrikeTSGate CTO 四轮②裁定——official strike 时点
+// 钉死 nav_date UTC00:00 机闸：非日界时刻/零值显式
+// rejected_incomplete；intraday shadow 探索面豁免。
+func TestAssembleStrikeTSGate(t *testing.T) {
+	legs := []InputLeg{
+		leg("okx", "main", "USDT", "100", "0", "1", ScopeActive),
+	}
+	// 案a：StrikeTS=当日 15:30 UTC（非日界）→rejected
+	r := req("100", legs)
+	r.StrikeTS = testTS.Add(15*time.Hour + 30*time.Minute)
+	a, err := Assemble(r)
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a.State != StrikeRejectedIncomplete {
+		t.Fatalf("state=%s want rejected_incomplete（strike_ts 非日界）",
+			a.State)
+	}
+	found := false
+	for _, m := range a.MissingLegs {
+		if m.Reason == "strike_ts_not_nav_date_utc0" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing legs=%+v want strike_ts reason", a.MissingLegs)
+	}
+	// 案b：StrikeTS 零值→拒（时点证据缺席不得冒充 official）
+	r2 := req("100", legs)
+	r2.StrikeTS = time.Time{}
+	a2, err := Assemble(r2)
+	if err != nil {
+		t.Fatalf("Assemble2: %v", err)
+	}
+	if a2.State != StrikeRejectedIncomplete {
+		t.Fatal("strike_ts 零值应 rejected")
+	}
+	// 案c：intraday shadow 豁免——非日界时刻 shadow 面放行
+	r3 := req("100", legs)
+	r3.StrikeTS = testTS.Add(15 * time.Hour)
+	r3.Intraday = true
+	a3, err := Assemble(r3)
+	if err != nil {
+		t.Fatalf("Assemble3: %v", err)
+	}
+	if a3.State != StrikeShadow {
+		t.Fatalf("intraday state=%s want shadow", a3.State)
+	}
+	// 案d：StrikeTS=nav_date 当日 00:00 UTC→official 放行（正锚）
+	a4, err := Assemble(req("100", legs))
+	if err != nil {
+		t.Fatalf("Assemble4: %v", err)
+	}
+	if a4.State != StrikeOfficial {
+		t.Fatalf("state=%s want official（日界正锚）", a4.State)
+	}
+}

@@ -1,8 +1,19 @@
 ---
+schema_version: 2
 id: evidence-rows-bound-by-read-cutoff
-title: 行证据必须以读取时点 cutoff 为界——读数后结算不可计入+覆盖窗连续性判完整
-kind: pit
-date: 2026-12-10
+kind: pitfall
+status: verified
+risk: high
+keywords: [inventory_cutoff, 行证据边界, 越界行, 连续性判据, EarnRecon, 90min硬上限]
+scope: [internal/ledger/perfnav, OKX Earn, lending-history]
+immune_layer: [机制防呆]
+summary: 行证据必须以读取时点 cutoff 为界——读数后结算行计入=本金系统性低估；覆盖窗 pre锚点→post→cutoff 全链连续性判完整，阈值 90min 硬上限 fail-closed。
+first_seen: 2026-12-10
+last_verified: 2026-12-10
+skills: []
+evidence_refs:
+  - type: doc
+    ref: internal/ledger/perfnav/earnrecon.go
 source: O-99995 perfnav EarnRecon（CTO 裁定②+补证——f6a105738 驳回轮）
 ---
 

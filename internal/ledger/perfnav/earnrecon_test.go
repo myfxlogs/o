@@ -337,29 +337,151 @@ func TestEarnReconFlowGate(t *testing.T) {
 		t.Fatal("零流无证据锚应 unproven")
 	}
 
-	// 案c：建模本金流（USDT 申购型）——净流入从 inventory 扣除
+	// 案c：逐流明细建模本金流（CTO 五轮硬回归——USDT 申购
+	// 实证锚：118.90425409=两笔同向申购 bill 链，bill ts≠
+	// lending-history 结算行 ts；净额仅派生+交叉校验）
 	recon3, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch, "DOGE", "t",
-		EarnFlowCheck{NetPrincipalFlow: RatMust("118.90425409"),
-			FlowEvidenceRef: "fin_venue_bill#usdt-sub-0307"})
+		RatMust("7301.1803054741155594"), reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
+		usdtSubFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct3: %v", err)
 	}
-	// principal=295.40620018−0.00007448−118.90425409
+	// principal=inventory−Σ全部post行earnings−派生净流入
 	want := new(big.Rat).Sub(
-		new(big.Rat).Sub(RatMust("295.40620018"), RatMust("0.00007448")),
+		new(big.Rat).Sub(RatMust("7301.1803054741155594"), RatMust("0.09888746")),
 		RatMust("118.90425409"))
 	if !recon3.PrincipalQtyProven || recon3.EpochPrincipalQty.Cmp(want) != 0 {
-		t.Fatalf("建模流 principal=%v want %s",
+		t.Fatalf("逐流建模 principal=%v want %s",
 			recon3.EpochPrincipalQty, RatDecimal(want, 8))
 	}
+	if recon3.NetPrincipalFlowQty == nil ||
+		recon3.NetPrincipalFlowQty.Cmp(RatMust("118.90425409")) != 0 {
+		t.Fatalf("派生净额=%v want 118.90425409（Σin−Σout 仅派生）",
+			recon3.NetPrincipalFlowQty)
+	}
 
-	// 案d：zero_verified 与非零建模流并存=矛盾显式拒
+	// 案d：zero_verified 与逐流明细并存=矛盾显式拒
 	if _, err := ReconstructEarnEpochPrincipal(
 		RatMust("1"), reconCutoff, dogeRows(), reconEpoch, "DOGE", "t",
 		EarnFlowCheck{ZeroFlowVerified: true, FlowEvidenceRef: "x",
-			NetPrincipalFlow: RatMust("5")}); err == nil {
+			Flows: []EarnPrincipalFlow{{
+				Asset: "DOGE", TS: mustTime("2026-12-10T02:00:00Z"),
+				Direction: EarnFlowIn, Qty: RatMust("5"),
+				EvidenceRef: "bill#x",
+			}}}); err == nil {
 		t.Fatal("flow 矛盾声明应拒")
+	}
+}
+
+// usdtRows forensics 真行——USDT pre 锚点（ts=1796857426000→
+// 2026-12-09T23:03:46Z）+7 条 post-epoch 行（00:05:34→06:05:29，
+// 全≤cutoff 06:35:19；07:04:11 越界不入）。amt 于 04:07:09 行
+// 跳变 +118.9——申购 bill ts=02:18:05/08 落在 02:06:59→03:07:30
+// 结算间隔内，amt 跳变在下一结算行才显形（CTO 五轮实证：
+// 申购时刻≠lending-history row 结算时刻）。
+func usdtRows() []LendingHistoryRow {
+	return []LendingHistoryRow{
+		lhRow("USDT", "2026-12-10T06:05:29+00:00", "7301.1803054741155594", "0.01416895", "0.02"),
+		lhRow("USDT", "2026-12-09T23:03:46+00:00", "7182.1776965905962964", "0.01393801", "0.02"),
+		lhRow("USDT", "2026-12-10T00:05:34+00:00", "7182.1916346066741548", "0.01407742", "0.0202"),
+		lhRow("USDT", "2026-12-10T01:07:15+00:00", "7182.2055726227520132", "0.01407745", "0.0202"),
+		lhRow("USDT", "2026-12-10T02:06:59+00:00", "7182.2196500463097981", "0.01407747", "0.0202"),
+		lhRow("USDT", "2026-12-10T03:07:30+00:00", "7182.233727497186731", "0.0140775", "0.0202"),
+		lhRow("USDT", "2026-12-10T04:07:09+00:00", "7301.1520590656560569", "0.0141689", "0.02"),
+		lhRow("USDT", "2026-12-10T05:06:56+00:00", "7301.1661365717178293", "0.01423977", "0.0201"),
+	}
+}
+
+// usdtSubFlow USDT 申购逐流明细（CTO 五轮硬回归实证锚）——
+// fin_venue_bill 两笔同向申购：ab-105943121050/1186=+52.67683134
+// @02:18:05、ab-105943122565/2699=+66.22742275@02:18:08；
+// 合计 118.90425409=NetPrincipalFlow 交叉校验值。逐流
+// ts/billId/方向建模，净额仅派生。
+func usdtSubFlow() EarnFlowCheck {
+	return EarnFlowCheck{
+		Flows: []EarnPrincipalFlow{
+			{
+				Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
+				Direction:   EarnFlowIn,
+				Qty:         RatMust("52.67683134"),
+				EvidenceRef: "fin_venue_bill#ab-105943121050/1186",
+			},
+			{
+				Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
+				Direction:   EarnFlowIn,
+				Qty:         RatMust("66.22742275"),
+				EvidenceRef: "fin_venue_bill#ab-105943122565/2699",
+			},
+		},
+		NetPrincipalFlow: RatMust("118.90425409"), // 交叉校验=Σ派生
+	}
+}
+
+// TestEarnReconFlowDetailGate CTO 四轮②+五轮——逐流结构闸：
+// 净额+单 ref 无明细=不充分证据显式拒；净额≠明细派生=矛盾
+// 显式拒；逐流 asset/ts/direction/qty/evidence_ref 缺一=拒；
+// 出金方向建模（out 负向扣除）；多流派生净额=Σin−Σout。
+func TestEarnReconFlowDetailGate(t *testing.T) {
+	// 案a：净额+单 ref 无逐流明细→显式拒（CTO 四轮②钉死）
+	if _, err := ReconstructEarnEpochPrincipal(
+		RatMust("100"), reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
+		EarnFlowCheck{NetPrincipalFlow: RatMust("118.90425409"),
+			FlowEvidenceRef: "fin_venue_bill#usdt-sub"}); err == nil {
+		t.Fatal("净额无明细应拒——净额+单ref不充分证据")
+	}
+	// 案b：净额与明细派生不一致→矛盾显式拒
+	bad := usdtSubFlow()
+	bad.NetPrincipalFlow = RatMust("118.0")
+	if _, err := ReconstructEarnEpochPrincipal(
+		RatMust("100"), reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
+		bad); err == nil {
+		t.Fatal("净额≠派生合计应拒——输入矛盾")
+	}
+	// 案c：逐流证据面缺一逐拒——asset 异币/ts 零/direction 非法/
+	// qty 非正/evidence_ref 空
+	base := usdtSubFlow().Flows[0]
+	for name, mut := range map[string]func(*EarnPrincipalFlow){
+		"asset_mismatch":  func(f *EarnPrincipalFlow) { f.Asset = "DOGE" },
+		"asset_absent":    func(f *EarnPrincipalFlow) { f.Asset = "" },
+		"ts_zero":         func(f *EarnPrincipalFlow) { f.TS = time.Time{} },
+		"direction_bad":   func(f *EarnPrincipalFlow) { f.Direction = "sideways" },
+		"qty_zero":        func(f *EarnPrincipalFlow) { f.Qty = RatMust("0") },
+		"qty_nil":         func(f *EarnPrincipalFlow) { f.Qty = nil },
+		"evidence_absent": func(f *EarnPrincipalFlow) { f.EvidenceRef = " " },
+	} {
+		f := base
+		mut(&f)
+		if _, err := ReconstructEarnEpochPrincipal(
+			RatMust("100"), reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
+			EarnFlowCheck{Flows: []EarnPrincipalFlow{f}}); err == nil {
+			t.Fatalf("%s 应拒——逐流证据面缺一不可", name)
+		}
+	}
+	// 案d：出金方向建模——in 50/out 30→派生净额=+20 从 inventory 扣
+	// （申购正/赎回负统一按带方向净额扣除）
+	dirFlow := EarnFlowCheck{Flows: []EarnPrincipalFlow{
+		{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
+			Direction: EarnFlowIn, Qty: RatMust("50"), EvidenceRef: "bill#in"},
+		{Asset: "USDT", TS: mustTime("2026-12-10T03:00:00Z"),
+			Direction: EarnFlowOut, Qty: RatMust("30"), EvidenceRef: "bill#out"},
+	}}
+	reconD, err := ReconstructEarnEpochPrincipal(
+		RatMust("7301.1803054741155594"), reconCutoff, usdtRows(), reconEpoch,
+		"USDT", "t", dirFlow)
+	if err != nil {
+		t.Fatalf("出入金混合案应过: %v", err)
+	}
+	if reconD.NetPrincipalFlowQty == nil ||
+		reconD.NetPrincipalFlowQty.Cmp(RatMust("20")) != 0 {
+		t.Fatalf("派生净额=%v want 20（Σin−Σout）", reconD.NetPrincipalFlowQty)
+	}
+	// principal=inventory−0.09888746−20
+	wantD := new(big.Rat).Sub(
+		new(big.Rat).Sub(RatMust("7301.1803054741155594"), RatMust("0.09888746")),
+		RatMust("20"))
+	if !reconD.PrincipalQtyProven || reconD.EpochPrincipalQty.Cmp(wantD) != 0 {
+		t.Fatalf("混合流 principal=%v want %s",
+			reconD.EpochPrincipalQty, RatDecimal(wantD, 8))
 	}
 }
 

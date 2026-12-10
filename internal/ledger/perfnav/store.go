@@ -252,15 +252,16 @@ func WriteFlow(ctx context.Context, pool *pgxpool.Pool, f FlowRecord, p *PricedF
 	return nil
 }
 
-// WriteAttribution 归因八段 UPSERT（nav_date PK——重算覆盖不双行）。
+// WriteAttribution 归因八段 UPSERT（(nav_date,dim_type,dim_key)
+// 复合键——重算覆盖不双行；维度行互不覆写 CTO 四轮③）。
 func WriteAttribution(ctx context.Context, pool *pgxpool.Pool, a *Attribution) error {
 	nd := a.NavDate.UTC().Truncate(24 * time.Hour).Format("2006-01-02")
 	_, err := pool.Exec(ctx, `INSERT INTO fin_perf_nav_attribution
-		(nav_date, wealth_pnl, price_effect_estimate, quantity_flow_effect,
-		 realized_income, fees, funding, unattributed_residual,
-		 owner_intervention)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-		ON CONFLICT (nav_date) DO UPDATE SET
+		(nav_date, dim_type, dim_key, wealth_pnl, price_effect_estimate,
+		 quantity_flow_effect, realized_income, fees, funding,
+		 unattributed_residual, owner_intervention)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		ON CONFLICT (nav_date, dim_type, dim_key) DO UPDATE SET
 		 wealth_pnl=EXCLUDED.wealth_pnl,
 		 price_effect_estimate=EXCLUDED.price_effect_estimate,
 		 quantity_flow_effect=EXCLUDED.quantity_flow_effect,
@@ -268,10 +269,10 @@ func WriteAttribution(ctx context.Context, pool *pgxpool.Pool, a *Attribution) e
 		 funding=EXCLUDED.funding,
 		 unattributed_residual=EXCLUDED.unattributed_residual,
 		 owner_intervention=EXCLUDED.owner_intervention`,
-		nd, numStr(a.WealthPnL), numStr(a.PriceEffect),
-		numStr(a.QuantityFlowEffect), numStr(a.RealizedIncome),
-		numStr(a.Fees), numStr(a.Funding), numStr(a.UnattributedResidual),
-		numStr(a.OwnerIntervention))
+		nd, string(a.DimType), a.DimKey, numStr(a.WealthPnL),
+		numStr(a.PriceEffect), numStr(a.QuantityFlowEffect),
+		numStr(a.RealizedIncome), numStr(a.Fees), numStr(a.Funding),
+		numStr(a.UnattributedResidual), numStr(a.OwnerIntervention))
 	if err != nil {
 		return fmt.Errorf("perfnav: attribution: %w", err)
 	}

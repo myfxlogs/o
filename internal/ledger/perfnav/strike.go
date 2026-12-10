@@ -3,6 +3,7 @@ package perfnav
 import (
 	"fmt"
 	"math/big"
+	"time"
 )
 
 // strike.go —— official NAV strike 装配（spec①③④⑤⑥ 验收面）：
@@ -23,6 +24,18 @@ func Assemble(req StrikeRequest) (*StrikeAssembly, error) {
 		PhantomWriteoffs:           req.PhantomWriteoffs,
 	}
 
+	// ── 完备性闸⓪：official strike 时点钉死 nav_date UTC00:00 ──
+	// （CTO 四轮②裁定——日度官方 strike 的时点语义=日界，不接受
+	// 任意时刻冒充当日 official；intraday shadow 探索面豁免）。
+	if !req.Intraday {
+		want := req.NavDate.UTC().Truncate(24 * time.Hour)
+		if req.StrikeTS.IsZero() || !req.StrikeTS.UTC().Equal(want) {
+			a.MissingLegs = append(a.MissingLegs, MissingLeg{
+				ScopeState: ScopeActive,
+				Reason:     "strike_ts_not_nav_date_utc0",
+			})
+		}
+	}
 	// ── 完备性闸①：collector 声明的 active 缺腿 ──────────────
 	for _, m := range req.Missing {
 		if m.ScopeState == ScopeActive {

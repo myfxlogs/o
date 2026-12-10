@@ -185,7 +185,9 @@ COMMENT ON TABLE fin_perf_nav_flow IS
 CREATE INDEX IF NOT EXISTS fin_perf_nav_flow_date_i ON fin_perf_nav_flow (nav_date);
 
 CREATE TABLE IF NOT EXISTS fin_perf_nav_attribution (
-	nav_date               date PRIMARY KEY,
+	nav_date               date NOT NULL,
+	dim_type               text NOT NULL DEFAULT 'portfolio',
+	dim_key                text NOT NULL DEFAULT '',
 	wealth_pnl             numeric(38,18),
 	price_effect_estimate  numeric(38,18),
 	quantity_flow_effect   numeric(38,18),
@@ -194,10 +196,14 @@ CREATE TABLE IF NOT EXISTS fin_perf_nav_attribution (
 	funding                numeric(38,18),
 	unattributed_residual  numeric(38,18),
 	owner_intervention     numeric(38,18),
-	created_at             timestamptz NOT NULL DEFAULT now()
+	created_at             timestamptz NOT NULL DEFAULT now(),
+	PRIMARY KEY (nav_date, dim_type, dim_key),
+	CONSTRAINT fin_perf_nav_attr_dim_chk CHECK (
+		dim_type IN ('portfolio','strategy','risk_unit','net_group')
+		AND (dim_type = 'portfolio' OR btrim(dim_key) <> ''))
 );
 COMMENT ON TABLE fin_perf_nav_attribution IS
-	'O-99995 每日业绩归因八段——残差最后落（unattributed_residual=wealth_pnl−已知分量合计）；owner_intervention 单列供 machine edge 归因剔除；SATS 对冲组按 net_group 聚合防双侧误判';
+	'O-99995 每日业绩归因八段——残差最后落（unattributed_residual=wealth_pnl−已知分量合计）；owner_intervention 单列供 machine edge 归因剔除；(nav_date,dim_type,dim_key) 维度键——portfolio/strategy/risk_unit/net_group，SATS 对冲组按 net_group 聚合防双侧误判';
 
 -- epoch 播种（业主 2026-12-10 口径——baseline shadow 态待正式
 -- 确认；幂等：baseline/strike ON CONFLICT DO NOTHING 重放不重复

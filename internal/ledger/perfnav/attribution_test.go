@@ -11,7 +11,7 @@ import (
 
 func TestAssembleAttributionResidual(t *testing.T) {
 	nd := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
-	a := AssembleAttribution(nd, AttributionInput{
+	a := AssembleAttribution(nd, AttrDimPortfolio, "", AttributionInput{
 		WealthPnL:          RatMust("10"),
 		PriceEffect:        RatMust("4"),
 		QuantityFlowEffect: RatMust("1"),
@@ -35,7 +35,7 @@ func TestAssembleAttributionResidual(t *testing.T) {
 // TestAssembleAttributionAllUnknown 全未解释→residual=wealth_pnl
 // 全额（诚实口径——不臆造分解）。
 func TestAssembleAttributionAllUnknown(t *testing.T) {
-	a := AssembleAttribution(time.Now(), AttributionInput{
+	a := AssembleAttribution(time.Now(), AttrDimPortfolio, "", AttributionInput{
 		WealthPnL: RatMust("-3.25"),
 	})
 	if a.UnattributedResidual.Cmp(RatMust("-3.25")) != 0 {
@@ -45,6 +45,34 @@ func TestAssembleAttributionAllUnknown(t *testing.T) {
 	// nil 分量归零——residual 不受影响
 	if a.PriceEffect.Sign() != 0 || a.Fees.Sign() != 0 {
 		t.Fatal("nil 分量未归零")
+	}
+}
+
+// TestAssembleAttributionDims CTO 四轮③——归因维度键透传：
+// portfolio/strategy/risk_unit/net_group 四维+SATS 对冲组
+// net_group 聚合行——维度键原样落 Attribution（上游已聚合
+// 喂入，本层不拆两侧）。
+func TestAssembleAttributionDims(t *testing.T) {
+	nd := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	in := AttributionInput{WealthPnL: RatMust("1.5")}
+	for _, c := range []struct {
+		dt   AttributionDimType
+		key  string
+		want string
+	}{
+		{AttrDimPortfolio, "", "portfolio"},
+		{AttrDimStrategy, "dir_perp_mom", "dir_perp_mom"},
+		{AttrDimRiskUnit, "ru-7", "ru-7"},
+		{AttrDimNetGroup, "sats_hedge", "sats_hedge"}, // SATS 现货+swap 聚合组
+	} {
+		a := AssembleAttribution(nd, c.dt, c.key, in)
+		if a.DimType != c.dt || a.DimKey != c.key {
+			t.Fatalf("dim=(%s,%q) want (%s,%q)", a.DimType, a.DimKey, c.dt, c.key)
+		}
+		if a.UnattributedResidual.Cmp(RatMust("1.5")) != 0 {
+			t.Fatalf("%s residual=%s want 1.5（维度行残差独立落）",
+				c.dt, RatDecimal(a.UnattributedResidual, 8))
+		}
 	}
 }
 

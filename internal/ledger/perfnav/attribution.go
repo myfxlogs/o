@@ -24,8 +24,11 @@ type AttributionInput struct {
 	OwnerIntervention  *big.Rat // owner 手动交易盈亏——单列剔除 machine edge
 }
 
-// AssembleAttribution 残差最后落装配。
-func AssembleAttribution(navDate time.Time, in AttributionInput) *Attribution {
+// AssembleAttribution 残差最后落装配。dimType/dimKey=归因维度
+// 键（CTO 四轮③裁定——strategy/risk_unit/net_group 维度补齐；
+// SATS 现货+swap 对冲组由上游按 net_group 聚合喂入，本层按
+// (nav_date,dim_type,dim_key) 独立成行防两侧分计误判）。
+func AssembleAttribution(navDate time.Time, dimType AttributionDimType, dimKey string, in AttributionInput) *Attribution {
 	known := new(big.Rat)
 	for _, c := range []*big.Rat{
 		in.PriceEffect, in.QuantityFlowEffect, in.RealizedIncome,
@@ -36,6 +39,8 @@ func AssembleAttribution(navDate time.Time, in AttributionInput) *Attribution {
 	residual := new(big.Rat).Sub(RatOrNil(in.WealthPnL), known)
 	return &Attribution{
 		NavDate:              navDate,
+		DimType:              dimType,
+		DimKey:               dimKey,
 		WealthPnL:            new(big.Rat).Set(RatOrNil(in.WealthPnL)),
 		PriceEffect:          new(big.Rat).Set(RatOrNil(in.PriceEffect)),
 		QuantityFlowEffect:   new(big.Rat).Set(RatOrNil(in.QuantityFlowEffect)),

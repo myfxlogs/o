@@ -287,7 +287,7 @@ func TestWriteAttributionUpsert(t *testing.T) {
 	ctx := context.Background()
 	nd := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 
-	a := AssembleAttribution(nd, AttributionInput{
+	a := AssembleAttribution(nd, AttrDimPortfolio, "", AttributionInput{
 		WealthPnL: RatMust("10"), PriceEffect: RatMust("4"),
 		OwnerIntervention: RatMust("1"),
 	})
@@ -295,20 +295,43 @@ func TestWriteAttributionUpsert(t *testing.T) {
 		t.Fatalf("WriteAttribution: %v", err)
 	}
 	// 重算覆盖不双行
-	a2 := AssembleAttribution(nd, AttributionInput{WealthPnL: RatMust("12")})
+	a2 := AssembleAttribution(nd, AttrDimPortfolio, "", AttributionInput{WealthPnL: RatMust("12")})
 	if err := WriteAttribution(ctx, pool, a2); err != nil {
 		t.Fatalf("WriteAttribution2: %v", err)
 	}
+	// 维度行同 nav_date 共存不互覆（CTO 四轮③）——SATS 对冲组
+	// net_group 聚合行独立落账
+	sats := AssembleAttribution(nd, AttrDimNetGroup, "sats_hedge",
+		AttributionInput{WealthPnL: RatMust("0.25")})
+	if err := WriteAttribution(ctx, pool, sats); err != nil {
+		t.Fatalf("WriteAttribution sats_hedge: %v", err)
+	}
+	// net_group 重算覆盖自身行不双行、portfolio 行不受影响
+	sats2 := AssembleAttribution(nd, AttrDimNetGroup, "sats_hedge",
+		AttributionInput{WealthPnL: RatMust("0.30")})
+	if err := WriteAttribution(ctx, pool, sats2); err != nil {
+		t.Fatalf("WriteAttribution sats_hedge2: %v", err)
+	}
 	var n int
-	var res string
+	var res, hedgeRes string
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*), max(unattributed_residual)::text
+		`SELECT count(*),
+			max(unattributed_residual) FILTER (WHERE dim_type='portfolio')::text,
+			max(unattributed_residual) FILTER (WHERE dim_type='net_group' AND dim_key='sats_hedge')::text
 		 FROM fin_perf_nav_attribution WHERE nav_date='2026-12-14'`).
-		Scan(&n, &res); err != nil {
+		Scan(&n, &res, &hedgeRes); err != nil {
 		t.Fatal(err)
 	}
-	if n != 1 || res != "12.000000000000000000" {
-		t.Fatalf("attr rows=%d residual=%s want 1/12", n, res)
+	if n != 2 || res != "12.000000000000000000" ||
+		hedgeRes != "0.300000000000000000" {
+		t.Fatalf("attr rows=%d portfolio=%s sats_hedge=%s want 2/12/0.30",
+			n, res, hedgeRes)
+	}
+	// schema CHECK：非 portfolio 维度空 dim_key 拒；非法 dim_type 拒
+	bad := AssembleAttribution(nd, AttrDimNetGroup, "",
+		AttributionInput{WealthPnL: RatMust("1")})
+	if err := WriteAttribution(ctx, pool, bad); err == nil {
+		t.Fatal("net_group 空 dim_key 应被 CHECK 拒")
 	}
 }
 

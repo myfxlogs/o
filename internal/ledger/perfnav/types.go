@@ -242,9 +242,24 @@ type StrikeAssembly struct {
 	InputSnapshotHash          string
 }
 
-// Attribution 每日归因八段——残差最后落。
+// AttributionDimType 归因维度类型（CTO 四轮③裁定——补
+// strategy/risk-unit/net_group 维度；SATS 现货+swap 对冲组按
+// net_group 聚合归因防两侧分计误判）。
+type AttributionDimType string
+
+const (
+	AttrDimPortfolio AttributionDimType = "portfolio" // 总盘（dim_key=''）
+	AttrDimStrategy  AttributionDimType = "strategy"  // 策略单元
+	AttrDimRiskUnit  AttributionDimType = "risk_unit" // 风险单元
+	AttrDimNetGroup  AttributionDimType = "net_group" // 对冲/净额组（SATS hedge 等）
+)
+
+// Attribution 每日归因八段——残差最后落。DimType/DimKey 为维度
+// 键（CTO 四轮③）：同 nav_date 多维度行共存不互覆。
 type Attribution struct {
 	NavDate              time.Time
+	DimType              AttributionDimType
+	DimKey               string
 	WealthPnL            *big.Rat
 	PriceEffect          *big.Rat
 	QuantityFlowEffect   *big.Rat
