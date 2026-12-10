@@ -110,8 +110,9 @@ func matchTransitExact(items []transitWorkItem, bills []transitEvidenceRow,
 // auditTransitReattr 凭据重归因审计行（ops_event 量表面——seat/event
 // 对与 fee_dust 量表同制；只在 id 集真实变化时落，一次错配一次行）。
 func (r *Runner) auditTransitReattr(ctx context.Context, it transitIntent,
-	old transitEvidenceSet, srcIDs, dstIDs []int64, newSrc, newDst float64, state string) {
-	note, _ := json.Marshal(map[string]any{
+	old transitEvidenceSet, srcIDs, dstIDs []int64, newSrc, newDst float64, state string,
+	extra map[string]any) {
+	noteMap := map[string]any{
 		"intent": it.id, "decision": it.decisionID, "op": it.op,
 		"venue": it.venue, "ccy": it.ccy, "amt": it.amt,
 		"src_acct": it.srcAcct, "dst_acct": it.dstAcct, "state": state,
@@ -119,7 +120,11 @@ func (r *Runner) auditTransitReattr(ctx context.Context, it transitIntent,
 			"src_settled": it.srcSettled, "dst_settled": it.dstSettled},
 		"new": map[string]any{"src": srcIDs, "dst": dstIDs,
 			"src_settled": newSrc, "dst_settled": newDst},
-	})
+	}
+	for k, v := range extra {
+		noteMap[k] = v
+	}
+	note, _ := json.Marshal(noteMap)
 	if _, err := r.pool.Exec(ctx, `INSERT INTO ops_event(seat,event,ticket,note)
 		VALUES('探测席','量表','transit_reattr',$1)`,
 		"tr|"+string(note)); err != nil {
@@ -240,4 +245,15 @@ func containsI64(xs []int64, x int64) bool {
 		}
 	}
 	return false
+}
+
+// withoutI64 集合差（保序——O-99997 仲裁让渡移除单 bill 用）。
+func withoutI64(xs []int64, x int64) []int64 {
+	out := make([]int64, 0, len(xs))
+	for _, v := range xs {
+		if v != x {
+			out = append(out, v)
+		}
+	}
+	return out
 }
