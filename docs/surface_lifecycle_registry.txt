@@ -47,3 +47,17 @@ md_macro_event_ts
 # 事件×3 缓冲有界，upsert 最新判定非追加积累；消费=量表行+审计 SQL
 # 直读——当前态对照册本体非终态积累面
 md_macro_window_audit
+# O-100007——T1 分钟级数据面五表（md_1122）皆「采集事实流水+retention
+# 有界」豁免档（md_open_interest/md_venue_funding 同判——消费=研究/
+# 评估读面非 fin 终态积累面；fin_surface_lifecycle 在 SG fin 域，
+# md 链迁移物理不可登）：
+# md_klines_1m/md_klines_5m=K线事实流水超表（48h压缩+90d/1y retention
+# 删数兜底——行集随时间窗滚动非无界积累）；md_oi_hist=OI 5m 史超表
+# 同律；md_t1_backfill=回填游标册（PK=inst×bar 行集=cohort×4 有界）；
+# md_t1_gap=venue 空洞清单（PK=inst×bar×gap_start——空洞数随数据
+# 完备度收敛非追加积累）
+md_klines_1m
+md_klines_5m
+md_oi_hist
+md_t1_backfill
+md_t1_gap

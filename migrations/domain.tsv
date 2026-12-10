@@ -174,3 +174,10 @@ fin_perf_nav_strike	fin
 fin_perf_nav_input	fin
 fin_perf_nav_flow	fin
 fin_perf_nav_attribution	fin
+# O-100007 T1 一周数据面（md_1122）——PG-md 正本无 fin 镜像（研究消费
+# 直读 PG-md；md_klines bridge-reverse 先例不涉——分钟级新表独立域）。
+md_klines_1m	md
+md_klines_5m	md
+md_oi_hist	md
+md_t1_backfill	md
+md_t1_gap	md

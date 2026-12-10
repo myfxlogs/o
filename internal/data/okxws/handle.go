@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"strings"
 	"time"
 )
 
@@ -59,6 +60,8 @@ func (c *Collector) handle(data []byte) {
 			it.mark = parseMark(instID, msg.Arg.Channel, obj(raw))
 		case "candle1D": // 工单#13065 日K面——数组载荷活跃集尾流
 			it.kline = parseCandle(instID, "1D", raw)
+		case "candle1m", "candle5m": // O-100007 T1 cohort 分钟级尾流——bar=频道后缀
+			it.kline = parseCandle(instID, strings.TrimPrefix(msg.Arg.Channel, "candle"), raw)
 		case "liquidation-orders": // O-35587②：频道级订阅（arg 无 instId）——instId 在载荷行内
 			it.liqs = parseLiquidation(obj(raw))
 		case "books5": // T-0139：深度蒸馏——5s 节流（特征值非原始盘口）

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -29,6 +30,7 @@ func (c *Collector) klineLoop(ctx context.Context) {
 		// WS 订阅态=连接级——新连清零重订全活跃集（工单#22844：订阅图
 		// 跨连存续→重连后零 subscribe 帧=假活静默死根因）。
 		sub := map[string]bool{}
+		t1sub := map[string]bool{} // O-100007：cohort×{1m,5m} 订阅图（键 inst|bar）
 		conn, _, err := websocket.DefaultDialer.DialContext(ctx, c.bizURL, http.Header{})
 		if err != nil {
 			log.Printf("[okxws] business 拨号: %v——%s 后重试", err, backoff)
@@ -40,7 +42,7 @@ func (c *Collector) klineLoop(ctx context.Context) {
 			backoff = min(backoff*2, backoffMax)
 			continue
 		}
-		err = c.klineDial(ctx, conn, sub)
+		err = c.klineDial(ctx, conn, sub, t1sub)
 		_ = conn.Close()
 		if ctx.Err() != nil {
 			return
@@ -55,9 +57,9 @@ func (c *Collector) klineLoop(ctx context.Context) {
 	}
 }
 
-// klineDial 单连接生命周期：活跃集 candle1D 订阅→读循环+ping+30s 集重订。
-func (c *Collector) klineDial(ctx context.Context, conn *websocket.Conn, sub map[string]bool) error {
-	c.klineSync(ctx, conn, sub)
+// klineDial 单连接生命周期：活跃集 candle1D + cohort candle1m/5m 订阅→读循环+ping+30s 集重订。
+func (c *Collector) klineDial(ctx context.Context, conn *websocket.Conn, sub, t1sub map[string]bool) error {
+	c.klineSync(ctx, conn, sub, t1sub)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	errCh := make(chan error, 1)
@@ -93,7 +95,7 @@ func (c *Collector) klineDial(ctx context.Context, conn *websocket.Conn, sub map
 				return err
 			}
 		case <-syncTick.C:
-			c.klineSync(ctx, conn, sub)
+			c.klineSync(ctx, conn, sub, t1sub)
 		case <-watch.C:
 			// 订阅假死自愈臂——有订无帧超 klineDataIdle 判死重连。
 			if len(sub) == 0 {
@@ -107,9 +109,11 @@ func (c *Collector) klineDial(ctx context.Context, conn *websocket.Conn, sub map
 	}
 }
 
-// klineSync 活跃集 candle1D 动态重订：新入者加订、出集者退订、
-// 60018 拒收不再重发（共表拒集读件——USDT 键域+拒集滤同 tickGate 判据族）。
-func (c *Collector) klineSync(ctx context.Context, conn *websocket.Conn, sub map[string]bool) {
+// klineSync 活跃集 candle1D + cohort candle1m/5m 动态重订：新入者加订、
+// 出集者退订、60018 拒收不再重发（共表拒集读件——USDT 键域+拒集滤同
+// tickGate 判据族）。O-100007：T1 cohort 册=app_config md.t0.cohort
+// （O-100006 persistCohort 产物——缺席/空集=零 T1 订阅不虚构标的）。
+func (c *Collector) klineSync(ctx context.Context, conn *websocket.Conn, sub, t1sub map[string]bool) {
 	set, err := c.activeSet(ctx)
 	if err != nil {
 		c.rej.Inc("activeset_read_failed")
@@ -137,6 +141,52 @@ func (c *Collector) klineSync(ctx context.Context, conn *websocket.Conn, sub map
 	}
 	if len(adds) > 0 {
 		log.Printf("[okxws] business candle1D 订阅 insts=%d", len(sub))
+	}
+	c.t1Sync(ctx, conn, t1sub)
+}
+
+// t1Sync cohort×{candle1m,candle5m} 重订（O-100007——键 inst|bar；
+// cohort 册读败=本轮 T1 面让位不连坐 1D 面；cohort 出集=退订）。
+// restGet 缺席=SG cmd/core 径——T1=PG-md collector 专属面（md 域单链
+// 表无 fin 双生——SG 订了也无处写，故订阅面同闸归零防 write_err）。
+func (c *Collector) t1Sync(ctx context.Context, conn *websocket.Conn, t1sub map[string]bool) {
+	if c.restGet == nil {
+		return
+	}
+	cohort, err := c.t1Cohort(ctx)
+	if err != nil {
+		return // 册缺席/读败——T1 订阅面让位（1D 面不受影响）
+	}
+	want := map[string]bool{}
+	for inst := range cohort {
+		for _, bar := range t1KlineBars {
+			want[t1SeriesKey(inst, bar)] = true
+		}
+	}
+	var adds []map[string]string
+	for key := range want {
+		inst, bar := t1SplitKey(key)
+		if !t1sub[key] && !c.refused(inst) && isUSDTInst(inst) {
+			adds = append(adds, map[string]string{"channel": "candle" + bar, "instId": inst})
+		}
+	}
+	if err := subscribeAll(conn, adds); err != nil {
+		return
+	}
+	for _, a := range adds {
+		t1sub[t1SeriesKey(a["instId"], strings.TrimPrefix(a["channel"], "candle"))] = true
+	}
+	for key := range t1sub {
+		if !want[key] {
+			inst, bar := t1SplitKey(key)
+			if err := conn.WriteJSON(subArgs("unsubscribe", "candle"+bar, inst)); err != nil {
+				return
+			}
+			delete(t1sub, key)
+		}
+	}
+	if len(adds) > 0 {
+		log.Printf("[okxws] business T1 candle 订阅 series=%d", len(t1sub))
 	}
 }
 

@@ -52,8 +52,11 @@ type Collector struct {
 	refuseSub                  map[string]bool // 60018 拒收集（本连接内生效——T-0133 ③；public/business 双臂共表+refuseMu 互斥）
 	refuseMu                   sync.Mutex
 	lastCensus, lastSpotCensus time.Time // SWAP/现货普查最近跑点（#18314/O-41366——仅 backfillLoop 单写者读写,免锁）
-	FullSub                    bool      // T-0137 桥面全量 WS 订阅（index-tickers/mark-price 同订——dev 蒸馏面）
-	AlertKind                  string    // 面死告警 kind 覆写（桥=bridge_stale；缺省 okxws_face_dead）
+	t1Mu                       sync.Mutex
+	t1CohortCache              map[string]string // O-100007：cohort 册缓存（inst→mkt，60s TTL）
+	t1CohortAt                 time.Time
+	FullSub                    bool   // T-0137 桥面全量 WS 订阅（index-tickers/mark-price 同订——dev 蒸馏面）
+	AlertKind                  string // 面死告警 kind 覆写（桥=bridge_stale；缺省 okxws_face_dead）
 	// mark-price REST 轮询读件已随 T-0171 快照价格全面退役全撤——mark/index
 	// 行唯一来源=WS（桥全量订阅+SG 活跃集 tickers），REST 只准条款/目录注册面。
 	// ExpandSymbols 宇宙扩件（T-0122：okx.symbols 含 "*"=放开全 SWAP+季度
@@ -102,7 +105,8 @@ func NewCollector(pool *pgxpool.Pool, cfg *config.Client) *Collector {
 	return &Collector{
 		pool: pool, cfg: cfg, url: PublicURL, bizURL: BusinessURL,
 		rej: rejects.New("okxws", "non_usdt_instid", "seq_gap", "parse_fail", "write_err", "symbols_missing",
-			"activeset_read_failed", "depth5_no_ctval", "klineback_err", "univ_expand_err"),
+			"activeset_read_failed", "depth5_no_ctval", "klineback_err", "univ_expand_err",
+			"t1_state_err", "t1_backfill_err", "t1_gap_err"),
 		queue:     make(chan rowItem, 1024),
 		refuseSub: map[string]bool{},
 		passAt:    make(map[string]time.Time),
@@ -126,6 +130,7 @@ func (c *Collector) Run(ctx context.Context, errc chan<- error) {
 	go c.staleWatch(ctx)      // T-0129 面级断流告警（全订阅标的齐冻=面死显形）
 	go c.klineLoop(ctx)       // 工单#13065：business 端点 candle1D 日K臂（独立连接）
 	go c.backfillLoop(ctx)    // 工单#13065 切片③：日K史面自举回填臂
+	go c.t1BackfillLoop(ctx)  // O-100007：T1 cohort 分钟级回填臂（cohort 缺席自闲）
 	go c.optSnapshotLoop(ctx) // O-32540：期权活跃链周期快照臂（Opt nil=自停）
 
 	backoff := backoffMin
