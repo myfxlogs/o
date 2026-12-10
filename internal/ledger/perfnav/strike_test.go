@@ -1,0 +1,473 @@
+package perfnav
+
+import (
+	"math/big"
+	"testing"
+	"time"
+)
+
+// strike_test.go —— O-99995 验收夹具（纯计算面，零 IO）：
+//   验收②excluded 负归属腿不进 net_assets 但 detail 可见；
+//   验收③缺 active 必需腿→rejected_incomplete；
+//   验收⑤05:10 shadow 复算 npu≈0.99731197；
+//   验收⑥DCD aggregate/component 不重复计+notional_shadow；
+//   验收④epoch 单位复算 npu=1.0。
+
+var testTS = time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+
+func leg(venue, acct, asset string, aq, lq, px string, scope ScopeState) InputLeg {
+	return InputLeg{
+		Venue: venue, AccountID: acct, Asset: asset,
+		AssetQty: RatMust(aq), LiabilityQty: RatMust(lq),
+		PriceUSD:       RatMust(px),
+		SourceType:     SrcVenueAPI,
+		ScopeState:     scope,
+		ValuationModel: ValSpotMark,
+		Confidence:     ConfHigh,
+		NetRole:        NetStandalone,
+	}
+}
+
+func req(units string, legs []InputLeg) StrikeRequest {
+	return StrikeRequest{
+		NavDate: testTS, StrikeTS: testTS, ScopeVersion: "test-v1",
+		EnumerationBasis: EnumVenueDirect, // official 闸④——夹具默认合法基
+		Legs:             legs, UnitsOutstanding: RatMust(units),
+	}
+}
+
+// TestAssembleScopeFilter 验收②：excluded venue 负债/负归属腿不进
+// total_net_assets，但腿明细留痕可见（scope_state=excluded 行在）。
+func TestAssembleScopeFilter(t *testing.T) {
+	legs := []InputLeg{
+		leg("okx", "main", "USDT", "10000", "0", "1", ScopeActive),
+		leg("xm", "110660304", "USD", "500", "0", "1", ScopeActive),
+		// Binance excluded——partner payable 负归属腿实证样本：
+		// liability_qty>0 应付大于资产→若计入会污染 NAV
+		leg("binance", "main", "BTC", "-0.0687154467", "0.07", "90000", ScopeExcluded),
+		// Exness retired 残腿列示不计
+		leg("exness", "3001157", "USD", "12.5", "0", "1", ScopeRetired),
+	}
+	a, err := Assemble(req("10500", legs))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a.State != StrikeOfficial {
+		t.Fatalf("state=%s want official", a.State)
+	}
+	// active 计入：10000+500=10500；excluded BTC 负腿与 retired USD 不计
+	if a.TotalNetAssetsUSD.Cmp(RatMust("10500")) != 0 {
+		t.Fatalf("net=%s want 10500（excluded/retired 污染）", RatDecimal(a.TotalNetAssetsUSD, 8))
+	}
+	if a.TotalLiabUSD.Sign() != 0 {
+		t.Fatalf("liab=%s want 0——负债腿不得混入资产面", RatDecimal(a.TotalLiabUSD, 8))
+	}
+	// detail 可见性：四条腿全留痕，excluded/retired InScope=false
+	if len(a.Counted) != 4 {
+		t.Fatalf("counted rows=%d want 4（excluded 须列示）", len(a.Counted))
+	}
+	var exOk bool
+	for _, cl := range a.Counted {
+		if cl.Leg.Venue == "binance" && !cl.Counted {
+			t.Fatal("excluded 腿 counted=false——列示腿不该被 dedup 判")
+		}
+		if cl.Leg.Venue == "binance" && cl.InScope {
+			t.Fatal("excluded 腿 InScope=true——scope filter 失效")
+		}
+		if cl.Leg.Venue == "binance" {
+			exOk = true
+		}
+	}
+	if !exOk {
+		t.Fatal("excluded 腿未留痕")
+	}
+}
+
+// TestAssembleNegativeLiabilityActive active 负债腿正确分向——
+// liability_qty 独立减项（partner payable 在 active scope 时）。
+func TestAssembleNegativeLiabilityActive(t *testing.T) {
+	legs := []InputLeg{
+		leg("okx", "main", "USDT", "1000", "0", "1", ScopeActive),
+		leg("venue", "v", "BONUS", "0", "200", "1", ScopeActive), // 应付负债
+	}
+	a, err := Assemble(req("800", legs))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a.TotalLiabUSD.Cmp(RatMust("200")) != 0 {
+		t.Fatalf("liab=%s want 200", RatDecimal(a.TotalLiabUSD, 8))
+	}
+	if a.TotalNetAssetsUSD.Cmp(RatMust("800")) != 0 {
+		t.Fatalf("net=%s want 800（1000−200）", RatDecimal(a.TotalNetAssetsUSD, 8))
+	}
+}
+
+// TestAssembleRejectedIncomplete 验收③：缺 active 必需腿/缺价/
+// 份额非正→rejected_incomplete，value 列不落。
+func TestAssembleRejectedIncomplete(t *testing.T) {
+	// 案a：collector 声明 active 腿读败
+	a, err := Assemble(StrikeRequest{
+		NavDate: testTS, StrikeTS: testTS, UnitsOutstanding: RatMust("100"),
+		EnumerationBasis: EnumVenueDirect,
+		Legs:             []InputLeg{leg("okx", "m", "USDT", "50", "0", "1", ScopeActive)},
+		Missing: []MissingLeg{
+			{Venue: "xm", AccountID: "110660304", Asset: "USD", ScopeState: ScopeActive, Reason: "read_fail"},
+			{Venue: "binance", Asset: "BTC", ScopeState: ScopeExcluded, Reason: "read_fail"}, // excluded 缺席不挡
+		},
+	})
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a.State != StrikeRejectedIncomplete {
+		t.Fatalf("state=%s want rejected_incomplete", a.State)
+	}
+	if a.TotalNetAssetsUSD != nil || a.NavPerUnit != nil {
+		t.Fatal("rejected 却落 value——半腿静默成账")
+	}
+	if len(a.MissingLegs) != 1 || a.MissingLegs[0].Venue != "xm" {
+		t.Fatalf("missing=%+v want 仅 xm active 腿", a.MissingLegs)
+	}
+
+	// 案b：active 腿 qty≠0 缺价
+	noPx := leg("okx", "m", "ETH", "1", "0", "1", ScopeActive)
+	noPx.PriceUSD = nil
+	a2, err := Assemble(req("100", []InputLeg{noPx}))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a2.State != StrikeRejectedIncomplete {
+		t.Fatalf("缺价腿 state=%s want rejected", a2.State)
+	}
+
+	// 案c：份额非正
+	a3, err := Assemble(req("0", []InputLeg{leg("okx", "m", "USDT", "50", "0", "1", ScopeActive)}))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a3.State != StrikeRejectedIncomplete {
+		t.Fatalf("units=0 state=%s want rejected", a3.State)
+	}
+}
+
+// TestAssembleShadow0510 验收⑤：05:10 shadow 案例复算——
+// total≈12321.0802 / units=12354.2889 → nav_per_unit≈0.99731197，
+// Intraday=true→shadow 不写 official。
+func TestAssembleShadow0510(t *testing.T) {
+	legs := []InputLeg{
+		leg("okx", "main", "USDT", "11282.5002", "0", "1", ScopeActive),
+		leg("xm", "110660304", "USD", "1038.58", "0", "1", ScopeActive),
+	}
+	a, err := Assemble(StrikeRequest{
+		NavDate: testTS, StrikeTS: testTS, ScopeVersion: "shadow-v1",
+		Legs: legs, UnitsOutstanding: RatMust("12354.2889"), Intraday: true,
+	})
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a.State != StrikeShadow {
+		t.Fatalf("state=%s want shadow（intraday 不得 official）", a.State)
+	}
+	if a.TotalNetAssetsUSD.Cmp(RatMust("12321.0802")) != 0 {
+		t.Fatalf("net=%s want 12321.0802", RatDecimal(a.TotalNetAssetsUSD, 8))
+	}
+	// npu = 12321.0802/12354.2889 ≈ 0.99731197（8 位定点锚）
+	if got := RatDecimal(a.NavPerUnit, 8); got != "0.99731197" {
+		t.Fatalf("nav_per_unit=%s want 0.99731197", got)
+	}
+}
+
+// TestAssembleNetGroupDedup 验收⑥：DCD aggregate 1350 与 component
+// 450×3 同 net_group——aggregate 在则 component 不计费不重复计；
+// BTC DCD 腿 valuation_model=notional_shadow→unresolved 可见。
+func TestAssembleNetGroupDedup(t *testing.T) {
+	mk := func(role NetRole, vm ValuationModel, asset, qty string) InputLeg {
+		l := leg("dcd", "acct", asset, qty, "0", "1", ScopeActive)
+		l.NetGroup = "dcd-btc-001"
+		l.NetRole = role
+		l.ValuationModel = vm
+		return l
+	}
+	legs := []InputLeg{
+		leg("okx", "main", "USDT", "10000", "0", "1", ScopeActive),
+		mk(NetAggregate, ValNotionalShadow, "BTC-DCD", "1350"),
+		mk(NetComponent, ValSpotMark, "BTC-DCD-a", "450"),
+		mk(NetComponent, ValSpotMark, "BTC-DCD-b", "450"),
+		mk(NetComponent, ValSpotMark, "BTC-DCD-c", "450"),
+	}
+	a, err := Assemble(req("11350", legs))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	// 计费=10000+1350=11350——component 三腿 1350 不重复加
+	if a.TotalNetAssetsUSD.Cmp(RatMust("11350")) != 0 {
+		t.Fatalf("net=%s want 11350（aggregate+component 重复计）",
+			RatDecimal(a.TotalNetAssetsUSD, 8))
+	}
+	var aggC, compNC int
+	for _, cl := range a.Counted {
+		if cl.Leg.NetGroup != "dcd-btc-001" {
+			continue
+		}
+		if cl.Leg.NetRole == NetAggregate && cl.Counted {
+			aggC++
+		}
+		if cl.Leg.NetRole == NetComponent && !cl.Counted {
+			compNC++
+		}
+	}
+	if aggC != 1 || compNC != 3 {
+		t.Fatalf("dedup 判错 agg=%d comp落选=%d", aggC, compNC)
+	}
+	// notional_shadow→unresolved 估值可见（占位显式缺）
+	if a.UnresolvedValUSD == nil || a.UnresolvedValUSD.Cmp(RatMust("1350")) != 0 {
+		t.Fatalf("unresolved=%v want 1350（notional_shadow 显式缺）",
+			RatDecimal(a.UnresolvedValUSD, 8))
+	}
+	if len(a.UnresolvedItems) == 0 {
+		t.Fatal("unresolved_items 空——DCD 不确定性须显式列示")
+	}
+}
+
+// TestAssembleEarnAccrualSplit COS 补证③：Earn amt/earnings/pendingAmt
+// 分列——本金腿+earn_accrual 腿各自计价；pendingAmt 永不单列腿
+// （已含于 amt——双计禁令）。earnings 应计显式建模不静默忽略。
+func TestAssembleEarnAccrualSplit(t *testing.T) {
+	principal := leg("okx", "earn", "DOGE", "295.40619158", "0", "0.04857", ScopeActive)
+	principal.SourceType = SrcVenueAPI
+	accrual := leg("okx", "earn", "DOGE", "1.5", "0", "0.04857", ScopeActive)
+	accrual.SourceType = SrcEarnAccrual // earnings 应计——与本金分列
+	accrual.Confidence = ConfMedium     // 应计口径=估计面
+	legs := []InputLeg{
+		leg("okx", "main", "USDT", "10000", "0", "1", ScopeActive),
+		principal, accrual,
+	}
+	a, err := Assemble(req("10000", legs))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	// 计价=10000 + 295.40619158×0.04857 + 1.5×0.04857
+	//     =10000 + 14.3461... + 0.072855 ≈ 10014.4189...
+	expDoges := RatAdd(RatMust("295.40619158"), RatMust("1.5"))
+	expNet := RatAdd(RatMust("10000"), RatMul(expDoges, RatMust("0.04857")))
+	if a.TotalNetAssetsUSD.Cmp(expNet) != 0 {
+		t.Fatalf("net=%s want %s（earnings 未分列或 pendingAmt 双计）",
+			RatDecimal(a.TotalNetAssetsUSD, 8), RatDecimal(expNet, 8))
+	}
+	// earnings 腿 source_type 可溯——audit 面分列在案
+	var sawAccrual bool
+	for _, cl := range a.Counted {
+		if cl.Leg.SourceType == SrcEarnAccrual {
+			sawAccrual = true
+		}
+	}
+	if !sawAccrual {
+		t.Fatal("earn_accrual 腿未留痕——应计口径缺失")
+	}
+}
+
+// TestAssembleResidualAsset 三选一强制（COS 补证②）：
+//
+//	priced low-conf residual→计资产向量+unresolved 显式量化；
+//	无价 active 腿→rejected_incomplete（禁静默消失）；
+//	空 confidence→unresolved 不静默零。
+func TestAssembleResidualAsset(t *testing.T) {
+	// 案a：residual DOGE 按公开价计入+low confidence→unresolved
+	doge := leg("okx", "funding", "DOGE", "295.40619158", "0", "0.04857", ScopeActive)
+	doge.Confidence = ConfLow
+	nft := leg("okx", "funding", "NFT", "51788586.877993", "0", "0.00000016744", ScopeActive)
+	nft.Confidence = ConfLow // NFT≈8.67USD 公开价粗估
+	a, err := Assemble(req("100", []InputLeg{
+		leg("okx", "main", "USDT", "70", "0", "1", ScopeActive),
+		doge, nft,
+	}))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a.State != StrikeOfficial {
+		t.Fatalf("state=%s want official（residual 有价可估）", a.State)
+	}
+	// unresolved=两条 low-conf 腿估值和——不得静默零
+	if a.UnresolvedValUSD == nil || a.UnresolvedValUSD.Sign() <= 0 {
+		t.Fatal("unresolved_valuation 静默零——residual 缺口被抹")
+	}
+	// 案b：无价 active 腿→rejected（不静默消失也不臆造价）
+	unpriced := leg("okx", "funding", "MYSTERY", "5", "0", "1", ScopeActive)
+	unpriced.PriceUSD = nil
+	a2, err := Assemble(req("100", []InputLeg{unpriced}))
+	if err != nil {
+		t.Fatalf("Assemble2: %v", err)
+	}
+	if a2.State != StrikeRejectedIncomplete {
+		t.Fatalf("无价腿 state=%s want rejected_incomplete", a2.State)
+	}
+	// 案c：空 confidence 腿→unresolved（未声明确定性不得静默当高）
+	noConf := leg("okx", "funding", "FIL", "0.60644095", "0", "0.42", ScopeActive)
+	noConf.Confidence = ""
+	a3, err := Assemble(req("100", []InputLeg{
+		leg("okx", "main", "USDT", "99", "0", "1", ScopeActive), noConf,
+	}))
+	if err != nil {
+		t.Fatalf("Assemble3: %v", err)
+	}
+	wantUnres := RatMul(noConf.AssetQty, noConf.PriceUSD)
+	if a3.UnresolvedValUSD == nil || a3.UnresolvedValUSD.Cmp(wantUnres) != 0 {
+		t.Fatalf("unresolved=%s want %s（空置信腿未显式缺）",
+			RatDecimal(a3.UnresolvedValUSD, 8), RatDecimal(wantUnres, 8))
+	}
+}
+
+// TestAssembleEnumerationGate COS 补证②硬口径：official strike 枚举
+// 依据非 venue_direct→rejected_incomplete（ledger 盲区链双向失真
+// 实证——NFT 漏消费/BTT·SHIB 幻影残差/DOGE 族对销归零）；intraday
+// shadow 探索面豁免（shadow 本就不得转正）。
+func TestAssembleEnumerationGate(t *testing.T) {
+	legs := []InputLeg{leg("okx", "m", "USDT", "100", "0", "1", ScopeActive)}
+	// 案a：official+ledger_chain→rejected
+	a, err := Assemble(StrikeRequest{
+		NavDate: testTS, StrikeTS: testTS, UnitsOutstanding: RatMust("100"),
+		EnumerationBasis: EnumLedgerChain, Legs: legs,
+	})
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a.State != StrikeRejectedIncomplete {
+		t.Fatalf("ledger_chain official state=%s want rejected", a.State)
+	}
+	found := false
+	for _, m := range a.MissingLegs {
+		if m.Reason == "enumeration_basis_not_venue_direct:ledger_chain" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing_legs 缺枚举闸审计: %+v", a.MissingLegs)
+	}
+	// 案b：official+未声明（空）→同拒
+	a2, _ := Assemble(StrikeRequest{
+		NavDate: testTS, StrikeTS: testTS, UnitsOutstanding: RatMust("100"),
+		Legs: legs,
+	})
+	if a2.State != StrikeRejectedIncomplete {
+		t.Fatalf("未声明 official state=%s want rejected", a2.State)
+	}
+	// 案c：intraday+ledger_chain→shadow 放行（探索面豁免）
+	a3, _ := Assemble(StrikeRequest{
+		NavDate: testTS, StrikeTS: testTS, UnitsOutstanding: RatMust("100"),
+		EnumerationBasis: EnumLedgerChain, Legs: legs, Intraday: true,
+	})
+	if a3.State != StrikeShadow {
+		t.Fatalf("intraday ledger_chain state=%s want shadow", a3.State)
+	}
+	// 案d：official+venue_direct→official（对照）
+	a4, _ := Assemble(req("100", legs))
+	if a4.State != StrikeOfficial {
+		t.Fatalf("venue_direct state=%s want official", a4.State)
+	}
+}
+
+// TestAssembleCapitalBases COS#102063 资本口径分列：owner_total=全量
+// 计费腿净资产（residual 计入）；managed_deployable=剔除
+// residual_nondeployable/illiquid_or_dust 腿净贡献——一数不兼任。
+func TestAssembleCapitalBases(t *testing.T) {
+	residual := leg("okx", "savings", "DOGE", "295.4", "0", "0.05", ScopeActive)
+	residual.CapitalClass = CapResidualNondeploy
+	residual.Confidence = ConfLow
+	dust := leg("okx", "funding", "NFT", "1000", "0", "0.001", ScopeActive)
+	dust.CapitalClass = CapIlliquidDust
+	dust.Confidence = ConfLow
+	legs := []InputLeg{
+		leg("okx", "main", "USDT", "10000", "0", "1", ScopeActive),
+		leg("xm", "110660304", "USD", "1000", "0", "1", ScopeActive),
+		residual, dust,
+	}
+	a, err := Assemble(req("11000", legs))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	// net=11000 + 295.4×0.05 + 1000×0.001 = 11000+14.77+1 = 11015.77
+	expNet := RatAdd(RatMust("11000"),
+		RatAdd(RatMul(RatMust("295.4"), RatMust("0.05")), RatMust("1")))
+	if a.TotalNetAssetsUSD.Cmp(expNet) != 0 {
+		t.Fatalf("net=%s want %s", RatDecimal(a.TotalNetAssetsUSD, 8), RatDecimal(expNet, 8))
+	}
+	// owner_total=net（residual 计入——业主资本真值）
+	if a.OwnerTotalCapitalUSD == nil || a.OwnerTotalCapitalUSD.Cmp(expNet) != 0 {
+		t.Fatalf("owner_total=%v want %s", a.OwnerTotalCapitalUSD, RatDecimal(expNet, 8))
+	}
+	// managed_deployable=net−(14.77+1)=11000——residual/尘全剔
+	expDeploy := RatMust("11000")
+	if a.ManagedDeployableUSD == nil || a.ManagedDeployableUSD.Cmp(expDeploy) != 0 {
+		t.Fatalf("managed_deployable=%v want %s",
+			a.ManagedDeployableUSD, RatDecimal(expDeploy, 8))
+	}
+	// 案b：全 deployable 腿→两基同值（无 residual 时不虚构差异）
+	a2, _ := Assemble(req("100", []InputLeg{leg("okx", "m", "USDT", "100", "0", "1", ScopeActive)}))
+	if a2.OwnerTotalCapitalUSD.Cmp(a2.ManagedDeployableUSD) != 0 {
+		t.Fatal("无非部署腿时两基应同值")
+	}
+}
+
+// TestDeploymentRatio spec④ deployment_ratio 报表口径——deployed
+// 显式缺→nil 不估；net≤0 拒算；正常比=精确有理。
+func TestDeploymentRatio(t *testing.T) {
+	// 显式缺→nil（不估不补零）
+	r, err := DeploymentRatio(nil, RatMust("100"))
+	if err != nil || r != nil {
+		t.Fatalf("deployed=nil 应 (nil,nil) got (%v,%v)", r, err)
+	}
+	// 正常比：3000/12000=0.25
+	r, err = DeploymentRatio(RatMust("3000"), RatMust("12000"))
+	if err != nil {
+		t.Fatalf("DeploymentRatio: %v", err)
+	}
+	if r.Cmp(RatMust("0.25")) != 0 {
+		t.Fatalf("ratio=%s want 0.25", RatDecimal(r, 8))
+	}
+	// net≤0 拒算
+	if _, err = DeploymentRatio(RatMust("100"), RatMust("0")); err == nil {
+		t.Fatal("net=0 应拒未拒")
+	}
+}
+
+// TestAssembleEpochReplay 验收④单元面：epoch 口径 units=12354.2889——
+// 净资产=份额额时 npu 恒 1.0（epoch 初始态锚）；npu=精确有理商
+// 非 float 近似（验收⑦）。
+func TestAssembleEpochReplay(t *testing.T) {
+	// 净和恰=12354.2889：okx 10239.53 + xm 1038.58 + btc 76.1789
+	btcQty := RatMust("0.00031745")
+	btcPx := RatMust("240000") // 0.00031745*240000=76.188
+	legs := []InputLeg{
+		leg("okx", "main", "USDT", "10239.53", "0", "1", ScopeActive),
+		leg("xm", "110660304", "USD", "1038.58", "0", "1", ScopeActive),
+		{Venue: "okx", AccountID: "main", Asset: "BTC",
+			AssetQty: btcQty, LiabilityQty: RatMust("0"), PriceUSD: btcPx,
+			SourceType: SrcVenueAPI, ScopeState: ScopeActive,
+			ValuationModel: ValSpotMark, Confidence: ConfHigh, NetRole: NetStandalone},
+	}
+	units := RatMust("12354.2889")
+	a, err := Assemble(req("12354.2889", legs))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	wantNet := new(big.Rat).Add(RatMust("10239.53"), RatMust("1038.58"))
+	wantNet.Add(wantNet, RatMul(btcQty, btcPx))
+	if a.TotalNetAssetsUSD.Cmp(wantNet) != 0 {
+		t.Fatalf("net=%s want %s", RatDecimal(a.TotalNetAssetsUSD, 8), RatDecimal(wantNet, 8))
+	}
+	expNPU, _ := RatQuo(wantNet, units)
+	if a.NavPerUnit.Cmp(expNPU) != 0 {
+		t.Fatal("nav_per_unit 非精确商——float 病灶复发")
+	}
+	// 净=份额额构造案：npu 应=1（验收④ epoch 回放等价面）
+	parity, err := Assemble(StrikeRequest{
+		NavDate: testTS, StrikeTS: testTS, UnitsOutstanding: units,
+		EnumerationBasis: EnumVenueDirect,
+		Legs:             []InputLeg{leg("okx", "m", "USDT", "12354.2889", "0", "1", ScopeActive)},
+	})
+	if err != nil {
+		t.Fatalf("Assemble parity: %v", err)
+	}
+	if parity.NavPerUnit.Cmp(big.NewRat(1, 1)) != 0 {
+		t.Fatalf("epoch parity npu=%s want 1", RatDecimal(parity.NavPerUnit, 8))
+	}
+}

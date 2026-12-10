@@ -1,0 +1,19 @@
+package perfnav
+
+import (
+	"testing"
+
+	"o/internal/platform/testutil"
+	"o/internal/store/pgstore"
+)
+
+func TestMain(m *testing.M) {
+	testutil.ShareMain(m, testutil.ShareSpec{
+		Domains: []string{"fin"},
+		Migrate: pgstore.Migrate,
+		Reset:   []string{"fin_perf_nav_input", "fin_perf_nav_attribution"},
+		// epoch 种子表走 SeedRestore——基线行保、测试行清（strike/flow
+		// 有迁移种子子行，禁 Reset 全清）。
+		SeedRestore: []string{"fin_perf_nav_strike", "fin_perf_nav_flow"},
+	})
+}
