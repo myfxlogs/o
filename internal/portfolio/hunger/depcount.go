@@ -1,5 +1,7 @@
 // depcount.go —— depblind 对窗内行数对账件（depblind.go 行数棘轮拆分径
-// O-46378：depPair 族→产者/消费者窗内行数 SQL 映射独立成件，判据语义零动）。
+// O-46378：depPair 族→产者/消费者窗内行数 SQL 映射独立成件，判据语义零动；
+// O-99740 signal 族消费侧加活性脉搏臂——SG eval 谓词镜像行数零≠消费者死，
+// md_eval_pulse 窗内新鲜=消费在册 consN=-2 哨兵）。
 package hunger
 
 import (
@@ -25,6 +27,29 @@ func (s *Sensor) depCounts(ctx context.Context, p depPair) (prodN, consN int, er
 			WHERE template=$1 AND ts>now()-make_interval(days=>$2)`,
 			p.consumer, depblindSignalDays).Scan(&consN); err != nil {
 			return 0, 0, fmt.Errorf("消费者评估行数读败: %w", err)
+		}
+		if consN == 0 {
+			// O-99740 消费侧活性脉搏臂：SG fin_opp_eval=evalFreshArms 四臂
+			// 谓词镜像（提案引用/在册策略/binance_exec_direct）非全量账，
+			// evalgate 指纹闸判词未迁不产新版——行数零≠消费者死（xvenue-
+			// carry 全 rejected 判词结构性永不到 SG 实证：OCI 正本 2.8万
+			// 行/7d 活跃、esc:100371 四对齐误报）。md_eval_pulse=T-0485
+			// 钦定 eval 活性判据面（fin_0148「镜像行数不再作 eval 活性判据」
+			// canon——族沉默探针同判据）：last_eval_ts=md 正本 eval max(ts)、
+			// last_scan_ts=fin_0308 臂扫描心跳（指纹闸插入冻结臂照活）——
+			// 双戳窗内新鲜=消费在册返 -2 哨兵（非行数非缺席——盲判
+			// consN==0 不触，留账行面不渲染）。脉搏缺席/陈旧=照判盲
+			// （活性无实证不虚构豁免）。
+			var pulse bool
+			if err = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM md_eval_pulse
+				WHERE template=$1
+				AND GREATEST(last_eval_ts,last_scan_ts)>now()-make_interval(days=>$2))`,
+				p.consumer, depblindSignalDays).Scan(&pulse); err != nil {
+				return 0, 0, fmt.Errorf("消费者活性脉搏读败: %w", err)
+			}
+			if pulse {
+				consN = -2
+			}
 		}
 	case "leg":
 		if err = s.pool.QueryRow(ctx, `SELECT count(*) FROM md_ticks

@@ -1161,3 +1161,62 @@ func TestDepCountsScanRecvFresh(t *testing.T) {
 		t.Fatalf("recv 陈应计 0: prod=%d err=%v", prodN, err)
 	}
 }
+
+// O-99740：signal 族消费侧活性脉搏臂——SG fin_opp_eval=evalFreshArms
+// 谓词镜像非全量账（rejected-only 族结构性恒零，T-0485 canon「镜像行
+// 数不再作 eval 活性判据」），md_eval_pulse 窗内新鲜=消费在册
+// consN=-2 哨兵不判盲；脉搏缺席/陈旧=照判盲（活性无实证不虚构豁免）。
+// esc:100371 四对齐误报实证：xvenue-carry OCI 正本 2.8万行/7d 活跃
+// 而 SG 镜像恒零——产者活消费者零视野系观测域错位非评估链死。
+func TestDepCountsSignalPulseArm(t *testing.T) {
+	s, pool := depFixture(t)
+	ctx := context.Background()
+	p := depPair{sig: "signal:pulse_k→pulse-t", family: "signal",
+		producer: "pulse_k", consumer: "pulse-t"}
+	seedSignal(t, pool, "pulse_k", "PULSE-KEY", 0)
+
+	// ①eval 行零+脉搏窗内鲜→consN=-2 哨兵（消费在册非行数）。
+	seedPulseAt(t, pool, "pulse-t", 0)
+	prodN, consN, err := s.depCounts(ctx, p)
+	if err != nil || prodN != 1 || consN != -2 {
+		t.Fatalf("脉搏鲜应 consN=-2: prod=%d cons=%d err=%v", prodN, consN, err)
+	}
+	// probeDep 端到端：不判盲零失明零升件。
+	if err := s.probeDep(ctx, p); err != nil {
+		t.Fatalf("probeDep: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE event IN ('依赖对失明','升件') AND note LIKE '%pulse_k%'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("脉搏鲜对误报: n=%d err=%v", n, err)
+	}
+
+	// ②脉搏陈 >7d（臂真死）→consN=0 照判盲——失明行+升件行各一。
+	if _, err := pool.Exec(ctx, `UPDATE md_eval_pulse
+		SET last_eval_ts=now()-interval '8 days',last_scan_ts=now()-interval '8 days'
+		WHERE template='pulse-t'`); err != nil {
+		t.Fatal(err)
+	}
+	prodN, consN, err = s.depCounts(ctx, p)
+	if err != nil || prodN != 1 || consN != 0 {
+		t.Fatalf("脉搏陈应 consN=0: prod=%d cons=%d err=%v", prodN, consN, err)
+	}
+	if err := s.probeDep(ctx, p); err != nil {
+		t.Fatalf("probeDep 陈脉搏: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE event='依赖对失明' AND note LIKE '%key=signal:pulse_k→pulse-t %'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("脉搏陈失明行缺: n=%d err=%v", n, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE event IN ('升件','候票','观测') AND esc_scope='signal:pulse_k→pulse-t'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("脉搏陈升件行缺: n=%d err=%v", n, err)
+	}
+
+	// ③eval 行在窗（consN>0）→脉搏臂不触——行数原义不动。
+	seedEvalAt(t, pool, "pulse-t", 0)
+	_, consN, err = s.depCounts(ctx, p)
+	if err != nil || consN != 1 {
+		t.Fatalf("eval 行在窗应 consN=1: cons=%d err=%v", consN, err)
+	}
+}
