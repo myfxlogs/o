@@ -145,3 +145,33 @@ func TestOpenAttributionDegrades(t *testing.T) {
 		t.Fatal("kv 顶层须 open 壳")
 	}
 }
+
+// O-99830 决策时点证据快照并入锚：空/坏 JSON 不并入不阻；合法快照落
+// reason_kv.decision_evidence 兄弟键（open 壳不动）。
+func TestWithDecisionEvidence(t *testing.T) {
+	akv := map[string]any{"open": map[string]any{"code": "dir_perp_mom"}}
+	// 空快照=旧径零变化。
+	WithDecisionEvidence(akv, nil)
+	WithDecisionEvidence(akv, []byte(""))
+	if _, has := akv["decision_evidence"]; has {
+		t.Fatal("空快照不得产 decision_evidence 键")
+	}
+	// 坏 JSON 不并入不阻。
+	WithDecisionEvidence(akv, []byte("{bad"))
+	if _, has := akv["decision_evidence"]; has {
+		t.Fatal("坏 JSON 快照不得并入")
+	}
+	// 合法快照并入兄弟键。
+	snap := []byte(`{"eval":{"verdict":"proposed"},"proposal":{"state":"fin_armed"}}`)
+	WithDecisionEvidence(akv, snap)
+	de, ok := akv["decision_evidence"].(map[string]any)
+	if !ok {
+		t.Fatalf("decision_evidence 须 map 形: %T", akv["decision_evidence"])
+	}
+	if de["proposal"].(map[string]any)["state"] != "fin_armed" {
+		t.Fatalf("快照内容丢失: %+v", de)
+	}
+	if akv["open"].(map[string]any)["code"] != "dir_perp_mom" {
+		t.Fatal("open 壳被快照并入改写")
+	}
+}

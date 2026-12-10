@@ -57,6 +57,9 @@ type Spec struct {
 	// 产品须传 BTC 额非 USD 值；空=旧径：USD 稳定币锁仓币取 NotionalUSD，
 	// crypto 锁仓币按产品快照 spot 折算 USD/spot 截 8dp）。
 	NotionalSz string
+	// O-99830 决策时点证据快照透传（lifecycle decidev 组装）——落
+	// fin_position.reason_kv.decision_evidence；空=未组不并入。
+	EvidenceSnap json.RawMessage
 }
 
 // Deps 开仓依赖面（pool=台账/gate=风控闸——产线装配同位注入）。
@@ -234,6 +237,7 @@ func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
 	if aerr != nil {
 		log.Printf("WARN [dcdexec] 仓归因装配读败（降级 unattributed）: %v", aerr)
 	}
+	posreason.WithDecisionEvidence(akv, spec.EvidenceSnap) // O-99830
 	akvb, _ := json.Marshal(akv)
 	if err := tx.QueryRow(ctx, `INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,opened_at,reason_code,reason_kv)
 		VALUES($1,$2,$3,$4,now(),$5,$6::jsonb) RETURNING id`,

@@ -131,6 +131,7 @@ func (r *Runner) Execute(ctx context.Context, in Intent) (int64, error) {
 		if aerr != nil {
 			log.Printf("WARN [execution] 仓归因装配读败（降级 unattributed）: %v", aerr)
 		}
+		posreason.WithDecisionEvidence(akv, in.EvidenceSnap) // O-99830
 		akvb, _ := json.Marshal(akv)
 		if err := r.pool.QueryRow(ctx, `INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,reason_code,reason_kv)
 			VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING id`,

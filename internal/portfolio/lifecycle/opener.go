@@ -7,6 +7,7 @@ package lifecycle
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"time"
@@ -22,6 +23,9 @@ type OpenSpec struct {
 	Direction   string
 	NotionalUSD float64
 	Template    string // 模板族（T-0160：dcd_call 走 DCD 执行面非双腿原子径）
+	// O-99830 决策时点证据快照（decidev.go 组装）——透传执行面落
+	// fin_position.reason_kv.decision_evidence；空=未组（演习/旧径）。
+	EvidenceSnap json.RawMessage
 }
 
 // Opener 开仓执行缝（未接线=nil fail-closed 不开——禁无闸直开）。
@@ -156,6 +160,10 @@ func (r *Runner) openLive(ctx context.Context) {
 			log.Printf("[lifecycle] 策略 %d %s live 开仓闸拦：形态闸——%s（滞留 live 待判据面自解/业主处置）", c.spec.StrategyRef, c.spec.InstID, why)
 			continue // #26436 判例#1：leveraged/funded 未过保证金面审——越本金线已由闸内升件记案
 		}
+		// O-99830：live 径亦落决策时点快照（晋升后直开无 entryCondition
+		// 判词——判词位如实载 live 径语义）。
+		c.spec.EvidenceSnap = r.decisionEvidence(ctx, c.spec,
+			"live径（晋升后直开——无entryCondition判词）")
 		eid, err := r.op.Open(ctx, c.spec)
 		if err != nil {
 			// T-0147 拦截前周期重试闸（防御纵深第二层）：开仓败命中黑名单

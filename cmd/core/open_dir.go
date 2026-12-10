@@ -60,7 +60,7 @@ func (h hedgeOpener) dirOpen(ctx context.Context, spec lifecycle.OpenSpec) (int6
 	}
 	eid, xerr := h.r.ExecuteDir(ctx, execution.Intent{DecisionID: dec.DecisionID,
 		StrategyRef: spec.StrategyRef, InstID: spec.InstID, NotionalUSD: notional,
-		Legs: [2]execution.Leg{leg}})
+		Legs: [2]execution.Leg{leg}, EvidenceSnap: spec.EvidenceSnap})
 	if okxexec.TerminalInstErr(xerr) {
 		if herr := h.untradeable(ctx, spec, xerr); herr != nil {
 			return eid, fmt.Errorf("终局处置败（须人查）: %w", herr)

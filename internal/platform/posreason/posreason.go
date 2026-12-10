@@ -10,6 +10,7 @@ package posreason
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -94,6 +95,21 @@ func OpenAttribution(ctx context.Context, q Querier, strategyRef, decisionID int
 	}
 	open["code"] = code
 	return code, map[string]any{"open": open}, nil
+}
+
+// WithDecisionEvidence O-99830 决策时点证据快照并入仓归因载荷——
+// reason_kv.decision_evidence=<快照 map>（lifecycle decidev 组装经
+// OpenSpec/Intent/dcdexec.Spec 透传）。快照空/坏 JSON=不并入不阻
+// （归因面不阻律——决策证据缺=仓照开，同 OpenAttribution 律）。
+func WithDecisionEvidence(akv map[string]any, snap json.RawMessage) {
+	if len(snap) == 0 {
+		return
+	}
+	var m map[string]any
+	if json.Unmarshal(snap, &m) != nil || m == nil {
+		return
+	}
+	akv["decision_evidence"] = m
 }
 
 // CloseKV 平仓归因载荷 {"close":{...}}——判据码+原始 trigger_kind+

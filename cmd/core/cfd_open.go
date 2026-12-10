@@ -133,7 +133,8 @@ func (h hedgeOpener) cfdOpen(ctx context.Context, spec lifecycle.OpenSpec) (int6
 	eid, xerr := h.r.ExecuteDir(ctx, execution.Intent{DecisionID: dec.DecisionID,
 		StrategyRef: spec.StrategyRef, InstID: spec.InstID, NotionalUSD: notional,
 		Legs: [2]execution.Leg{{Venue: cfdVenue, InstID: spec.InstID, Side: side,
-			Sz: strconv.FormatFloat(sz, 'f', -1, 64), Notional: notional, CtVal: drow.CtVal}}})
+			Sz: strconv.FormatFloat(sz, 'f', -1, 64), Notional: notional, CtVal: drow.CtVal}},
+		EvidenceSnap: spec.EvidenceSnap})
 	if mtexec.TerminalInstErr(xerr) {
 		if herr := h.untradeable(ctx, spec, xerr); herr != nil {
 			return eid, fmt.Errorf("终局处置败（须人查）: %w", herr)

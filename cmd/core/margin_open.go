@@ -231,6 +231,7 @@ func (h hedgeOpener) marginBookOpen(ctx context.Context, spec lifecycle.OpenSpec
 	if aerr != nil {
 		log.Printf("WARN [margin] 仓归因装配读败（降级 unattributed）: %v", aerr)
 	}
+	posreason.WithDecisionEvidence(akv, spec.EvidenceSnap) // O-99830
 	akvb, _ := json.Marshal(akv)
 	var execID int64
 	if err := tx.QueryRow(ctx, `INSERT INTO fin_execution(strategy_ref,decision_id,inst_id,notional_usd,state,reason_code,reason_kv)

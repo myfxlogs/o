@@ -214,7 +214,8 @@ func (h hedgeOpener) xvenueOpen(ctx context.Context, spec lifecycle.OpenSpec) (i
 		return 0, cerr(fmt.Errorf("闸拒: %s", dec.Reason))
 	}
 	eid, xerr := h.r.Execute(ctx, execution.Intent{DecisionID: dec.DecisionID,
-		StrategyRef: spec.StrategyRef, InstID: spec.InstID, NotionalUSD: notional, Legs: legs})
+		StrategyRef: spec.StrategyRef, InstID: spec.InstID, NotionalUSD: notional, Legs: legs,
+		EvidenceSnap: spec.EvidenceSnap})
 	return eid, cerr(xerr)
 }
 

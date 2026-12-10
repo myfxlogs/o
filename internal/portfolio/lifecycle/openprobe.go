@@ -101,10 +101,11 @@ func (r *Runner) openProbe(ctx context.Context) {
 		}
 		// 进入条件判词——armed≠open：信号续存才开仓（族判词同源
 		// entryCondition——dir 族=最新 eval 仍 proposed∧72h 内）。
-		if ok, why := r.entryCondition(ctx, c.spec.InstID, c.spec.Template,
-			c.spec.Direction, c.refAPR); !ok {
+		entryOK, entryWhy := r.entryCondition(ctx, c.spec.InstID, c.spec.Template,
+			c.spec.Direction, c.refAPR)
+		if !entryOK {
 			r.rej.Inc("entry_cond_defer")
-			log.Printf("[lifecycle] probe #%d %s 开仓延评：%s", c.spec.StrategyRef, c.spec.InstID, why)
+			log.Printf("[lifecycle] probe #%d %s 开仓延评：%s", c.spec.StrategyRef, c.spec.InstID, entryWhy)
 			continue
 		}
 		// O-79253：funding_flip 适用族三口同读——若收租命题族经 probe 径
@@ -167,6 +168,8 @@ func (r *Runner) openProbe(ctx context.Context) {
 			log.Printf("[lifecycle] probe 策略 %d %s 开仓闸拦：形态闸——%s", c.spec.StrategyRef, c.spec.InstID, why)
 			continue
 		}
+		// O-99830：决策时点证据快照随仓落账（entryCondition 判词原词入快照）。
+		c.spec.EvidenceSnap = r.decisionEvidence(ctx, c.spec, entryWhy)
 		eid, err := r.op.Open(ctx, c.spec)
 		if err != nil {
 			var banned int

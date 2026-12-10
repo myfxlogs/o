@@ -7,6 +7,7 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -74,6 +75,9 @@ type Intent struct {
 	NotionalUSD float64
 	Legs        [2]Leg
 	Reason      string // O-70600R：close=平仓事由原词（guard trig.kind 透传）；open 空=信号族码走 OpenAttribution
+	// O-99830 决策时点证据快照（lifecycle decidev 组装透传）——open 径
+	// 落 fin_position.reason_kv.decision_evidence；空=未组不并入。
+	EvidenceSnap json.RawMessage
 }
 
 // Runner 执事岗。

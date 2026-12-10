@@ -40,6 +40,10 @@ type hedgeOpener struct {
 // Open live 策略开仓：双帽取小→闸→腿构→原子执行。任一环败=err 上抛
 // （lifecycle 计数续试——ev_strategy 事件驱非热环）。
 func (h hedgeOpener) Open(ctx context.Context, spec lifecycle.OpenSpec) (int64, error) {
+	// O-99830 下单前重验：probe 策略提案活性+信号年龄末检（exec_reverify.go）。
+	if err := h.preExecReverify(ctx, spec); err != nil {
+		return 0, err
+	}
 	switch spec.Template {
 	case "dcd_call", "dcd_put", "vol_sell_single_call":
 		// T-0160 DCD 产品单腿执行；T-0215 vol_sell_single_call 同型。
@@ -121,7 +125,8 @@ func (h hedgeOpener) Open(ctx context.Context, spec lifecycle.OpenSpec) (int64, 
 		return 0, fmt.Errorf("腿构: %w", lerr)
 	}
 	eid, xerr := h.r.Execute(ctx, execution.Intent{DecisionID: dec.DecisionID,
-		StrategyRef: spec.StrategyRef, InstID: spec.InstID, NotionalUSD: notional, Legs: legs})
+		StrategyRef: spec.StrategyRef, InstID: spec.InstID, NotionalUSD: notional, Legs: legs,
+		EvidenceSnap: spec.EvidenceSnap})
 	// T-0142 终局分类：instrument 终局拒（51001/51003 族）=venue 拒语终局事实
 	// ——黑名单入册+策略退（retired,venue_untradeable）+同 inst armed 提案退。
 	// 策略退后 openLive 查询（state='live'）不再选中=续试风暴根除（禁事件续试）。
@@ -202,5 +207,6 @@ func (h hedgeOpener) loadMeta(ctx context.Context, iid string) (execution.InstMe
 func (h hedgeOpener) dcdOpen(ctx context.Context, spec lifecycle.OpenSpec) (int64, error) {
 	return dcdexec.Open(ctx, dcdexec.Deps{Pool: h.pool, Gate: h.gate, Redeem: h.redeem}, h.dcdCli(),
 		dcdexec.Spec{StrategyRef: spec.StrategyRef, Venue: spec.Venue, InstID: spec.InstID,
-			Direction: spec.Direction, Template: spec.Template, NotionalUSD: spec.NotionalUSD})
+			Direction: spec.Direction, Template: spec.Template, NotionalUSD: spec.NotionalUSD,
+			EvidenceSnap: spec.EvidenceSnap})
 }

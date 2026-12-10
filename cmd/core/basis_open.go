@@ -71,7 +71,8 @@ func (h hedgeOpener) basisOpen(ctx context.Context, spec lifecycle.OpenSpec) (in
 		return 0, fmt.Errorf("腿构: %w", lerr)
 	}
 	eid, xerr := h.r.Execute(ctx, execution.Intent{DecisionID: dec.DecisionID,
-		StrategyRef: spec.StrategyRef, InstID: spec.InstID, NotionalUSD: notional, Legs: legs})
+		StrategyRef: spec.StrategyRef, InstID: spec.InstID, NotionalUSD: notional, Legs: legs,
+		EvidenceSnap: spec.EvidenceSnap})
 	if okxexec.TerminalInstErr(xerr) {
 		if herr := h.untradeable(ctx, spec, xerr); herr != nil {
 			return eid, fmt.Errorf("终局处置败（须人查）: %w", herr)
