@@ -33,4 +33,5 @@ func (c coreService) metricBeats(ctx context.Context, deadSince map[string]time.
 	c.ladderExecBeat(ctx)               // 规模阶梯 active（O-70510 C2——七档状态机→ladder.cap 写径;active 闸=c2.active 缺省 shadow-validate 对照拍）
 	c.instcensusEscCheck(ctx)           // venue 新品普查（O-60810——instrument集×名册对拍升件;feed_esc棘轮线满迁本群,同拍同序）
 	c.scopeAuditBeat(ctx, deadSince)    // 资本范围 SSOT 错标对拍（O-99980——fin_account/roster×fin_capital_scope 三册交叉升件）
+	c.perfnavStrikeBeat(ctx)            // performance NAV strike（O-100003——UTC00:00 official 窗+intraday shadow 4h 拍；读件缺席整让位）
 }

@@ -38,6 +38,16 @@ func numStr(r *big.Rat) *string {
 	return &s
 }
 
+// numStrZero NOT NULL 数量列写径——nil 语义=0（无负债腿
+// LiabilityQty=nil≠NULL 列违例；asset/liability qty 列
+// schema NOT NULL DEFAULT 0，写径显式落 0 不留 NULL）。
+func numStrZero(r *big.Rat) *string {
+	if r == nil {
+		return numStr(big.NewRat(0, 1))
+	}
+	return numStr(r)
+}
+
 // capitalClassStr CapitalClass→列值——空=deployable 缺省（DB CHECK
 // 闭集三值，空串会违例——归一在写径）。
 func capitalClassStr(c CapitalClass) string {
@@ -45,6 +55,15 @@ func capitalClassStr(c CapitalClass) string {
 		return string(CapDeployable)
 	}
 	return string(c)
+}
+
+// netRoleStr NetRole→列值——空=standalone 缺省（DB CHECK 闭集
+// 三值同 capitalClassStr 律——collector 腿零值不炸 CHECK）。
+func netRoleStr(r NetRole) string {
+	if r == "" {
+		return string(NetStandalone)
+	}
+	return string(r)
 }
 
 // scopeDeployableStr bool→快照串——hash 面三态无必要（bool 二值
@@ -219,13 +238,13 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 			 post_epoch_flow, recon_note, shadow_base_proven, earn_recon, evidence_ref)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
 			nd, l.Venue, l.AccountID, l.Asset,
-			numStr(l.AssetQty), numStr(l.LiabilityQty), numStr(l.PriceUSD),
+			numStrZero(l.AssetQty), numStrZero(l.LiabilityQty), numStr(l.PriceUSD),
 			numStr(RatMul(l.AssetQty, l.PriceUSD)),
 			numStr(RatMul(l.LiabilityQty, l.PriceUSD)),
 			string(l.SourceType), srcTS, l.PreEpochExists,
 			string(l.ScopeState),
 			string(l.ValuationModel), string(l.Confidence),
-			l.NetGroup, string(l.NetRole), l.LegKey, cl.Counted,
+			l.NetGroup, netRoleStr(l.NetRole), l.LegKey, cl.Counted,
 			capitalClassStr(l.CapitalClass), l.ScopeDeployable,
 			l.PriceSource, l.PostEpochFlow, l.ReconNote, l.ShadowBaseProven,
 			earReconJSON(l.EarnRecon), l.EvidenceRef); err != nil {
