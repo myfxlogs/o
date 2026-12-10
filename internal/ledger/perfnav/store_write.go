@@ -64,8 +64,8 @@ func WriteAttribution(ctx context.Context, pool *pgxpool.Pool, a *Attribution) e
 	_, err := pool.Exec(ctx, `INSERT INTO fin_perf_nav_attribution
 		(nav_date, dim_type, dim_key, wealth_pnl, price_effect_estimate,
 		 quantity_flow_effect, realized_income, fees, funding,
-		 unattributed_residual, owner_intervention)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		 unattributed_residual, owner_intervention, scope_transfer)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 		ON CONFLICT (nav_date, dim_type, dim_key) DO UPDATE SET
 		 wealth_pnl=EXCLUDED.wealth_pnl,
 		 price_effect_estimate=EXCLUDED.price_effect_estimate,
@@ -73,11 +73,13 @@ func WriteAttribution(ctx context.Context, pool *pgxpool.Pool, a *Attribution) e
 		 realized_income=EXCLUDED.realized_income, fees=EXCLUDED.fees,
 		 funding=EXCLUDED.funding,
 		 unattributed_residual=EXCLUDED.unattributed_residual,
-		 owner_intervention=EXCLUDED.owner_intervention`,
+		 owner_intervention=EXCLUDED.owner_intervention,
+		 scope_transfer=EXCLUDED.scope_transfer`,
 		nd, string(a.DimType), a.DimKey, numStr(a.WealthPnL),
 		numStr(a.PriceEffect), numStr(a.QuantityFlowEffect),
 		numStr(a.RealizedIncome), numStr(a.Fees), numStr(a.Funding),
-		numStr(a.UnattributedResidual), numStr(a.OwnerIntervention))
+		numStr(a.UnattributedResidual), numStr(a.OwnerIntervention),
+		numStr(a.ScopeTransfer))
 	if err != nil {
 		return fmt.Errorf("perfnav: attribution: %w", err)
 	}
