@@ -83,6 +83,18 @@ func TestEvidenceClassRegistry(t *testing.T) {
 			t.Fatalf("执行族 %s 未入族属册（新族须钦定轨别）", tmpl)
 		}
 	}
+	// O-99730 实收分量册对拍：carry 轨全模板必登记实收口径——
+	// 族属=carry 而实收口径缺=闸面永拦病灶的反向保险（新族入册
+	// 漏登分量册时此锚先红）。
+	for tmpl, cls := range want {
+		if cls != "carry" {
+			continue
+		}
+		spec, ok := execfam.CarryIncomeSpecOf(tmpl)
+		if !ok || (len(spec.Legs) == 0 && len(spec.Pos) == 0) {
+			t.Fatalf("carry 族 %s 未登记实收口径（carryLiveGate fail-closed 永拦）", tmpl)
+		}
+	}
 }
 
 // 案②：paper→probe 收租轨——LB 必败序列（±0.5/-0.4 摆动 sd 巨→
@@ -144,12 +156,12 @@ func TestCarryLiveGateEvidence(t *testing.T) {
 	pid := seedCarryPos(t, ctx, r, sid, "CT2-USDT-SWAP")
 	// ①3 笔实收<4=样本不足拦。
 	seedCarryCash(t, ctx, r, pid, "funding_settle", 0.01, 0.01, 0.01)
-	if ok, why := r.carryLiveGate(ctx, sid, 50); ok || !strings.Contains(why, "样本不足") {
+	if ok, why := r.carryLiveGate(ctx, sid, "funding-hedge", 50); ok || !strings.Contains(why, "样本不足") {
 		t.Fatalf("3笔实收应拦样本不足: ok=%v why=%s", ok, why)
 	}
 	// ②补第4笔全正=放行（Σ>0+正占比1.0+费率0≤界）。
 	seedCarryCash(t, ctx, r, pid, "funding_settle", 0.01)
-	if ok, why := r.carryLiveGate(ctx, sid, 50); !ok {
+	if ok, why := r.carryLiveGate(ctx, sid, "funding-hedge", 50); !ok {
 		t.Fatalf("4笔正实收应放行: %s", why)
 	}
 	// ③净捕获不稳：另策略 4 笔 3 负 1 正=正占比0.25<0.5 拦。
@@ -160,12 +172,12 @@ func TestCarryLiveGateEvidence(t *testing.T) {
 	}
 	pid2 := seedCarryPos(t, ctx, r, sid2, "CT3-USDT-SWAP")
 	seedCarryCash(t, ctx, r, pid2, "funding_settle", -0.02, -0.02, -0.02, 0.01)
-	if ok, why := r.carryLiveGate(ctx, sid2, 50); ok || !strings.Contains(why, "净捕获不稳") {
+	if ok, why := r.carryLiveGate(ctx, sid2, "funding-hedge", 50); ok || !strings.Contains(why, "净捕获不稳") {
 		t.Fatalf("负占比实收应拦净捕获不稳: ok=%v why=%s", ok, why)
 	}
 	// ④费用越界：sid 实收仍正但 fee=|−1.5|/50=0.03>0.02 拦。
 	seedCarryCash(t, ctx, r, pid, "fee", -1.5)
-	if ok, why := r.carryLiveGate(ctx, sid, 50); ok || !strings.Contains(why, "执行成本越界") {
+	if ok, why := r.carryLiveGate(ctx, sid, "funding-hedge", 50); ok || !strings.Contains(why, "执行成本越界") {
 		t.Fatalf("费用越界应拦: ok=%v why=%s", ok, why)
 	}
 }
@@ -205,6 +217,124 @@ func TestCarryProbeToLive(t *testing.T) {
 	}
 	if !strings.Contains(reason, "收租轨") {
 		t.Fatalf("迁移留痕应携分轨判词: %q", reason)
+	}
+}
+
+// seedCarryPosState 仓态参版（O-99730 Pos 净额径——收敛终值族只认
+// state='closed' 平仓仓产样本）。
+func seedCarryPosState(t *testing.T, ctx context.Context, r *Runner, sid int64, inst, state string) int64 {
+	t.Helper()
+	var eid int64
+	if err := r.pool.QueryRow(ctx,
+		`INSERT INTO fin_execution(strategy_ref,inst_id,notional_usd,state)
+		 VALUES($1,$2,50,'open') RETURNING id`, sid, inst).Scan(&eid); err != nil {
+		t.Fatal(err)
+	}
+	var pid int64
+	if err := r.pool.QueryRow(ctx,
+		`INSERT INTO fin_position(execution_id,strategy_ref,inst_id,notional_usd,state,closed_at)
+		 VALUES($1,$2,$3,50,$4,CASE WHEN $4='closed' THEN now() END) RETURNING id`,
+		eid, sid, inst, state).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+// seedCarryCashCCY 币种参版（O-99730——DCD 息腿原生币折算案需 BTC/ETH
+// 腿形；USDT 正本径仍走 seedCarryCash）。
+func seedCarryCashCCY(t *testing.T, ctx context.Context, r *Runner, pid int64, kind, ccy string, amts ...float64) {
+	t.Helper()
+	for _, a := range amts {
+		if _, err := r.pool.Exec(ctx,
+			`INSERT INTO fin_cashflow(kind,venue,ccy,amount,position_ref,source_ref,source_table,occurred_at)
+			 VALUES($1,'okx',$2,$3,$4,$4,'fin_position',now())`,
+			kind, ccy, a, pid); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// 案⑥（O-99730）：carryLiveGate 族感知实收分量——DCD 族 interest 息腿
+// /价差族 trade_pnl 收敛终值按族取分量；跨族 kind 隔离（funding_settle
+// 不充 DCD 实收=考题不错配）+原生币折算+册缺族 fail-closed。
+func TestCarryLiveGateFamilyKinds(t *testing.T) {
+	ctx, pool, cfg := setup(t)
+	r := NewRunner(pool, cfg)
+	// BTC-USDT 现价锚（原生币折算腿——md_ticks venue<>'sim' 径同 dcd_paper）。
+	if _, err := pool.Exec(ctx, `INSERT INTO md_ticks(ts,inst_id,last,bid,ask)
+		VALUES(now(),'BTC-USDT',50000,49900,50100)`); err != nil {
+		t.Fatal(err)
+	}
+	// ①dcd_call：4×USDT interest 息腿=放行（DCD settle yieldSz 拆分腿形）。
+	var did int64
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,direction,venue,entered_at)
+		VALUES('BTC-USDT-261220-100000-C','dcd_call','probe',50,'long_call','okx',now()) RETURNING id`).Scan(&did); err != nil {
+		t.Fatal(err)
+	}
+	dpid := seedCarryPos(t, ctx, r, did, "BTC-USDT-261220-100000-C")
+	seedCarryCashCCY(t, ctx, r, dpid, "interest", "USDT", 0.5, 0.5, 0.5, 0.5)
+	if ok, why := r.carryLiveGate(ctx, did, "dcd_call", 50); !ok {
+		t.Fatalf("dcd_call USDT息腿4笔应放行: %s", why)
+	}
+	// ②dcd_put：BTC 原生币息腿×现价折算=放行（settleCcy=标的本位实证径）。
+	var pid2 int64
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,direction,venue,entered_at)
+		VALUES('BTC-USDT-261220-95000-P','dcd_put','probe',50,'long_put','okx',now()) RETURNING id`).Scan(&pid2); err != nil {
+		t.Fatal(err)
+	}
+	dpid2 := seedCarryPos(t, ctx, r, pid2, "BTC-USDT-261220-95000-P")
+	// 0.001 BTC/腿×50000=50USD/腿——本金腿 dcd_in 不入册只喂 interest。
+	seedCarryCashCCY(t, ctx, r, dpid2, "interest", "BTC", 0.001, 0.001, 0.001, 0.001)
+	seedCarryCashCCY(t, ctx, r, dpid2, "dcd_in", "BTC", 0.0007, 0.0007, 0.0007, 0.0007)
+	if ok, why := r.carryLiveGate(ctx, pid2, "dcd_put", 50); !ok {
+		t.Fatalf("dcd_put BTC息腿折算应放行（dcd_in本金腿不入册）: %s", why)
+	}
+	// ③跨族隔离：dcd_call 名下只有 funding_settle 腿=样本不足拦
+	// （资金费不充 DCD 息腿——族属错配防虚构覆盖）。
+	var sid3 int64
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,direction,venue,entered_at)
+		VALUES('BTC-USDT-261220-105000-C','dcd_call','probe',50,'long_call','okx',now()) RETURNING id`).Scan(&sid3); err != nil {
+		t.Fatal(err)
+	}
+	dpid3 := seedCarryPos(t, ctx, r, sid3, "BTC-USDT-261220-105000-C")
+	seedCarryCashCCY(t, ctx, r, dpid3, "funding_settle", "USDT", 0.5, 0.5, 0.5, 0.5)
+	if ok, why := r.carryLiveGate(ctx, sid3, "dcd_call", 50); ok || !strings.Contains(why, "样本不足") {
+		t.Fatalf("dcd_call 仅funding_settle应拦样本不足（kind隔离）: ok=%v why=%s", ok, why)
+	}
+	// ④quarter_basis_long：Pos 仓净额径——4 平仓仓各净额+3.5
+	// （spot_buy -50 本金+spot_sell +52 对敲+trade_pnl +1.5 期货实现
+	// =收敛租金全谱）=放行；持仓中仓不产样本（本金未对敲不冒充实收）。
+	var bid int64
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,direction,venue,entered_at)
+		VALUES('BTC-USD-270326','quarter_basis_long','probe',50,'long_basis','okx',now()) RETURNING id`).Scan(&bid); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		bpid := seedCarryPosState(t, ctx, r, bid, "BTC-USD-270326", "closed")
+		seedCarryCashCCY(t, ctx, r, bpid, "spot_buy", "USDT", -50)
+		seedCarryCashCCY(t, ctx, r, bpid, "spot_sell", "USDT", 52)
+		seedCarryCashCCY(t, ctx, r, bpid, "trade_pnl", "USDT", 1.5)
+	}
+	// 持仓中仓带腿不产样本——加一 open 仓净额腿仍样本数=4 不膨胀。
+	openPID := seedCarryPosState(t, ctx, r, bid, "BTC-USD-270326", "open")
+	seedCarryCashCCY(t, ctx, r, openPID, "spot_buy", "USDT", -50)
+	if ok, why := r.carryLiveGate(ctx, bid, "quarter_basis_long", 50); !ok {
+		t.Fatalf("quarter_basis_long 4平仓仓净额应放行（open仓不产样本）: %s", why)
+	}
+	// ⑤册缺族 fail-closed：非册模板直喂=「实收口径未登记」拦不虚构。
+	if ok, why := r.carryLiveGate(ctx, bid, "no-such-fam", 50); ok || !strings.Contains(why, "口径未登记") {
+		t.Fatalf("册缺模板应拦口径未登记: ok=%v why=%s", ok, why)
+	}
+	// ⑥折算价缺 fail-closed：原生币腿无 md_ticks 价=拦不虚构等值。
+	var eid int64
+	if err := pool.QueryRow(ctx, `INSERT INTO fin_strategy(inst_id,template_ref,state,notional_usd,direction,venue,entered_at)
+		VALUES('ETH-USDT-261220-3000-C','dcd_call','probe',50,'long_call','okx',now()) RETURNING id`).Scan(&eid); err != nil {
+		t.Fatal(err)
+	}
+	epid := seedCarryPos(t, ctx, r, eid, "ETH-USDT-261220-3000-C")
+	seedCarryCashCCY(t, ctx, r, epid, "interest", "ETH", 0.01, 0.01, 0.01, 0.01)
+	if ok, why := r.carryLiveGate(ctx, eid, "dcd_call", 50); ok || !strings.Contains(why, "折算价缺") {
+		t.Fatalf("ETH息腿无价应拦折算价缺: ok=%v why=%s", ok, why)
 	}
 }
 
