@@ -26,6 +26,16 @@
 set -uo pipefail
 
 DB="${COS_SCAN_DB:-/opt/o-research/share/tickets.db}"
+# O-99990：公池 WIP 判据单源=tools/opstool/ticket_wip.sh（与
+# ticket_nudge_watch 共用——防第三套漂移口径）。lib 缺席/半载=
+# fail-open 退无 WIP 闸旧径（告警保守向——宁可误报不哑火，
+# O-99600 stderr 吞 finding 静默丢实证教训）。
+_WIPLIB="$(dirname "$0")/ticket_wip.sh"
+[ -f "$_WIPLIB" ] && . "$_WIPLIB"
+_WIPOK=0
+declare -F pool_free_seats >/dev/null 2>&1 && declare -F seat_wip_full >/dev/null 2>&1 \
+  && declare -F is_pool_seat >/dev/null 2>&1 && _WIPOK=1
+[ "$_WIPOK" = 0 ] && echo "cos_scan: ticket_wip 判据缺席 $_WIPLIB——dispatched 走无WIP闸旧径" >&2
 STATE_DIR="${COS_SCAN_STATE_DIR:-/opt/o-research/share/cos_scan}"
 SEND="${COS_SCAN_SEND:-/opt/o-research/bin/seat_send.sh}"
 SNAP="$STATE_DIR/latest.md"
@@ -52,7 +62,8 @@ fi
 
 FINDINGS_FILE="$STATE_DIR/.findings.$$"
 DEPLOYED_FILE="$STATE_DIR/.deployed.$$"
-: > "$FINDINGS_FILE"; : > "$DEPLOYED_FILE"
+WIPB_FILE="$STATE_DIR/.wipblocked.$$"   # O-99990：WIP-blocked/排队 dispatched 计数面（只进快照不进 findings）
+: > "$FINDINGS_FILE"; : > "$DEPLOYED_FILE"; : > "$WIPB_FILE"
 
 # emit <key> <sev> <title> <detail> <sig>
 emit() {
@@ -73,9 +84,29 @@ FROM tickets t" 2>/dev/null | while IFS='|' read -r tk st asn prio lts; do
     [ -n "$lts" ] || lts=0
     age=$(( NOW - ${lts%.*} ))
     case "$st" in
-      dispatched) [ "$age" -ge 3600 ] && \
-        emit "tk:$tk:dispatched" P1 "票 $tk dispatched 超时未接" \
-          "assignee=${asn:-公池} 阈60m 实停$((age/60))m prio=$prio" "dispatched";;
+      dispatched)
+        # O-99990 WIP 语义对齐 ticket_nudge_watch（判据单源 ticket_wip.sh）：
+        # 公池双席满WIP=WIP-blocked 非欠债不emit只计数；指定席满编=
+        # 排队不报警；空席在册/席闲才按超时归责。lib 缺席=fail-open 旧径。
+        _wb=""
+        if [ "$_WIPOK" = 1 ]; then
+          if [ -z "$asn" ]; then
+            [ -z "$(pool_free_seats "$DB")" ] && _wb="pool"
+          elif is_pool_seat "$asn" && seat_wip_full "$DB" "$asn"; then
+            _wb="seat"
+          fi
+        fi
+        if [ -n "$_wb" ]; then
+          echo "$_wb|$tk" >> "$WIPB_FILE"
+        elif [ "$age" -ge 3600 ]; then
+          emit "tk:$tk:dispatched" P1 "票 $tk dispatched 超时未接" \
+            "assignee=${asn:-公池} 阈60m 实停$((age/60))m prio=$prio" "dispatched"
+          # 空席在册仍无人领≥6h（nudge DISP_CTO_THR 同阈）=疑spec/优先级/
+          # 依赖阻塞「无法领」面——升CTO裁派单质量，防黑洞
+          [ -z "$asn" ] && [ "$age" -ge 21600 ] && \
+            emit "tk:$tk:pool_unclaimed" P1 "票 $tk 公池空席不领超6h疑无法领" \
+              "空席在册仍无人领 实停$((age/60))m prio=$prio——CTO裁派单质量/改派/废票" "pool_unclaimed"
+        fi;;
       building)   [ "$age" -ge 7200 ] && \
         emit "tk:$tk:building" P1 "票 $tk building 超时" \
           "assignee=$asn 阈120m 实停$((age/60))m prio=$prio" "building";;
@@ -225,12 +256,22 @@ done < <(collect_pg_rows)
 
 # ── 快照恒写（普通状态唯一面+dry-run 取证面）─────────────────────
 write_snapshot() {
+  local _wp _ws
+  _wp=$(grep -c '^pool|' "$WIPB_FILE" 2>/dev/null); _wp=${_wp:-0}
+  _ws=$(grep -c '^seat|' "$WIPB_FILE" 2>/dev/null); _ws=${_ws:-0}
   {
-    echo "# cos_scan 快照 $(date -u '+%Y-%m-%dT%H:%M:%SZ') mode=$MODE findings=$(grep -c . "$FINDINGS_FILE" 2>/dev/null || echo 0)"
+    echo "# cos_scan 快照 $(date -u '+%Y-%m-%dT%H:%M:%SZ') mode=$MODE findings=$(grep -c . "$FINDINGS_FILE" 2>/dev/null || echo 0) wipblk_pool=$_wp wipblk_seat=$_ws"
     echo
     while IFS='|' read -r k s t d g; do
       [ -n "$k" ] && printf -- '- **%s** %s — %s\n' "$s" "$t" "$d"
     done < "$FINDINGS_FILE"
+    if [ "$((_wp+_ws))" -gt 0 ]; then
+      echo
+      echo "## WIP-blocked/排队 dispatched（非欠债不归责——O-99990 对齐 nudge 语义）"
+      sed -e 's/^pool|/pool /' -e 's/^seat|/seat /' "$WIPB_FILE" | while IFS= read -r _l; do
+        [ -n "$_l" ] && echo "- $_l"
+      done
+    fi
   } > "$SNAP" 2>/dev/null || true # tolerate: 快照写败不翻扫面 rc——下拍重写
 }
 
@@ -302,7 +343,7 @@ if [ "$MODE" = "--dry-run" ]; then
     [ -n "$k" ] && printf '  [%s] %s — %s\n' "$s" "$t" "$d"
   done < "$FINDINGS_FILE"
   echo "-- 通知面: P0=$(printf '%s' "$P0MSG" | grep -c . || true) P1=$(printf '%s' "$P1LINES" | grep -c . || true) resolved=$(( $(printf '%s' "$RESOLVED0" | grep -c . || true) + $(printf '%s' "$RESOLVED1" | grep -c . || true) ))" # tolerate: 计数回退零值非失败面
-  rm -f "$FINDINGS_FILE" "$NEWSTATE" "$DEPLOYED_FILE"
+  rm -f "$FINDINGS_FILE" "$NEWSTATE" "$DEPLOYED_FILE" "$WIPB_FILE"
   exit 0
 fi
 
@@ -356,7 +397,7 @@ fi
 
 # state 落盘：新态文件=本拍 findings 全键（消亡键自然出账=resolved 已记）
 mv "$NEWSTATE" "$STATE" 2>/dev/null || true # tolerate: state写败下拍findings重建记忆
-rm -f "$FINDINGS_FILE" "$DEPLOYED_FILE" "$NEWSTATE.adj"
+rm -f "$FINDINGS_FILE" "$DEPLOYED_FILE" "$WIPB_FILE" "$NEWSTATE.adj"
 
 # O-99770：扫描拍尾踹 CTO supervisor 判定件——state 有已报键(ntf=1)即踹
 # （触发面/空闲/冷却/预算全归 cto_supervisor 自判——钦定：扫描器只踹

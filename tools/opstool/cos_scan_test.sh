@@ -400,5 +400,66 @@ grep -q 'cos_required=0' "$COS_SCAN_SEND_LOG" && ok "缺席 cn=0" || bad "缺席
 export COS_SCAN_TRIAGE="$T/no_triage.csv"
 export COS_SCAN_STATE_DIR="$T/state"
 
+# ── 案12-14：O-99990 dispatched WIP 语义（对齐 ticket_nudge_watch）──
+# 判据单源 tools/opstool/ticket_wip.sh：accepted|building=在建占用，
+# 席册 O_POOL_SEATS(缺省 Dev Dev2)，帽 O_POOL_WIP_MAX(缺省1)。
+insw(){ sqlite3 "$COS_SCAN_DB" "INSERT INTO tickets(ticket,state,prio,assignee) VALUES('$1','$2',1,'$3');
+INSERT INTO transitions(ticket,state,seat,ts) VALUES('$1','$2','tester',$(jul $4));"; }
+zero_pg(){ cat > "$T/psql_stub.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+printf '%s\n' "ESC|0|-|-|-|-|0
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|0|0
+INTAKE|0|0|0|0|0|0|0|0|0|0"
+EOF
+chmod +x "$T/psql_stub.sh"; }
+
+# 案12：双席满WIP+公池dispatched超60m→不emit只进快照计数
+rm -rf "$T/stateW"; export COS_SCAN_STATE_DIR="$T/stateW"
+: > "$COS_SCAN_SEND_LOG"; zero_pg
+sqlite3 "$COS_SCAN_DB" "DELETE FROM tickets; DELETE FROM transitions;" 2>/dev/null
+insw O-W001 building  Dev  $((NOW-7000))   # Dev在建占用(116m<120m不emit)
+insw O-W002 building  Dev2 $((NOW-7000))   # Dev2在建占用
+insw O-W003 dispatched ''   $((NOW-3700))   # 公池61m——双席满WIP=WIP-blocked
+bash "$SCAN" >/dev/null 2>&1
+! grep -q 'O-W003' "$COS_SCAN_SEND_LOG" && ok "双席满WIP公池dispatched不emit(O-99990)" || bad "WIP-blocked误报"
+grep -q 'wipblk_pool=1' "$COS_SCAN_STATE_DIR/latest.md" && ok "WIP-blocked计数入快照头" || bad "快照缺wipblk_pool"
+grep -q 'pool O-W003' "$COS_SCAN_STATE_DIR/latest.md" && ok "WIP-blocked清单入快照" || bad "快照缺WIP清单"
+# dedup 面：WIP-blocked 不产生 findings key——state.tsv 无 dispatched 键
+! grep -q 'tk:O-W003:dispatched' "$COS_SCAN_STATE_DIR/state.tsv" 2>/dev/null \
+  && ok "WIP-blocked零state键(非finding)" || bad "WIP-blocked污染state"
+
+# 案13：一席空闲(Dev2在建/Dev空)+公池dispatched超60m→仍emit；
+#      拨龄7h→空席不领≥6h 升 CTO pool_unclaimed 件（spec③）
+rm -rf "$T/stateW2"; export COS_SCAN_STATE_DIR="$T/stateW2"
+: > "$COS_SCAN_SEND_LOG"
+sqlite3 "$COS_SCAN_DB" "DELETE FROM tickets WHERE ticket='O-W002'; DELETE FROM transitions WHERE ticket='O-W002';" 2>/dev/null
+bash "$SCAN" >/dev/null 2>&1
+grep -q 'O-W003' "$COS_SCAN_SEND_LOG" && ok "一席空闲公池dispatched仍emit" || bad "空席在册漏报"
+sqlite3 "$COS_SCAN_DB" "UPDATE transitions SET ts=$(jul $((NOW-25200))) WHERE ticket='O-W003';" 2>/dev/null
+bash "$SCAN" >/dev/null 2>&1
+grep -q '公池空席不领超6h' "$COS_SCAN_SEND_LOG" && ok "空席不领6h升CTO件(pool_unclaimed)" || bad "6h升级件缺"
+
+# 案14：指定席满编=排队不emit；席空后超阈emit（spec②）
+rm -rf "$T/stateW3"; export COS_SCAN_STATE_DIR="$T/stateW3"
+: > "$COS_SCAN_SEND_LOG"
+sqlite3 "$COS_SCAN_DB" "DELETE FROM tickets; DELETE FROM transitions;" 2>/dev/null
+insw O-W010 building   Dev  $((NOW-7000))    # Dev在建占用
+insw O-W011 dispatched Dev  $((NOW-3700))    # 指定Dev——席满编→排队不emit
+insw O-W012 dispatched Dev2 $((NOW-3700))    # Dev2无占用→照常emit
+bash "$SCAN" >/dev/null 2>&1
+! grep -q 'O-W011' "$COS_SCAN_SEND_LOG" && ok "指定席满编排队不emit" || bad "排队票误报"
+grep -q 'O-W012' "$COS_SCAN_SEND_LOG" && ok "指定席空闲dispatched仍emit" || bad "席闲票漏报"
+grep -q 'wipblk_seat=1' "$COS_SCAN_STATE_DIR/latest.md" && ok "排队计数入快照(seat)" || bad "seat wipblk缺"
+# 席空后（Dev在建票消失）→O-W011超阈emit
+sqlite3 "$COS_SCAN_DB" "DELETE FROM tickets WHERE ticket='O-W010'; DELETE FROM transitions WHERE ticket='O-W010';" 2>/dev/null
+rm -rf "$T/stateW4"; export COS_SCAN_STATE_DIR="$T/stateW4"
+: > "$COS_SCAN_SEND_LOG"
+bash "$SCAN" >/dev/null 2>&1
+grep -q 'O-W011' "$COS_SCAN_SEND_LOG" && ok "席空后排队票超阈emit" || bad "席空后仍不报"
+export COS_SCAN_STATE_DIR="$T/state"
+
 echo "== cos_scan_test: $PASS ok / $FAIL fail =="
 [ "$FAIL" = 0 ]
