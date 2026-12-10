@@ -57,7 +57,37 @@ SQL
   esac
 done
 
-# ①landed补签:master近300行merge行里的票号
+# ①landed补签(权威径):landpipe verdict=landed 行→ticket列精确+merge sha
+#   对拍 origin/master 祖先链。ff合无merge commit——git log串判结构性
+#   永盲(O-99840实证#101376停reviewing13min);verdict行=landpipe落成终态
+#   权威账(只在ls-remote实证后写——物理不可能假账),sha祖先链=拓扑实证
+#   覆盖ff/non-ff同律,不吃commit题串。train列车道不产verdict行=本段
+#   本不收(列车merge题无landpipe O-串)零回归。verdict写败而merge已落
+#   的边角由下方git-log兜底径接住——双源并集非双写分叉(同签同守卫)。
+git -C "$GITDIR" fetch origin master -q 2>/dev/null || true # tolerate: fetch败=沿用旧ref,祖先链判fail-closed下拍自愈
+sgq <<'SQL' | while IFS='|' read -r tk mts mnote; do
+  SELECT DISTINCT ON (ticket) ticket, EXTRACT(EPOCH FROM ts)::bigint, note
+  FROM ops_event
+  WHERE event='落地' AND ticket LIKE 'O-%'
+    AND note LIKE '%verdict=landed%' AND ts>now()-interval '30 days'
+  ORDER BY ticket, ts DESC
+SQL
+  msha=$(printf '%s' "$mnote" | grep -oE 'merge=[0-9a-f]{40}' | head -1 | cut -d= -f2)
+  [ -n "$msha" ] || continue
+  git -C "$GITDIR" merge-base --is-ancestor "$msha" origin/master 2>/dev/null || continue
+  cur=$(sqlite3 "$DB" "SELECT state FROM tickets WHERE ticket='$tk'" 2>/dev/null)
+  case "$cur" in
+    landed|deployed|dropped) continue;;  # 已到位/终态不重复签
+    "") continue;;                        # 台账无此票(预台账时代)不补
+  esac
+  round_fresh "$tk" "$mts" || continue
+  bash "$SEAT_TICKET" "$tk" landed "机签:verdict=landed merge=${msha:0:12}∈origin/master(ops_event权威+祖先链实证)" "$msha" >/dev/null 2>&1 \
+    && echo "$(date +%H:%M:%S) 机签landed $tk(verdict)"
+done
+
+# ①'landed补签(兜底径):master近300行merge行里的票号——verdict行缺失
+#   而merge commit在案的边角(verdict写败/异径落地)由此接住;ff合仍盲
+#   于此径但已被上方权威径覆盖,两源并集不双写。
 # O-71030 同类小修:merge commit ts 同受轮次界——陈merge属上一轮不推签。
 git -C "$GITDIR" log origin/master -300 --format='%H|%ct|%s' 2>/dev/null | while IFS='|' read -r msha mcts msub; do
   case "$msub" in

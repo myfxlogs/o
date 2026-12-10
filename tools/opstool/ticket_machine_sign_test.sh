@@ -54,6 +54,11 @@ mk_ticket O-90007 reviewing
 # O-90008 零轮次转移票——bound 空=fail-closed 不推
 mk_ticket O-90008 building
 sqlite3 "$T/tickets.db" "DELETE FROM transitions WHERE ticket='O-90008'"
+# O-90009/10/11/12 verdict 权威径面（O-99850）：ff落地/伪sha/陈轮次/ticket列权威
+mk_ticket O-90009 reviewing   # ff合——merge sha∈origin/master，verdict 新鲜→应签
+mk_ticket O-90010 reviewing   # verdict merge sha 不在 master 祖先链→拒签
+mk_ticket O-90011 reviewing   # verdict 陈于建轮界→round_fresh 拒签
+mk_ticket O-90012 reviewing   # note内嵌票号≠ticket列——ticket列权威应签O-90012
 
 # ── stub sg：args 分诊 docker ps；stdin SQL 分诊收口/落地 ──
 cat > "$T/bin/sg" <<SH
@@ -63,6 +68,13 @@ case " \$* " in
 esac
 sql=\$(cat)
 case "\$sql" in
+  *verdict=landed*)
+    ffsha=\$(cat "\$O_MS_FIX/ff.sha")
+    forged=\$(printf 'a%.0s' {1..40})
+    printf 'O-90009|%s|landpipe O-90009 verdict=landed merge=%s deploy=ok\n' "$E_NEW" "\$ffsha"
+    printf 'O-90010|%s|landpipe O-90010 verdict=landed merge=%s deploy=ok\n' "$E_NEW" "\$forged"
+    printf 'O-90011|%s|landpipe O-90011 verdict=landed merge=%s deploy=ok\n' "$E_OLD" "\$ffsha"
+    printf 'O-90012|%s|landpipe O-77777 verdict=landed merge=%s deploy=ok\n' "$E_NEW" "\$ffsha";;
   *施工收口*)
     printf 'O-90001|%s\nO-90002|%s\nO-90003|%s\nO-90008|%s\n' \
       "$E_OLD" "$E_NEW" "$E_NEW" "$E_NEW";;
@@ -79,9 +91,13 @@ echo "$*" >> "$O_MS_FIX/signs.log"
 SH
 chmod +x "$T/bin/seat_ticket.sh"
 
-# ── scratch git repo：origin/master 两枚 landpipe merge（commit ts 分陈/新）──
+# ── scratch git repo：origin/master 两枚 landpipe merge（commit ts 分陈/新）
+#    +一枚 ff 落地 commit（单父无 landpipe 题串——O-99840 形）──
 cd "$T/repo"
 git init -q . && git config user.email t@t && git config user.name t
+echo f0 > f && git add f
+GIT_COMMITTER_DATE="$D_STALE" GIT_AUTHOR_DATE="$D_STALE" git commit -qm "[钱径:O-90009] ff落地尖——单父无merge串"
+git rev-parse HEAD > "$T/ff.sha"
 echo x > f && git add f
 GIT_COMMITTER_DATE="$D_STALE" GIT_AUTHOR_DATE="$D_STALE" git commit -qm "merge: landpipe O-90006 前尖=aaa"
 echo y > f && git add f
@@ -113,6 +129,14 @@ hasnt "O-90004 reviewing" && ok "旧落地行(<建轮)拒推reviewing——同�
 # ① landed 补签（merge commit ts 受轮次界）
 has  "O-90007 landed" && ok "新merge(>建轮)补签landed" || bad "O-90007 新merge未补签"
 hasnt "O-90006 landed" && ok "陈merge(<建轮返工)拒补签landed——同类根修" || bad "O-90006 陈merge误补签"
+
+# ①' verdict 权威径（O-99850 ff 合根修）
+has  "O-90009 landed" && ok "ff落地verdict行补签landed——git log串判盲区根修" || bad "O-90009 ff verdict未补签"
+has  "O-90009 landed 机签:verdict=landed" && ok "O-90009 签字note载权威径证据" || bad "O-90009 签字note缺verdict证据"
+hasnt "O-90010 landed" && ok "verdict merge sha非master祖先拒签——拓扑实证闸" || bad "O-90010 伪sha误签"
+hasnt "O-90011 landed" && ok "verdict陈于建轮界拒签——round_fresh同律" || bad "O-90011 陈verdict误签"
+has  "O-90012 landed" && ok "ticket列权威签——note内嵌他票号不误归" || bad "O-90012 ticket列权威失效"
+hasnt "O-77777 landed" && ok "note内嵌票号不产生幽灵签——substring失明根修" || bad "O-77777 幽灵票误签"
 
 echo "── PASS=$PASS FAIL=$FAIL ──"
 [ "$FAIL" = 0 ]
