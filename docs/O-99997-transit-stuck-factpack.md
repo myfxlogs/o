@@ -120,3 +120,37 @@ closed+completion_ref=人工裁定引用。
    承接（体量=allocate/matchTransitExact 约束加固+回归测）。
 3. O-81783（12-08 判词「伪滞留真归因缺口」）与本事实包互证——
    该票根修方向应并案。
+
+## 五、根修设计备忘（CTO 2026-12-10 裁定收窄面——供续作施工）
+
+**裁定**：核销=证据让渡/仲裁代码件（禁裁定函直closed——会留
+#35 settled非零↔evidence空病灶）；根修收窄=legacy closed evidence
+仲裁/让渡+settled↔evidence 回冲+#31/#33/#35/#41 真实序列回归夹具；
+**不得预断 deadline+grace 因果窗**（O-71140 已有 initiated+24h 窗
+且后续 19 笔自愈——改窗须 fast-follow 另证）。
+
+**机制面（transit_venue_evidence.go + transit_evidence_alloc.go 实读）**：
+- same 型 intent（funding→earn）阶段一产 side=2 对——一 bill 双归
+  src+dst；阶段二 allocate 对 dst 侧独立再扫 bill 池（used 集排除
+  已配）——dst 侧可越过本 intent 窗口再向未来 24h 内同额 bill 伸手。
+- `locked` 图=非 eligible（closed/超龄/op外）intent evidence 内
+  bill id 硬排除——错配一旦被 closed intent 冻结即永久锁死，
+  eligible intent 再无 bill 可配→evidence 空集+settled 残迹
+  （math.Max 保旧额不回冲）= #35/#41 终态。
+- 互抢链：#31.dst 抓 #33 bill(23348293)→#33.src 抢 #35 bill
+  (23354929)+#33.dst 抢 #41 bill(23365785)→#35/#41 双零饿死；
+  #46 因时序靠后恰好自证闭环。
+
+**建议修法（仲裁/让渡径，机器可审计）**：
+1. settle 尾段加 `arbitrateLockedEvidence`：对 evidence 空集/缺侧
+   的 eligible intent，扫 locked bill——rightful-owner 判据=
+   「bill.ts 之前 initiated_at 最新且 spec 匹配的 intent」（五笔
+   type75 实证此规则 100% 正确归位）；holder=closed intent 让渡
+   条件=让渡后其各侧 evidence 和仍≥amt−tol（同额 type75 双归
+   冗余可释一笔不伤 settled）；双边 evidence+settled 同事务重写
+   +auditTransitReattr 落审计行。
+2. settled↔evidence 回冲：重归因后若 evidence 集空而 settled>tol
+   →settled 归零（旧 math.Max 残迹不再保——空证据非结算事实）。
+3. 回归夹具：#31-#33-#35-#41-#46 真实序列（5 intent+5 type75
+   bill+时序）断言 rightful-owner 归位+#35/#41 闭环+closed 侧
+   settled 不破。
