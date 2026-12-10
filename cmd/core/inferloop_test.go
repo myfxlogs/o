@@ -166,4 +166,86 @@ func TestWisdomGaugeCounts(t *testing.T) {
 	}
 }
 
+// ⑤孤儿闸（O-99900——#79072 实证）：lesson 翻 verdicted 后其
+// learn_canon/learn_stale 开态升件须机械自闭（恢复行引升件#id），
+// lesson 终态零触（spec④ 未核验不机械翻绿）；同签名仍有 pending
+// 行=命题未死不闭；复拍幂等。
+func TestLessonEscOrphanSweep(t *testing.T) {
+	ctx, c := inferSvc(t)
+	now := time.Now()
+
+	// 案A：verdicted lesson + 开态 learn_canon 升件→自闭。
+	sigA := "升件:断流:孤儿testA"
+	lidA := seedLesson(t, ctx, c, sigA, now.Add(-time.Hour))
+	escA := seedEv(t, ctx, c, now.Add(-30*time.Minute), "探测席", "升件", "",
+		"待canon化 lesson#x signature="+sigA+"——签名簇窗内复火 1 件", "learn_canon", "lesson:"+sigA)
+
+	// 案B：verdicted lesson + 开态 learn_stale 升件→自闭（同族同闸）。
+	sigB := "升件:建制盲:孤儿testB"
+	lidB := seedLesson(t, ctx, c, sigB, now.Add(-10*24*time.Hour))
+	escB := seedEv(t, ctx, c, now.Add(-time.Hour), "探测席", "升件", "",
+		"learn_stale lesson#x——pending 超 7d 零动作", "learn_stale", "lesson:"+sigB)
+
+	// 案C：同签名 pending+verdicted 并存——命题未死，开态升件不闭。
+	sigC := "升件:读败:孤儿testC"
+	lidC1 := seedLesson(t, ctx, c, sigC, now.Add(-time.Hour))
+	lidC2 := seedLesson(t, ctx, c, sigC, now.Add(-2*time.Hour))
+	escC := seedEv(t, ctx, c, now.Add(-20*time.Minute), "探测席", "升件", "",
+		"待canon化 lesson#x——签名簇窗内复火", "learn_canon", "lesson:"+sigC)
+	if _, err := c.pool.Exec(ctx, `UPDATE fin_eng_lesson SET status='verdicted', verdict_ref='弃——test' WHERE id=$1`, lidC2); err != nil {
+		t.Fatal(err)
+	}
+	_ = lidC1
+
+	// 三课全翻终态（模拟会话/免疫径外部处置）。
+	for _, id := range []int64{lidA, lidB} {
+		if _, err := c.pool.Exec(ctx, `UPDATE fin_eng_lesson SET status='verdicted', verdict_ref='弃——test' WHERE id=$1`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	c.lessonConsume(ctx, map[string]time.Time{})
+
+	// 断言①：A/B 孤儿升件各落一恢复行引升件#id。
+	for _, esc := range []int64{escA, escB} {
+		var n int
+		if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+			WHERE event='恢复' AND note LIKE ('升件#'||$1||' 复绿%')`, itoa(esc)).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Fatalf("孤儿升件#%d 恢复行应=1 got %d", esc, n)
+		}
+	}
+	// 断言②：C 同签名 pending 在——升件不闭。
+	var nC int
+	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE event='恢复' AND note LIKE ('升件#'||$1||' 复绿%')`, itoa(escC)).Scan(&nC); err != nil {
+		t.Fatal(err)
+	}
+	if nC != 0 {
+		t.Fatalf("同签名 pending 在案升件#%d 不应自闭 got %d", escC, nC)
+	}
+	// 断言③：lesson 终态零触（spec④——本件只闭升件账）。
+	for _, id := range []int64{lidA, lidB, lidC2} {
+		var st string
+		if err := c.pool.QueryRow(ctx, `SELECT status FROM fin_eng_lesson WHERE id=$1`, id).Scan(&st); err != nil {
+			t.Fatal(err)
+		}
+		if st != "verdicted" {
+			t.Fatalf("lesson#%d 终态被改: %s", id, st)
+		}
+	}
+	// 断言④：复拍幂等——恢复行不重发。
+	c.lessonConsume(ctx, map[string]time.Time{})
+	var nA2 int
+	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE event='恢复' AND note LIKE ('升件#'||$1||' 复绿%')`, itoa(escA)).Scan(&nA2); err != nil {
+		t.Fatal(err)
+	}
+	if nA2 != 1 {
+		t.Fatalf("复拍恢复行应仍=1 got %d", nA2)
+	}
+}
+
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
