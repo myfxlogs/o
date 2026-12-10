@@ -163,6 +163,17 @@ if [ -f "$REPO/tools/desklifebeat/main.go" ]; then
 	( cd "$REPO" && timeout 600 go run ./tools/desklifebeat ) >/dev/null 2>&1 \
 		|| say "desklifebeat 跑败——落地配对祖先拍本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
 fi
+# O-99940 WIP帽背压探针拍（同 constarve/desklife 宿主径）：
+# ProbeIntakeCap 物理证据域=git+/opt/o 在飞支枚举+绿戳龄——
+# o-core 容器内嵌径（lifecycle.intakeCapLoop 15min 槽）由宿主
+# 能力闸每拍静默让位=死环（#97591 audit_hunger_intakecap_
+# deadpath 实证：freeze/resume 末行 12-05 后零产出）；本壳=
+# 同函数真实拍点，land_queue 15min 拍距与探针设计拍距同构
+# 每拍唤。壳件未落地前 file 闸静默；壳败=say 记不阻落地主径。
+if [ -f "$REPO/tools/intakecapbeat/main.go" ]; then
+	( cd "$REPO" && timeout 600 go run ./tools/intakecapbeat ) >/dev/null 2>&1 \
+		|| say "intakecapbeat 跑败——WIP帽背压拍本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
+fi
 
 recent_fail() { # $1=tip全sha → rc0=24h内有「落地败」行（同尖冷却）
 	[ -n "$DSN" ] || return 1
