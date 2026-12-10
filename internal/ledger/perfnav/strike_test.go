@@ -2,6 +2,7 @@ package perfnav
 
 import (
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 )
@@ -230,6 +231,116 @@ func TestAssembleNetGroupDedup(t *testing.T) {
 	}
 	if len(a.UnresolvedItems) == 0 {
 		t.Fatal("unresolved_items 空——DCD 不确定性须显式列示")
+	}
+}
+
+// TestNetGroupGate O-100003 B4——aggregate/component 一致性闸
+// 四案全 MissingLeg→rejected_incomplete：
+//
+//	①组内 scope_state 混态=结构歧义；
+//	②多 aggregate=归属歧义；
+//	③aggregate 非 active+component 在=静默整组计 0 禁；
+//	④aggregate qty≠Σcomponent（1e-8 容差外）=声明与腿集矛盾。
+//
+// 一致组放行锚=TestAssembleNetGroupDedup/TestWriteStrikeDCDLegKey。
+func TestNetGroupGate(t *testing.T) {
+	mk := func(role NetRole, scope ScopeState, asset, qty, key string) InputLeg {
+		l := leg("dcd", "acct", asset, qty, "0", "1", scope)
+		l.NetGroup = "g1"
+		l.NetRole = role
+		l.LegKey = key
+		return l
+	}
+	base := func() StrikeRequest {
+		return StrikeRequest{
+			NavDate: testTS, StrikeTS: testTS, ScopeVersion: "v1",
+			Legs: nil, UnitsOutstanding: RatMust("100"), Intraday: true,
+		}
+	}
+	reasons := func(legs []InputLeg) []string {
+		r := base()
+		r.Legs = legs
+		a, err := Assemble(r)
+		if err != nil {
+			t.Fatalf("Assemble: %v", err)
+		}
+		if a.State != StrikeRejectedIncomplete {
+			t.Fatalf("state=%s want rejected_incomplete", a.State)
+		}
+		var out []string
+		for _, m := range a.MissingLegs {
+			out = append(out, m.Reason)
+		}
+		return out
+	}
+	has := func(rs []string, prefix string) bool {
+		for _, r := range rs {
+			if len(r) >= len(prefix) && r[:len(prefix)] == prefix {
+				return true
+			}
+		}
+		return false
+	}
+
+	// ① scope 混态（agg active+comp retired）
+	rs := reasons([]InputLeg{
+		mk(NetAggregate, ScopeActive, "BTC-DCD", "1350", "agg"),
+		mk(NetComponent, ScopeRetired, "BTC-DCD-a", "450", "c1"),
+		mk(NetComponent, ScopeRetired, "BTC-DCD-b", "450", "c2"),
+		mk(NetComponent, ScopeRetired, "BTC-DCD-c", "450", "c3"),
+	})
+	if !has(rs, "net_group_scope_mixed:g1") {
+		t.Fatalf("混态缺口=%v want net_group_scope_mixed", rs)
+	}
+
+	// ② 多 aggregate
+	rs = reasons([]InputLeg{
+		mk(NetAggregate, ScopeActive, "BTC-DCD", "1350", "agg1"),
+		mk(NetAggregate, ScopeActive, "BTC-DCD", "1350", "agg2"),
+	})
+	if !has(rs, "net_group_multi_aggregate:g1") {
+		t.Fatalf("多 aggregate 缺口=%v", rs)
+	}
+
+	// ③ aggregate 非 active+component 在（同 retired 态过①——
+	// 静默整组计 0 禁）
+	rs = reasons([]InputLeg{
+		mk(NetAggregate, ScopeRetired, "BTC-DCD", "1350", "agg"),
+		mk(NetComponent, ScopeRetired, "BTC-DCD-a", "450", "c1"),
+		mk(NetComponent, ScopeRetired, "BTC-DCD-b", "450", "c2"),
+		mk(NetComponent, ScopeRetired, "BTC-DCD-c", "450", "c3"),
+	})
+	if !has(rs, "net_group_aggregate_inactive:g1") {
+		t.Fatalf("inactive aggregate 缺口=%v", rs)
+	}
+
+	// ④ qty 恒等式违例（1350 vs 1349——容差 1e-8 外）
+	rs = reasons([]InputLeg{
+		mk(NetAggregate, ScopeActive, "BTC-DCD", "1350", "agg"),
+		mk(NetComponent, ScopeActive, "BTC-DCD-a", "450", "c1"),
+		mk(NetComponent, ScopeActive, "BTC-DCD-b", "450", "c2"),
+		mk(NetComponent, ScopeActive, "BTC-DCD-c", "449", "c3"),
+	})
+	if !has(rs, "net_group_aggregate_mismatch:g1:asset_qty") {
+		t.Fatalf("qty 不符缺口=%v", rs)
+	}
+
+	// ⑤ 对照：一致组（agg 1350=Σcomp 450×3）不产 net_group 缺口
+	r := base()
+	r.Legs = []InputLeg{
+		mk(NetAggregate, ScopeActive, "BTC-DCD", "1350", "agg"),
+		mk(NetComponent, ScopeActive, "BTC-DCD-a", "450", "c1"),
+		mk(NetComponent, ScopeActive, "BTC-DCD-b", "450", "c2"),
+		mk(NetComponent, ScopeActive, "BTC-DCD-c", "450", "c3"),
+	}
+	a, err := Assemble(r)
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	for _, m := range a.MissingLegs {
+		if strings.HasPrefix(m.Reason, "net_group_") {
+			t.Fatalf("一致组误产缺口=%+v", m)
+		}
 	}
 }
 
