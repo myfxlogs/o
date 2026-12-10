@@ -91,12 +91,50 @@ func (c *Collector) t1LoadStates(ctx context.Context) (map[string]*t1State, erro
 			st.lastErr = *lastErr
 		}
 		out[t1SeriesKey(inst, bar)] = &st
+		if bar == "1m" || bar == "5m" {
+			c.t1LandedSeed(t1SeriesKey(inst, bar), st.rowsWritten) // 重启垫底——持久值=上次同步落账数
+		}
 	}
 	return out, rows.Err()
 }
 
+// t1LandedAdd 落账计数入账（insertBatch 批成后调——批败整批弃不计）。
+func (c *Collector) t1LandedAdd(key string, n int64) {
+	c.t1LandedMu.Lock()
+	defer c.t1LandedMu.Unlock()
+	if c.t1Landed == nil {
+		c.t1Landed = map[string]int64{}
+	}
+	c.t1Landed[key] += n
+}
+
+// t1LandedGet 序列真落账累计（t1SaveState 同步 rows_written 用）。
+func (c *Collector) t1LandedGet(key string) int64 {
+	c.t1LandedMu.Lock()
+	defer c.t1LandedMu.Unlock()
+	return c.t1Landed[key]
+}
+
+// t1LandedSeed 态载入垫底——仅 key 缺席时种（在册后 insertBatch 单调增，
+// 持久值滞后于内存不回写，防每扫重载把已落未存差值抹掉）。
+func (c *Collector) t1LandedSeed(key string, n int64) {
+	c.t1LandedMu.Lock()
+	defer c.t1LandedMu.Unlock()
+	if c.t1Landed == nil {
+		c.t1Landed = map[string]int64{}
+	}
+	if _, ok := c.t1Landed[key]; !ok {
+		c.t1Landed[key] = n
+	}
+}
+
 // t1SaveState 游标落账（upsert 全字段——单写者臂每步覆写最新态）。
+// K线臂 rows_written 同步真落账计数（O-100007 验收败修——enqueue 计数
+// 在批级 prepare 败时假进展；oi5m/fund 直写 pool 本即落账计数不动）。
 func (c *Collector) t1SaveState(ctx context.Context, inst, bar string, st *t1State) {
+	if bar == "1m" || bar == "5m" {
+		st.rowsWritten = c.t1LandedGet(t1SeriesKey(inst, bar))
+	}
 	_, err := c.pool.Exec(ctx, `INSERT INTO md_t1_backfill
 		(venue,inst_id,bar,cursor_ms,edge_ts,window_start,done,pages,rows_written,last_err,updated_at)
 		VALUES('okx',$1,$2,$3,$4,$5,$6,$7,$8,$9,now())

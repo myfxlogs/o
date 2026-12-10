@@ -40,7 +40,6 @@ func (c *Collector) t1TailHeal(ctx context.Context, inst, bar string, st *t1Stat
 		}
 		select {
 		case c.queue <- rowItem{kline: k}:
-			st.rowsWritten++
 		case <-ctx.Done():
 			return
 		}

@@ -55,8 +55,10 @@ type Collector struct {
 	t1Mu                       sync.Mutex
 	t1CohortCache              map[string]string // O-100007：cohort 册缓存（inst→mkt，60s TTL）
 	t1CohortAt                 time.Time
-	FullSub                    bool   // T-0137 桥面全量 WS 订阅（index-tickers/mark-price 同订——dev 蒸馏面）
-	AlertKind                  string // 面死告警 kind 覆写（桥=bridge_stale；缺省 okxws_face_dead）
+	t1LandedMu                 sync.Mutex
+	t1Landed                   map[string]int64 // O-100007：T1 K线臂真落账计数（inst|bar→行数——rows_written 唯一真源，enqueue 不计）
+	FullSub                    bool             // T-0137 桥面全量 WS 订阅（index-tickers/mark-price 同订——dev 蒸馏面）
+	AlertKind                  string           // 面死告警 kind 覆写（桥=bridge_stale；缺省 okxws_face_dead）
 	// mark-price REST 轮询读件已随 T-0171 快照价格全面退役全撤——mark/index
 	// 行唯一来源=WS（桥全量订阅+SG 活跃集 tickers），REST 只准条款/目录注册面。
 	// ExpandSymbols 宇宙扩件（T-0122：okx.symbols 含 "*"=放开全 SWAP+季度

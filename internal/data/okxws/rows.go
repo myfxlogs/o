@@ -105,6 +105,7 @@ type klineRow struct {
 	vol     float64
 	volCcy  float64
 	confirm bool
+	hist    bool // O-100007：回填臂产出标记——rows_written 落账计数只认 hist 行（WS 活帧不入账）
 }
 
 // depth5Row books5 蒸馏特征行（T-0139/D-0022：特征值非原始盘口——top5

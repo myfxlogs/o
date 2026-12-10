@@ -205,6 +205,7 @@ func (c *Collector) t1KlineStep(ctx context.Context, inst, bar string, st *t1Sta
 			minMs = ms
 		}
 		if k := parseCandle(inst, bar, e); k != nil && k.confirm {
+			k.hist = true // 回填臂产出标记——rows_written 落账计数只认 hist（尾愈同 slice 共享）
 			candles = append(candles, k)
 		}
 	}
@@ -243,7 +244,6 @@ func (c *Collector) t1KlineStep(ctx context.Context, inst, bar string, st *t1Sta
 		}
 		select {
 		case c.queue <- rowItem{kline: k}:
-			st.rowsWritten++
 		case <-ctx.Done():
 			return
 		}

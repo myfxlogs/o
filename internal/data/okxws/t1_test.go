@@ -163,3 +163,52 @@ func TestT1HistPages(t *testing.T) {
 		t.Fatalf("realizedRate 未权威: rate=%v err=%v want 0.0002", rate, err)
 	}
 }
+
+// T1 K线 insertBatch 真库案（O-100007 验收败实证——VALUES($1..$10) 对
+// 9 列 9 参=42601 prepare 炸全批：回填 rows_written 照涨而超表零行，
+// 且同批 ticks/funding/mark/opttick 连带饿死。本案直喕 insertBatch
+// 钉列数/参位对拍——桩测只到 enqueue 层抓不住 prepare 期错）。
+func TestT1KlineInsertBatchRealPG(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.Pool(t)
+	if err := pgstore.Migrate(ctx, pool, "md"); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	inst := "T1KB-TEST-USDT-SWAP"
+	if _, err := pool.Exec(ctx, `DELETE FROM md_klines_1m WHERE inst_id=$1`, inst); err != nil {
+		t.Fatalf("clean: %v", err)
+	}
+	c := &Collector{pool: pool}
+	ts := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	rows := []rowItem{
+		{kline: &klineRow{instID: inst, bar: "1m", ts: ts, o: 1, h: 2, l: 0.5, c: 1.5, vol: 10, volCcy: 100, confirm: true, hist: true}},
+		{kline: &klineRow{instID: inst, bar: "5m", ts: ts, o: 1, h: 2, l: 0.5, c: 1.6, vol: 10, volCcy: 100, confirm: false, hist: true}},
+		{kline: &klineRow{instID: inst, bar: "1m", ts: ts.Add(time.Minute), o: 1, h: 2, l: 0.5, c: 1.7, vol: 10, volCcy: 100, confirm: true}}, // hist=false=WS 活帧形——落表不入账
+	}
+	if err := c.insertBatch(ctx, rows); err != nil {
+		t.Fatalf("insertBatch T1 kline: %v", err)
+	}
+	var n1, n5 int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM md_klines_1m WHERE inst_id=$1`, inst).Scan(&n1); err != nil || n1 != 2 {
+		t.Fatalf("md_klines_1m 行=%d err=%v want 2", n1, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM md_klines_5m WHERE inst_id=$1`, inst).Scan(&n5); err != nil || n5 != 1 {
+		t.Fatalf("md_klines_5m 行=%d err=%v want 1", n5, err)
+	}
+	// rows_written 真源=批成落账计数：hist 行入账、活帧形不入账。
+	if got := c.t1LandedGet(t1SeriesKey(inst, "1m")); got != 1 {
+		t.Fatalf("1m 落账计数=%d want 1（hist=1+活帧=0）", got)
+	}
+	if got := c.t1LandedGet(t1SeriesKey(inst, "5m")); got != 1 {
+		t.Fatalf("5m 落账计数=%d want 1", got)
+	}
+	// t1SaveState 同步：rows_written 写=落账累计非 enqueue 计数。
+	ws := time.Now().UTC().Add(-90 * 24 * time.Hour)
+	c.t1SaveState(ctx, inst, "1m", &t1State{windowStart: ws, rowsWritten: 999})
+	var rw int64
+	if err := pool.QueryRow(ctx,
+		`SELECT rows_written FROM md_t1_backfill WHERE venue='okx' AND inst_id=$1 AND bar='1m'`,
+		inst).Scan(&rw); err != nil || rw != 1 {
+		t.Fatalf("rows_written=%d err=%v want 1（同步真账非 enqueue/手填值）", rw, err)
+	}
+}
