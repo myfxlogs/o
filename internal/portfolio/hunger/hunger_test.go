@@ -207,6 +207,84 @@ func TestRespondSequenceRunsAllStepsWithRows(t *testing.T) {
 	}
 }
 
+// O-100005 锚桩：治理豁免——owner_order/前提禁类/人审闸带窗内 proposed
+// 证据也不复活（funding-hedge CN-004 实证形）；'none' 未收养候选照原
+// 休眠语义复活；跳过行计数列名落本步 Note→ops_event 证据不静默。
+func TestTemplateRevivalGovernanceGate(t *testing.T) {
+	s, pool := hungerFixture(t)
+	ctx := context.Background()
+	rep := &Report{WindowDays: 3}
+	seed := func(template, venue, state, kind, premise, reason string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO fin_opp_template
+			(template,venue,enabled,state,ban_premise_kind,ban_premise,disabled_reason)
+			VALUES($1,$2,false,$3,nullif($4,''),nullif($5,''),nullif($6,''))`,
+			template, venue, state, kind, premise, reason); err != nil {
+			t.Fatal(err)
+		}
+		seedEval(t, pool, template) // 窗内 proposed 证据——治理闸下也不得复活
+	}
+	seed("fh_owner", "okx", "retired", "owner_order", "",
+		"CN-004 COS裁定2026-12-10：结构性负期望退役")
+	seed("vc_ban", "okx", "disabled", "venue_capability",
+		"okx DCD 产品面 venue 能力缺类", "能力债回禁用")
+	seed("apr_ban", "okx", "disabled", "apr_regime", "", "apr 制度窗禁")
+	seed("dir_tripped", "okx", "disabled", "none", "",
+		"方向族亏损熔断——dirTrip latch（族级降级待业主复审）")
+	seed("cand_none", "okx", "candidate", "none", "", "未收养候选——非钦定禁用")
+
+	steps, err := s.Respond(ctx, rep) // 走全序列——豁免 Note 经 logStep 落 ops_event
+	if err != nil {
+		t.Fatalf("respond: %v", err)
+	}
+	if len(steps) != 4 {
+		t.Fatalf("四步序列: %d", len(steps))
+	}
+	res := steps[1] // 休眠模板族再评估
+	// 豁免四族逐名在案+计数=4。
+	for _, name := range []string{"fh_owner@okx", "vc_ban@okx", "apr_ban@okx", "dir_tripped@okx"} {
+		if !strings.Contains(res.Note, name) {
+			t.Fatalf("豁免名单缺 %s: %s", name, res.Note)
+		}
+	}
+	if !strings.Contains(res.Note, "治理豁免4不复活") {
+		t.Fatalf("豁免计数不符: %s", res.Note)
+	}
+	// 豁免族原状保留（enabled=false/state 未动）。
+	for _, c := range []struct{ tpl, st string }{
+		{"fh_owner", "retired"}, {"vc_ban", "disabled"}, {"apr_ban", "disabled"}, {"dir_tripped", "disabled"},
+	} {
+		var en bool
+		var st string
+		if err := pool.QueryRow(ctx,
+			`SELECT enabled,state FROM fin_opp_template WHERE template=$1`, c.tpl).Scan(&en, &st); err != nil {
+			t.Fatal(err)
+		}
+		if en || st != c.st {
+			t.Fatalf("治理豁免族被复活 %s: en=%v st=%s", c.tpl, en, st)
+		}
+	}
+	// 'none' 未收养候选照原休眠语义带证据复活。
+	var en bool
+	var st string
+	if err := pool.QueryRow(ctx,
+		`SELECT enabled,state FROM fin_opp_template WHERE template='cand_none'`).Scan(&en, &st); err != nil {
+		t.Fatal(err)
+	}
+	if !en || st != "enabled" {
+		t.Fatalf("none 候选应照原语义复活: en=%v st=%s", en, st)
+	}
+	// 证据面：本步 Note（含豁免名单）落 ops_event 饥饿响应行。
+	var note string
+	if err := pool.QueryRow(ctx, `SELECT note FROM ops_event
+		WHERE event='饥饿响应' AND note LIKE '%休眠模板族再评估%' ORDER BY id DESC LIMIT 1`).Scan(&note); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(note, "治理豁免4不复活") || !strings.Contains(note, "fh_owner@okx") {
+		t.Fatalf("ops_event 证据行缺豁免列名: %s", note)
+	}
+}
+
 // O-70070 锚桩：扩面暂停全局闸下 venue 推进零新请托、抑制说明行在案，
 // Note 不得把 recommended 误报成零候选；重跑说明行 24h 幂等。
 func TestVenueAdvanceExpansionPausedSuppression(t *testing.T) {
