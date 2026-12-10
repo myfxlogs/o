@@ -1,14 +1,15 @@
 // perfnav_attr.go —— O-100003 B6 attribution 产出面：official
-// strike 落账后产 portfolio 维度归因行（spec§6——至少 portfolio
-// 维；strategy/risk_unit/net_group「有数据时必须产出」——腿面
-// 无策略/风险单元映射数据源，net_group PnL 分解需 price/qty
-// effect 上游估计未接线，本面显式只产 portfolio 不虚构维度）。
+// strike 落账后产 portfolio+net_group 维度归因行（spec§6——
+// 至少 portfolio 维；SATS hedge 按 net_group 聚合；strategy/
+// risk_unit 无数据源不产不虚构）。
 //
 // WealthPnL=net(t)−net(t−1)−Σ外部注资(subscription−redemption)；
 // OwnerIntervention=Σowner_intervention_adjustment；残差最后落
 // （AssembleAttribution 单源——已知分量全零时 residual=wealth，
-// 诚实「全未解释」面不虚分）。SATS hedge net_group 聚合=上游
-// estimate 面未接线前不产——spec「有数据时」前提不满足。
+// 诚实「全未解释」面不虚分）。net_group 维=两期 official 腿
+// 组净值变动分解（组行 wealth_pnl 合计=portfolio 对账）；
+// price/qty/realized/fees/funding 上游 estimate 面未接线
+// 各组 residual 全额吸收——不虚分。
 package main
 
 import (
@@ -16,6 +17,8 @@ import (
 	"fmt"
 	"math/big"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"o/internal/ledger/perfnav"
 )
@@ -137,4 +140,87 @@ func (c coreService) perfnavWriteAttribution(ctx context.Context, navDate time.T
 			OwnerIntervention: ownerInt,
 		})
 	_ = perfnav.WriteAttribution(ctx, c.pool, a)
+
+	// net_group 维——spec§6「SATS hedge 按 net_group 聚合」（strategy/
+	// risk_unit 无数据源不产）。wealth_pnl_g=Δ(组内 net_counted 腿
+	// asset−liability 值)；账户级现金流（subscription/redemption/
+	// owner_adjust）无组归属全额落 ungrouped 桶——Σ行 wealth_pnl
+	// =portfolio wealth_pnl 对账成立，不分摊虚构。
+	groups, gerr := perfnavGroupDeltas(ctx, c.pool,
+		prevND.Format("2006-01-02"), nd)
+	if gerr != nil {
+		return
+	}
+	for _, g := range groups {
+		in := perfnav.AttributionInput{WealthPnL: g.delta}
+		if g.ungrouped {
+			in.WealthPnL = new(big.Rat).Sub(g.delta, extCapital)
+			in.OwnerIntervention = ownerInt
+		}
+		_ = perfnav.WriteAttribution(ctx, c.pool,
+			perfnav.AssembleAttribution(navDate,
+				perfnav.AttrDimNetGroup, g.key, in))
+	}
+}
+
+// perfnavGroupDelta 单组归因输入——ungrouped=无 net_group 腿桶
+// （dim_key='(ungrouped)' 显式行，保证组行合计对账可审）。
+type perfnavGroupDelta struct {
+	key       string
+	delta     *big.Rat
+	ungrouped bool
+}
+
+// perfnavGroupDeltas 两期 official 腿按 net_group 分组的净值
+// 变动——组在 t 出现 t−1 缺席=全额新组值；反向=全额消亡。
+// net_counted=false 的 component 腿不计费同 strike 口径不入分解。
+func perfnavGroupDeltas(ctx context.Context, pool *pgxpool.Pool,
+	prevND, curND string) ([]perfnavGroupDelta, error) {
+	rows, err := pool.Query(ctx, `SELECT
+		COALESCE(NULLIF(net_group,''),'(ungrouped)') g,
+		nav_date::date::text, sum(asset_value_usd::numeric
+			- liability_value_usd::numeric)::text net
+		FROM fin_perf_nav_input
+		WHERE nav_date IN ($1,$2) AND net_counted
+		GROUP BY 1, 2`, prevND, curND)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type pair struct{ prev, cur *big.Rat }
+	m := map[string]*pair{}
+	for rows.Next() {
+		var g, nds string
+		var netStr string
+		if rows.Scan(&g, &nds, &netStr) != nil {
+			continue
+		}
+		v, perr := perfnav.ParseRat(netStr)
+		if perr != nil || v == nil {
+			continue
+		}
+		p := m[g]
+		if p == nil {
+			p = &pair{}
+			m[g] = p
+		}
+		if nds == curND {
+			p.cur = v
+		} else {
+			p.prev = v
+		}
+	}
+	out := make([]perfnavGroupDelta, 0, len(m))
+	for g, p := range m {
+		d := new(big.Rat)
+		if p.cur != nil {
+			d.Add(d, p.cur)
+		}
+		if p.prev != nil {
+			d.Sub(d, p.prev)
+		}
+		out = append(out, perfnavGroupDelta{
+			key: g, delta: d, ungrouped: g == "(ungrouped)"})
+	}
+	return out, rows.Err()
 }
