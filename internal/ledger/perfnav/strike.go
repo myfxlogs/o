@@ -20,8 +20,11 @@ import (
 // TotalXxx/NavPerUnit 全 nil——半腿不静默成账（spec①）。
 func Assemble(req StrikeRequest) (*StrikeAssembly, error) {
 	a := &StrikeAssembly{
-		UnitsOutstanding: req.UnitsOutstanding,
-		Counted:          dedupAndScope(req.Legs),
+		UnitsOutstanding:           req.UnitsOutstanding,
+		Counted:                    dedupAndScope(req.Legs),
+		UnresolvedAccruedIncomeUSD: req.UnresolvedAccruedIncomeUSD,
+		UnresolvedAccruedItems:     req.UnresolvedAccruedItems,
+		PhantomWriteoffs:           req.PhantomWriteoffs,
 	}
 
 	// ── 完备性闸①：collector 声明的 active 缺腿 ──────────────
@@ -60,6 +63,42 @@ func Assemble(req StrikeRequest) (*StrikeAssembly, error) {
 			Reason:     "enumeration_basis_not_venue_direct:" + string(req.EnumerationBasis),
 		})
 	}
+	// ── 完备性闸④b：net_group 成员 leg_key 必填（CTO 裁定——
+	// component/aggregate 无稳定身份=唯一键缺腿，DCD 同资产多腿
+	// 无法区分留痕；standalone 腿缺省 '' 由 collector 语义键补）。
+	for _, cl := range a.Counted {
+		l := cl.Leg
+		if l.NetRole != NetStandalone && l.LegKey == "" {
+			a.MissingLegs = append(a.MissingLegs, MissingLeg{
+				Venue: l.Venue, AccountID: l.AccountID, Asset: l.Asset,
+				ScopeState: l.ScopeState,
+				Reason:     "leg_key_absent:" + string(l.NetRole),
+			})
+		}
+	}
+	// ── 完备性闸⑤：phantom 修账声明费证校验（COS#102123）——
+	// 残差=withdrawal raw fee 同额实证+bill 链锚缺一=声明不成立
+	// →rejected_incomplete（费用补簿修账非资产核销，禁猜）。
+	for _, p := range req.PhantomWriteoffs {
+		switch {
+		case p.FeeQty == nil:
+			a.MissingLegs = append(a.MissingLegs, MissingLeg{
+				Venue: p.Venue, AccountID: p.AccountID, Asset: p.Asset,
+				ScopeState: ScopeActive, Reason: "phantom_fee_qty_absent",
+			})
+		case p.LedgerClaim != nil && p.LedgerClaim.Cmp(p.FeeQty) != 0:
+			a.MissingLegs = append(a.MissingLegs, MissingLeg{
+				Venue: p.Venue, AccountID: p.AccountID, Asset: p.Asset,
+				ScopeState: ScopeActive,
+				Reason:     "phantom_claim_ne_fee:not_same_amount",
+			})
+		case p.FeeBillRef == "":
+			a.MissingLegs = append(a.MissingLegs, MissingLeg{
+				Venue: p.Venue, AccountID: p.AccountID, Asset: p.Asset,
+				ScopeState: ScopeActive, Reason: "phantom_fee_bill_ref_absent",
+			})
+		}
+	}
 
 	rejected := len(a.MissingLegs) > 0
 
@@ -85,10 +124,14 @@ func Assemble(req StrikeRequest) (*StrikeAssembly, error) {
 			unresolved.Add(unresolved, new(big.Rat).Add(av, lv))
 			a.UnresolvedItems = append(a.UnresolvedItems, legKey(l))
 		}
-		// COS#102063 资本口径分列：residual_nondeployable/
-		// illiquid_or_dust 腿净贡献记非部署面——计 owner_total
-		// 不进 managed_deployable。
-		if l.CapitalClass == CapResidualNondeploy || l.CapitalClass == CapIlliquidDust {
+		// COS#102063+CTO 裁定 资本口径分列：managed_deployable=
+		// active∧scope include_in_deployable∧capital_class=deployable
+		// 三重相交——residual_nondeployable/illiquid_or_dust 腿与
+		// scope 级不部署腿净贡献记非部署面：计 owner_total 不进
+		// managed_deployable（scope 开关只表 scope 级资格，非全
+		// 资产可部署——禁一键放行全腿）。
+		if l.CapitalClass == CapResidualNondeploy || l.CapitalClass == CapIlliquidDust ||
+			!l.ScopeDeployable {
 			nonDeployable.Add(nonDeployable, new(big.Rat).Sub(av, lv))
 		}
 	}
@@ -109,15 +152,16 @@ func Assemble(req StrikeRequest) (*StrikeAssembly, error) {
 	a.TotalNetAssetsUSD = net
 	// 资本口径分列（COS#102063）：owner_total=全量计费腿净资产
 	// （=net 显式列不兼任）；managed_deployable=net−非部署腿净贡献。
-	a.OwnerTotalCapitalUSD = new(big.Rat).Set(net)
-	a.ManagedDeployableUSD = new(big.Rat).Sub(net, nonDeployable)
+	a.OwnerTotalAssetsUSD = new(big.Rat).Set(net)
+	a.ManagedDeployableCapitalUSD = new(big.Rat).Sub(net, nonDeployable)
 	a.NavPerUnit = npu
 	if req.Intraday {
 		a.State = StrikeShadow
 	} else {
 		a.State = StrikeOfficial
 	}
-	a.InputSnapshotHash = snapshotHash(req.Legs)
+	a.InputSnapshotHash = snapshotHash(req.Legs, req.PhantomWriteoffs,
+		req.UnresolvedAccruedIncomeUSD, req.UnresolvedAccruedItems)
 	return a, nil
 }
 
@@ -172,9 +216,11 @@ func legKey(l InputLeg) string {
 	return fmt.Sprintf("%s/%s/%s/%s", l.Venue, l.AccountID, l.Asset, l.SourceType)
 }
 
-// snapshotHash 输入快照哈希——规范序列化腿全集 sha256（重放/审计
-// 锚：同输入集合同 hash；含非计费腿——快照=事实面非计费面）。
-func snapshotHash(legs []InputLeg) string {
+// snapshotHash 输入快照哈希——规范序列化腿全集+幻影核销+应计未决
+// sha256（重放/审计锚：同输入集合同 hash；含非计费腿与声明面——
+// 快照=事实面非计费面）。
+func snapshotHash(legs []InputLeg, phantoms []PhantomWriteoff,
+	accruedUSD *big.Rat, accruedItems []string) string {
 	sorted := make([]InputLeg, len(legs))
 	copy(sorted, legs)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -194,13 +240,23 @@ func snapshotHash(legs []InputLeg) string {
 				pre = "f"
 			}
 		}
-		fmt.Fprintf(&sb, "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d|%s\n",
+		fmt.Fprintf(&sb, "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d|%s\n",
 			l.Venue, l.AccountID, l.Asset,
 			RatDecimal(l.AssetQty, 18), RatDecimal(l.LiabilityQty, 18),
 			RatOrNil(l.PriceUSD).RatString(),
-			l.SourceType, l.ScopeState, l.NetGroup, l.NetRole,
-			l.CapitalClass, l.SourceTS.Unix(), pre)
+			l.SourceType, l.ScopeState, l.NetGroup, l.NetRole, l.LegKey,
+			l.CapitalClass, scopeDeployableStr(l.ScopeDeployable),
+			l.SourceTS.Unix(), pre)
 	}
+	// 幻影核销+应计未决声明面入 hash——声明变更=输入快照变更
+	for _, p := range phantoms {
+		fmt.Fprintf(&sb, "PHANTOM|%s|%s|%s|%s|%s|%s|%s|%s\n",
+			p.Venue, p.AccountID, p.Asset,
+			RatOrNil(p.LedgerClaim).RatString(), RatOrNil(p.FeeQty).RatString(),
+			p.FeeBillRef, p.Reason, p.EvidenceRef)
+	}
+	fmt.Fprintf(&sb, "ACCRUED|%s|%s\n",
+		RatOrNil(accruedUSD).RatString(), strings.Join(accruedItems, ","))
 	sum := sha256.Sum256([]byte(sb.String()))
 	return hex.EncodeToString(sum[:])
 }

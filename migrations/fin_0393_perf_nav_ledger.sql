@@ -1,4 +1,4 @@
--- fin_0391_perf_nav_ledger.sql —— O-99995 performance NAV ledger /
+-- fin_0393_perf_nav_ledger.sql —— O-99995 performance NAV ledger /
 --   unitization 根修（业主 2026-12-10 确认业绩 epoch=2026-12-10 00:00Z；
 --   参照 OKX/Binance 官方口径 nav_design_exchange_reference_v2——
 --   账户权益点值/机器 ledger NAV ≠ 基金业绩，三分层禁止混用）。
@@ -49,15 +49,18 @@ CREATE TABLE IF NOT EXISTS fin_perf_nav_strike (
 	unresolved_items         jsonb NOT NULL DEFAULT '[]'::jsonb,
 	risk_adjusted_equity_usd numeric(38,18),
 	deployed_capital_usd     numeric(38,18),
-	owner_total_capital_base_usd       numeric(38,18),
-	managed_deployable_capital_base_usd numeric(38,18),
+	owner_total_assets_usd       numeric(38,18),
+	managed_deployable_capital_usd numeric(38,18),
 	unresolved_valuation_usd numeric(38,18),
+	unresolved_accrued_income_usd numeric(38,18),
+	unresolved_accrued_items  jsonb NOT NULL DEFAULT '[]'::jsonb,
+	phantom_writeoffs         jsonb NOT NULL DEFAULT '[]'::jsonb,
 	missing_legs             jsonb NOT NULL DEFAULT '[]'::jsonb,
 	input_snapshot_hash      text NOT NULL DEFAULT '',
 	created_at               timestamptz NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE fin_perf_nav_strike IS
-	'O-99995 official performance NAV strike（每日 UTC 00:00 钉死 strike_ts；state=rejected_incomplete=缺active必需腿/枚举依据非venue_direct不写official值——value列NULL+missing_legs审计；intraday只写shadow面不得写official；enumeration_basis=输入枚举权威声明 venue_direct唯一合法official基——ledger盲区链双向失真实证禁复用；owner_total/managed_deployable_capital_base=资本口径分列——residual_nondeployable·illiquid_or_dust 腿计owner_total不进deployable，禁一数兼任冲突口径 COS#102063）';
+	'O-99995 official performance NAV strike（每日 UTC 00:00 钉死 strike_ts；state=rejected_incomplete=缺active必需腿/枚举依据非venue_direct不写official值——value列NULL+missing_legs审计；intraday只写shadow面不得写official；enumeration_basis=输入枚举权威声明 venue_direct唯一合法official基——ledger盲区链双向失真实证禁复用；owner_total_assets_usd/managed_deployable_capital_usd=当期资本分层current语义分列（CTO术语红线：base词位钉死归epoch/restatement基准本金，禁当期净资产冒充_base）——residual_nondeployable·illiquid_or_dust 腿计owner_total不进deployable，managed=active∧scope开∧class=deployable三重相交，禁一数兼任冲突口径 COS#102063；unresolved_accrued_income=Earn应计重建失败额显式列（earnings=lifetime累计字段非未兑付余额，raw禁直加 COS#102094）；phantom_writeoffs=账本残差修账声明面（COS#102123定案 BTT/SHIB型：ledger残差精确等于2025 withdrawal raw fee同额=未簿费用缺腿非资产——修账=费用补簿+归零+bill证据链；FeeQty同额+FeeBillRef在案才成立否则rejected_incomplete；不列unresolved asset不虚增base不作资产核销）';
 
 CREATE TABLE IF NOT EXISTS fin_perf_nav_input (
 	id                  bigserial PRIMARY KEY,
@@ -80,15 +83,20 @@ CREATE TABLE IF NOT EXISTS fin_perf_nav_input (
 	net_group           text NOT NULL DEFAULT '',
 	net_role            text NOT NULL DEFAULT 'standalone'
 		CHECK (net_role IN ('aggregate','component','standalone')),
+	leg_key             text NOT NULL DEFAULT '',
 	counted             boolean NOT NULL DEFAULT true,
 	capital_class       text NOT NULL DEFAULT 'deployable'
 		CHECK (capital_class IN ('deployable','residual_nondeployable','illiquid_or_dust')),
+	scope_deployable    boolean NOT NULL DEFAULT false,
+	price_source        text NOT NULL DEFAULT '',
+	post_epoch_flow     boolean,
+	recon_note          text NOT NULL DEFAULT '',
 	evidence_ref        text NOT NULL DEFAULT '',
 	created_at          timestamptz NOT NULL DEFAULT now(),
-	UNIQUE (nav_date, venue, account_id, asset, source_type)
+	UNIQUE (nav_date, venue, account_id, asset, source_type, leg_key)
 );
 COMMENT ON TABLE fin_perf_nav_input IS
-	'O-99995 NAV 输入明细腿——asset/liability 分向量（负债不伪装负资产）；scope_state=active计入/retired·excluded·pending只列示不计；net_group+net_role 承载 DCD 对冲组去重（aggregate 在则 component counted=false 明细留痕不计费）；pre_epoch_exists=epoch 前已存在三态声明（NULL=未知——residual bridge 判读锚，读时点不得反推）；capital_class=资本归属分类 deployable默认/residual_nondeployable·illiquid_or_dust 计owner_total不进managed_deployable（COS#102063 分列裁定）';
+	'O-99995 NAV 输入明细腿——asset/liability 分向量（负债不伪装负资产）；scope_state=active计入/retired·excluded·pending只列示不计；net_group+net_role 承载 DCD 对冲组去重（aggregate 在则 component counted=false 明细留痕不计费）；leg_key=稳定可重放腿身份入唯一键（CTO 裁定——同 venue/account/asset/source_type 多腿仅靠本键区分：position_ref/ordId/product_id 源生键优先，无源生键用 cash/earn_principal/earn_accrual 语义键，禁随机值/evidence冒充，component/aggregate必填）；pre_epoch_exists=epoch 前已存在三态声明（NULL=未知——residual bridge 判读锚，读时点不得反推）；capital_class=资本归属分类 deployable默认/residual_nondeployable·illiquid_or_dust 计owner_total不进managed_deployable（COS#102063 分列裁定）；scope_deployable=fin_capital_scope.include_in_deployable_capital 解析值——managed_deployable=active∧scope开∧class=deployable 三重相交（CTO 裁定：scope 开关仅 scope 级资格非全资产可部署，零值=false fail-closed）；price_source/post_epoch_flow/recon_note=spec bridge 钉死逐行要素（估值源标识/epoch后流量三态 NULL=未核/ledger-native-rebase对拍结论——O-33206 rebase负腿=会计抹除非出金证据不得反证排除）';
 CREATE INDEX IF NOT EXISTS fin_perf_nav_input_date_i ON fin_perf_nav_input (nav_date);
 
 CREATE TABLE IF NOT EXISTS fin_perf_nav_flow (
@@ -158,3 +166,18 @@ BEGIN
 		EXECUTE 'GRANT SELECT ON fin_perf_nav_attribution TO o_fin_ro';
 	END IF;
 END $$;
+
+INSERT INTO fin_surface_lifecycle(surface,accumulates,consumer_ref,terminal_path) VALUES
+  ('fin_perf_nav_strike', true,
+   'internal/ledger/perfnav strike 日结写读；official NAV 消费面待 O-99980 scope SSOT 接线',
+   'nav_date 主键 upsert——每日官方/影子 strike 原地重算覆盖；退役=基金纪元终结 DROP'),
+  ('fin_perf_nav_input', true,
+   'strike 同迁移明细腿留痕；复盘/对账直读',
+   '随 strike upsert 重写（nav_date+venue+account+asset 键集整删重插）；退役随 strike'),
+  ('fin_perf_nav_flow', true,
+   '资金流定价后落账；归因/份额 carry-forward 消费',
+   'dedupe_key ON CONFLICT DO NOTHING——同流不双计；历史流 append-only 永久留痕'),
+  ('fin_perf_nav_attribution', true,
+   '收益归因日结写读；复盘直读',
+   'nav_date 主键 upsert——每日归因原地重算覆盖；退役随 strike')
+ON CONFLICT (surface) DO NOTHING;

@@ -25,12 +25,19 @@ type BridgeEntry struct {
 	ValueUSD       *big.Rat // 净贡献=asset_val−liab_val
 	SourceType     SourceType
 	ScopeState     ScopeState
-	PreEpochExists *bool  // nil=未知（未声明且无 epoch 前观测实证）
-	InShadowBase   bool   // asset ∈ shadowBaseAssets（v1 向量判据）
-	CountedInNav   bool   // counted∩active——计入资产向量
-	Deployable     bool   // counted∩active∩capital_class=deployable——managed_deployable 成员（COS#102063）
-	InUnresolved   bool   // 计入 unresolved_valuation_value
-	Reason         string // 未纳入 shadow base/未计费原因——空=基内正常计
+	ValuationModel ValuationModel // 估值源（COS 补证③桥接五要素+1）
+	Confidence     Confidence
+	CapitalClass   CapitalClass // ownership 分类（deployable/residual_nondeployable/illiquid_or_dust）
+	PreEpochExists *bool        // nil=未知（未声明且无 epoch 前观测实证）
+	LegKey         string       // 稳定可重放腿身份（唯一键成员——DCD 多腿区分锚）
+	PriceSource    string       // 估值价格源标识（spec 逐行要素）
+	PostEpochFlow  *bool        // nil=未核 false=零流量 true=有流量（epoch 数量近似判据）
+	ReconNote      string       // ledger/native/rebase 对拍结论（spec 逐行要素）
+	InShadowBase   bool         // asset ∈ shadowBaseAssets（v1 向量判据）
+	CountedInNav   bool         // counted∩active——计入资产向量
+	Deployable     bool         // counted∩active∩capital_class=deployable——managed_deployable 成员（COS#102063）
+	InUnresolved   bool         // 计入 unresolved_valuation_value
+	Reason         string       // 未纳入 shadow base/未计费原因——空=基内正常计
 }
 
 // ResidualBridge 装配面全腿→桥接向量（含非计费腿——桥接=事实面
@@ -61,12 +68,35 @@ func ResidualBridge(a *StrikeAssembly, epochTS time.Time, shadowBaseAssets map[s
 			ValueUSD:       value,
 			SourceType:     l.SourceType,
 			ScopeState:     l.ScopeState,
+			ValuationModel: l.ValuationModel,
+			Confidence:     l.Confidence,
+			CapitalClass:   l.CapitalClass,
 			PreEpochExists: preEpochOf(l, epochTS),
+			LegKey:         l.LegKey,
+			PriceSource:    l.PriceSource,
+			PostEpochFlow:  l.PostEpochFlow,
+			ReconNote:      l.ReconNote,
 			InShadowBase:   inBase,
 			CountedInNav:   inNav,
-			Deployable:     inNav && (l.CapitalClass == "" || l.CapitalClass == CapDeployable),
-			InUnresolved:   inNav && isUnresolvedLeg(l),
-			Reason:         bridgeReason(cl, inBase),
+			Deployable: inNav && l.ScopeDeployable &&
+				(l.CapitalClass == "" || l.CapitalClass == CapDeployable),
+			InUnresolved: inNav && isUnresolvedLeg(l),
+			Reason:       bridgeReason(cl, inBase),
+		})
+	}
+	// 账本残差修账声明面入桥（COS#102123 BTT/SHIB 型）——残差
+	// 精确等于 withdrawal raw fee 同额=未簿费用缺腿：非资产
+	// 不计价，CountedInNav/Deployable 恒 false，Reason=
+	// fee_repair_writeoff 锚（费用补簿+归零+bill 证据链）。
+	for _, p := range a.PhantomWriteoffs {
+		out = append(out, BridgeEntry{
+			Venue: p.Venue, AccountID: p.AccountID, Asset: p.Asset,
+			AssetQty:     new(big.Rat).Set(RatOrNil(p.LedgerClaim)),
+			ValueUSD:     new(big.Rat),
+			ScopeState:   ScopeExcluded, // 修账面=非资产——列示不计入
+			CapitalClass: CapDeployable,
+			CountedInNav: false, Deployable: false, InUnresolved: false,
+			Reason: "fee_repair_writeoff:" + p.Reason,
 		})
 	}
 	return out

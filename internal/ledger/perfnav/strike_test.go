@@ -19,12 +19,13 @@ func leg(venue, acct, asset string, aq, lq, px string, scope ScopeState) InputLe
 	return InputLeg{
 		Venue: venue, AccountID: acct, Asset: asset,
 		AssetQty: RatMust(aq), LiabilityQty: RatMust(lq),
-		PriceUSD:       RatMust(px),
-		SourceType:     SrcVenueAPI,
-		ScopeState:     scope,
-		ValuationModel: ValSpotMark,
-		Confidence:     ConfHigh,
-		NetRole:        NetStandalone,
+		PriceUSD:        RatMust(px),
+		SourceType:      SrcVenueAPI,
+		ScopeState:      scope,
+		ValuationModel:  ValSpotMark,
+		Confidence:      ConfHigh,
+		NetRole:         NetStandalone,
+		ScopeDeployable: true, // 夹具默认 scope 可部署——scope=false 案显式覆写
 	}
 }
 
@@ -180,19 +181,20 @@ func TestAssembleShadow0510(t *testing.T) {
 // 450×3 同 net_group——aggregate 在则 component 不计费不重复计；
 // BTC DCD 腿 valuation_model=notional_shadow→unresolved 可见。
 func TestAssembleNetGroupDedup(t *testing.T) {
-	mk := func(role NetRole, vm ValuationModel, asset, qty string) InputLeg {
+	mk := func(role NetRole, vm ValuationModel, asset, qty, key string) InputLeg {
 		l := leg("dcd", "acct", asset, qty, "0", "1", ScopeActive)
 		l.NetGroup = "dcd-btc-001"
 		l.NetRole = role
+		l.LegKey = key // CTO 裁定——component/aggregate 必填稳定身份
 		l.ValuationModel = vm
 		return l
 	}
 	legs := []InputLeg{
 		leg("okx", "main", "USDT", "10000", "0", "1", ScopeActive),
-		mk(NetAggregate, ValNotionalShadow, "BTC-DCD", "1350"),
-		mk(NetComponent, ValSpotMark, "BTC-DCD-a", "450"),
-		mk(NetComponent, ValSpotMark, "BTC-DCD-b", "450"),
-		mk(NetComponent, ValSpotMark, "BTC-DCD-c", "450"),
+		mk(NetAggregate, ValNotionalShadow, "BTC-DCD", "1350", "product_id:dcd-agg"),
+		mk(NetComponent, ValSpotMark, "BTC-DCD-a", "450", "position_ref:a"),
+		mk(NetComponent, ValSpotMark, "BTC-DCD-b", "450", "position_ref:b"),
+		mk(NetComponent, ValSpotMark, "BTC-DCD-c", "450", "position_ref:c"),
 	}
 	a, err := Assemble(req("11350", legs))
 	if err != nil {
@@ -365,10 +367,10 @@ func TestAssembleEnumerationGate(t *testing.T) {
 	}
 }
 
-// TestAssembleCapitalBases COS#102063 资本口径分列：owner_total=全量
+// TestAssembleCapitalLayers COS#102063 当期资本分层current语义：owner_total_assets=全量
 // 计费腿净资产（residual 计入）；managed_deployable=剔除
 // residual_nondeployable/illiquid_or_dust 腿净贡献——一数不兼任。
-func TestAssembleCapitalBases(t *testing.T) {
+func TestAssembleCapitalLayers(t *testing.T) {
 	residual := leg("okx", "savings", "DOGE", "295.4", "0", "0.05", ScopeActive)
 	residual.CapitalClass = CapResidualNondeploy
 	residual.Confidence = ConfLow
@@ -391,19 +393,55 @@ func TestAssembleCapitalBases(t *testing.T) {
 		t.Fatalf("net=%s want %s", RatDecimal(a.TotalNetAssetsUSD, 8), RatDecimal(expNet, 8))
 	}
 	// owner_total=net（residual 计入——业主资本真值）
-	if a.OwnerTotalCapitalUSD == nil || a.OwnerTotalCapitalUSD.Cmp(expNet) != 0 {
-		t.Fatalf("owner_total=%v want %s", a.OwnerTotalCapitalUSD, RatDecimal(expNet, 8))
+	if a.OwnerTotalAssetsUSD == nil || a.OwnerTotalAssetsUSD.Cmp(expNet) != 0 {
+		t.Fatalf("owner_total=%v want %s", a.OwnerTotalAssetsUSD, RatDecimal(expNet, 8))
 	}
 	// managed_deployable=net−(14.77+1)=11000——residual/尘全剔
 	expDeploy := RatMust("11000")
-	if a.ManagedDeployableUSD == nil || a.ManagedDeployableUSD.Cmp(expDeploy) != 0 {
+	if a.ManagedDeployableCapitalUSD == nil || a.ManagedDeployableCapitalUSD.Cmp(expDeploy) != 0 {
 		t.Fatalf("managed_deployable=%v want %s",
-			a.ManagedDeployableUSD, RatDecimal(expDeploy, 8))
+			a.ManagedDeployableCapitalUSD, RatDecimal(expDeploy, 8))
 	}
 	// 案b：全 deployable 腿→两基同值（无 residual 时不虚构差异）
 	a2, _ := Assemble(req("100", []InputLeg{leg("okx", "m", "USDT", "100", "0", "1", ScopeActive)}))
-	if a2.OwnerTotalCapitalUSD.Cmp(a2.ManagedDeployableUSD) != 0 {
+	if a2.OwnerTotalAssetsUSD.Cmp(a2.ManagedDeployableCapitalUSD) != 0 {
 		t.Fatal("无非部署腿时两基应同值")
+	}
+}
+
+// TestAssembleDeployableIntersection CTO 裁定锚——managed_deployable
+// =active∧scope include_in_deployable∧capital_class=deployable 三重
+// 相交：同 okx scope 内 USDT 可部署+NFT/DOGE 残余不可部署混合案；
+// scope=false 的 deployable-class 腿同样剔除（scope 开关≠全资产
+// 可部署，双向防误读）。
+func TestAssembleDeployableIntersection(t *testing.T) {
+	usdt := leg("okx", "funding", "USDT", "10000", "0", "1", ScopeActive)
+	doge := leg("okx", "funding", "DOGE", "295.4", "0", "0.05", ScopeActive)
+	doge.CapitalClass = CapResidualNondeploy
+	doge.Confidence = ConfLow
+	nft := leg("okx", "earn", "NFT", "1000", "0", "0.001", ScopeActive)
+	nft.CapitalClass = CapIlliquidDust
+	nft.Confidence = ConfLow
+	// scope 级 include_in_deployable=false——class=deployable 也剔
+	scopeOff := leg("okx", "legacy", "USDT", "500", "0", "1", ScopeActive)
+	scopeOff.ScopeDeployable = false
+	legs := []InputLeg{usdt, doge, nft, scopeOff}
+	a, err := Assemble(req("10500", legs))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	// net=10000+14.77+1+500=10515.77——owner_total 全量计
+	expNet := RatMust("10515.77")
+	if a.OwnerTotalAssetsUSD == nil || a.OwnerTotalAssetsUSD.Cmp(expNet) != 0 {
+		t.Fatalf("owner_total=%v want %s", a.OwnerTotalAssetsUSD, RatDecimal(expNet, 8))
+	}
+	// managed=仅 usdt 腿 10000——doge/nft（scope=true∧class 非部署）
+	// 剔+scopeOff（class=deployable∧scope=false）剔——双向防误读
+	// 同案覆盖：scope 开关不放行资产级非部署类，class 不放行
+	// scope 级关闭腿。
+	if a.ManagedDeployableCapitalUSD == nil || a.ManagedDeployableCapitalUSD.Cmp(RatMust("10000")) != 0 {
+		t.Fatalf("managed_deployable=%v want 10000（三重相交）",
+			RatDecimal(a.ManagedDeployableCapitalUSD, 8))
 	}
 }
 
@@ -469,5 +507,54 @@ func TestAssembleEpochReplay(t *testing.T) {
 	}
 	if parity.NavPerUnit.Cmp(big.NewRat(1, 1)) != 0 {
 		t.Fatalf("epoch parity npu=%s want 1", RatDecimal(parity.NavPerUnit, 8))
+	}
+}
+
+// TestAssemblePhantomFeeGate COS#102123 费证闸——phantom 修账声明
+// 缺 FeeQty/同额不符/缺 FeeBillRef 任一=声明不成立→
+// rejected_incomplete（费用补簿修账非资产核销，禁猜）。
+func TestAssemblePhantomFeeGate(t *testing.T) {
+	good := PhantomWriteoff{
+		Venue: "okx", AccountID: "funding", Asset: "BTT",
+		LedgerClaim: RatMust("320000"), FeeQty: RatMust("320000"),
+		FeeBillRef: "fin_venue_bill#withdraw-2025-BTT",
+		Reason:     "fee_repair",
+	}
+	base := func(p PhantomWriteoff) StrikeRequest {
+		return StrikeRequest{
+			NavDate: testTS, StrikeTS: testTS, UnitsOutstanding: RatMust("100"),
+			EnumerationBasis: EnumVenueDirect,
+			Legs:             []InputLeg{leg("okx", "m", "USDT", "100", "0", "1", ScopeActive)},
+			PhantomWriteoffs: []PhantomWriteoff{p},
+		}
+	}
+	// 案a：费证齐→official（修账声明成立不阻 strike）
+	a, err := Assemble(base(good))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a.State != StrikeOfficial {
+		t.Fatalf("费证齐 state=%s want official", a.State)
+	}
+	// 案b：FeeQty 缺席→rejected
+	bad := good
+	bad.FeeQty = nil
+	a2, _ := Assemble(base(bad))
+	if a2.State != StrikeRejectedIncomplete {
+		t.Fatalf("FeeQty 缺席 state=%s want rejected", a2.State)
+	}
+	// 案c：claim≠fee 同额不符→rejected
+	bad2 := good
+	bad2.FeeQty = RatMust("319999")
+	a3, _ := Assemble(base(bad2))
+	if a3.State != StrikeRejectedIncomplete {
+		t.Fatalf("同额不符 state=%s want rejected", a3.State)
+	}
+	// 案d：bill 锚缺席→rejected
+	bad3 := good
+	bad3.FeeBillRef = ""
+	a4, _ := Assemble(base(bad3))
+	if a4.State != StrikeRejectedIncomplete {
+		t.Fatalf("bill 缺席 state=%s want rejected", a4.State)
 	}
 }

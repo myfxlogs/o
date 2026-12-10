@@ -220,6 +220,92 @@ func TestWriteAttributionUpsert(t *testing.T) {
 	}
 }
 
+// TestWriteStrikePhantomAccrued COS#102094③+补证③——phantom 核销
+// 声明与 Earn 应计未决额显式列落账（不置零不盲加），jsonb 审计
+// 面+hash 敏感（声明变=输入快照变）。
+func TestWriteStrikePhantomAccrued(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	nd := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+
+	// COS#102123 定案锚——BTT 残差 320000=2025 withdrawal raw fee
+	// 同额：FeeQty 同额+FeeBillRef 在案才成立（费用补簿修账非
+	// 资产核销）。
+	phantoms := []PhantomWriteoff{{
+		Venue: "okx", AccountID: "funding", Asset: "BTT",
+		LedgerClaim: RatMust("320000"), FeeQty: RatMust("320000"),
+		FeeBillRef:  "fin_venue_bill#withdraw-2025-BTT",
+		Reason:      "ledger_residual_eq_withdrawal_raw_fee_same_amount",
+		EvidenceRef: "cos-102123",
+	}}
+	base := func() StrikeRequest {
+		return StrikeRequest{
+			NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
+			EnumerationBasis:           EnumVenueDirect,
+			Legs:                       []InputLeg{storeLeg()},
+			UnitsOutstanding:           RatMust("10000"),
+			PhantomWriteoffs:           phantoms,
+			UnresolvedAccruedIncomeUSD: RatMust("3.25"),
+			UnresolvedAccruedItems:     []string{"okx/USDT/earn"},
+		}
+	}
+	a, err := Assemble(base())
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a.UnresolvedAccruedIncomeUSD == nil ||
+		a.UnresolvedAccruedIncomeUSD.Cmp(RatMust("3.25")) != 0 {
+		t.Fatalf("accrued passthrough=%v want 3.25", a.UnresolvedAccruedIncomeUSD)
+	}
+	if len(a.PhantomWriteoffs) != 1 || a.PhantomWriteoffs[0].Asset != "BTT" {
+		t.Fatalf("phantom passthrough=%+v want BTT", a.PhantomWriteoffs)
+	}
+	// phantom 不入资产向量——net 不虚增
+	if a.TotalNetAssetsUSD.Cmp(RatMust("10000")) != 0 {
+		t.Fatalf("net=%s want 10000（phantom 不构成资本）",
+			RatDecimal(a.TotalNetAssetsUSD, 8))
+	}
+	if err := WriteStrike(ctx, pool, base(), a); err != nil {
+		t.Fatalf("WriteStrike: %v", err)
+	}
+	got, err := GetStrike(ctx, pool, nd)
+	if err != nil {
+		t.Fatalf("GetStrike: %v", err)
+	}
+	if got == nil {
+		t.Fatal("strike 未落账")
+	}
+	if got.UnresolvedAccruedIncomeUSD == nil ||
+		got.UnresolvedAccruedIncomeUSD.Cmp(RatMust("3.25")) != 0 {
+		t.Fatalf("accrued=%v want 3.25", got.UnresolvedAccruedIncomeUSD)
+	}
+	if len(got.UnresolvedAccruedItems) != 1 ||
+		got.UnresolvedAccruedItems[0] != "okx/USDT/earn" {
+		t.Fatalf("accrued_items=%+v", got.UnresolvedAccruedItems)
+	}
+	if len(got.PhantomWriteoffs) != 1 ||
+		got.PhantomWriteoffs[0].Asset != "BTT" ||
+		got.PhantomWriteoffs[0].LedgerClaim.Cmp(RatMust("320000")) != 0 ||
+		got.PhantomWriteoffs[0].FeeQty == nil ||
+		got.PhantomWriteoffs[0].FeeQty.Cmp(RatMust("320000")) != 0 ||
+		got.PhantomWriteoffs[0].FeeBillRef == "" {
+		t.Fatalf("phantom_writeoffs=%+v want BTT/320000 fee 同额+bill 锚",
+			got.PhantomWriteoffs)
+	}
+	// hash 敏感锚：phantom 声明变→snapshot_hash 变
+	a2, err := Assemble(func() StrikeRequest {
+		r := base()
+		r.PhantomWriteoffs = nil
+		return r
+	}())
+	if err != nil {
+		t.Fatalf("Assemble2: %v", err)
+	}
+	if a.InputSnapshotHash == a2.InputSnapshotHash {
+		t.Fatal("phantom 声明变 hash 不变——声明面漏入快照")
+	}
+}
+
 // TestEpochSeedPresent 验收④前置：迁移 epoch 种子在册——
 // units=12354.28890000 / nav_per_unit=1.00000000 / state=shadow。
 func TestEpochSeedPresent(t *testing.T) {
@@ -255,5 +341,74 @@ func TestEpochSeedPresent(t *testing.T) {
 	}
 	if nf != 1 {
 		t.Fatalf("epoch flow rows=%d want 1", nf)
+	}
+}
+
+// TestWriteStrikeDCDLegKey CTO 裁定回归（PG 层非纯 Assemble）——
+// 同 venue/account/asset/source_type 三张 USDT DCD component
+// （450×3）+aggregate（1350）仅靠 leg_key 区分：不违唯一键、
+// 留痕行数=4、counted 标记正确（aggregate 计/component 落选
+// 留痕）、二次写幂等不双行。
+func TestWriteStrikeDCDLegKey(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	nd := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+
+	dcdLeg := func(role NetRole, key, qty string) InputLeg {
+		l := leg("okx", "dcd", "USDT", qty, "0", "1", ScopeActive)
+		l.NetGroup = "dcd-call-450x3"
+		l.NetRole = role
+		l.LegKey = key
+		return l
+	}
+	legs := []InputLeg{
+		dcdLeg(NetComponent, "position_ref:111", "450"),
+		dcdLeg(NetComponent, "position_ref:222", "450"),
+		dcdLeg(NetComponent, "position_ref:333", "450"),
+		dcdLeg(NetAggregate, "product_id:dcd-agg", "1350"),
+	}
+	req := StrikeRequest{
+		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
+		EnumerationBasis: EnumVenueDirect,
+		Legs:             legs, UnitsOutstanding: RatMust("1350"),
+	}
+	a, err := Assemble(req)
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a.State != StrikeOfficial {
+		t.Fatalf("state=%s want official", a.State)
+	}
+	// 去重验收：aggregate 计 1350，component×3 落选不计——net=1350
+	if a.TotalNetAssetsUSD.Cmp(RatMust("1350")) != 0 {
+		t.Fatalf("net=%s want 1350（DCD 去重不双计）",
+			RatDecimal(a.TotalNetAssetsUSD, 8))
+	}
+	// 首写+二次写（幂等重写路径——DELETE+INSERT 不撞唯一键）
+	for i := 0; i < 2; i++ {
+		if err := WriteStrike(ctx, pool, req, a); err != nil {
+			t.Fatalf("WriteStrike %d: %v", i, err)
+		}
+	}
+	var nRows, nCounted, nComp int
+	if err := pool.QueryRow(ctx, `SELECT count(*),
+		count(*) FILTER (WHERE counted),
+		count(*) FILTER (WHERE net_role='component' AND NOT counted)
+		FROM fin_perf_nav_input WHERE nav_date='2026-12-16'`).
+		Scan(&nRows, &nCounted, &nComp); err != nil {
+		t.Fatal(err)
+	}
+	if nRows != 4 || nCounted != 1 || nComp != 3 {
+		t.Fatalf("input rows=%d counted=%d comp_notcounted=%d want 4/1/3",
+			nRows, nCounted, nComp)
+	}
+	// leg_key 留痕可读回区分
+	var keys int
+	if err := pool.QueryRow(ctx, `SELECT count(DISTINCT leg_key)
+		FROM fin_perf_nav_input WHERE nav_date='2026-12-16'`).Scan(&keys); err != nil {
+		t.Fatal(err)
+	}
+	if keys != 4 {
+		t.Fatalf("distinct leg_key=%d want 4（唯一键成员实证）", keys)
 	}
 }

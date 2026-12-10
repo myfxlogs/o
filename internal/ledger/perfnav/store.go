@@ -7,8 +7,6 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -29,37 +27,6 @@ func numStr(r *big.Rat) *string {
 	return &s
 }
 
-// numRat NUMERIC→*big.Rat（NULL→nil）。pgx any 扫描面 NUMERIC 落
-// pgtype.Numeric（Int×10^Exp 精确有理）——text 形（::text 投影/外源
-// 串）走 ParseRat；float64 永不入径。
-func numRat(v any) (*big.Rat, error) {
-	if v == nil {
-		return nil, nil
-	}
-	switch n := v.(type) {
-	case string:
-		return ParseRat(n)
-	case pgtype.Numeric:
-		if !n.Valid {
-			return nil, nil
-		}
-		if n.NaN || n.InfinityModifier != pgtype.Finite || n.Int == nil {
-			return nil, fmt.Errorf("perfnav: numeric 非有限值 %v", n)
-		}
-		r := new(big.Rat).SetInt(n.Int)
-		e := int64(n.Exp)
-		if e >= 0 {
-			return r.Mul(r, pow10Rat(e)), nil
-		}
-		return r.Quo(r, pow10Rat(-e)), nil
-	}
-	return nil, fmt.Errorf("perfnav: numeric 非 string/Numeric 型 %T", v)
-}
-
-func pow10Rat(e int64) *big.Rat {
-	return new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(e), nil))
-}
-
 // capitalClassStr CapitalClass→列值——空=deployable 缺省（DB CHECK
 // 闭集三值，空串会违例——归一在写径）。
 func capitalClassStr(c CapitalClass) string {
@@ -67,6 +34,15 @@ func capitalClassStr(c CapitalClass) string {
 		return string(CapDeployable)
 	}
 	return string(c)
+}
+
+// scopeDeployableStr bool→快照串——hash 面三态无必要（bool 二值
+// 足够；scope 资格解析失败由 collector 显式置 false 落账）。
+func scopeDeployableStr(b bool) string {
+	if b {
+		return "t"
+	}
+	return "f"
 }
 
 // WriteStrike strike+input 明细同事务落账——rejected_incomplete 时
@@ -87,14 +63,24 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 	if err != nil {
 		return err
 	}
+	accruedItemsJSON, err := json.Marshal(a.UnresolvedAccruedItems)
+	if err != nil {
+		return err
+	}
+	phantomJSON, err := json.Marshal(a.PhantomWriteoffs)
+	if err != nil {
+		return err
+	}
 	_, err = tx.Exec(ctx, `INSERT INTO fin_perf_nav_strike
 		(nav_date, strike_ts, scope_version, enumeration_basis,
 		 total_assets_usd, total_liabilities_usd, total_net_assets_usd,
 		 units_outstanding, nav_per_unit, state, valuation_confidence,
 		 unresolved_items, risk_adjusted_equity_usd, deployed_capital_usd,
-		 owner_total_capital_base_usd, managed_deployable_capital_base_usd,
-		 unresolved_valuation_usd, missing_legs, input_snapshot_hash)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+		 owner_total_assets_usd, managed_deployable_capital_usd,
+		 unresolved_valuation_usd, unresolved_accrued_income_usd,
+		 unresolved_accrued_items, phantom_writeoffs,
+		 missing_legs, input_snapshot_hash)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
 		ON CONFLICT (nav_date) DO UPDATE SET
 		 strike_ts=EXCLUDED.strike_ts, scope_version=EXCLUDED.scope_version,
 		 enumeration_basis=EXCLUDED.enumeration_basis,
@@ -107,9 +93,12 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 		 unresolved_items=EXCLUDED.unresolved_items,
 		 risk_adjusted_equity_usd=EXCLUDED.risk_adjusted_equity_usd,
 		 deployed_capital_usd=EXCLUDED.deployed_capital_usd,
-		 owner_total_capital_base_usd=EXCLUDED.owner_total_capital_base_usd,
-		 managed_deployable_capital_base_usd=EXCLUDED.managed_deployable_capital_base_usd,
+		 owner_total_assets_usd=EXCLUDED.owner_total_assets_usd,
+		 managed_deployable_capital_usd=EXCLUDED.managed_deployable_capital_usd,
 		 unresolved_valuation_usd=EXCLUDED.unresolved_valuation_usd,
+		 unresolved_accrued_income_usd=EXCLUDED.unresolved_accrued_income_usd,
+		 unresolved_accrued_items=EXCLUDED.unresolved_accrued_items,
+		 phantom_writeoffs=EXCLUDED.phantom_writeoffs,
 		 missing_legs=EXCLUDED.missing_legs,
 		 input_snapshot_hash=EXCLUDED.input_snapshot_hash`,
 		nd, req.StrikeTS, req.ScopeVersion, string(req.EnumerationBasis),
@@ -117,8 +106,9 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 		numStr(a.UnitsOutstanding), numStr(a.NavPerUnit), string(a.State),
 		req.ValuationConf, unresJSON,
 		numStr(req.RiskAdjEquityUSD), numStr(req.DeployedCapitalUSD),
-		numStr(a.OwnerTotalCapitalUSD), numStr(a.ManagedDeployableUSD),
-		numStr(a.UnresolvedValUSD), missJSON, a.InputSnapshotHash)
+		numStr(a.OwnerTotalAssetsUSD), numStr(a.ManagedDeployableCapitalUSD),
+		numStr(a.UnresolvedValUSD), numStr(a.UnresolvedAccruedIncomeUSD),
+		accruedItemsJSON, phantomJSON, missJSON, a.InputSnapshotHash)
 	if err != nil {
 		return fmt.Errorf("perfnav: strike upsert: %w", err)
 	}
@@ -141,9 +131,10 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 			(nav_date, venue, account_id, asset, asset_qty, liability_qty,
 			 price_usd, asset_value_usd, liability_value_usd, source_type,
 			 source_ts, pre_epoch_exists, scope_state, valuation_model,
-			 confidence, net_group, net_role, counted, capital_class,
-			 evidence_ref)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+			 confidence, net_group, net_role, leg_key, counted,
+			 capital_class, scope_deployable, price_source,
+			 post_epoch_flow, recon_note, evidence_ref)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
 			nd, l.Venue, l.AccountID, l.Asset,
 			numStr(l.AssetQty), numStr(l.LiabilityQty), numStr(l.PriceUSD),
 			numStr(RatMul(l.AssetQty, l.PriceUSD)),
@@ -151,8 +142,9 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 			string(l.SourceType), srcTS, l.PreEpochExists,
 			string(l.ScopeState),
 			string(l.ValuationModel), string(l.Confidence),
-			l.NetGroup, string(l.NetRole), cl.Counted,
-			capitalClassStr(l.CapitalClass), l.EvidenceRef); err != nil {
+			l.NetGroup, string(l.NetRole), l.LegKey, cl.Counted,
+			capitalClassStr(l.CapitalClass), l.ScopeDeployable,
+			l.PriceSource, l.PostEpochFlow, l.ReconNote, l.EvidenceRef); err != nil {
 			return fmt.Errorf("perfnav: input %s/%s/%s: %w", l.Venue, l.AccountID, l.Asset, err)
 		}
 	}
@@ -206,65 +198,4 @@ func WriteAttribution(ctx context.Context, pool *pgxpool.Pool, a *Attribution) e
 		return fmt.Errorf("perfnav: attribution: %w", err)
 	}
 	return nil
-}
-
-// GetStrike strike 读回——测试/消费面锚（NUMERIC→Rat 回环）。
-type StrikeRow struct {
-	NavDate              time.Time
-	State                StrikeState
-	EnumerationBasis     string
-	TotalAssetsUSD       *big.Rat
-	TotalLiabUSD         *big.Rat
-	TotalNetAssetsUSD    *big.Rat
-	UnitsOutstanding     *big.Rat
-	NavPerUnit           *big.Rat
-	OwnerTotalCapitalUSD *big.Rat
-	ManagedDeployableUSD *big.Rat
-	UnresolvedValUSD     *big.Rat
-	MissingLegs          []MissingLeg
-	InputSnapshotHash    string
-}
-
-func GetStrike(ctx context.Context, pool *pgxpool.Pool, navDate time.Time) (*StrikeRow, error) {
-	nd := navDate.UTC().Truncate(24 * time.Hour).Format("2006-01-02")
-	var r StrikeRow
-	var state, basis string
-	var ta, tl, tn, un, npu, ot, md, uv any
-	var missJSON []byte
-	var hash string
-	err := pool.QueryRow(ctx, `SELECT nav_date, state, enumeration_basis,
-		total_assets_usd, total_liabilities_usd, total_net_assets_usd,
-		units_outstanding, nav_per_unit, owner_total_capital_base_usd,
-		managed_deployable_capital_base_usd, unresolved_valuation_usd,
-		missing_legs, input_snapshot_hash
-		FROM fin_perf_nav_strike WHERE nav_date=$1`, nd).Scan(
-		&r.NavDate, &state, &basis, &ta, &tl, &tn, &un, &npu, &ot, &md, &uv,
-		&missJSON, &hash)
-	if err == pgx.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	r.State = StrikeState(state)
-	r.EnumerationBasis = basis
-	r.InputSnapshotHash = hash
-	for dst, src := range map[**big.Rat]any{
-		&r.TotalAssetsUSD: ta, &r.TotalLiabUSD: tl, &r.TotalNetAssetsUSD: tn,
-		&r.UnitsOutstanding: un, &r.NavPerUnit: npu,
-		&r.OwnerTotalCapitalUSD: ot, &r.ManagedDeployableUSD: md,
-		&r.UnresolvedValUSD: uv,
-	} {
-		v, err := numRat(src)
-		if err != nil {
-			return nil, err
-		}
-		*dst = v
-	}
-	if len(missJSON) > 0 {
-		if err := json.Unmarshal(missJSON, &r.MissingLegs); err != nil {
-			return nil, err
-		}
-	}
-	return &r, nil
 }

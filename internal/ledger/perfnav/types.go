@@ -105,8 +105,8 @@ const (
 
 // CapitalClass 资本归属分类（COS 裁定 ops_event#102063——official
 // capital truth 禁一数兼任冲突口径）：residual 正资产计
-// owner_total_capital_base 但标 residual_nondeployable/
-// illiquid_or_dust 不进 managed_deployable_capital_base；估值不
+// owner_total_assets 但标 residual_nondeployable/
+// illiquid_or_dust 不进 managed_deployable_capital；估值不
 // 确定性走 unresolved_valuation detail 不静默置零。空值=deployable
 // （标准可部署腿缺省）。
 type CapitalClass string
@@ -152,55 +152,35 @@ type InputLeg struct {
 	Confidence     Confidence
 	NetGroup       string // 对冲/结构组键（空=独立腿）
 	NetRole        NetRole
+	// LegKey 稳定可重放腿身份（CTO 裁定——唯一键缺腿根修：
+	// 同 venue/account/asset/source_type 多腿（DCD 450×3 component
+	// +1350 aggregate）仅靠本键区分）。优先 position_ref/ordId/
+	// product_id 源生键；无源生键用稳定语义键 cash/earn_principal/
+	// earn_accrual；禁随机值/evidence 冒充。component/aggregate
+	// 必填非空（Assemble 闸⑤同型校验→rejected_incomplete）。
+	LegKey string
 	// CapitalClass 资本归属分类（COS#102063）——deployable 缺省；
 	// residual_nondeployable/illiquid_or_dust 腿计 owner_total
 	// 不进 managed_deployable（residual/custody 显式桥接面）。
 	CapitalClass CapitalClass
-	EvidenceRef  string
-}
-
-// MissingLeg collector 声明的读败/缺席腿——scope_state=active 的
-// 缺席=official 不可写（rejected_incomplete）。
-type MissingLeg struct {
-	Venue      string     `json:"venue"`
-	AccountID  string     `json:"account_id"`
-	Asset      string     `json:"asset"`
-	ScopeState ScopeState `json:"scope_state"`
-	Reason     string     `json:"reason"`
-}
-
-// FlowRecord 资金流——subscription=amount/pre_flow_nav_per_unit 发
-// 份额；redemption=redeemed_units×pre_flow_nav_per_unit 兑付；
-// owner_intervention_adjustment=owner 手动盈亏注入（units_delta=0
-// 典型——amount 直进净资产改 nav_per_unit，供归因剔除）。
-type FlowRecord struct {
-	FlowTS      time.Time
-	NavDate     time.Time // 生效 strike 日
-	FlowType    FlowType
-	AmountUSD   *big.Rat
-	UnitsDelta  *big.Rat // redemption 为负
-	DedupeKey   string   // 空=不幂等键（DB NULL 不撞唯一）
+	// ScopeDeployable scope 级可部署资格（CTO 裁定——
+	// fin_capital_scope.include_in_deployable_capital 解析值，
+	// collector 按腿 venue:account→scope SSOT 行填充）。managed_
+	// deployable=active∧scope开∧capital_class=deployable 三重相交；
+	// scope 级 false/未声明（零值）=不进 deployable 仍计 owner_
+	// total——fail-closed：资格不显式不当可部署。
+	ScopeDeployable bool
+	// PriceSource 估值价格源标识（spec bridge 逐行要素——例
+	// "okx_public_1h_close:2026-12-09T23:00Z"；空=未声明不猜）。
+	PriceSource string
+	// PostEpochFlow epoch 后 bill/cashflow 有无该资产流量——
+	// nil=未核（未查≠无流量）；false=已核零流量→epoch 数量近似
+	// 成立；true=有流量→epoch 数量须重建。
+	PostEpochFlow *bool
+	// ReconNote ledger/native/rebase 对拍结论（spec bridge 逐行
+	// 要素——O-33206 rebase 负腿=会计抹除非出金证据；空=未对拍）。
+	ReconNote   string
 	EvidenceRef string
-}
-
-// StrikeRequest 一次 strike 装配输入——Legs 全量（含非 active 列示
-// 腿），Missing collector 读败声明，UnitsOutstanding=本 nav_date
-// 资金流结算后份额（caller 经 ApplyFlow 序贯应用）。
-type StrikeRequest struct {
-	NavDate      time.Time
-	StrikeTS     time.Time // UTC 00:00 钉死
-	ScopeVersion string
-	// EnumerationBasis 输入枚举依据——official（非 intraday）必须
-	// EnumVenueDirect，否则 rejected_incomplete（COS 补证②硬口径：
-	// 盲区链双向失真实证，ledger 派生不作枚举基）。
-	EnumerationBasis   EnumerationBasis
-	Legs               []InputLeg
-	Missing            []MissingLeg
-	UnitsOutstanding   *big.Rat // 必需>0——0/负=无法份额化→rejected
-	Intraday           bool     // true=shadow 面（不得写 official）
-	ValuationConf      string   // high/medium/low——epoch 种子=shadow_pending
-	RiskAdjEquityUSD   *big.Rat // 可空=显式缺（venue adjEq 只属风险口径）
-	DeployedCapitalUSD *big.Rat // 可空=显式缺
 }
 
 // CountedLeg 计费腿视图——InputLeg+计费标志（dedup/scope 判后）。
@@ -216,21 +196,28 @@ type StrikeAssembly struct {
 	TotalAssetsUSD    *big.Rat // nil=rejected
 	TotalLiabUSD      *big.Rat
 	TotalNetAssetsUSD *big.Rat
-	// OwnerTotalCapitalUSD owner_total_capital_base——全量计费腿
-	// 净资产（含 residual/custody——COS#102063 分列①，与 performance
-	// NAV 净资产同值但口径独立显式列，不兼任）。
-	OwnerTotalCapitalUSD *big.Rat
-	// ManagedDeployableUSD managed_deployable_capital_base——
+	// OwnerTotalAssetsUSD owner_total_assets——当期全量计费腿净
+	// 资产（含 residual/custody——COS#102063 分列①，current 语
+	// 义非 base；"base"词位钉死归 epoch/restatement 基准本金，
+	// CTO 术语红线——当期资本分层禁用 *_base 名）。
+	OwnerTotalAssetsUSD *big.Rat
+	// ManagedDeployableCapitalUSD managed_deployable_capital——
 	// owner_total 剔除 residual_nondeployable/illiquid_or_dust 腿
-	// 净贡献（COS#102063 分列②——可部署资本真值）。
-	ManagedDeployableUSD *big.Rat
-	NavPerUnit           *big.Rat // nil=rejected
-	UnitsOutstanding     *big.Rat
-	MissingLegs          []MissingLeg
-	UnresolvedValUSD     *big.Rat // confidence=low ∨ notional_shadow 计费腿估值和
-	UnresolvedItems      []string // 未决估值项描述（腿指纹）
-	Counted              []CountedLeg
-	InputSnapshotHash    string
+	// 净贡献∧scope include_in_deployable=false 腿净贡献（COS#102063
+	// 分列②+CTO 三重相交裁定——当期可部署资本真值，current 语义）。
+	ManagedDeployableCapitalUSD *big.Rat
+	NavPerUnit                  *big.Rat // nil=rejected
+	UnitsOutstanding            *big.Rat
+	MissingLegs                 []MissingLeg
+	UnresolvedValUSD            *big.Rat // confidence=low ∨ notional_shadow 计费腿估值和
+	UnresolvedItems             []string // 未决估值项描述（腿指纹）
+	// UnresolvedAccruedIncomeUSD/COS#102094①——Earn 应计重建失败
+	// 额显式列（request 透传——不属腿计费面属声明面）。
+	UnresolvedAccruedIncomeUSD *big.Rat
+	UnresolvedAccruedItems     []string
+	PhantomWriteoffs           []PhantomWriteoff
+	Counted                    []CountedLeg
+	InputSnapshotHash          string
 }
 
 // Attribution 每日归因八段——残差最后落。
