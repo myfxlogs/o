@@ -25,23 +25,18 @@ SNAP="${O_NUDGE_SNAP:-/tmp/ticket_nudge_wipblocked.tsv}"
 : > "$SNAP"   # WIP-blocked 快照每拍重写=当前态非累积账
 now=$(date +%s)
 
-# 公池施工面册+WIP 上限（编制令一席一个 active building；accepted/
-# building 并集=在建占用——ticket_start 原子双签间瞬态也计防超派）
-POOL_SEATS="${O_NUDGE_POOL:-Dev Dev2}"
-WIP_MAX="${O_NUDGE_WIP_MAX:-1}"
+# 公池施工面册+WIP 判据单源=tools/opstool/ticket_wip.sh（O-99990：
+# cos_scan dispatched 闸同判据共用——防第三套漂移口径）。
+# 本件外部契约 O_NUDGE_POOL/O_NUDGE_WIP_MAX 映射保留（缺省同原值）。
+. "$(dirname "$0")/ticket_wip.sh"
+O_POOL_SEATS="${O_NUDGE_POOL:-Dev Dev2}"
+O_POOL_WIP_MAX="${O_NUDGE_WIP_MAX:-1}"
+export O_POOL_SEATS O_POOL_WIP_MAX
 DISP_THR=90      # dispatched 超龄阈(分)——公池催领/直派催签同阈
 DISP_CTO_THR=360 # 空席不领升级CTO阈(分)——4轮 hourly 冷却后仍无人领=无法领疑面
 
-# free_seats —— 公池空席集（stdout=空格串；逐席 WIP 计数<上限=空）
-free_seats() {
-  local out="" s n
-  for s in $POOL_SEATS; do
-    n=$(sqlite3 "$DB" "SELECT count(*) FROM tickets
-      WHERE assignee='$s' AND state IN ('accepted','building')" 2>/dev/null)
-    [ "${n:-0}" -lt "$WIP_MAX" ] && out="$out $s"
-  done
-  echo "${out# }"
-}
+# free_seats —— 公池空席集（口径=lib pool_free_seats，stdout=空格串）
+free_seats() { pool_free_seats "$DB"; }
 
 # audit —— 判责输出审计行（ticket/state/assignee/free_seats/wip_blocked/
 #   reason/target 六字段全携——cron 日志 /tmp/ticket_nudge.log 可对账）

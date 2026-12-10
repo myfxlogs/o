@@ -1,0 +1,36 @@
+branch,tip,remote,unmerged_patches,subject_in_master,classification,evidence,disposition
+audit/1206-closure-review,dede8efba,local-only,1,0/1,审计载支-销案复审RED断言,单commit dede8efba;对应1206销案复审audit疑似收口锚缺失(ops_event无分支=audit/1206-closure-review收口行);面外登记豁免不触发=现行正确滞留,保留-待CTO裁定:补审计收口锚或判废
+audit/1207-simdrill,7ebfadfbf,local-only,1,0/1,审计载支-演习面RED断言,单commit 7ebfadfbf;同上锚缺失,保留-待CTO裁定
+audit/1208-fengkong,dc5dcc3fc,local-only,1,0/1,审计载支-风控RED断言,单commit dc5dcc3fc;81216收口补记载唤知收养猝死audit/1208证据支=孤儿载支,保留-待CTO裁定
+docs/62622-news-mispricing-digest,4a6f3b614,local-only,0,0/0,零未并补丁,cherry+=0全补丁上游,判废清支
+docs/70290-bookevent-canon,380570a21,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+feat/70310-directive-gate,7c6250efd,local-only,0,0/0,零未并补丁,cherry+=0;与fix/70310-owner-directive-gate同tip=7c6250efd双壳,判废清支
+feat/70320-landpipe,4bb397046,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+feat/70340-manual-recon,4fbe44d7a,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+feat/70520-directland-runbook,8ccbeeef4,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+feat/70530-order-attribution,654f9ff23,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+feat/81044-batch-eval-infra,217c4613c,local-only,2,1/2,部分落地存疑,cherry+=2 subject_in_master=1/2;组件票78593/78870/81410均有master命中,保留-待核patch等价
+feat/o70590-carry-fasttrack,7110676f5,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+feat/o70620-ferry-gate,dd1d92418,local-only,1,1/1,已落地异sha,commit dd1d92418题串与master ea77f5a07(O-70620摆渡竞速根修)全同;ferrygate.go在master,判废清支
+feat/o70660-eqnav-recon,f63bbc38b,local-only,1,0/1,已替代,唯一件=docs/designs/equity-vecdd-recon.md业主裁决请求;O-70660实现已落d3cc63355裁决已决,判废清支-替代=O-70660/d3cc63355
+feat/o70650-driftqty-guard,66168ccb9,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+fix/55342-53450-batch,2bf463907,local-only,3,0/3,部分落地存疑,cherry+=3 subject_in_master=0/3;组件票55342/53450有master命中(1/3)疑异题落地,保留-待核patch等价
+fix/59415-witness-clean,f23d125a3,local-only,1,1/1,已落地异sha,commit f23d125a3题串在master;工单59415五命中,判废清支
+fix/70080-directdeploy-ledger,15f01ca60,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+fix/70190-branch-cleanup,9e8b1790b,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+fix/70200-pipewatch-stepinvis,95772aa2e,local-only,1,1/1,已落地异sha,题串在master;O-70200两命中,判废清支
+fix/70220-landq-directdeploy,444b22733,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+fix/70230-machineface-hygiene,29731e1c2,local-only,1,1/1,已落地异sha,题串在master;O-70230两命中,判废清支
+fix/70270-ticketdesk-balance,b9926d39c,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+fix/70310-owner-directive-gate,7c6250efd,local-only,0,0/0,零未并补丁,cherry+=0;与feat/70310同tip双壳,判废清支
+fix/70440-preopen-funding,44850e7a0,local-only,1,0/1,已落地异sha,O-70440票态deployed;opener_gate.go在master;支=落地前壳,判废清支
+fix/70470-earn-tier,411dd346b,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+fix/70510-ladder-active,6d86b3cf2,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+fix/74026-constarve-hostgate,cf92a0115,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+fix/79253-funding-flip-domain,91eb08ab8,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+fix/79344-tree-sync-direct,cbb9fa3db,local-only,1,1/1,已落地异sha,题串在master;工单79344命中,判废清支
+fix/81411-landpipe-race,2d7a517ae,local-only,1,0/1,已替代,O-99800已根修#81411僵尸壳预检③b并落地merge=df754bf97a87,判废清支-替代=O-99800/df754bf97a87
+fix/batch-79344-79253,90b20ad53,local-only,1,1/1,已落地异sha,题串在master;组件79344/79253均有命中,判废清支
+fix/batch-81044-81410-78593,cd435faf8,local-only,1,0/1,已替代,81410 digest窗根修已由O-70990落地部署(O-99640审计在案);78593/81044有master命中,判废清支-替代=O-70990
+o70580-dispatch-watchdog,3db6f3d40,local-only,0,0/0,零未并补丁,cherry+=0,判废清支
+o70600-reason-writepath,37c7828ee,local-only,1,1/1,已落地异sha,O-70600票态deployed;题串在master五命中,判废清支
