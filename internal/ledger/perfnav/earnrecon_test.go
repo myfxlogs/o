@@ -43,11 +43,14 @@ func mustTime(s string) time.Time {
 }
 
 // dogeRows forensics 逐行原值（降序 API 原序故意打乱——函数须
-// 自排序）：首行=epoch 前最后一小时应计（不扣计一次），余六行
-// =post-epoch 应计逐行扣除。
+// 自排序）：末位 pre-epoch 锚点=forensics 真行（ts=1796857294000
+// →2026-12-09T23:01:34Z，amt/earnings/rate 原值）；首行=epoch
+// 前最后一小时应计（不扣计一次），余六行=post-epoch 应计逐行
+// 扣除。CTO 连续性二轮补强①——pre-epoch 锚点行必备（head 闸）。
 func dogeRows() []LendingHistoryRow {
 	return []LendingHistoryRow{
 		lhRow("2026-12-10T06:04:02+00:00", "295.4061829872670336", "0.00000859", "0.0003"),
+		lhRow("2026-12-09T23:01:34+00:00", "295.4061027285251311", "0.00001146", "0.0004"),
 		lhRow("2026-12-10T00:01:15+00:00", "295.4061141940583536", "0.00001146", "0.0004"),
 		lhRow("2026-12-10T05:00:18+00:00", "295.4061715217311411", "0.00000859", "0.0003"),
 		lhRow("2026-12-10T04:02:06+00:00", "295.4061600561956936", "0.00001146", "0.0004"),
@@ -92,6 +95,10 @@ func TestEarnReconDOGERealRows(t *testing.T) {
 	if !recon.FirstPostEpochTS.Equal(mustTime("2026-12-10T00:01:15+00:00")) {
 		t.Fatalf("first post-epoch ts=%s", recon.FirstPostEpochTS)
 	}
+	if !recon.LastPreEpochAnchorTS.Equal(mustTime("2026-12-09T23:01:34+00:00")) {
+		t.Fatalf("pre-epoch 锚点=%s want 2026-12-09T23:01:34Z（forensics 真行）",
+			recon.LastPreEpochAnchorTS)
+	}
 }
 
 // TestEarnReconFILRealRows FIL 同型锚——纯本金 0.60643966，
@@ -99,6 +106,7 @@ func TestEarnReconDOGERealRows(t *testing.T) {
 func TestEarnReconFILRealRows(t *testing.T) {
 	rows := []LendingHistoryRow{
 		lhRow("2026-12-10T06:01:56+00:00", "0.6064407362325607", "0.00000021", "0.0037"),
+		lhRow("2026-12-09T23:02:05+00:00", "0.60643917686584", "0.00000022", "0.0038"),
 		lhRow("2026-12-10T00:01:41+00:00", "0.6064394004728969", "0.00000022", "0.0038"),
 		lhRow("2026-12-10T05:01:39+00:00", "0.6064405185094183", "0.00000021", "0.0037"),
 		lhRow("2026-12-10T04:02:15+00:00", "0.6064402949019491", "0.00000021", "0.0037"),
@@ -134,7 +142,7 @@ func TestEarnReconFILRealRows(t *testing.T) {
 // 时=首行语义——earnings 全额剔出本金单列 accrued，post-first=0。
 func TestEarnReconEpochBoundary(t *testing.T) {
 	rows := []LendingHistoryRow{
-		lhRow("2026-12-09T23:00:00+00:00", "100.5", "0.5", "0.02"),   // epoch 前行
+		lhRow("2026-12-09T23:45:00+00:00", "100.5", "0.5", "0.02"),   // epoch 前锚点行（head 闸：→01:00=75min≤90）
 		lhRow("2026-12-10T01:00:00+00:00", "100.51", "0.01", "0.02"), // 首个 post-epoch 行
 	}
 	recon, err := ReconstructEarnEpochPrincipal(
@@ -205,6 +213,7 @@ func TestEarnReconGuards(t *testing.T) {
 	// recon 是证据面，负值精确值比无值更误导；fail-closed 同
 	// 流量闸律）
 	neg := []LendingHistoryRow{
+		lhRow("2026-12-09T23:45:00+00:00", "1", "0.4", "0.02"), // pre-epoch 锚点（head=75min）
 		lhRow("2026-12-10T01:00:00+00:00", "1", "0", "0.02"),
 		lhRow("2026-12-10T02:00:00+00:00", "1", "5", "0.02"),
 	}
@@ -474,5 +483,108 @@ func TestEarnReconCutoffContract(t *testing.T) {
 	}
 	if !strings.Contains(reconT.PrincipalUnprovenRsn, "tail_gap_") {
 		t.Fatalf("unproven 原因=%q want tail_gap", reconT.PrincipalUnprovenRsn)
+	}
+}
+
+// TestEarnReconContinuityHeadAnchor CTO 连续性二轮补强回归三案
+// ——覆盖窗=pre-epoch 锚点→post rows→cutoff 全链，阈值=90min
+// 硬上限（禁嫌疑窗口 median 自证）：
+//
+//	①首行迟到案：epoch 后前两行缺失→首个实为 02:01 迟到行，
+//	  head_gap≈3h→unproven 且迟到行不得误充 epoch accrued；
+//	②系统性隔行缺段案：隔行缺失使相邻间隔≈120min——旧
+//	  max(90,1.5×median≈120)=180min 阈会自我放宽漏检，新硬
+//	  上限 90min→mid_gap unproven；
+//	③无 pre-epoch 锚点案：全 post 行无 ts≤epoch 锚→
+//	  no_pre_epoch_anchor unproven。
+func TestEarnReconContinuityHeadAnchor(t *testing.T) {
+	// 案①首行迟到——抽掉 00:01:15/01:03:03 两行，首个 post 行
+	// 变 02:01:26 迟到行；last_pre=23:01:34→head≈2h59m>90min
+	late := []LendingHistoryRow{}
+	for _, r := range dogeRows() {
+		if !r.TS.Equal(mustTime("2026-12-10T00:01:15+00:00")) &&
+			!r.TS.Equal(mustTime("2026-12-10T01:03:03+00:00")) {
+			late = append(late, r)
+		}
+	}
+	reconL, err := ReconstructEarnEpochPrincipal(
+		RatMust("295.40620018"), reconCutoff, late, reconEpoch, "t", zeroFlow())
+	if err != nil {
+		t.Fatalf("迟到案应 recon 非 error: %v", err)
+	}
+	if reconL.PrincipalQtyProven || reconL.EpochPrincipalQty != nil {
+		t.Fatal("首行迟到应 unproven 禁精确本金")
+	}
+	if !strings.HasPrefix(reconL.PrincipalUnprovenRsn, "post_epoch_continuity_unproven:head_gap_") {
+		t.Fatalf("unproven 原因=%q want head_gap", reconL.PrincipalUnprovenRsn)
+	}
+	if reconL.EpochAccruedQty != nil {
+		t.Fatal("head 未证时迟到行不得误充 epoch accrued——应 nil")
+	}
+	if reconL.RowsSubtracted != 5 {
+		t.Fatalf("rows_subtracted=%d want 5（迟到行仍计入扣减面证据）",
+			reconL.RowsSubtracted)
+	}
+
+	// 案②系统性隔行缺段——按时间序留 post 行 00:01/02:01/04:02/
+	// 06:04（每隔一行缺）+pre 锚点：相邻间隔≈120min×3——旧
+	// median 自适应阈=max(90,1.5×~121min)≈181min 会全放行（循环
+	// 证据病），90min 硬上限→首个 mid_gap 即 unproven
+	keepTs := []time.Time{
+		mustTime("2026-12-10T00:01:15+00:00"),
+		mustTime("2026-12-10T02:01:26+00:00"),
+		mustTime("2026-12-10T04:02:06+00:00"),
+		mustTime("2026-12-10T06:04:02+00:00"),
+	}
+	everyOther := []LendingHistoryRow{}
+	for _, r := range dogeRows() {
+		keep := !r.TS.After(reconEpoch) // pre 锚点恒保留
+		for _, k := range keepTs {
+			keep = keep || r.TS.Equal(k)
+		}
+		if keep {
+			everyOther = append(everyOther, r)
+		}
+	}
+	reconE, err := ReconstructEarnEpochPrincipal(
+		RatMust("295.40620018"), reconCutoff, everyOther, reconEpoch, "t", zeroFlow())
+	if err != nil {
+		t.Fatalf("隔行案应 recon 非 error: %v", err)
+	}
+	if reconE.PrincipalQtyProven || reconE.EpochPrincipalQty != nil {
+		t.Fatal("系统性隔行缺段应 unproven——阈值不得随缺段自我放宽")
+	}
+	if !strings.Contains(reconE.PrincipalUnprovenRsn, "mid_gap_") {
+		t.Fatalf("unproven 原因=%q want mid_gap", reconE.PrincipalUnprovenRsn)
+	}
+	// 首行 00:01 仍是真 epoch 边界行（head 已证）——accrued
+	// 证据面保留；mid 缺段只废本金精确值
+	if reconE.EpochAccruedQty == nil ||
+		reconE.EpochAccruedQty.Cmp(RatMust("0.00001146")) != 0 {
+		t.Fatal("mid 缺段案首行 accrued 证据面应保留")
+	}
+
+	// 案③无 pre-epoch 锚点——剔除 23:01:34 锚点行，全 post：
+	// epoch 边界无证→unproven，accrued 同废
+	noAnchor := []LendingHistoryRow{}
+	for _, r := range dogeRows() {
+		if !r.TS.Equal(mustTime("2026-12-09T23:01:34+00:00")) {
+			noAnchor = append(noAnchor, r)
+		}
+	}
+	reconN, err := ReconstructEarnEpochPrincipal(
+		RatMust("295.40620018"), reconCutoff, noAnchor, reconEpoch, "t", zeroFlow())
+	if err != nil {
+		t.Fatalf("无锚点案应 recon 非 error: %v", err)
+	}
+	if reconN.PrincipalQtyProven || reconN.EpochPrincipalQty != nil {
+		t.Fatal("无 pre-epoch 锚点应 unproven")
+	}
+	if !strings.Contains(reconN.PrincipalUnprovenRsn, "no_pre_epoch_anchor") {
+		t.Fatalf("unproven 原因=%q want no_pre_epoch_anchor",
+			reconN.PrincipalUnprovenRsn)
+	}
+	if reconN.EpochAccruedQty != nil || !reconN.LastPreEpochAnchorTS.IsZero() {
+		t.Fatal("无锚点案 accrued 应 nil 且锚点证据面应零值")
 	}
 }

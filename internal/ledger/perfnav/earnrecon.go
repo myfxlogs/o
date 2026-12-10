@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -79,7 +80,11 @@ type EarnEpochRecon struct {
 	// 混入=本金系统性低估；forensics 实证 cutoff=06:35:19Z 时
 	// 07:02 rows 不得计入）。
 	InventoryCutoffTS time.Time
-	EvidenceRef       string // 行证据源标识（例 forensics 文件/端点+拉取时点）
+	// LastPreEpochAnchorTS 最后 epoch 前锚点行 ts（ts≤epoch 的
+	// 末行——CTO 连续性二轮补强①：head 闸证据面；零值=无锚点
+	// →PrincipalQtyProven=false）。
+	LastPreEpochAnchorTS time.Time
+	EvidenceRef          string // 行证据源标识（例 forensics 文件/端点+拉取时点）
 }
 
 // ReconstructEarnEpochPrincipal 逐小时行→epoch 数量重建。
@@ -93,12 +98,20 @@ type EarnEpochRecon struct {
 // cutoff=越界行→显式拒（fail-closed——collector 须先按
 // cutoff 过滤并留机器可读过滤证据，禁静默混用）。
 //
-// 连续性/完整性判据（CTO 裁定②+补证——结算时刻漂移，实证
-// 相邻间隔 54.4–66.6min/median≈60min，禁整点/严格 60min）：
-// post-epoch 行从首行到 cutoff 的覆盖窗内，相邻间隔与尾段
-// （cutoff−末行）均不得超过 max(90min,1.5×间隔中位数)——
-// 缺段/零 post-epoch 行=未证明完整→PrincipalQtyProven=
-// false（recon 证据面仍在，不输出精确本金）。
+// 连续性/完整性判据（CTO 裁定②+补证+二轮补强——结算时刻漂移，
+// 实证相邻间隔 54.4–66.6min/median≈60min，禁整点/严格 60min）：
+// 覆盖窗=pre-epoch 锚点→post rows→inventory cutoff 全链——
+//   - 无 post-epoch 行=未证明完整→unproven；
+//   - 无 pre-epoch 锚点行（ts≤epoch 末行缺席）=epoch 边界无证
+//     →unproven（首个 post 行可能是迟到行被误当 epoch 应计）；
+//   - head 闸：first_post−last_pre 不得超阈——epoch 后前几行缺
+//     失时首个实为迟到行，漏扣前序滚入；
+//   - mid 闸：相邻 post 间隔不得超阈；tail 闸：cutoff−末行不得
+//     超阈（应结算行缺席不可与真无结算分）。
+//
+// 阈值=90min 硬上限 fail-closed（CTO 二轮补强②——禁用同窗口
+// median 自适应：系统性隔行缺失会把 median 推至 ~120min 自我
+// 放宽；阈值必须独立于嫌疑窗口，90min 为当前实证 cadence 硬界）。
 func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time, rows []LendingHistoryRow, epochTS time.Time, evidenceRef string, flow EarnFlowCheck) (*EarnEpochRecon, error) {
 	if inventoryQty == nil {
 		return nil, fmt.Errorf("perfnav: earn recon inventory_qty nil")
@@ -128,13 +141,15 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 	}
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].TS.Before(sorted[j].TS) })
 
-	var post []LendingHistoryRow
+	var pre, post []LendingHistoryRow
 	for _, r := range sorted {
 		if r.TS.After(epochTS) {
 			post = append(post, r)
+		} else {
+			pre = append(pre, r)
 		}
 	}
-	contRsn := continuityGapReason(post, inventoryTS)
+	contRsn := continuityGapReason(pre, post, inventoryTS)
 	if len(post) == 0 {
 		// 无 post-epoch 结算行——无滚入证据，inventory 即 epoch
 		// 数量近似；accrued 无行证据=nil 不猜零；连续性未证明
@@ -146,6 +161,7 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 			InventoryCutoffTS:    inventoryTS,
 			EvidenceRef:          evidenceRef,
 		}
+		setPreAnchor(recon, pre)
 		return finishPrincipal(recon, flow, contRsn), nil
 	}
 
@@ -157,10 +173,16 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 		InventoryCutoffTS:    inventoryTS,
 		EvidenceRef:          evidenceRef,
 	}
+	setPreAnchor(recon, pre)
 	// 首行=epoch 前最后一小时应计——单列 epoch 应计计一次，
 	// 但它是滚入 amt 的增量：本金面须整笔剔出（含首行）防与
 	// accrued 腿双计（CTO 驳回返工口径）。
-	recon.EpochAccruedQty = new(big.Rat).Set(post[0].Earnings)
+	// head 边界未证（无 pre 锚点/head_gap）时首行可能是迟到
+	// 行——其 earnings 非 epoch 边界应计，不得误充 accrued 证
+	// 据面（CTO 二轮补强回归①）。
+	if contRsn != "no_pre_epoch_anchor" && !strings.HasPrefix(contRsn, "head_gap_") {
+		recon.EpochAccruedQty = new(big.Rat).Set(post[0].Earnings)
+	}
 	for i, r := range post {
 		recon.PostEpochInterestQty.Add(recon.PostEpochInterestQty, r.Earnings)
 		if i > 0 {
@@ -171,51 +193,54 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 	return finishPrincipal(recon, flow, contRsn), nil
 }
 
+// continuityMaxGap 连续性阈值硬上限=90min——CTO 二轮补强②钉死：
+// 阈值独立于嫌疑窗口（禁同窗口 median 自适应——系统性隔行缺失
+// 会把间隔中位数推至 ~120min 使 1.5×median 自我放宽漏检）；90min
+// 为当前实证 cadence 硬界（真行间隔 54.4–66.6min，>90min 缺段=0，
+// 余量 ~35%）。未来 cadence 证据不同须用独立 venue/cadence 证据
+// 或已证完整参考窗，不得用待证窗口自证。
+const continuityMaxGap = 90 * time.Minute
+
+// setPreAnchor 落 pre-epoch 锚点证据面（ts≤epoch 末行）。
+func setPreAnchor(recon *EarnEpochRecon, pre []LendingHistoryRow) {
+	if len(pre) > 0 {
+		recon.LastPreEpochAnchorTS = pre[len(pre)-1].TS
+	}
+}
+
 // continuityGapReason 覆盖窗连续性判据——返回 ""=已证完整，
-// 非空=unproven 原因。判据（CTO 补证钉死）：结算时刻漂移，
-// 相邻间隔阈值=max(90min,1.5×间隔中位数)——实证间隔
-// 54.4–66.6min/median≈60min，90min 下沿零缺段；覆盖窗=
-// [首个 post-epoch 行, inventory_cutoff]：相邻间隔超阈=中段
-// 缺段，cutoff−末行超阈=尾段缺段（应结算行缺席）。首行之前
-// （epoch→首行）不在判据窗内——首行即 post-epoch 首个证据。
-func continuityGapReason(post []LendingHistoryRow, cutoff time.Time) string {
+// 非空=unproven 原因。覆盖窗=pre-epoch 锚点→post rows→
+// inventory cutoff 全链（CTO 二轮补强③）：
+//   - 无 post-epoch 行=no_post_epoch_settlement_rows；
+//   - 无 pre-epoch 锚点=no_pre_epoch_anchor（epoch 边界无证——
+//     首个 post 行可能是迟到行被误当 epoch 应计且漏扣前序
+//     滚入；spec 明示不得用 first_post−epoch 间隔替代锚点）；
+//   - head_gap=first_post−last_pre 超阈（epoch 后前几行缺失）；
+//   - mid_gap=相邻 post 间隔超阈；tail_gap=cutoff−末行超阈。
+//
+// 任一段缺证=fail-closed unproven。
+func continuityGapReason(pre, post []LendingHistoryRow, cutoff time.Time) string {
 	if len(post) == 0 {
 		return "no_post_epoch_settlement_rows"
 	}
-	var deltas []time.Duration
-	for i := 1; i < len(post); i++ {
-		deltas = append(deltas, post[i].TS.Sub(post[i-1].TS))
+	if len(pre) == 0 {
+		return "no_pre_epoch_anchor"
 	}
-	threshold := continuityThreshold(deltas)
-	for i, d := range deltas {
-		if d > threshold {
+	if head := post[0].TS.Sub(pre[len(pre)-1].TS); head > continuityMaxGap {
+		return fmt.Sprintf("head_gap_%s>threshold_%s",
+			head, continuityMaxGap)
+	}
+	for i := 1; i < len(post); i++ {
+		if d := post[i].TS.Sub(post[i-1].TS); d > continuityMaxGap {
 			return fmt.Sprintf("mid_gap_%s@%s>threshold_%s",
-				d, post[i].TS.UTC().Format(time.RFC3339), threshold)
+				d, post[i].TS.UTC().Format(time.RFC3339), continuityMaxGap)
 		}
 	}
-	if tail := cutoff.Sub(post[len(post)-1].TS); tail > threshold {
+	if tail := cutoff.Sub(post[len(post)-1].TS); tail > continuityMaxGap {
 		return fmt.Sprintf("tail_gap_%s>threshold_%s",
-			tail, threshold)
+			tail, continuityMaxGap)
 	}
 	return ""
-}
-
-// continuityThreshold 相邻间隔阈值=max(90min,1.5×中位数)——
-// 中位数自数据推导适配结算 cadence 漂移（禁写死 60min）；
-// 无间隔（单行）=90min 下限。
-func continuityThreshold(deltas []time.Duration) time.Duration {
-	const floor = 90 * time.Minute
-	if len(deltas) == 0 {
-		return floor
-	}
-	s := make([]time.Duration, len(deltas))
-	copy(s, deltas)
-	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
-	th := s[len(s)/2] * 3 / 2
-	if th < floor {
-		th = floor
-	}
-	return th
 }
 
 // finishPrincipal 本金面收口——连续性+流量双闸（CTO 裁定①②）：

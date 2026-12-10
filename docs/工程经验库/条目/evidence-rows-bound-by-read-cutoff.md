@@ -20,11 +20,14 @@ collector 若把拉取全量直传重建函数，函数会把 inventory 读数
 2. **越界行 fail-closed**：`row.ts > cutoff` 显式拒绝（或须
    机器可读过滤证据）——collector 先按 cutoff 过滤并留证据，
    禁函数内静默混用。
-3. **覆盖窗连续性**：证据窗=[首个有效行, cutoff] 内，相邻
-   行间隔与尾段（cutoff−末行）不得超阈；缺段/零行=未证明
-   完整→降级 unproven 不输出精确值。**阈值不得写死周期**——
-   结算时刻漂移（实证间隔 54.4–66.6min/median≈60min），用
-   `max(下限, k×间隔中位数)` 自数据推导。
+3. **覆盖窗连续性**：证据窗=[pre-epoch 锚点, post rows,
+   cutoff] 全链（head/mid/tail），相邻行间隔与尾段
+   （cutoff−末行）不得超阈；缺段/零行/无锚点=未证明
+   完整→降级 unproven 不输出精确值。**阈值=硬上限
+   fail-closed**（实证 90min）——~~用 `max(下限,k×间隔
+   中位数)` 自数据推导~~（CTO 三轮阻断勘正：median 取自
+   嫌疑窗口本身=循环证据，隔行缺失会把阈值推高自我放宽；
+   详见 suspect-window-no-self-certify 条目）。
 
 **判读**：「API 给了什么就用什么」在时序证据面是错的——
 证据的有效边界是**数据产生时点与消费读取时点的交集**，
