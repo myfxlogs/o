@@ -216,7 +216,8 @@ grep -q 'ctointake.sh top' "$COS_SCAN_SEND_LOG" && ok "门铃指路 top（非清
 # dedup：同态重跑零新投递
 bash "$SCAN" >/dev/null 2>&1
 [ "$(grep -c '^SEND|' "$COS_SCAN_SEND_LOG")" = 1 ] && ok "intake dedup 同态静默" || bad "intake dedup 破"
-# 非终态在但无可动作面（prio1/timeout/blocked 全 0）→不响
+# O-99720 门铃语义根修：untriaged>20 无告警旗标也必须响
+# （修前=可动作面∧告警面双满，untriaged=57+三闸全0 永静默假阴性）
 cat > "$T/psql_stub.sh" <<'EOF'
 #!/bin/bash
 cat >/dev/null
@@ -224,17 +225,72 @@ printf '%s\n' "ESC|0|-|-|-|-|0
 TRANSIT|0|0
 DEPLOYFAIL|0|0
 LANDFAIL|0|0
-INTAKE|80|5|3|1|0|20|50|0|0|113"
+INTAKE|57|5|3|1|0|20|50|0|0|113"
 EOF
 chmod +x "$T/psql_stub.sh"
-# 换新 state——isolated 验「不响」语义（旧 intake key resolved 会补一条，
-# 故用全新 state 目录判零 finding 更干净）
-# 注：grep -c 零命中 rc=1，勿挂 || echo 0（会拼出 "0\n0" 假非零）
+# 换新 state——isolated 验响铃语义
 rm -rf "$T/stateI2"; export COS_SCAN_STATE_DIR="$T/stateI2"
 : > "$COS_SCAN_SEND_LOG"
 bash "$SCAN" >/dev/null 2>&1
+grep -q 'SEND|CTO .*P1 聚合' "$COS_SCAN_SEND_LOG" && ok "untr=57无告警旗标必响(O-99720)" || bad "untr=57假阴性复现"
+grep -q 'untriaged=57' "$COS_SCAN_SEND_LOG" && ok "门铃载 untriaged=57 实值" || bad "门铃计数缺"
+# 响铃中同态重跑+新态不报已恢复（key 在场→resolved 不出账）
+bash "$SCAN" >/dev/null 2>&1
+grep -q '已恢复' "$COS_SCAN_SEND_LOG" && bad "响铃中误报已恢复" || ok "响铃中零已恢复"
+# resolved 仅在 untriaged<=20 且三闸全 0 时出账——untr=20 边界=不响→恢复
+cat > "$T/psql_stub.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+printf '%s\n' "ESC|0|-|-|-|-|0
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|0|0
+INTAKE|20|5|3|1|0|20|50|0|0|113"
+EOF
+chmod +x "$T/psql_stub.sh"
+bash "$SCAN" >/dev/null 2>&1
+grep -q '已恢复' "$COS_SCAN_SEND_LOG" && ok "untr=20三闸零→已恢复合法出账" || bad "resolved 未出账"
+# 边界对照双件：untr=20 全新态零 finding 不响 / untr=21 必响（>20 界钉死）
+rm -rf "$T/stateI20"; export COS_SCAN_STATE_DIR="$T/stateI20"
+: > "$COS_SCAN_SEND_LOG"
+bash "$SCAN" >/dev/null 2>&1
 sends=$(grep -c '^SEND|' "$COS_SCAN_SEND_LOG" 2>/dev/null); sends=${sends:-0}
-[ "$sends" = 0 ] && ok "纯open积压不轰炸" || bad "纯open误报 sends=$sends"
+[ "$sends" = 0 ] && ok "untr=20边界全新态不响" || bad "untr=20边界误响 sends=$sends"
+cat > "$T/psql_stub.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+printf '%s\n' "ESC|0|-|-|-|-|0
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|0|0
+INTAKE|21|5|3|1|0|20|50|0|0|113"
+EOF
+chmod +x "$T/psql_stub.sh"
+rm -rf "$T/stateI4"; export COS_SCAN_STATE_DIR="$T/stateI4"
+: > "$COS_SCAN_SEND_LOG"
+bash "$SCAN" >/dev/null 2>&1
+grep -q 'SEND|CTO .*P1 聚合' "$COS_SCAN_SEND_LOG" && ok "untr=21边界必响" || bad "untr=21边界漏响"
+# 告警三闸独立验收（spec③④）：untr=0 时 prio1/timeout/blocked 任一=1 必响
+for alert in "1|0|0" "0|1|0" "0|0|1"; do
+  IFS='|' read -r ap at ab <<EOF2
+$alert
+EOF2
+  cat > "$T/psql_stub.sh" <<EOF
+#!/bin/bash
+cat >/dev/null
+printf '%s\n' "ESC|0|-|-|-|-|0
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|0|0
+INTAKE|0|5|3|1|$ab|20|50|$ap|$at|113"
+EOF
+  chmod +x "$T/psql_stub.sh"
+  rm -rf "$T/stateIA$ap$at$ab"; export COS_SCAN_STATE_DIR="$T/stateIA$ap$at$ab"
+  : > "$COS_SCAN_SEND_LOG"
+  bash "$SCAN" >/dev/null 2>&1
+  grep -q 'SEND|CTO .*P1 聚合' "$COS_SCAN_SEND_LOG" \
+    && ok "untr=0告警闸p1=$ap/tmo=$at/blk=$ab必响" || bad "告警闸漏响 p1=$ap/tmo=$at/blk=$ab"
+done
 # open=0 全空也不响
 cat > "$T/psql_stub.sh" <<'EOF'
 #!/bin/bash
