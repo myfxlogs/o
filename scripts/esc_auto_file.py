@@ -238,27 +238,33 @@ def esc_ids_of(note):
 
 
 def my_ledger():
-    """机立案台账：dedup_key → {'ticket':T|''}——立案行 note 内 dedup=<key> 解析。"""
+    """机立案台账：dedup_key → {'ticket':T|''}——立案行 note 内 dedup=<key> 解析。
+    O-99960：queued 行附 age_h（候审滞留龄——量表 q_old_h 出账，滞留可视）。"""
     led = {}
     try:
         # 注：带票立案行经 ev_canonicalize 转工单——读面须含两事件
-        lines = psql("SELECT ticket,note FROM ops_event WHERE event IN ('立案','工单') "
+        # 列序=age_h|ticket|note——note 内 dedup 键自带 |，age_h 居首
+        # 保 note 殿后不被内部 | 截断（split('|',2) 语义依赖此序）。
+        lines = psql("SELECT COALESCE(EXTRACT(EPOCH FROM now()-ts)/3600,0),ticket,note "
+                     "FROM ops_event WHERE event IN ('立案','工单') "
                      "AND seat='立案环' AND ts>now()-interval '90 days'")
     except Exception as e:
         log(f"warn 立案台账读败({e})——按空台账走(重立风险由票链接查兜底)")
         return led
     for ln in lines:
-        parts = ln.split("|", 1)
-        tk = parts[0]
-        note = parts[1] if len(parts) > 1 else ""
+        parts = ln.split("|", 2)
+        age_h = float(parts[0]) if parts and parts[0] else 0.0
+        tk = parts[1] if len(parts) > 1 else ""
+        note = parts[2] if len(parts) > 2 else ""
         m = re.search(r"dedup=(\S+)", note)
         if not m:
             continue
         key = m.group(1)
         if "候审" in note and not tk:
-            led.setdefault(key, {"ticket": "", "kind": "queued"})
+            ent = led.setdefault(key, {"ticket": "", "kind": "queued", "age_h": 0.0})
+            ent["age_h"] = max(ent.get("age_h", 0.0), age_h)
         elif tk:
-            led[key] = {"ticket": tk, "kind": "filed"}
+            led[key] = {"ticket": tk, "kind": "filed", "age_h": age_h}
     return led
 
 
@@ -330,6 +336,7 @@ def append_evidence(tk, st, esc_id, key):
 
 
 def file_ticket(tk, esc_id, scope, p, note, key):
+    """返 True=立案链走完（或DRY）；False=撞号弃立——调用方不得记台账。"""
     spec_rel, spec_abs = write_spec(tk, esc_id, scope, p, note, key)
     title = p["headline"]
     if len(title) > 60:
@@ -338,9 +345,16 @@ def file_ticket(tk, esc_id, scope, p, note, key):
     if not DRY:
         sq_exec("INSERT INTO tickets(ticket,state,title,spec,prio,assignee) "
                 "VALUES(?,?,?,?,'P1',NULL) "
-                "ON CONFLICT(ticket) DO UPDATE SET title=excluded.title,"
-                "spec=excluded.spec,prio=excluded.prio",
+                "ON CONFLICT(ticket) DO NOTHING",
                 (tk, "dispatched", title, spec_abs))
+        # 撞号守卫（O-99960）：alloc→insert 非原子——他席同窗取同号时
+        # DO NOTHING 保其行不覆盖；验归属（spec 须=本次机生件绝对径）
+        # 再签字/落台账，撞件本拍弃立下拍重 alloc（原 DO UPDATE 会把
+        # 他票 title/spec/prio 覆写成机生 spec=毁他票实锤缺陷）。
+        own = sq("SELECT spec FROM tickets WHERE ticket=?", (tk,))
+        if not own or own[0][0] != spec_abs:
+            log(f"  撞号弃立 {tk}——票号已被他件占用，本拍跳过下拍重 alloc")
+            return False
     ok = seat_ticket_sign(tk, f"机器立案——升件#{esc_id} [P1] {p['headline'][:60]}[立案环]")
     if not ok:
         log(f"  warn {tk} seat_ticket 败——票行在册但签字缺，台账待补")
@@ -349,6 +363,7 @@ def file_ticket(tk, esc_id, scope, p, note, key):
              f"证=升件#{esc_id}全文+位置+RED锚在spec")
     ops_event_insert(SEAT, "立案", tk, fnote)
     log(f"  立案 {tk} ← 升件#{esc_id} [{p['plevel']}] {p['headline'][:50]}")
+    return True
 
 
 def queue_review(esc_id, scope, p, note, key):
@@ -356,6 +371,35 @@ def queue_review(esc_id, scope, p, note, key):
              f"概要={p['headline'][:60]} 证=升件#{esc_id}全文在案——COS日级批审")
     ops_event_insert(SEAT, "立案", "", fnote)
     log(f"  候审 升件#{esc_id} [P{p['plevel']}] {p['headline'][:50]}")
+
+
+def repair_unsigned(led, states):
+    """签字缺补账（O-99960）：file_ticket 内 seat_ticket_sign 败=票行在册
+    签字缺——台账 filed 行已落则主循环永不重试。补账判据三重保险：
+    ①票仍 dispatched（态已推进=签字缺属历史瑕疵，重签 dispatched 会
+    触发 seat_ticket 只进不退面回退票态=禁径）；②transitions 无
+    立案环 dispatched 签（sqlite 直查——签字落点在 tickets.db 非
+    ops_event）；③重签成功才落补签簿记行。返补签数。"""
+    n = 0
+    for key, ent in led.items():
+        tk = ent.get("ticket") or ""
+        if not tk or ent.get("kind") != "filed" or states.get(tk) != "dispatched":
+            continue
+        try:
+            signed = sq("SELECT 1 FROM transitions WHERE ticket=? "
+                        "AND state='dispatched' AND seat='立案环' LIMIT 1", (tk,))
+        except Exception as e:
+            log(f"  warn 补签面读败 {tk}: {e}")
+            continue
+        if signed:
+            continue
+        if seat_ticket_sign(tk, f"机器立案补签——票在册签字缺[立案环]"):
+            ops_event_insert(SEAT, "立案", tk,
+                             f"立案环/机器立案补签 P1 dedup={key}——"
+                             "票行在册签字缺下拍补（O-99960）")
+            n += 1
+            log(f"  补签 {tk} dedup={key}")
+    return n
 
 
 def closure_check():
@@ -420,7 +464,8 @@ def closure_check():
 
 def main():
     stats = {"cand": 0, "filed": 0, "queued": 0, "dedup": 0, "corpse": 0,
-             "flag": 0, "gated": ""}
+             "flag": 0, "resign": 0, "gated": ""}
+    led = {}  # 冻结闸下不赋值——量表 q_old_h 兜底面
     # ── 冻结闸：autonomy 关/budget 破 → 只落量表不动作 ──
     try:
         cfg = {}
@@ -498,20 +543,33 @@ def main():
                     log(f"  防洪闸：本拍立案已{stats['filed']}件——升件#{eid}顺延下拍")
                     continue
                 tk = alloc_ticket()
-                file_ticket(tk, eid, scope, p, note, key)
-                led[key] = {"ticket": tk, "kind": "filed"}
-                stats["filed"] += 1
+                if file_ticket(tk, eid, scope, p, note, key):
+                    led[key] = {"ticket": tk, "kind": "filed", "age_h": 0.0}
+                    stats["filed"] += 1
+                # 撞号弃立=False——不记台账不计数，下拍重 alloc
             else:
                 queue_review(eid, scope, p, note, key)
-                led[key] = {"ticket": "", "kind": "queued"}
+                led[key] = {"ticket": "", "kind": "queued", "age_h": 0.0}
                 stats["queued"] += 1
+
+        # ── 签字缺补账：file_ticket 撞/败后票在册未签——dispatched 态
+        #    且 transitions 无立案环 dispatched 签→重签（O-99960；
+        #    态已推进=签字缺属历史瑕疵不回补——只进不退闸下重签
+        #    dispatched 会回退票态=禁径）。
+        stats["resign"] = repair_unsigned(led, states)
 
         # ── 回路闭环核查 ──
         stats["flag"] = closure_check()
 
     # ── 量表行（恒落——管线活性可见）──
+    # q_old_h=候审面最老滞留龄（h，-1=无候审）——O-99960 候审滞留可视化；
+    # resign=签字缺补签数。
+    q_old = max((ent.get("age_h", 0.0) for ent in led.values()
+                 if ent.get("kind") == "queued"), default=-1.0)
+    q_old_s = f"{q_old:.1f}" if q_old >= 0 else "-1"
     note = (f"cand={stats['cand']} filed={stats['filed']} queued={stats['queued']} "
             f"dedup={stats['dedup']} corpse={stats['corpse']} flag={stats['flag']} "
+            f"resign={stats['resign']} q_old_h={q_old_s} "
             f"gated={stats['gated'] or '-'} dry={int(DRY)}")
     try:
         ops_event_insert(SEAT, "量表", "auto_file", note)
