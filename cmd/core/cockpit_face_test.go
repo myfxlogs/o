@@ -313,7 +313,7 @@ func TestCockpitCapitalCrossPlatform(t *testing.T) {
 	ctx := context.Background()
 	c := coreService{pool: pool,
 		mt5Live: func(context.Context) ([]mt5Acct, error) {
-			return []mt5Acct{{Login: "3001157", Equity: 3247.59, Balance: 3200}}, nil
+			return []mt5Acct{{Login: "110660304", Venue: "xmglobal", Equity: 3247.59, Balance: 3200}}, nil
 		}}
 	for _, row := range []struct {
 		kind, venue string

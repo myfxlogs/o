@@ -8,6 +8,7 @@ import (
 
 	"o/internal/gen/dashboardv1"
 	"o/internal/ledger/report"
+	"o/internal/platform/capscope"
 )
 
 // stageOf 事件→阶段派生（钦定映射：领单=施工/收口·移交=等审计/挂起=挂起/
@@ -154,7 +155,18 @@ func (c coreService) GetCockpit(ctx context.Context,
 	mrow := &dashboardv1.CockpitPlatformRow{Platform: "MT5", Committed: commM}
 	if c.mt5Live != nil {
 		if accts, e := c.mt5Live(ctx); e == nil {
+			// O-99980：本金水位=资本面——与 moneyRows 同源 capscope
+			// SSOT 过滤（retired/excluded 户 equity 不进分母；册读败
+			// 降级 nil=旧径全计——与 moneyRows 读败让位同律）。
+			scopes, serr := capscope.Load(ctx, c.pool)
+			if serr != nil {
+				scopes = nil
+			}
 			for _, a := range accts {
+				acctID := a.Venue + ":" + a.Login
+				if scopes != nil && !scopes.Included(acctID, capscope.IncludeNAV) {
+					continue
+				}
 				mrow.Deposited += a.Equity
 			}
 		} else {
