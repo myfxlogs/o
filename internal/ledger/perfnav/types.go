@@ -188,7 +188,14 @@ type InputLeg struct {
 	// （InShadowBase=false，reason 分 coarse_hit_leg_unproven vs
 	// 纯 residual absent）。禁按 asset 符号/比例分摊直觉赋值。
 	ShadowBaseProven *bool
-	EvidenceRef      string
+	// EarnRecon Earn epoch 数量重建证据（CN-014——lending-history
+	// 逐小时行推断：首个 post-epoch 行 earnings=epoch 前最后一
+	// 小时应计计一次，余 post-epoch 行 earnings 逐行从 amt 扣除
+	// 倒推 epoch 本金）。nil=未重建（epoch 数量按腿 AssetQty
+	// 原值近似）；非 nil=collector 已按行证据重建，AssetQty 应
+	// 已取 EpochPrincipalQty——本字段为审计面非重算面。
+	EarnRecon   *EarnEpochRecon
+	EvidenceRef string
 }
 
 // CountedLeg 计费腿视图——InputLeg+计费标志（dedup/scope 判后）。

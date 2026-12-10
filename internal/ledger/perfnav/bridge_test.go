@@ -215,3 +215,41 @@ func TestBridgeLegLevelCoverage(t *testing.T) {
 		t.Fatalf("doge proven inBase=%v reason=%q", dg.InShadowBase, dg.Reason)
 	}
 }
+
+// TestBridgeEarnReconPassthrough CN-014——EarnRecon 证据经桥接行
+// 透传（审计面），非 Earn 腿保持 nil。
+func TestBridgeEarnReconPassthrough(t *testing.T) {
+	recon, err := ReconstructEarnEpochPrincipal(
+		RatMust("295.40620018"), dogeRows(), epochTS, "t")
+	if err != nil {
+		t.Fatalf("Reconstruct: %v", err)
+	}
+	earnLeg := leg("okx", "earn", "DOGE", "295.40613716", "0", "0.04936", ScopeActive)
+	earnLeg.SourceType = SrcVenueAPI
+	earnLeg.EarnRecon = recon
+	plain := leg("okx", "main", "USDT", "100", "0", "1", ScopeActive)
+
+	a, err := Assemble(req("395.40613716", []InputLeg{earnLeg, plain}))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	rows := ResidualBridge(a, epochTS, shadowBaseV1)
+	var er, pu *BridgeEntry
+	for i := range rows {
+		if rows[i].Asset == "DOGE" {
+			er = &rows[i]
+		}
+		if rows[i].Asset == "USDT" {
+			pu = &rows[i]
+		}
+	}
+	if er == nil || er.EarnRecon == nil {
+		t.Fatal("DOGE 腿 EarnRecon 未透传")
+	}
+	if er.EarnRecon.EpochPrincipalQty.Cmp(recon.EpochPrincipalQty) != 0 {
+		t.Fatal("EarnRecon principal 不一致")
+	}
+	if pu == nil || pu.EarnRecon != nil {
+		t.Fatal("非 Earn 腿 EarnRecon 应 nil")
+	}
+}

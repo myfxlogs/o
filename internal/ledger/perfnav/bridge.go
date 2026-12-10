@@ -38,6 +38,9 @@ type BridgeEntry struct {
 	// 证据 fail-closed=false。同 asset 可部分腿 covered/部分
 	// uncovered——符号粗集同命中不改变逐腿判定。
 	InShadowBase bool
+	// EarnRecon Earn epoch 数量重建证据透传（CN-014——nil=非
+	// Earn 腿/未重建；审计面非重算面）。
+	EarnRecon    *EarnEpochRecon
 	CountedInNav bool   // counted∩active——计入资产向量
 	Deployable   bool   // counted∩active∩capital_class=deployable——managed_deployable 成员（COS#102063）
 	InUnresolved bool   // 计入 unresolved_valuation_value
@@ -84,6 +87,7 @@ func ResidualBridge(a *StrikeAssembly, epochTS time.Time, shadowBaseAssets map[s
 			PostEpochFlow:  l.PostEpochFlow,
 			ReconNote:      l.ReconNote,
 			InShadowBase:   inBase,
+			EarnRecon:      l.EarnRecon,
 			CountedInNav:   inNav,
 			Deployable: inNav && l.ScopeDeployable &&
 				(l.CapitalClass == "" || l.CapitalClass == CapDeployable),

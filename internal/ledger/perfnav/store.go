@@ -152,8 +152,8 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 			 source_ts, pre_epoch_exists, scope_state, valuation_model,
 			 confidence, net_group, net_role, leg_key, counted,
 			 capital_class, scope_deployable, price_source,
-			 post_epoch_flow, recon_note, shadow_base_proven, evidence_ref)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
+			 post_epoch_flow, recon_note, shadow_base_proven, earn_recon, evidence_ref)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
 			nd, l.Venue, l.AccountID, l.Asset,
 			numStr(l.AssetQty), numStr(l.LiabilityQty), numStr(l.PriceUSD),
 			numStr(RatMul(l.AssetQty, l.PriceUSD)),
@@ -163,7 +163,8 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 			string(l.ValuationModel), string(l.Confidence),
 			l.NetGroup, string(l.NetRole), l.LegKey, cl.Counted,
 			capitalClassStr(l.CapitalClass), l.ScopeDeployable,
-			l.PriceSource, l.PostEpochFlow, l.ReconNote, l.ShadowBaseProven, l.EvidenceRef); err != nil {
+			l.PriceSource, l.PostEpochFlow, l.ReconNote, l.ShadowBaseProven,
+			earReconJSON(l.EarnRecon), l.EvidenceRef); err != nil {
 			return fmt.Errorf("perfnav: input %s/%s/%s: %w", l.Venue, l.AccountID, l.Asset, err)
 		}
 	}
@@ -235,4 +236,17 @@ func WriteAttribution(ctx context.Context, pool *pgxpool.Pool, a *Attribution) e
 		return fmt.Errorf("perfnav: attribution: %w", err)
 	}
 	return nil
+}
+
+// earReconJSON EarnRecon→jsonb 参数——nil→NULL；big.Rat 经
+// encoding.TextMarshaler 落 "a/b" 规范串可回读。
+func earReconJSON(r *EarnEpochRecon) any {
+	if r == nil {
+		return nil
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		return nil // 不可序列化=不落证据面（字段均为值类型实际不可达）
+	}
+	return b
 }

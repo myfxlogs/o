@@ -1,6 +1,7 @@
 package perfnav
 
 import (
+	"bytes"
 	"context"
 	"math/big"
 	"testing"
@@ -536,5 +537,57 @@ func TestWriteStrikeDCDLegKey(t *testing.T) {
 	}
 	if keys != 4 {
 		t.Fatalf("distinct leg_key=%d want 4（唯一键成员实证）", keys)
+	}
+}
+
+// TestWriteInputEarnRecon CN-014 落账锚——EarnRecon 证据经
+// input.earn_recon jsonb 持久化（逐腿可审计，非仅内存面）。
+func TestWriteInputEarnRecon(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	nd := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+
+	recon, err := ReconstructEarnEpochPrincipal(
+		RatMust("295.40620018"), dogeRows(), reconEpoch,
+		"forensics-doge")
+	if err != nil {
+		t.Fatalf("Reconstruct: %v", err)
+	}
+	earnLeg := leg("okx", "earn", "DOGE", "295.40613716", "0", "0.04936", ScopeActive)
+	earnLeg.SourceType = SrcVenueAPI
+	earnLeg.LegKey = "earn_principal:doge"
+	earnLeg.EarnRecon = recon
+	earnLeg.CapitalClass = CapResidualNondeploy
+
+	seedBaseline(t, pool)
+	req := StrikeRequest{
+		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
+		EnumerationBasis: EnumVenueDirect,
+		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+		Legs: []InputLeg{earnLeg}, UnitsOutstanding: RatMust("295.40613716"),
+	}
+	a, err := Assemble(req)
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a.State != StrikeOfficial {
+		t.Fatalf("state=%s want official", a.State)
+	}
+	if err := WriteStrike(ctx, pool, req, a); err != nil {
+		t.Fatalf("WriteStrike: %v", err)
+	}
+	var raw []byte
+	if err := pool.QueryRow(ctx,
+		`SELECT earn_recon FROM fin_perf_nav_input
+		 WHERE nav_date='2026-12-17' AND asset='DOGE'`).Scan(&raw); err != nil {
+		t.Fatalf("earn_recon read: %v", err)
+	}
+	if len(raw) == 0 {
+		t.Fatal("earn_recon 未落账")
+	}
+	// big.Rat 经 TextMarshaler 落 "a/b" 精确分数形（SetString 可回读）
+	if !bytes.Contains(raw, []byte("EpochPrincipalQty")) ||
+		!bytes.Contains(raw, []byte("forensics-doge")) {
+		t.Fatalf("earn_recon 内容异常: %s", raw)
 	}
 }

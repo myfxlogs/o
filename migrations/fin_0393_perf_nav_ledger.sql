@@ -119,12 +119,13 @@ CREATE TABLE IF NOT EXISTS fin_perf_nav_input (
 	post_epoch_flow     boolean,
 	recon_note          text NOT NULL DEFAULT '',
 	shadow_base_proven  boolean,
+	earn_recon          jsonb,
 	evidence_ref        text NOT NULL DEFAULT '',
 	created_at          timestamptz NOT NULL DEFAULT now(),
 	UNIQUE (nav_date, venue, account_id, asset, source_type, leg_key)
 );
 COMMENT ON TABLE fin_perf_nav_input IS
-	'O-99995 NAV 输入明细腿——asset/liability 分向量（负债不伪装负资产）；scope_state=active计入/retired·excluded·pending只列示不计；net_group+net_role 承载 DCD 对冲组去重（aggregate 在则 component counted=false 明细留痕不计费）；leg_key=稳定可重放腿身份入唯一键（CTO 裁定——同 venue/account/asset/source_type 多腿仅靠本键区分：position_ref/ordId/product_id 源生键优先，无源生键用 cash/earn_principal/earn_accrual 语义键，禁随机值/evidence冒充，component/aggregate必填）；pre_epoch_exists=epoch 前已存在三态声明（NULL=未知——residual bridge 判读锚，读时点不得反推）；capital_class=资本归属分类 deployable默认/residual_nondeployable·illiquid_or_dust 计owner_total不进managed_deployable（COS#102063 分列裁定）；scope_deployable=fin_capital_scope.include_in_deployable_capital 解析值——managed_deployable=active∧scope开∧class=deployable 三重相交（CTO 裁定：scope 开关仅 scope 级资格非全资产可部署，零值=false fail-closed）；price_source/post_epoch_flow/recon_note=spec bridge 钉死逐行要素（估值源标识/epoch后流量三态 NULL=未核/ledger-native-rebase对拍结论——O-33206 rebase负腿=会计抹除非出金证据不得反证排除）；shadow_base_proven=腿级 shadow base 覆盖证据三态（NULL=未证明——CTO 裁定 asset 符号集仅粗筛不得作 InShadowBase 权威，无腿级证据 fail-closed，reason 分 asset_symbol_coarse_hit_leg_unproven vs 纯 residual absent）';
+	'O-99995 NAV 输入明细腿——asset/liability 分向量（负债不伪装负资产）；scope_state=active计入/retired·excluded·pending只列示不计；net_group+net_role 承载 DCD 对冲组去重（aggregate 在则 component counted=false 明细留痕不计费）；leg_key=稳定可重放腿身份入唯一键（CTO 裁定——同 venue/account/asset/source_type 多腿仅靠本键区分：position_ref/ordId/product_id 源生键优先，无源生键用 cash/earn_principal/earn_accrual 语义键，禁随机值/evidence冒充，component/aggregate必填）；pre_epoch_exists=epoch 前已存在三态声明（NULL=未知——residual bridge 判读锚，读时点不得反推）；capital_class=资本归属分类 deployable默认/residual_nondeployable·illiquid_or_dust 计owner_total不进managed_deployable（COS#102063 分列裁定）；scope_deployable=fin_capital_scope.include_in_deployable_capital 解析值——managed_deployable=active∧scope开∧class=deployable 三重相交（CTO 裁定：scope 开关仅 scope 级资格非全资产可部署，零值=false fail-closed）；price_source/post_epoch_flow/recon_note=spec bridge 钉死逐行要素（估值源标识/epoch后流量三态 NULL=未核/ledger-native-rebase对拍结论——O-33206 rebase负腿=会计抹除非出金证据不得反证排除）；shadow_base_proven=腿级 shadow base 覆盖证据三态（NULL=未证明——CTO 裁定 asset 符号集仅粗筛不得作 InShadowBase 权威，无腿级证据 fail-closed，reason 分 asset_symbol_coarse_hit_leg_unproven vs 纯 residual absent）；earn_recon=Earn epoch 数量重建证据 jsonb（CN-014——lending-history 逐小时行推断：首个 post-epoch 行 earnings=epoch 前最后一小时应计计一次不扣，余 post-epoch 行 earnings 逐行扣除倒推 epoch 本金；结算周期语义非文档明文按行证据承载，禁 raw 累计 earnings 直加）';
 CREATE INDEX IF NOT EXISTS fin_perf_nav_input_date_i ON fin_perf_nav_input (nav_date);
 
 CREATE TABLE IF NOT EXISTS fin_perf_nav_flow (
