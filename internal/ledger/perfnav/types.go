@@ -189,11 +189,12 @@ type InputLeg struct {
 	// 纯 residual absent）。禁按 asset 符号/比例分摊直觉赋值。
 	ShadowBaseProven *bool
 	// EarnRecon Earn epoch 数量重建证据（CN-014——lending-history
-	// 逐小时行推断：首个 post-epoch 行 earnings=epoch 前最后一
-	// 小时应计计一次，余 post-epoch 行 earnings 逐行从 amt 扣除
-	// 倒推 epoch 本金）。nil=未重建（epoch 数量按腿 AssetQty
-	// 原值近似）；非 nil=collector 已按行证据重建，AssetQty 应
-	// 已取 EpochPrincipalQty——本字段为审计面非重算面。
+	// 逐小时行推断：纯本金=inventory−Σ全部post-epoch行earnings
+	// 含首行，首行应计单列 EpochAccruedQty 走 SrcEarnAccrual 腿
+	// 计一次——AssetQty 取 EpochPrincipalQty 本金腿与 accrued
+	// 腿相加恰=inventory−post-first interest，禁本金混入应计
+	// 双计）。nil=未重建（epoch 数量按腿 AssetQty 原值近似）；
+	// 非 nil=collector 已按行证据重建，本字段为审计面非重算面。
 	EarnRecon   *EarnEpochRecon
 	EvidenceRef string
 }

@@ -229,7 +229,7 @@ func TestBridgeEarnReconPassthrough(t *testing.T) {
 	earnLeg.EarnRecon = recon
 	plain := leg("okx", "main", "USDT", "100", "0", "1", ScopeActive)
 
-	a, err := Assemble(req("395.40613716", []InputLeg{earnLeg, plain}))
+	a, err := Assemble(req("395.40612570", []InputLeg{earnLeg, plain}))
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}

@@ -14,20 +14,25 @@ import (
 // share/forensics/okx_savings_lending_history_20261210T0711Z.json）。
 //
 // 语义（结算周期非文档明文——按行证据显式承载，禁注释猜/禁
-// raw 累计 earnings 直加）：
+// raw 累计 earnings 直加；CTO 驳回返工钉死式）：
 //   - amt 为滚动本金面，逐小时结算的 earnings 滚入 amt；
-//   - epoch 后首行承载 epoch 前最后一小时应计（应计归 epoch，
-//     计一次=epoch 应计收益，**不扣**）；
-//   - 其后 post-epoch 行的 earnings=epoch 后应计滚入，须逐行
-//     从读时点 amt 扣除，倒推 epoch 本金数量；
+//   - epoch 后首行承载 epoch 前最后一小时应计=epoch 应计收益，
+//     **单列 accrued 计一次**（SrcEarnAccrual 腿面），不入本金；
+//   - 纯本金=inventory−Σ**全部** post-epoch 行 earnings（含首行
+//     ——首行 earnings 虽归 epoch 应计，但它是滚入 amt 的增量，
+//     本金面必须整笔剔出，否则本金混入应计与 accrued 腿双计）；
+//   - 恒等式：inventory = principal + accrued + post-first
+//     interest（post-first=首行之后各行 earnings 合计）；
 //   - epoch 前行（ts≤epoch）的 earnings 滚入发生在 epoch 前，
 //     本就属 epoch 数量，不参与扣减。
 //
 // 实证锚（okx_residual_bridge_calc_20261210.json 逐行重算）：
-//   DOGE inventory=295.40620018 − post-epoch 扣 0.00006302
-//     =epoch 本金 295.40613716；epoch 应计=首行 0.00001146；
-//   FIL inventory=0.60644117 − 扣 0.00000129 =0.60643988；
-//     epoch 应计=2.2E-7。修正后 residual bridge≈25.4912979 USD。
+//   DOGE inventory=295.40620018 − 全 post 扣 0.00007448
+//     =纯本金 295.40612570；accrued=首行 0.00001146；
+//     post-first=0.00006302；
+//   FIL inventory=0.60644117 − 全 post 扣 0.00000151
+//     =纯本金 0.60643966；accrued=2.2E-7；post-first=0.00000129。
+//   bridge 总额 25.4912979 不变前提=principal+accrued 各计一次。
 
 // LendingHistoryRow lending-history 逐小时结算行（API 原值——
 // amt/earnings/rate 为十进制串语义，本包一律 *big.Rat 精确）。
@@ -43,11 +48,12 @@ type LendingHistoryRow struct {
 // jsonb 落账（逐腿证据可审计）。
 type EarnEpochRecon struct {
 	InventoryQty         *big.Rat  // 读时点 amt 原值（未扣前）
-	EpochPrincipalQty    *big.Rat  // epoch 本金数量估计=inventory−Σpost-epoch扣减
-	EpochAccruedQty      *big.Rat  // epoch 应计收益数量（首个 post-epoch 行 earnings；nil=无 post-epoch 行无证据）
-	PostEpochInterestQty *big.Rat  // 自 inventory 扣除的 post-epoch 应计合计
+	EpochPrincipalQty    *big.Rat  // 纯本金=inventory−Σ全部post行earnings（首行应计已剔出——accrued 腿单列防双计）
+	EpochAccruedQty      *big.Rat  // epoch 应计收益数量=首个 post-epoch 行 earnings（单列计一次；nil=无 post-epoch 行无证据）
+	PostEpochInterestQty *big.Rat  // Σ 全部 post-epoch 行 earnings=自 inventory 扣除总额
+	PostFirstInterestQty *big.Rat  // 首行之后各行 earnings 合计=post-first interest（恒等式第三项）
 	FirstPostEpochTS     time.Time // 首个 post-epoch 行 ts（零值=无）
-	RowsSubtracted       int       // 实际扣减行数
+	RowsSubtracted       int       // 实际扣减行数=post-epoch 行总数（含首行）
 	EvidenceRef          string    // 行证据源标识（例 forensics 文件/端点+拉取时点）
 }
 
@@ -92,13 +98,19 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, rows []LendingHistoryR
 	recon := &EarnEpochRecon{
 		InventoryQty:         new(big.Rat).Set(inventoryQty),
 		PostEpochInterestQty: new(big.Rat),
+		PostFirstInterestQty: new(big.Rat),
 		FirstPostEpochTS:     post[0].TS,
 		EvidenceRef:          evidenceRef,
 	}
-	// 首行=epoch 前最后一小时应计——计一次 epoch 应计，不扣。
+	// 首行=epoch 前最后一小时应计——单列 epoch 应计计一次，
+	// 但它是滚入 amt 的增量：本金面须整笔剔出（含首行）防与
+	// accrued 腿双计（CTO 驳回返工口径）。
 	recon.EpochAccruedQty = new(big.Rat).Set(post[0].Earnings)
-	for _, r := range post[1:] {
+	for i, r := range post {
 		recon.PostEpochInterestQty.Add(recon.PostEpochInterestQty, r.Earnings)
+		if i > 0 {
+			recon.PostFirstInterestQty.Add(recon.PostFirstInterestQty, r.Earnings)
+		}
 		recon.RowsSubtracted++
 	}
 	recon.EpochPrincipalQty = new(big.Rat).Sub(inventoryQty, recon.PostEpochInterestQty)

@@ -564,7 +564,7 @@ func TestWriteInputEarnRecon(t *testing.T) {
 		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
 		EnumerationBasis: EnumVenueDirect,
 		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
-		Legs: []InputLeg{earnLeg}, UnitsOutstanding: RatMust("295.40613716"),
+		Legs: []InputLeg{earnLeg}, UnitsOutstanding: RatMust("295.40612570"),
 	}
 	a, err := Assemble(req)
 	if err != nil {
