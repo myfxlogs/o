@@ -119,16 +119,17 @@ run_gate cognition
 grep -q "budget_admit" "$T/psql.log" && grep -q "sessions=1/12" "$T/psql.log" \
 	&& ok "admit 行载 sessions=1/12 机读" || bad "admit 行缺/计数错"
 
-# ⑦ 七类 dispatcher 旁路普查——唯一入口+零第二套判径
-for d in cognition/dispatch.sh cognition/dispatch_worker.sh cognition/dispatch_self.sh \
-         cognition/dispatch_research.sh cognition/dispatch_review.sh cognition/dream.sh audit/dispatch.sh; do
+# ⑦ dispatcher 旁路普查——唯一入口+零第二套判径（O-100009：唤知/施工/
+# 复审 dispatch 已除编或缺席——册内只载活件，死名不留假绿）
+for d in cognition/dispatch_self.sh cognition/dispatch_research.sh \
+         cognition/dispatch_verdict.sh cognition/dream.sh audit/dispatch.sh; do
 	n=$(grep -c "budget_gate.sh" "$HERE/../$d")
 	[ "$n" -ge 1 ] && ok "$d 挂统一闸" || bad "$d 缺 budget_gate 调用"
 done
-# systemd-run 只许在六 dispatcher+land_queue(部署机械件,非LLM唤起径)——
+# systemd-run 只许在 dispatcher+land_queue(部署机械件,非LLM唤起径)——
 # 唤起径全数过闸后无旁路 spawn 点。
 SPAWN=$(grep -rlnE --include='*.sh' '^[[:space:]]*systemd-run[[:space:]]' "$HERE" "$HERE/../audit" | sort)
-EXTRA=$(printf '%s\n' "$SPAWN" | grep -v "dispatch.sh\|dispatch_worker.sh\|dispatch_self.sh\|dispatch_research.sh\|dispatch_review.sh\|cognition/dream.sh" || true) # tolerate: 白名单全盖时 grep -v 退1 属合法（零逃逸=目标态）——非失败面;dream.sh=O-60770 过闸后 spawn 的第六类 dispatcher;dispatch_review.sh=O-70370 复审机第七类
+EXTRA=$(printf '%s\n' "$SPAWN" | grep -v "dispatch_self.sh\|dispatch_research.sh\|dispatch_verdict.sh\|cognition/dream.sh\|audit/dispatch.sh" || true) # tolerate: 白名单全盖时 grep -v 退1 属合法（零逃逸=目标态）——非失败面;dream.sh=O-60770 过闸后 spawn;dispatch_verdict.sh=O-100009 裁定机第八类;audit/dispatch.sh=审计机在册
 [ -z "$EXTRA" ] && ok "唤起径 systemd-run 面=五 dispatcher 全数过闸" || bad "旁路 spawn 件: $EXTRA"
 
 # ⑧ dispatcher 级桩跑:autonomy=false→零 systemd-run 零唤起行
@@ -140,6 +141,9 @@ for a in "$@"; do [ "$prev" = "-c" ] && sql="$a"; prev="$a"; done
 [ -z "$sql" ] && sql=$(cat 2>/dev/null)
 printf '%s\n' "$sql" >> "${PSQL_LOG:-/dev/null}"
 case "$sql" in
+	*fin_econ_lesson*) echo "6 1 100 -1" ;;
+	*maxid=*) echo "0" ;;
+	*max\(e.ts*) echo "-1" ;;
 	*FROM\ app_config*) echo "cognition.autonomy.enabled|false
 cognition.budget.tripped|false
 cognition.budget.daily_sessions|12
@@ -170,10 +174,10 @@ chmod +x "$T/bin2/systemctl" "$T/bin2/systemd-run" "$T/bin2/batchdesk.sh"
 rm -f "$T/psql.log" "$T/srun.log"
 env -i PATH="$T/bin2:/usr/bin:/bin" HOME="$T" REPORT_ENV_FILE="$T/env" \
 	PSQL_LOG="$T/psql.log" SRUN_LOG="$T/srun.log" \
-	bash "$HERE/dispatch_worker.sh" >/dev/null 2>&1
+	bash "$HERE/dispatch_verdict.sh" >/dev/null 2>&1
 [ ! -s "$T/srun.log" ] && ok "autonomy=false→dispatcher 零 systemd-run" || bad "block 下 systemd-run 被调"
-! grep -q "INSERT INTO ops_event(seat,event,ticket,note).*唤起'" "$T/psql.log" \
-	&& ok "block 下零唤起行" || bad "block 下唤起行落账"
+! grep -q "pg_advisory_lock" "$T/psql.log" \
+	&& ok "block 下零唤起行（跨机锁未达）" || bad "block 下唤起行落账"
 
 # ⑨ O-73678 自我连续性预算底（role=self floor——共享帽破/跳闸仍保底薄拍）
 CFG_FLOOR='cognition.autonomy.enabled|true

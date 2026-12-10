@@ -30,7 +30,8 @@
 // →fin_econ_lesson kind='trade_postmortem' entity_ref=position#<id>
 // pending 入裁（UNIQUE(kind,entity_ref) 幂等——一仓一案；写败计数+log
 // 不阻钱径，与记忆写面纪律②同式）。量低期零烧——判在拍内，有案才耗
-// 裁定席会话（verdict_tick 水印闸 pending>0 自醒）。
+// 裁定席会话（O-100009 落地：scripts/cognition/dispatch_verdict.sh
+// verdict_tick 拍 pending≥阈∨最老>24h 唤起裁定席会话，15min timer）。
 //
 // 判词回写（T-0428）：fin_position.trigger_verdict 拍内同槽落——正常件
 // 'confirmed'（复核确认原判）、异常件=机械修正码集（fast_close/settled_over/

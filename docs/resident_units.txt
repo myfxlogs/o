@@ -63,13 +63,15 @@ o-pipewatchdog|oci单元|1min|dev(models)|pipewatch运行面reconcile拍壳—�
 o-opstool-reconcile|oci单元|1min|dev(models)|总工办脚本族运行面reconcile拍壳——→scripts/opstool_reconcile.sh tools/opstool正本单向覆/opt/o-research/bin+黑箱改覆回（O-70950）
 o-cto-dispatch|oci单元|15min兜底+wakebus事件踹|dev(models)|CTO supervisor/goal re-arm判定拍壳——→/opt/o-research/bin/cto_supervisor.sh三触发面（intake积压/票链堵/cos_scan未决）+CTO空闲闸+同root冷却+24h预算fail-closed（O-99770）
 o-research-dispatch|oci单元|15min|dev(models)|研究机触发拍壳——→scripts/cognition/dispatch_research.sh五触发唤研究席会话
+o-verdict-dispatch|oci单元|15min|dev(models)|裁定机触发拍壳——→scripts/cognition/dispatch_verdict.sh fin_econ_lesson pending阈（≥5∨最老>24h）唤裁定席会话+链哑升件哨（O-100009）
 o-unit-watch|oci单元|5min|dev(models)|建制单元本机查件拍壳——→scripts/unit_watch.sh systemctl实查差分落账
 o-vcscreen|oci单元|6h|dev(models)|venue_inst_new机筛环拍壳——→scripts/venue_screen.sh OKX ticker实测流动性/波动→处置销账+survivor费算草稿+研究席投递（工单O-70890）
 o-wakebus|oci单元|常驻(事件驱ev_work+漏唤timer兜底)|dev(models)|工作面唤醒总线——LISTEN ev_work攒批窗→按行(event,note)路由踹o-*-dispatch/o-land-queue单元，派发器幂等自闸（工单O-32300，tools/wakebus+deploy/o-wakebus.service）
 #
-# ── 定时脚本 payload（13 件——deploy oneshot ExecStart scripts/*.sh）──
+# ── 定时脚本 payload（14 件——deploy oneshot ExecStart scripts/*.sh）──
 scripts/audit/dispatch.sh|定时脚本|6h|dev(models)|审计机触发拍本体——域册轮换唤审计会话（o-audit-dispatch.service ExecStart）
 scripts/cognition/dispatch_research.sh|定时脚本|15min|dev(models)|研究机触发拍本体——五触发（intake_dry/breed_dry/求知票/venue推荐/venue新品新类vcenclass日闸）唤研究席（o-research-dispatch.service ExecStart）
+scripts/cognition/dispatch_verdict.sh|定时脚本|15min|dev(models)|裁定机触发拍本体——fin_econ_lesson pending阈驱动+冷却/覆盖抑制+7975跨机单飞+链哑升件哨（o-verdict-dispatch.service ExecStart，O-100009；会话契约=verdict_runbook.md COG_RUNBOOK注入件非独立单元）
 scripts/deploy_watch.sh|定时脚本|15min|dev(models)|部署自醒守望本体——master HEAD vs产线镜像滞差→自动部署/升件+o-core-clean水位（o-deploy-watch.service ExecStart）
 scripts/land_queue.sh|定时脚本|15min|dev(models)|落地队列本体——复审过支→master机械合+merge簿记+D-0048分席闸+在制死亡判官拍（O-69700 constarvebeat自闸~6h）+落地配对祖先拍（O-70300 desklifebeat每拍）+WIP帽背压拍（O-99940 intakecapbeat每拍，同函数hunger探针族）（o-land-queue.service ExecStart）
 scripts/landpipe.sh|定时脚本|按票+digest拍|dev(models)|落地管道本体——收口sha→worktree→同步→check_all→复审→ff推→簿记→deploy+SG对拍；--digest=直部署径收口行自动消化（o-landpipe-digest.service ExecStart；会话手动径同件，O-70550建/O-70830复活）

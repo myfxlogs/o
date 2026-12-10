@@ -90,7 +90,8 @@ case "$COG_ROLE" in
 	research)  SEAT=研究席; SEAT_MACHINE=研究机; HB_PREFIX=RES- ;;
 	dream)     SEAT=做梦席; SEAT_MACHINE=做梦机; HB_PREFIX=DRM- ;;
 	review)    SEAT=复审席; SEAT_MACHINE=复审机; HB_PREFIX=REV- ;;
-	*) echo "[cognition] COG_ROLE 非法: $COG_ROLE（cognition|audit|worker|self|research|dream|review）" >&2; REASON=cog_role_invalid; RC=2; exit 2 ;;
+	verdict)   SEAT=裁定席; SEAT_MACHINE=裁定机; HB_PREFIX=VRT- ;;
+	*) echo "[cognition] COG_ROLE 非法: $COG_ROLE（cognition|audit|worker|self|research|dream|review|verdict）" >&2; REASON=cog_role_invalid; RC=2; exit 2 ;;
 esac
 
 export O_SEAT=$SEAT
