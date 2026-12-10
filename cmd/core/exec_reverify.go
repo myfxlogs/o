@@ -15,10 +15,14 @@ import (
 // 到 venue 下单间存在窗口，dir_perp_mom FOMC 窗案实证：eval 指纹闸复用
 // 行使 entryCondition 只见 proposed verdict，提案早已 fin_retired，
 // 下单时点状态冒充决策时点状态）。
-// 适用域=probe 策略（提案=开仓授权链末检）；live 策略提案退役=晋升后
-// 正常生命周期不参判（收租复开径豁免——全活策略 proposal_ref=retired
-// 实证，误伤=破坏 funding-hedge 复开）；策略行缺=非 lifecycle 径
-// （simdrill/演习）跳过；读败 fail-closed 拒开（钱径不猜）。
+// 适用域=probe 策略提案活性闸（提案=开仓授权链末检）；live 策略提案
+// 退役=晋升后正常生命周期不参判（收租复开径豁免——全活策略
+// proposal_ref=retired 实证，误伤=破坏 funding-hedge 复开）；
+// **信号年龄闸全 lifecycle 态执行**（CTO 2026-12-10 02:38 裁定①——
+// 陈旧方向信号不得借 live 态豁免；fin_opp_eval 无行/无 onset 判据
+// 字段自然跳过，funding-hedge 类无 onset 族零误伤）；策略行缺=
+// 非 lifecycle 径（simdrill/演习）跳过；读败 fail-closed 拒开
+// （钱径不猜）。
 
 // preExecReverify hedgeOpener.Open 顶闸——任一不满足=err 上抛延评
 // （lifecycle 事件续试同 open_failed 径）。
@@ -48,26 +52,28 @@ func (h hedgeOpener) preExecReverify(ctx context.Context, spec lifecycle.OpenSpe
 		}
 		return fmt.Errorf("exec_reverify strategy 读败 fail-closed: %w", err)
 	}
-	if state != "probe" {
-		return nil
-	}
-	// ①提案活性：proposal_ref 指针提案须 proposed/armed 未退役。
-	if pref == nil {
-		return fmt.Errorf("exec_reverify: probe 策略#%d proposal_ref NULL——无提案授权禁开仓",
-			spec.StrategyRef)
-	}
-	var pstate, preason string
-	if err := h.pool.QueryRow(ctx,
-		`SELECT state,COALESCE(retire_reason,'') FROM fin_proposal WHERE id=$1`,
-		*pref).Scan(&pstate, &preason); err != nil {
-		return fmt.Errorf("exec_reverify proposal 读败 fail-closed: %w", err)
-	}
-	if pstate != "fin_proposed" && pstate != "fin_armed" {
-		return fmt.Errorf("exec_reverify: probe 策略#%d 提案#%d state=%s reason=%s——退役/失效提案禁开仓（延评待新提案）",
-			spec.StrategyRef, *pref, pstate, preason)
+	if state == "probe" {
+		// ①提案活性：proposal_ref 指针提案须 proposed/armed 未退役
+		// （仅 probe——live 提案退役=晋升后正常生命周期不参判）。
+		if pref == nil {
+			return fmt.Errorf("exec_reverify: probe 策略#%d proposal_ref NULL——无提案授权禁开仓",
+				spec.StrategyRef)
+		}
+		var pstate, preason string
+		if err := h.pool.QueryRow(ctx,
+			`SELECT state,COALESCE(retire_reason,'') FROM fin_proposal WHERE id=$1`,
+			*pref).Scan(&pstate, &preason); err != nil {
+			return fmt.Errorf("exec_reverify proposal 读败 fail-closed: %w", err)
+		}
+		if pstate != "fin_proposed" && pstate != "fin_armed" {
+			return fmt.Errorf("exec_reverify: probe 策略#%d 提案#%d state=%s reason=%s——退役/失效提案禁开仓（延评待新提案）",
+				spec.StrategyRef, *pref, pstate, preason)
+		}
 	}
 	// ②信号年龄：eval evidence 判据面与最新确认棒重算（onset 族
-	// signal_age_bars+onset_max_age_bars；无判据字段族自然跳过）。
+	// signal_age_bars+onset_max_age_bars；无判据字段族自然跳过）——
+	// **全 lifecycle 态执行**（probe/live 同闸——陈旧方向信号不得借
+	// live 态豁免；eval 行缺/onset 字段缺=族不参判自然放行）。
 	return h.signalAgeReverify(ctx, spec)
 }
 

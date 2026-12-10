@@ -227,6 +227,10 @@ func (w *Warden) tend(ctx context.Context, p posRow, maxAtt int64, trig closeTri
 		w.note("sizer_fail", fmt.Sprintf("仓 %d 平仓量 venue 现读败/对齐零——fail-closed 不发 intent", p.id))
 		return
 	}
+	// O-99830 预审三纠：决策时点 mark 必须在 ExecuteClose 前捕获——
+	// markClosed 期 MarkPx 读到的是成交后现值（滑点语义假）。本捕点
+	// 在闸+定量全过、intent 即发前=下单前最后时点；外结/末路径同。
+	w.captureCloseMark(ctx, p, &trig)
 	// 工单#21745：venue 实读对齐零腿=外部已结（residual_clear 外扫/外部
 	// 移动等外因清场）——不构平腿不发残量单；幸存腿前置归并（execwiring
 	// Legs[1]==""→ExecuteDir 单腿径契约位），残量走挂账显形。

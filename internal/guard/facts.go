@@ -229,6 +229,9 @@ func (w *Warden) markClosed(ctx context.Context, p posRow, closeExecID int64, tr
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// O-99830 追加验收（CTO 02:20 平仓归因缺口）：退役原因透传+
+	// 价格基准——enrichCloseFacts 单点装配（全平仓径汇于此）。
+	w.enrichCloseFacts(ctx, p, closeExecID, &trig)
 	// O-70530 订单归因落账：reason_code=判据码（trigger_kind 规范化——
 	// posreason 单源词表）+reason_kv={"close":{判据+facts+exec锚}}；
 	// decision_id=ops_decision.id 记忆行提交后回补（writeCloseDecision

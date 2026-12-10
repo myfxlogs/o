@@ -2,6 +2,7 @@ package guard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -116,12 +117,16 @@ type fakeExec struct {
 	calls      []CloseSpec
 	fail       error
 	failFirstN int
+	onExec     func() // O-99830 顺序锚钩——ExecuteClose 内回调（如改写行情验捕获时点）
 }
 
 const fakeCloseExecID int64 = 999
 
 func (f *fakeExec) ExecuteClose(_ context.Context, spec CloseSpec) (int64, error) {
 	f.calls = append(f.calls, spec)
+	if f.onExec != nil {
+		f.onExec()
+	}
 	if f.failFirstN > 0 && len(f.calls) <= f.failFirstN {
 		return 0, errors.New("transient venue fail")
 	}
@@ -1250,5 +1255,97 @@ func TestLegAnomalyTicketSuppress(t *testing.T) {
 	}
 	if n := escCount(); n != 2 {
 		t.Fatalf("销票后抑撤应复火，got n=%d（应 2）", n)
+	}
+}
+
+// O-99830 追加验收锚（CTO 02:20 平仓归因缺口）：strategy_retired 平仓——
+// reason_kv.close 与 ops_decision payload 双面透传 retire_reason 原词
+// （invalid_entry_* 判据码机器可读，不再止于 strategy_retired 触发词）；
+// 开/平 exec filled 腿 vwap 价基准随快照落（滑点计算锚——fakeExec 恒
+// 返 execID=999，预埋其腿行即得 close_px 锚）。
+func TestCloseRetireReasonPropagates(t *testing.T) {
+	ctx, w, fx := setup(t)
+	seedFacts(t, ctx, w, 0.0001)
+	// CTO 02:32 预审三纠顺序锚：ExecuteClose 内把 mark 改写为 999——
+	// 若 mark 在成交后捕获则读 999；断言落 100=证明捕获发生在执行前。
+	fx.onExec = func() {
+		if _, err := w.pool.Exec(ctx,
+			`UPDATE md_ticks SET last=999 WHERE inst_id='BTC-USDT-SWAP' AND venue<>'sim'`); err != nil {
+			t.Error("onExec 改写 mark 败:", err)
+		}
+	}
+	posID := mkPosition(t, ctx, w, "retired", 1, time.Now())
+	var stratID, openExec int64
+	if err := w.pool.QueryRow(ctx,
+		`SELECT strategy_ref,execution_id FROM fin_position WHERE id=$1`, posID).Scan(&stratID, &openExec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.pool.Exec(ctx, `INSERT INTO fin_strategy_transition(strategy_id,from_state,to_state,reason,ts)
+		VALUES($1,'live','retired','invalid_entry_expired_proposal: proposal armed_ttl_expired before execution',now())`,
+		stratID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.pool.Exec(ctx, `UPDATE fin_order_leg SET px=100
+		WHERE execution_id=$1 AND state='filled'`, openExec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.pool.Exec(ctx, `INSERT INTO fin_execution(id,strategy_ref,inst_id,notional_usd,state)
+		VALUES(999,$1,'BTC-USDT-SWAP',100,'open')`, stratID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.pool.Exec(ctx, `INSERT INTO fin_order_leg(execution_id,leg_no,cl_ord_id,venue,side,inst_id,sz,px,state,sz_unit)
+		VALUES(999,1,'cl-close-99830','okx','buy','BTC-USDT-SWAP',1,101,'filled','contract')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.scanOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	closed, state, trig := posClosed(t, ctx, w, posID)
+	if !closed || state != "closed" || trig != "strategy_retired" {
+		t.Fatalf("仓应 closed/strategy_retired，got closed=%v state=%q trig=%q", closed, state, trig)
+	}
+	var rkv []byte
+	if err := w.pool.QueryRow(ctx, `SELECT reason_kv FROM fin_position WHERE id=$1`, posID).Scan(&rkv); err != nil {
+		t.Fatal(err)
+	}
+	var kv map[string]map[string]any
+	if err := json.Unmarshal(rkv, &kv); err != nil {
+		t.Fatal(err)
+	}
+	closeKV := kv["close"]
+	if closeKV == nil {
+		t.Fatalf("reason_kv.close 缺: %s", rkv)
+	}
+	if rs, _ := closeKV["retire_reason"].(string); !strings.Contains(rs, "invalid_entry_expired_proposal") {
+		t.Fatalf("retire_reason 未透传 invalid_entry 原词: %v", closeKV["retire_reason"])
+	}
+	if px, _ := closeKV["entry_px_vwap"].(float64); px != 100 {
+		t.Fatalf("entry_px_vwap 应=100, got %v", closeKV["entry_px_vwap"])
+	}
+	if px, _ := closeKV["close_px_vwap"].(float64); px != 101 {
+		t.Fatalf("close_px_vwap 应=101, got %v", closeKV["close_px_vwap"])
+	}
+	// CTO 02:29 预审二纠①：滑点基准=决策时点 mark（legset.MarkPx 单源）
+	// 非开平价差——seedFacts md_ticks last=100 应解出 mark_px=100。
+	if mpx, _ := closeKV["close_decision_mark_px"].(float64); mpx != 100 {
+		t.Fatalf("close_decision_mark_px 应=100（md_ticks 源）, got %v", closeKV["close_decision_mark_px"])
+	}
+	if mts, _ := closeKV["close_decision_mark_ts"].(string); mts == "" {
+		t.Fatalf("close_decision_mark_ts 缺: %v", closeKV)
+	}
+	if msrc, _ := closeKV["close_decision_mark_src"].(string); msrc == "" {
+		t.Fatalf("close_decision_mark_src 缺（可证源钉死）: %v", closeKV)
+	}
+	var payload []byte
+	if err := w.pool.QueryRow(ctx, `SELECT payload FROM ops_decision
+		WHERE action='close' ORDER BY id DESC LIMIT 1`).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	var pl map[string]any
+	if err := json.Unmarshal(payload, &pl); err != nil {
+		t.Fatal(err)
+	}
+	if rs, _ := pl["retire_reason"].(string); !strings.Contains(rs, "invalid_entry_expired_proposal") {
+		t.Fatalf("ops_decision payload retire_reason 未透传: %v", pl["retire_reason"])
 	}
 }

@@ -75,6 +75,13 @@ type Deps struct {
 
 // Open dcd 产品开仓全径（产线 dcdOpen 原码搬迁——行为零漂移）。
 func Open(ctx context.Context, d Deps, v Venue, spec Spec) (int64, error) {
+	// O-99830 CTO 裁定②：exec.open_freeze 模板冻结闸——dcd/tier2
+	// 开仓径同效生效（freeze.go 同键同语义；命中=拒开 err 上抛，
+	// 不拦平仓/他模板）。
+	if openFreezeHit(ctx, d.Pool, spec.Template) {
+		return 0, fmt.Errorf("exec_open_freeze: 模板 %s 在 exec.open_freeze 冻结名单——dcd 增量开仓硬闸拒开（不拦平仓/他模板不受影响）",
+			spec.Template)
+	}
 	// T-0207：notionalCcy=产品锁定币（md_dcd_product.raw 回填勿猜——
 	// quote 真径三参；缺件 fail-closed 不臆造）。
 	var notionalCcy string

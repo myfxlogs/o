@@ -239,3 +239,71 @@ func TestSignalAgeBarCaliber(t *testing.T) {
 		t.Fatalf("confirm=true 新棒应计龄拒开: %v", err)
 	}
 }
+
+// O-99830 CTO 02:38 裁定①锚：信号年龄闸全 lifecycle 态执行——live
+// 策略陈旧方向信号不得借 live 态豁免（提案活性仍仅 probe 参判：
+// live+退役提案放行案①在案）；无 onset 判据面自然跳过案①同证。
+func TestLiveSignalAgeGate(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.Pool(t)
+	h := hedgeOpener{pool: pool}
+
+	// 案⑪live+退役提案+onset 判据龄超界=拒（live 态不豁免信号龄）。
+	sid, _ := seedReverify(t, ctx, pool, "live", "dir_perp_mom",
+		"TESTJ-USDT-SWAP", "short_perp", "fin_retired",
+		`{"signal_age_bars":1,"onset_max_age_bars":1,"signal_age_known":true,"last_bar_ts":"2020-01-01T16:00:00Z"}`)
+	if _, err := pool.Exec(ctx, `INSERT INTO md_klines(venue,inst_id,bar,ts,o,h,l,c,vol,vol_ccy,confirm)
+		VALUES('okx','TESTJ-USDT-SWAP','1D',$1,'1','1','1','1','1','1',true)`,
+		time.Now().UTC().Truncate(24*time.Hour)); err != nil {
+		t.Fatal("klines 夹具:", err)
+	}
+	if err := h.preExecReverify(ctx, lifecycle.OpenSpec{StrategyRef: sid,
+		Template: "dir_perp_mom", InstID: "TESTJ-USDT-SWAP", Direction: "short_perp"}); err == nil ||
+		!strings.Contains(err.Error(), "signal_age_exceeded") {
+		t.Fatalf("live 态陈旧信号应拒（提案退役不参判但信号龄全态闸）: %v", err)
+	}
+	// 案⑫live+退役提案+龄未超=放（提案面豁免+信号面放行双锚）。
+	sid, _ = seedReverify(t, ctx, pool, "live", "dir_perp_mom",
+		"TESTK-USDT-SWAP", "short_perp", "fin_retired",
+		`{"signal_age_bars":1,"onset_max_age_bars":1,"signal_age_known":true,"last_bar_ts":"2999-01-01T16:00:00Z"}`)
+	if err := h.preExecReverify(ctx, lifecycle.OpenSpec{StrategyRef: sid,
+		Template: "dir_perp_mom", InstID: "TESTK-USDT-SWAP", Direction: "short_perp"}); err != nil {
+		t.Fatalf("live 态龄未超应放行: %v", err)
+	}
+	// 案⑬live+funding-hedge 无 onset 判据面=放（非方向信号族零误伤）。
+	sid, _ = seedReverify(t, ctx, pool, "live", "funding-hedge",
+		"TESTL-USDT-SWAP", "short_perp_long_spot", "fin_retired", "")
+	if err := h.preExecReverify(ctx, lifecycle.OpenSpec{StrategyRef: sid,
+		Template: "funding-hedge", InstID: "TESTL-USDT-SWAP",
+		Direction: "short_perp_long_spot"}); err != nil {
+		t.Fatalf("live funding-hedge 无判据面应放行: %v", err)
+	}
+}
+
+// O-99830 mt5_signalBarsElapsed 公式边界锚（CTO msg313 预审疑点闭环）：
+// floor((now-24h)-last_bar /86400)=last_bar+24h 开棒须过 last_bar+48h
+// 才确认——71h 前=1 新确认棒（0+1≤1 放），73h 前=2 棒（0+2>1 拒），
+// 24h 确认滞后语义与 md_klines confirm 计数同构。
+func TestMt5SignalBarsBoundary(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.Pool(t)
+	h := hedgeOpener{pool: pool}
+	mk := func(inst string, ageH int) int64 {
+		sid, _ := seedReverify(t, ctx, pool, "probe", "mt5_dir_mom",
+			inst, "short_perp", "fin_armed",
+			`{"signal_age_bars":0,"onset_max_age_bars":1,"signal_age_known":true,"last_bar_ts":"`+
+				time.Now().UTC().Add(-time.Duration(ageH)*time.Hour).Format("2006-01-02T15:04:05Z")+`"}`)
+		return sid
+	}
+	sid := mk("TESTM1USD#", 71)
+	if err := h.preExecReverify(ctx, lifecycle.OpenSpec{StrategyRef: sid,
+		Template: "mt5_dir_mom", InstID: "TESTM1USD#", Direction: "short_perp"}); err != nil {
+		t.Fatalf("71h 前 last_bar=1 新确认棒龄未超应放行: %v", err)
+	}
+	sid = mk("TESTM2USD#", 73)
+	if err := h.preExecReverify(ctx, lifecycle.OpenSpec{StrategyRef: sid,
+		Template: "mt5_dir_mom", InstID: "TESTM2USD#", Direction: "short_perp"}); err == nil ||
+		!strings.Contains(err.Error(), "signal_age_exceeded") {
+		t.Fatalf("73h 前 last_bar=2 新确认棒龄超界应拒: %v", err)
+	}
+}

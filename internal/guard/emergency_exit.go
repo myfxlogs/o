@@ -65,6 +65,8 @@ func (w *Warden) emergencyExit(ctx context.Context, p posRow, trig string) {
 	trigObj := closeTrig{kind: "emergency_exit",
 		reason: fmt.Sprintf("emergency_exit(%s)：正径失效末路只减仓——venue 实读定量 %d 腿", trig, len(spec.Legs)),
 		facts:  map[string]any{"emergency_trigger": trig, "emergency_legs": len(spec.Legs)}}
+	// O-99830 预审三纠：末路同律——ExecuteEmergency 前捕决策时点 mark。
+	w.captureCloseMark(ctx, p, &trigObj)
 	if len(spec.Legs) == 0 {
 		// 全腿已清=簿记收殓（无单可发——externally_settled 事实已挂账）。
 		if err := w.markClosed(ctx, p, 0, trigObj); err != nil {

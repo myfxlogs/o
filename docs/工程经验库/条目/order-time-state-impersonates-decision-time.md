@@ -40,11 +40,17 @@ proposal_ref 外键，事后无法自证「开仓时提案已死」。
   ⓪`exec.open_freeze` 模板冻结名单（jsonb 数组，`exec.*` dm 域
   glob 已覆盖=dmconfig 可写热更）命中 spec.Template=全态拒开
   （live/probe 同拒——冻结非单策略态判据；Open 仅 open 径平仓
-  天然豁免；键缺席 fail-open=opt-in 急闸）；
-  probe 策略 proposal_ref 指针提案须 `fin_proposed|fin_armed`，
-  + onset 族信号年龄重算；任一不满足=err 延评；读败
-  fail-closed；**live 策略提案面不参判**（proposal_ref=retired
-  是晋升后正常生命周期——全活策略皆然，误伤=破坏收租复开径）。
+  天然豁免；键缺席 fail-open=opt-in 急闸）；**dcdexec.Open 同闸**
+  （`internal/trading/dcdexec/freeze.go` pool 直读 app_config——
+  CTO 02:38 裁定②：tier2 DCD 开仓径同效覆盖，名单缺/坏/读败
+  fail-open 同律）；
+  probe 策略 proposal_ref 指针提案须 `fin_proposed|fin_armed`；
+  **信号年龄闸全 lifecycle 态执行**（CTO 02:38 裁定①——live 态
+  陈旧方向信号不得借态豁免；eval 行缺/onset 字段缺=族不参判
+  自然放行，funding-hedge 零误伤）；任一不满足=err 延评；
+  读败 fail-closed；**live 策略提案面不参判**（proposal_ref=
+  retired 是晋升后正常生命周期——全活策略皆然，误伤=破坏
+  收租复开径）。
 - **freshness 口径钉死=棒数非壁钟**（CTO 2026-12-10 口径令）：
   `onset_max_age_bars` 是**棒数口径**——age_now=eval 时
   signal_age_bars + last_bar_ts 后**确认**棒数（confirm=false
@@ -56,6 +62,21 @@ proposal_ref 外键，事后无法自证「开仓时提案已死」。
   entryCondition 兜底；eval.ts 墙钟闸=误伤面（指纹闸复用行下
   eval.ts 可合法偏老——臂已在新棒重估信念未迁跳 INSERT，
   「证据行旧」≠「信号未验」）。
+- **平仓归因补链**（`internal/guard/closeattr.go`——enrichCloseFacts
+  markClosed 单点全平仓径汇 + captureCloseMark 前置捕获）：
+  `retire_reason` 载 fin_strategy_transition 最新 retired 行原词
+  （invalid_entry_expired_proposal 判据码机器可读透传，
+  strategy_retired 触发词不再是归因终点）；`entry/close_px_vwap`=
+  fin_order_leg filled 腿**按仓 inst 过滤的 qty_base∥sz 加权**
+  vwap（跨 inst 不混算）；`close_decision_mark_px/ts/src`=
+  legset.MarkPx 单源（ticks∪mark_index）——**滑点=close_vwap 对
+  决策时点 mark，开平价差=实现盈亏分量非滑点**。
+  **捕获时点钉死**：mark 必须在 ExecuteClose/ExecuteEmergency
+  **前**捕（tend 闸+定量全过 intent 即发点 / emergencyExit spec
+  定稿点），markClosed 只透传不重读——成交后 MarkPx 读到的是
+  现值非决策基准=滑点语义假；捕获败显式 null+missing=true。
+  facts 平铺进 reason_kv.close 与 ops_decision payload 双面同见，
+  缺位不虚构。
 - **决策时点证据快照**：lifecycle 在判词链全过、r.op.Open 前组装
   `OpenSpec.EvidenceSnap`（eval 原文 evidence 全载+提案态+entryCondition
   判词原词+宏观窗判词/当日事件清单）→ Intent/dcdexec.Spec 透传 →
