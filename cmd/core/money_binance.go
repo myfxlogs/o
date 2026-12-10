@@ -40,7 +40,7 @@ func (c coreService) binanceMoneyRows(ctx context.Context, o *dashboardv1.Overvi
 				}
 				r := moneyRow("binance", "现货", ccy,
 					fmt.Sprintf("%s 全额%.8f", ccy, full), full, valCcy(ctx, c.pool, ccy, full))
-				r.Note = "excluded·" + sc.Lifecycle + " scope裁定不计NAV"
+				markExcludedLeg(r, sc.Lifecycle)
 				o.Money = append(o.Money, r)
 			}
 			return

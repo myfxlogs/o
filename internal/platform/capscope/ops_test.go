@@ -48,9 +48,10 @@ func TestSeedScopesCaliber(t *testing.T) {
 	}
 }
 
-// Retire 原子工作流：scope→retired+三 include false、fin_account
-// 对齐 closed、venue 末活口 roster disabled、ops_event 审计行同事务；
-// 幂等重入报错；note 空拒（残余权益交代不得空）。
+// Retire 原子工作流（O-100001②根修版）：scope→retired+三 include
+// false、venue 末活口 roster disabled、ops_event 审计行同事务；
+// fin_account operational 关闭已解耦——active 账户行原样保留
+// （closure 归 SetAccountState 显式径）；幂等重入报错；note 空拒。
 func TestRetireWorkflow(t *testing.T) {
 	pool := testutil.Pool(t)
 	ctx := context.Background()
@@ -70,15 +71,16 @@ func TestRetireWorkflow(t *testing.T) {
 		VALUES('zztest:1','zztest','1','USD','main','active')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Retire(ctx, pool, "zztest:1", "test", ""); err == nil {
+	if _, err := Retire(ctx, pool, "zztest:1", "test", "", "", ""); err == nil {
 		t.Fatal("空 note 应拒——残余权益交代不得空")
 	}
-	res, err := Retire(ctx, pool, "zztest:1", "test", "残余权益待处理——测试退役")
+	res, err := Retire(ctx, pool, "zztest:1", "test",
+		"ev-100001 取证链", "O-100001", "残余权益待处理——测试退役")
 	if err != nil {
 		t.Fatal("退役应成:", err)
 	}
-	if !res.AccountShut || res.AuditID == 0 {
-		t.Fatalf("账户对齐+审计行缺: %+v", res)
+	if res.AuditID == 0 {
+		t.Fatalf("审计行缺: %+v", res)
 	}
 	var life, dec string
 	var inc bool
@@ -91,29 +93,86 @@ func TestRetireWorkflow(t *testing.T) {
 	if life != "retired" || dec != "no_decision" || inc {
 		t.Fatalf("退役态错: %s/%s/inc=%v", life, dec, inc)
 	}
+	// O-100001②：资本退役≠账户关闭——fin_account 保持 active 原样
+	// （operational closure 归 SetAccountState 显式生命周期径，
+	// disabled 前置+零引用核销+墓碑——本函数零触碰）。
 	var st string
 	if err := pool.QueryRow(ctx,
 		`SELECT state FROM fin_account WHERE account_id='zztest:1'`).Scan(&st); err != nil {
 		t.Fatal(err)
 	}
-	if st != "closed" {
-		t.Fatalf("fin_account 应 closed: %s", st)
+	if st != "active" {
+		t.Fatalf("fin_account 应保持 active（解耦裁定）: %s", st)
 	}
 	// 重入幂等报错。
-	if _, err := Retire(ctx, pool, "zztest:1", "test", "again"); err == nil ||
+	if _, err := Retire(ctx, pool, "zztest:1", "test", "e", "O-100001", "again"); err == nil ||
 		!strings.Contains(err.Error(), "已 retired") {
 		t.Fatalf("重复退役应显形报错: %v", err)
 	}
 	// 未登记拒。
-	if _, err := Retire(ctx, pool, "ghost:9", "test", "x"); err == nil {
+	if _, err := Retire(ctx, pool, "ghost:9", "test", "e", "O-100001", "x"); err == nil {
 		t.Fatal("未登记 scope 退役应拒")
 	}
-	// 审计行在案。
+	// 审计行在案——ticket/evidence/note 全字段落账。
 	var n int
+	var note string
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM ops_event WHERE event='资本范围退役' AND esc_scope='zztest:1'`).
-		Scan(&n); err != nil || n != 1 {
+		`SELECT count(*),max(note) FROM ops_event
+		 WHERE event='资本范围退役' AND esc_scope='zztest:1' AND ticket='O-100001'`).
+		Scan(&n, &note); err != nil || n != 1 {
 		t.Fatalf("审计行应恰一: n=%d err=%v", n, err)
+	}
+	if !strings.Contains(note, "ev-100001") || !strings.Contains(note, "残余权益待处理") {
+		t.Fatalf("审计行 evidence/note 缺: %s", note)
+	}
+}
+
+// TestRetireRosterLastGate venue 末活口 roster 关闭闸：venue 下仍有
+// active+trade_allowed scope 时 roster 不动；全退后 active roster
+// →disabled 且 RosterOff 显式回报。
+func TestRetireRosterLastGate(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_capital_scope
+		(scope_id,venue,account_id,lifecycle_state,capital_role,decision_role,
+		 include_in_nav,include_in_performance,include_in_deployable_capital,source,note)
+		VALUES
+		('zzroster:a','zzroster','zzroster:a','active','o_capital','trade_allowed',
+		 true,true,true,'test','活口A'),
+		('zzroster:b','zzroster','zzroster:b','active','o_capital','trade_allowed',
+		 true,true,true,'test','活口B')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_venue_roster
+		(venue,proto,cred_ns,state) VALUES('zzroster','rest','zzroster','active')`); err != nil {
+		t.Fatal(err)
+	}
+	// 退 A——B 仍活，roster 不动。
+	res, err := Retire(ctx, pool, "zzroster:a", "test", "e", "O-100001", "残余待处理")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.RosterOff) != 0 {
+		t.Fatalf("仍有活口 venue roster 不应关: %+v", res.RosterOff)
+	}
+	// 退 B——末活口，roster disabled。
+	res, err = Retire(ctx, pool, "zzroster:b", "test", "e", "O-100001", "残余待处理")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.RosterOff) != 1 || res.RosterOff[0] != "zzroster" {
+		t.Fatalf("末活口应关 roster: %+v", res.RosterOff)
+	}
+	var st string
+	if err := pool.QueryRow(ctx,
+		`SELECT state FROM fin_venue_roster WHERE venue='zzroster'`).Scan(&st); err != nil {
+		t.Fatal(err)
+	}
+	if st != "disabled" {
+		t.Fatalf("roster 应 disabled: %s", st)
 	}
 }
 

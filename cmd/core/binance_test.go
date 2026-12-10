@@ -179,8 +179,13 @@ func TestBinanceMoneyRowsExcludedScope(t *testing.T) {
 	if !strings.Contains(o.Money[0].GetNote(), "excluded") {
 		t.Fatalf("行 note 应标 excluded: %+v", o.Money[0])
 	}
-	// navBy 闸同律：Note 非空行不入 by 币簿记。
-	if _, err := navBy(o); err == nil {
-		t.Fatalf("excluded-only 面 navBy 应无计入腿可产: %v", err)
+	if o.Money[0].GetNoteKind() != moneyNoteExcludedScope {
+		t.Fatalf("excluded 行应带 typed note_kind: %+v", o.Money[0])
+	}
+	// O-100001①：excluded-only 面=零可计腿——navBy 空 map 照出不报错
+	// （信息行非缺腿；navSnapshot 零行写=诚实缺席非假零 NAV 行）。
+	by, err := navBy(o)
+	if err != nil || len(by) != 0 {
+		t.Fatalf("excluded-only 应空 map 照出: by=%v err=%v", by, err)
 	}
 }

@@ -119,7 +119,10 @@ func (c coreService) dcdRows(ctx context.Context, o *dashboardv1.OverviewRespons
 		}
 		r := moneyRow("okx", "结构性持仓", od.NotionalCcy,
 			od.ProductID, sz, u)
-		r.Note = exclNote
+		if exclNote != "" {
+			r.Note = exclNote
+			r.NoteKind = moneyNoteExcludedScope
+		}
 		o.Money = append(o.Money, r)
 	}
 }
@@ -181,6 +184,7 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 					}
 					r := moneyRow("okx", "交易户", d.Ccy, d.Ccy, nat, v)
 					r.Note = "excluded·scope裁定不计NAV"
+					r.NoteKind = moneyNoteExcludedScope
 					o.Money = append(o.Money, r)
 					continue
 				}
@@ -207,6 +211,7 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 				if !fundingIn {
 					r := moneyRow("okx", "资金户", ccy, ccy, v, u)
 					r.Note = "excluded·scope裁定不计NAV"
+					r.NoteKind = moneyNoteExcludedScope
 					o.Money = append(o.Money, r)
 					continue
 				}
@@ -231,6 +236,7 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 				if !earnIn {
 					r := moneyRow("okx", "Earn", ccy, ccy, v, u)
 					r.Note = "excluded·scope裁定不计NAV"
+					r.NoteKind = moneyNoteExcludedScope
 					o.Money = append(o.Money, r)
 					continue
 				}
@@ -266,6 +272,7 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 		// 死腿剔除照写 NAV；暂态读败照 miss 照挡不动。显形行不动（诚实）。
 		if IsVenueDead(aerr) {
 			miss.Note = "读件缺·" + venueDeadMark
+			miss.NoteKind = moneyNoteDeadVenue
 		}
 		o.Money = append(o.Money, miss)
 	} else {
@@ -275,7 +282,7 @@ func (c coreService) moneyRows(ctx context.Context, o *dashboardv1.OverviewRespo
 				sc, _ := scopes.Resolve(acctID)
 				r := moneyRow("cfd", cfdBrokerCN(a.Venue), "USD",
 					"户 "+a.Login, a.Equity, a.Equity)
-				r.Note = "excluded·" + sc.Lifecycle + " scope裁定不计NAV"
+				markExcludedLeg(r, sc.Lifecycle)
 				o.Money = append(o.Money, r)
 				continue
 			}

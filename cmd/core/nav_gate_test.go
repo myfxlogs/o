@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"o/internal/gen/dashboardv1"
 	"o/internal/platform/config"
 	"o/internal/platform/testutil"
 	"o/internal/store/pgstore"
@@ -79,5 +80,56 @@ func TestNavPartialLegsGate(t *testing.T) {
 		}, nil, nil, nil, nil, nil)
 	if _, err := navFn(ctx); err == nil {
 		t.Fatal("dcd 读败应拦本拍")
+	}
+}
+
+// O-100001①锚：note_kind typed 分类——excluded_scope/dead_venue
+// 信息行不阻断缺腿闸不进按币向量；真读败 note 行照拦；excluded-only
+// =零可计腿→空 map 照出（诚实缺席非假零）。
+func TestNavByNoteKindGate(t *testing.T) {
+	row := func(ccy string, amt float64, note, kind string) *dashboardv1.MoneyRow {
+		return &dashboardv1.MoneyRow{Venue: "v", Section: "s", Label: "l",
+			Ccy: ccy, Amount: amt, Note: note, NoteKind: kind}
+	}
+	// ①混合腿：活腿+excluded 信息行+dead_venue 信息行——闸放行，
+	// excluded 金额不进向量，NAV 读面行照供。
+	o := &dashboardv1.OverviewResponse{
+		NavTotal: 100,
+		Money: []*dashboardv1.MoneyRow{
+			row("USDT", 50, "", ""),
+			row("BTC", -0.0687, "excluded·excluded scope裁定不计NAV", moneyNoteExcludedScope),
+			row("", 0, "读件缺·venue死", moneyNoteDeadVenue),
+		},
+	}
+	by, err := navBy(o)
+	if err != nil {
+		t.Fatalf("信息行不得挡闸: %v", err)
+	}
+	if by["USDT"] != 50 || by["BTC"] != 0 || by["NAV"] != 100 {
+		t.Fatalf("向量错——excluded 腿泄漏或活腿丢: %+v", by)
+	}
+	// ②excluded-only：全信息行+NavTotal=0——空 map 照出不报错
+	// （零可计腿=诚实缺席，navSnapshot 零行写非假零 NAV 行）。
+	o2 := &dashboardv1.OverviewResponse{Money: []*dashboardv1.MoneyRow{
+		row("BTC", -0.0687, "excluded·excluded scope裁定不计NAV", moneyNoteExcludedScope),
+	}}
+	by2, err := navBy(o2)
+	if err != nil || len(by2) != 0 {
+		t.Fatalf("excluded-only 应空 map 照出: by=%v err=%v", by2, err)
+	}
+	// ③真读败行（note 非空 kind 空）照拦——fail-closed 不破。
+	o3 := &dashboardv1.OverviewResponse{Money: []*dashboardv1.MoneyRow{
+		row("", 0, "读件缺", ""),
+	}}
+	if _, err := navBy(o3); err == nil || !strings.Contains(err.Error(), "s/l") {
+		t.Fatalf("真读败应拦本拍: %v", err)
+	}
+	// ④旧形兼容：venueDeadMark 子串行（未迁 kind）仍剔除不挡。
+	o4 := &dashboardv1.OverviewResponse{Money: []*dashboardv1.MoneyRow{
+		row("USDT", 10, "", ""),
+		row("", 0, "读件缺·"+venueDeadMark, ""),
+	}}
+	if by4, err := navBy(o4); err != nil || by4["USDT"] != 10 {
+		t.Fatalf("旧形死腿行应照剔除: by=%v err=%v", by4, err)
 	}
 }

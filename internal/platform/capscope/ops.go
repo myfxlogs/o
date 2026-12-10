@@ -11,29 +11,35 @@ import (
 
 // RetireResult 退役事务回执（审计行 id 供调用侧引用）。
 type RetireResult struct {
-	ScopeID     string
-	AccountShut bool // fin_account operational 对齐关闭行数
-	RosterOff   []string
-	AuditID     int64
+	ScopeID   string
+	RosterOff []string
+	AuditID   int64
 }
 
-// Retire 资本范围退役工作流（O-99980 spec⑤）——一次操作原子完成：
-// ①scope 行 lifecycle→retired + effective_to/retired_at 钉死 +
+// Retire 资本范围退役工作流（O-99980 spec⑤ + O-100001 spec②根修）——
+// 一次操作原子完成：①scope 行 lifecycle→retired + effective_to/
+// retired_at 钉死 + decision_role→no_decision + include_in_* 全
+// false（历史行保留不删——effective_from/to 窗口=审计链）；
+// ②venue 下已无 active+trade_allowed scope 时 fin_venue_roster
+// active→disabled（停止执行/新开——venue 面最后一活口关死才动
+// roster，多 scope venue 不误伤）；③ops_event 审计行同事务落账
+// （seat=dashboard-ui 族——表外事件不设闸先例 account_state.go）。
 //
-//	decision_role→no_decision + include_in_* 全 false（历史行保留
-//	不删——effective_from/to 窗口=审计链）；②fin_account operational
-//	对齐 state='closed'（账户死活归账册，资本归 scope——两册分工）；
-//
-// ③venue 下已无 active+trade_allowed scope 时 fin_venue_roster
-//
-//	active→disabled（停止执行/新开——venue 面最后一活口关死才动
-//	roster，多 scope venue 不误伤）；④ops_event 审计行同事务落账
-//	（seat=dashboard-ui 族——表外事件不设闸先例 account_state.go）。
+// O-100001②裁定：资本 retire 与 fin_account operational 关闭**解耦**
+// ——O-99980 rework 已定两册分工（资本归 scope、账户死活归账册），
+// 且 fin_account.state='closed' 有既有状态机（SetAccountState：
+// disabled 前置+fin_cashflow/fin_known_residual 零引用核销+物理
+// DELETE/墓碑——account_state.go），Retire 原径裸 UPDATE 既绕态机
+// 又以 scope_id 充 account_id 撞键歧义。账户 operational closure
+// 一律走显式账户生命周期径，本函数零触碰 fin_account。
+// roster 关闭非账户关闭——是「本 venue 资本授权已绝」的执行闸后果，
+// 仍由 scope 真值驱动故保留。
 //
 // 残余权益标记=note 强制要求非空（调用侧须写「残余权益待处理」类
 // 交代——退役不抹历史仓位/余额事实）。幂等：已 retired 重入=报错
-// 不静默吞（重复退役=流程异常须显形）。
-func Retire(ctx context.Context, pool *pgxpool.Pool, scopeID, actor, note string) (*RetireResult, error) {
+// 不静默吞（重复退役=流程异常须显形）。evidence/ticket 进审计行
+// ——操作员径（tools/capscope）四参强制=等效授权闸。
+func Retire(ctx context.Context, pool *pgxpool.Pool, scopeID, actor, evidence, ticket, note string) (*RetireResult, error) {
 	if note == "" {
 		return nil, fmt.Errorf("退役 note 必填——残余权益/凭据/历史处置交代不得空")
 	}
@@ -67,16 +73,7 @@ func Retire(ctx context.Context, pool *pgxpool.Pool, scopeID, actor, note string
 		if tag.RowsAffected() == 0 {
 			return fmt.Errorf("scope %q 更新零行", scopeID)
 		}
-		// ②fin_account operational 对齐（无账户行的 venue:<v> 场外
-		// scope 自然跳过——RowsAffected=0 非错）。
-		tag, err = tx.Exec(ctx,
-			`UPDATE fin_account SET state='closed'
-			 WHERE account_id=$1 AND state='active'`, scopeID)
-		if err != nil {
-			return err
-		}
-		res.AccountShut = tag.RowsAffected() > 0
-		// ③venue 级 roster 关闭——仅当该 venue 已无 active+trade
+		// ②venue 级 roster 关闭——仅当该 venue 已无 active+trade
 		// _allowed scope（多账户 venue 不误伤；roster=operational
 		// 面，资本判据仍归 scope）。
 		var live int
@@ -97,14 +94,15 @@ func Retire(ctx context.Context, pool *pgxpool.Pool, scopeID, actor, note string
 				res.RosterOff = append(res.RosterOff, venue)
 			}
 		}
-		// ④审计行（esc_scope=scope_id——错标探针指纹面可对拍）。
+		// ③审计行（esc_scope=scope_id——错标探针指纹面可对拍）。
 		var auditID int64
 		err = tx.QueryRow(ctx,
 			`INSERT INTO ops_event(seat,event,ticket,note,esc_scope)
-			 VALUES('dashboard-ui','资本范围退役','O-99980',$1,$2)
+			 VALUES('dashboard-ui','资本范围退役',$1,$2,$3)
 			 RETURNING id`,
-			fmt.Sprintf("scope=%s actor=%s venue=%s acct_shut=%v roster_off=%v note=%s",
-				scopeID, actor, venue, res.AccountShut, res.RosterOff, note),
+			ticket,
+			fmt.Sprintf("scope=%s actor=%s venue=%s evidence=%s roster_off=%v note=%s",
+				scopeID, actor, venue, evidence, res.RosterOff, note),
 			scopeID).Scan(&auditID)
 		if err != nil {
 			return err
