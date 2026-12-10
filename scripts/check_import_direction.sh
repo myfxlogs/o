@@ -439,6 +439,8 @@ internal/research/qtywatch -> internal/platform/roster
 internal/research/qtywatch -> internal/platform/escpost
 internal/research/qtywatch -> internal/platform/legset
 internal/research/qtywatch -> internal/ledger
+internal/data/mdsnap -> internal/platform/rejects
+internal/data/mdsnap -> internal/platform/writefail
 EOF
 )
 

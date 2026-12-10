@@ -18,6 +18,8 @@ fin_econ_digest_state	fin
 fin_employee_registry	fin
 md_ticks	bridge
 md_books5	md
+md_trades_raw	md
+md_trades_1m	md
 md_funding	bridge
 md_mark_index	bridge
 md_account_events	fin

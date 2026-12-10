@@ -17,12 +17,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"o/internal/data/btcwatch"
+	"o/internal/data/mdsnap"
 	"o/internal/data/okxws"
 	"o/internal/mt5"
 	"o/internal/platform/config"
 	"o/internal/platform/hostmetrics"
 	"o/internal/platform/pgguard"
 	"o/internal/platform/roster"
+	"o/internal/platform/writefail"
 	"o/internal/research/sigdist"
 	"o/internal/trading/okxexec"
 )
@@ -56,6 +58,7 @@ func main() {
 		// T-0173 主机自报 30s 拍；T-0434 一体装配对机停拍探针（o-core 死本侧代吼）。
 		go hostmetrics.Start(ctx, rpool, "dev", "/", 30*time.Second)
 		roster.SetRegistryPool(rpool)
+		writefail.SetPool(rpool) // 写败/断流升件自报面（池未装配=nil 守位——O-99998 律）
 	}
 	cfg := config.New(pool)
 	if err := cfg.Load(ctx); err != nil {
@@ -102,6 +105,12 @@ func main() {
 	// bridge.<venue>.symbols 键枚举（app_config 桥域——PG-md 可读零 roster
 	// 依赖；键增删 60s 重扫即拍即起停——加户零码同汇市巡径）。
 	go bridgeLegs(ctx, pool, cfg, errc)
+	// O-100006 CN-005 T0 易腐公开数据面：OKX books5 1min 快照+trades
+	// 事件级(top10)/1m 聚合(全 cohort)→md 三超表。pool=md 域写径；
+	// ev=rpool fin 域证据面（app_config 正本+ops_event——rpool 缺=
+	// 证据停摆如实记不装死，同 btcwatch 守位律）。
+	mds := mdsnap.New(pool, rpool, cli.PublicGet)
+	go mds.Run(ctx, errc)
 	// O-47513 BTC 链上入金盯——esplora 零凭据证据链（证据面=ops_event SG
 	// 侧，rpool=ROSTER_PG_DSN 隧道径 roster_rw INSERT+SELECT 在案实测；
 	// 池缺=SG 不可达本件无处落证据，守位不起拍不装死）。

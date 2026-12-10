@@ -61,3 +61,11 @@ md_klines_5m
 md_oi_hist
 md_t1_backfill
 md_t1_gap
+# O-100006——CN-005 T0 易腐公开数据面三超表（md_1121）：PG-md 正本
+# md 域行情事实表（同 md_open_interest/md_liquidation 判——采集流水面，
+# 消费=研究读面非 fin 终态积累面；fin_surface_lifecycle 在 SG fin 域，
+# md 链迁移物理不可登——md 域表豁免册先例同径）。行集=时间序列
+# hypertable+retention 自清（raw 7d/books5 30d/1m 90d）非无界积累
+md_books5
+md_trades_raw
+md_trades_1m
