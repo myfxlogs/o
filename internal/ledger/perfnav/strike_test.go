@@ -33,6 +33,8 @@ func req(units string, legs []InputLeg) StrikeRequest {
 	return StrikeRequest{
 		NavDate: testTS, StrikeTS: testTS, ScopeVersion: "test-v1",
 		EnumerationBasis: EnumVenueDirect, // official 闸④——夹具默认合法基
+		BaselineID:       "baseline:test-official",
+		BaselineStatus:   BaselineOfficial, // official 闸⑥——夹具默认 official 基准
 		Legs:             legs, UnitsOutstanding: RatMust(units),
 	}
 }
@@ -110,7 +112,8 @@ func TestAssembleRejectedIncomplete(t *testing.T) {
 	a, err := Assemble(StrikeRequest{
 		NavDate: testTS, StrikeTS: testTS, UnitsOutstanding: RatMust("100"),
 		EnumerationBasis: EnumVenueDirect,
-		Legs:             []InputLeg{leg("okx", "m", "USDT", "50", "0", "1", ScopeActive)},
+		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+		Legs: []InputLeg{leg("okx", "m", "USDT", "50", "0", "1", ScopeActive)},
 		Missing: []MissingLeg{
 			{Venue: "xm", AccountID: "110660304", Asset: "USD", ScopeState: ScopeActive, Reason: "read_fail"},
 			{Venue: "binance", Asset: "BTC", ScopeState: ScopeExcluded, Reason: "read_fail"}, // excluded 缺席不挡
@@ -328,6 +331,7 @@ func TestAssembleEnumerationGate(t *testing.T) {
 	a, err := Assemble(StrikeRequest{
 		NavDate: testTS, StrikeTS: testTS, UnitsOutstanding: RatMust("100"),
 		EnumerationBasis: EnumLedgerChain, Legs: legs,
+		BaselineID: "baseline:test-official", BaselineStatus: BaselineOfficial,
 	})
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
@@ -347,7 +351,7 @@ func TestAssembleEnumerationGate(t *testing.T) {
 	// 案b：official+未声明（空）→同拒
 	a2, _ := Assemble(StrikeRequest{
 		NavDate: testTS, StrikeTS: testTS, UnitsOutstanding: RatMust("100"),
-		Legs: legs,
+		Legs: legs, BaselineID: "baseline:test-official", BaselineStatus: BaselineOfficial,
 	})
 	if a2.State != StrikeRejectedIncomplete {
 		t.Fatalf("未声明 official state=%s want rejected", a2.State)
@@ -500,7 +504,8 @@ func TestAssembleEpochReplay(t *testing.T) {
 	parity, err := Assemble(StrikeRequest{
 		NavDate: testTS, StrikeTS: testTS, UnitsOutstanding: units,
 		EnumerationBasis: EnumVenueDirect,
-		Legs:             []InputLeg{leg("okx", "m", "USDT", "12354.2889", "0", "1", ScopeActive)},
+		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+		Legs: []InputLeg{leg("okx", "m", "USDT", "12354.2889", "0", "1", ScopeActive)},
 	})
 	if err != nil {
 		t.Fatalf("Assemble parity: %v", err)
@@ -524,6 +529,7 @@ func TestAssemblePhantomFeeGate(t *testing.T) {
 		return StrikeRequest{
 			NavDate: testTS, StrikeTS: testTS, UnitsOutstanding: RatMust("100"),
 			EnumerationBasis: EnumVenueDirect,
+			BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
 			Legs:             []InputLeg{leg("okx", "m", "USDT", "100", "0", "1", ScopeActive)},
 			PhantomWriteoffs: []PhantomWriteoff{p},
 		}

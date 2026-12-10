@@ -30,14 +30,41 @@
 --
 --   epoch 播种：业主口径 units=12354.28890000 / nav_per_unit=
 --   1.00000000 / total=12354.2889 shadow（正式确认待 valuation
---   confidence——state='shadow' 非 official）；初始资金流记
---   subscription@1.0 份额发行留痕。
+--   confidence——state='shadow' 非 official）。
+--
+--   ⑤fin_perf_nav_baseline——epoch/restatement 基准本金 append-
+--   only 面（CTO 裁定：baseline 与 post-epoch flow 分模型——
+--   12354.2889/12354.2889@1.0 是 shadow baseline 不是资金流，
+--   不得写 fin_perf_nav_flow 冒充真实 subscription；shadow 不
+--   得 UPDATE 成 official，正式确认/重述=插新行，当前 official
+--   =最新 official 行；strike 显式引用 baseline_id，official
+--   strike 不得引用 shadow baseline）。
+
+CREATE TABLE IF NOT EXISTS fin_perf_nav_baseline (
+	baseline_id          text PRIMARY KEY,
+	nav_date             date NOT NULL,
+	kind                 text NOT NULL
+		CHECK (kind IN ('epoch','restatement')),
+	status               text NOT NULL
+		CHECK (status IN ('shadow','official')),
+	capital_base_usd     numeric(38,18) NOT NULL,
+	units_outstanding    numeric(38,18) NOT NULL,
+	nav_per_unit         numeric(38,18) NOT NULL,
+	restates_baseline_id text NOT NULL DEFAULT '',
+	evidence             text NOT NULL DEFAULT '',
+	created_at           timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE fin_perf_nav_baseline IS
+	'O-99995 epoch/restatement 基准本金 append-only 面（CTO 裁定——capital_base=基准本金语义合法，区别于当期 owner_total_assets current 语义；baseline 与 post-epoch flow 分模型：发行/赎回只进 fin_perf_nav_flow 真流，baseline 行只在 epoch 确立或 restatement 重述时插入新行；shadow→official 禁 UPDATE 翻态=插新 official 行，当前 official=最新 official 行）';
+CREATE INDEX IF NOT EXISTS fin_perf_nav_baseline_status_i
+	ON fin_perf_nav_baseline (status, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS fin_perf_nav_strike (
 	nav_date                 date PRIMARY KEY,
 	strike_ts                timestamptz NOT NULL,
 	scope_version            text NOT NULL DEFAULT '',
 	enumeration_basis        text NOT NULL DEFAULT '',
+	baseline_id              text NOT NULL DEFAULT '',
 	total_assets_usd         numeric(38,18),
 	total_liabilities_usd    numeric(38,18),
 	total_net_assets_usd     numeric(38,18),
@@ -91,12 +118,13 @@ CREATE TABLE IF NOT EXISTS fin_perf_nav_input (
 	price_source        text NOT NULL DEFAULT '',
 	post_epoch_flow     boolean,
 	recon_note          text NOT NULL DEFAULT '',
+	shadow_base_proven  boolean,
 	evidence_ref        text NOT NULL DEFAULT '',
 	created_at          timestamptz NOT NULL DEFAULT now(),
 	UNIQUE (nav_date, venue, account_id, asset, source_type, leg_key)
 );
 COMMENT ON TABLE fin_perf_nav_input IS
-	'O-99995 NAV 输入明细腿——asset/liability 分向量（负债不伪装负资产）；scope_state=active计入/retired·excluded·pending只列示不计；net_group+net_role 承载 DCD 对冲组去重（aggregate 在则 component counted=false 明细留痕不计费）；leg_key=稳定可重放腿身份入唯一键（CTO 裁定——同 venue/account/asset/source_type 多腿仅靠本键区分：position_ref/ordId/product_id 源生键优先，无源生键用 cash/earn_principal/earn_accrual 语义键，禁随机值/evidence冒充，component/aggregate必填）；pre_epoch_exists=epoch 前已存在三态声明（NULL=未知——residual bridge 判读锚，读时点不得反推）；capital_class=资本归属分类 deployable默认/residual_nondeployable·illiquid_or_dust 计owner_total不进managed_deployable（COS#102063 分列裁定）；scope_deployable=fin_capital_scope.include_in_deployable_capital 解析值——managed_deployable=active∧scope开∧class=deployable 三重相交（CTO 裁定：scope 开关仅 scope 级资格非全资产可部署，零值=false fail-closed）；price_source/post_epoch_flow/recon_note=spec bridge 钉死逐行要素（估值源标识/epoch后流量三态 NULL=未核/ledger-native-rebase对拍结论——O-33206 rebase负腿=会计抹除非出金证据不得反证排除）';
+	'O-99995 NAV 输入明细腿——asset/liability 分向量（负债不伪装负资产）；scope_state=active计入/retired·excluded·pending只列示不计；net_group+net_role 承载 DCD 对冲组去重（aggregate 在则 component counted=false 明细留痕不计费）；leg_key=稳定可重放腿身份入唯一键（CTO 裁定——同 venue/account/asset/source_type 多腿仅靠本键区分：position_ref/ordId/product_id 源生键优先，无源生键用 cash/earn_principal/earn_accrual 语义键，禁随机值/evidence冒充，component/aggregate必填）；pre_epoch_exists=epoch 前已存在三态声明（NULL=未知——residual bridge 判读锚，读时点不得反推）；capital_class=资本归属分类 deployable默认/residual_nondeployable·illiquid_or_dust 计owner_total不进managed_deployable（COS#102063 分列裁定）；scope_deployable=fin_capital_scope.include_in_deployable_capital 解析值——managed_deployable=active∧scope开∧class=deployable 三重相交（CTO 裁定：scope 开关仅 scope 级资格非全资产可部署，零值=false fail-closed）；price_source/post_epoch_flow/recon_note=spec bridge 钉死逐行要素（估值源标识/epoch后流量三态 NULL=未核/ledger-native-rebase对拍结论——O-33206 rebase负腿=会计抹除非出金证据不得反证排除）；shadow_base_proven=腿级 shadow base 覆盖证据三态（NULL=未证明——CTO 裁定 asset 符号集仅粗筛不得作 InShadowBase 权威，无腿级证据 fail-closed，reason 分 asset_symbol_coarse_hit_leg_unproven vs 纯 residual absent）';
 CREATE INDEX IF NOT EXISTS fin_perf_nav_input_date_i ON fin_perf_nav_input (nav_date);
 
 CREATE TABLE IF NOT EXISTS fin_perf_nav_flow (
@@ -133,33 +161,37 @@ CREATE TABLE IF NOT EXISTS fin_perf_nav_attribution (
 COMMENT ON TABLE fin_perf_nav_attribution IS
 	'O-99995 每日业绩归因八段——残差最后落（unattributed_residual=wealth_pnl−已知分量合计）；owner_intervention 单列供 machine edge 归因剔除；SATS 对冲组按 net_group 聚合防双侧误判';
 
--- epoch 播种（业主 2026-12-10 口径——shadow 态待正式确认；幂等双插）。
+-- epoch 播种（业主 2026-12-10 口径——baseline shadow 态待正式
+-- 确认；幂等：baseline/strike ON CONFLICT DO NOTHING 重放不重复
+-- 发行；无 flow 种子——baseline≠资金流 CTO 裁定）。
+INSERT INTO fin_perf_nav_baseline
+	(baseline_id, nav_date, kind, status, capital_base_usd,
+	 units_outstanding, nav_per_unit, evidence)
+VALUES
+	('epoch:2026-12-10', '2026-12-10', 'epoch', 'shadow',
+	 12354.2889, 12354.28890000, 1.00000000,
+	 'owner_directive_2026-12-10')
+ON CONFLICT (baseline_id) DO NOTHING;
+
 INSERT INTO fin_perf_nav_strike
-	(nav_date, strike_ts, scope_version,
+	(nav_date, strike_ts, scope_version, enumeration_basis, baseline_id,
 	 total_assets_usd, total_liabilities_usd, total_net_assets_usd,
 	 units_outstanding, nav_per_unit, state, valuation_confidence,
 	 input_snapshot_hash)
 VALUES
 	('2026-12-10', '2026-12-10 00:00:00+00', 'epoch-seed-v1',
+	 'venue_direct', 'epoch:2026-12-10',
 	 12354.2889, 0, 12354.2889,
 	 12354.28890000, 1.00000000, 'shadow', 'shadow_pending_owner_confirm',
 	 'epoch_seed_owner_directive_2026-12-10')
 ON CONFLICT (nav_date) DO NOTHING;
-
-INSERT INTO fin_perf_nav_flow
-	(flow_ts, nav_date, flow_type, amount_usd, units_delta,
-	 pre_flow_nav_per_unit, nav_per_unit_used, evidence_ref)
-VALUES
-	('2026-12-10 00:00:00+00', '2026-12-10', 'subscription',
-	 12354.2889, 12354.2889, 1.00000000, 1.00000000,
-	 'epoch_seed_owner_directive_2026-12-10')
-ON CONFLICT DO NOTHING;
 
 -- 授权：o_fin_ro 读权同 fin_0381/fin_0300 宣告面判例（角色存在才授；
 -- 写面=o-core owner 径不另授）。
 DO $$
 BEGIN
 	IF EXISTS (SELECT FROM pg_roles WHERE rolname='o_fin_ro') THEN
+		EXECUTE 'GRANT SELECT ON fin_perf_nav_baseline TO o_fin_ro';
 		EXECUTE 'GRANT SELECT ON fin_perf_nav_strike TO o_fin_ro';
 		EXECUTE 'GRANT SELECT ON fin_perf_nav_input TO o_fin_ro';
 		EXECUTE 'GRANT SELECT ON fin_perf_nav_flow TO o_fin_ro';
@@ -168,6 +200,9 @@ BEGIN
 END $$;
 
 INSERT INTO fin_surface_lifecycle(surface,accumulates,consumer_ref,terminal_path) VALUES
+  ('fin_perf_nav_baseline', true,
+   'internal/ledger/perfnav baseline 写读；official NAV 消费面待 O-99980 scope SSOT 接线',
+   'append-only——epoch/restatement 各插新行；shadow→official 禁 UPDATE 翻态；退役=基金纪元终结 DROP'),
   ('fin_perf_nav_strike', true,
    'internal/ledger/perfnav strike 日结写读；official NAV 消费面待 O-99980 scope SSOT 接线',
    'nav_date 主键 upsert——每日官方/影子 strike 原地重算覆盖；退役=基金纪元终结 DROP'),

@@ -71,8 +71,25 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 	if err != nil {
 		return err
 	}
+	// official strike 引用核验（CTO 裁定——baseline 与 flow 分模型；
+	// official 不得引用 shadow baseline：声明面之外 DB 实核，
+	// caller 谎报 status 也写不进）。
+	if string(a.State) == string(StrikeOfficial) {
+		var st string
+		err := tx.QueryRow(ctx,
+			`SELECT status FROM fin_perf_nav_baseline WHERE baseline_id=$1`,
+			req.BaselineID).Scan(&st)
+		if err != nil {
+			return fmt.Errorf("perfnav: official baseline %q 不在册: %w",
+				req.BaselineID, err)
+		}
+		if st != string(BaselineOfficial) {
+			return fmt.Errorf("perfnav: official strike 引用非 official baseline %q status=%s",
+				req.BaselineID, st)
+		}
+	}
 	_, err = tx.Exec(ctx, `INSERT INTO fin_perf_nav_strike
-		(nav_date, strike_ts, scope_version, enumeration_basis,
+		(nav_date, strike_ts, scope_version, enumeration_basis, baseline_id,
 		 total_assets_usd, total_liabilities_usd, total_net_assets_usd,
 		 units_outstanding, nav_per_unit, state, valuation_confidence,
 		 unresolved_items, risk_adjusted_equity_usd, deployed_capital_usd,
@@ -80,10 +97,11 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 		 unresolved_valuation_usd, unresolved_accrued_income_usd,
 		 unresolved_accrued_items, phantom_writeoffs,
 		 missing_legs, input_snapshot_hash)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
 		ON CONFLICT (nav_date) DO UPDATE SET
 		 strike_ts=EXCLUDED.strike_ts, scope_version=EXCLUDED.scope_version,
 		 enumeration_basis=EXCLUDED.enumeration_basis,
+		 baseline_id=EXCLUDED.baseline_id,
 		 total_assets_usd=EXCLUDED.total_assets_usd,
 		 total_liabilities_usd=EXCLUDED.total_liabilities_usd,
 		 total_net_assets_usd=EXCLUDED.total_net_assets_usd,
@@ -102,6 +120,7 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 		 missing_legs=EXCLUDED.missing_legs,
 		 input_snapshot_hash=EXCLUDED.input_snapshot_hash`,
 		nd, req.StrikeTS, req.ScopeVersion, string(req.EnumerationBasis),
+		req.BaselineID,
 		numStr(a.TotalAssetsUSD), numStr(a.TotalLiabUSD), numStr(a.TotalNetAssetsUSD),
 		numStr(a.UnitsOutstanding), numStr(a.NavPerUnit), string(a.State),
 		req.ValuationConf, unresJSON,
@@ -133,8 +152,8 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 			 source_ts, pre_epoch_exists, scope_state, valuation_model,
 			 confidence, net_group, net_role, leg_key, counted,
 			 capital_class, scope_deployable, price_source,
-			 post_epoch_flow, recon_note, evidence_ref)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
+			 post_epoch_flow, recon_note, shadow_base_proven, evidence_ref)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
 			nd, l.Venue, l.AccountID, l.Asset,
 			numStr(l.AssetQty), numStr(l.LiabilityQty), numStr(l.PriceUSD),
 			numStr(RatMul(l.AssetQty, l.PriceUSD)),
@@ -144,11 +163,29 @@ func WriteStrike(ctx context.Context, pool *pgxpool.Pool, req StrikeRequest, a *
 			string(l.ValuationModel), string(l.Confidence),
 			l.NetGroup, string(l.NetRole), l.LegKey, cl.Counted,
 			capitalClassStr(l.CapitalClass), l.ScopeDeployable,
-			l.PriceSource, l.PostEpochFlow, l.ReconNote, l.EvidenceRef); err != nil {
+			l.PriceSource, l.PostEpochFlow, l.ReconNote, l.ShadowBaseProven, l.EvidenceRef); err != nil {
 			return fmt.Errorf("perfnav: input %s/%s/%s: %w", l.Venue, l.AccountID, l.Asset, err)
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+// WriteBaseline 基准本金落账——append-only（ON CONFLICT DO NOTHING
+// 幂等重放；无 UPDATE 径——shadow→official/重述=插新行，CTO 裁定）。
+func WriteBaseline(ctx context.Context, pool *pgxpool.Pool, b BaselineRecord) error {
+	nd := b.NavDate.UTC().Truncate(24 * time.Hour).Format("2006-01-02")
+	_, err := pool.Exec(ctx, `INSERT INTO fin_perf_nav_baseline
+		(baseline_id, nav_date, kind, status, capital_base_usd,
+		 units_outstanding, nav_per_unit, restates_baseline_id, evidence)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		ON CONFLICT (baseline_id) DO NOTHING`,
+		b.BaselineID, nd, string(b.Kind), string(b.Status),
+		numStr(b.CapitalBaseUSD), numStr(b.UnitsOutstanding),
+		numStr(b.NavPerUnit), b.RestatesBaselineID, b.EvidenceRef)
+	if err != nil {
+		return fmt.Errorf("perfnav: baseline %s: %w", b.BaselineID, err)
+	}
+	return nil
 }
 
 // WriteFlow 资金流落账——dedupe_key 幂等（NULL 不撞唯一=不幂等流

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"o/internal/platform/testutil"
 )
 
@@ -16,6 +18,25 @@ import (
 
 func storeLeg() InputLeg {
 	return leg("okx", "main", "USDT", "10000", "0", "1", ScopeActive)
+}
+
+// seedBaseline official 基准行——official strike 的闸⑥+WriteStrike
+// DB 核验前置（baseline:test-official 与 req()/各夹具 BaselineID 对齐；
+// ON CONFLICT 幂等，多测试共享池安全）。
+func seedBaseline(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	err := WriteBaseline(context.Background(), pool, BaselineRecord{
+		BaselineID: "baseline:test-official",
+		NavDate:    time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		Kind:       BaselineEpoch, Status: BaselineOfficial,
+		CapitalBaseUSD:   RatMust("10000"),
+		UnitsOutstanding: RatMust("10000"),
+		NavPerUnit:       big.NewRat(1, 1),
+		EvidenceRef:      "test-seed",
+	})
+	if err != nil {
+		t.Fatalf("WriteBaseline: %v", err)
+	}
 }
 
 func TestWriteStrikeRoundtrip(t *testing.T) {
@@ -35,10 +56,12 @@ func TestWriteStrikeRoundtrip(t *testing.T) {
 			return l
 		}(),
 	}
+	seedBaseline(t, pool)
 	a, err := Assemble(StrikeRequest{
 		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
 		EnumerationBasis: EnumVenueDirect,
-		Legs:             legs, UnitsOutstanding: RatMust("10500"),
+		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+		Legs: legs, UnitsOutstanding: RatMust("10500"),
 		DeployedCapitalUSD: RatMust("8000"),
 	})
 	if err != nil {
@@ -47,7 +70,8 @@ func TestWriteStrikeRoundtrip(t *testing.T) {
 	if err := WriteStrike(ctx, pool, StrikeRequest{
 		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
 		EnumerationBasis: EnumVenueDirect,
-		Legs:             legs, UnitsOutstanding: RatMust("10500"),
+		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+		Legs: legs, UnitsOutstanding: RatMust("10500"),
 		DeployedCapitalUSD: RatMust("8000"),
 	}, a); err != nil {
 		t.Fatalf("WriteStrike: %v", err)
@@ -96,7 +120,8 @@ func TestWriteStrikeRoundtrip(t *testing.T) {
 	if err := WriteStrike(ctx, pool, StrikeRequest{
 		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
 		EnumerationBasis: EnumVenueDirect,
-		Legs:             legs, UnitsOutstanding: RatMust("10500"),
+		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+		Legs: legs, UnitsOutstanding: RatMust("10500"),
 	}, a); err != nil {
 		t.Fatalf("WriteStrike rewrite: %v", err)
 	}
@@ -118,8 +143,9 @@ func TestWriteStrikeRejectedNulls(t *testing.T) {
 	a, err := Assemble(StrikeRequest{
 		NavDate: nd, StrikeTS: nd, UnitsOutstanding: RatMust("100"),
 		EnumerationBasis: EnumVenueDirect,
-		Legs:             []InputLeg{storeLeg()},
-		Missing:          []MissingLeg{{Venue: "xm", Asset: "USD", ScopeState: ScopeActive, Reason: "read_fail"}},
+		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+		Legs:    []InputLeg{storeLeg()},
+		Missing: []MissingLeg{{Venue: "xm", Asset: "USD", ScopeState: ScopeActive, Reason: "read_fail"}},
 	})
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
@@ -127,7 +153,8 @@ func TestWriteStrikeRejectedNulls(t *testing.T) {
 	if err := WriteStrike(ctx, pool, StrikeRequest{
 		NavDate: nd, StrikeTS: nd, UnitsOutstanding: RatMust("100"),
 		EnumerationBasis: EnumVenueDirect,
-		Legs:             []InputLeg{storeLeg()},
+		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+		Legs: []InputLeg{storeLeg()},
 	}, a); err != nil {
 		t.Fatalf("WriteStrike: %v", err)
 	}
@@ -238,10 +265,12 @@ func TestWriteStrikePhantomAccrued(t *testing.T) {
 		Reason:      "ledger_residual_eq_withdrawal_raw_fee_same_amount",
 		EvidenceRef: "cos-102123",
 	}}
+	seedBaseline(t, pool)
 	base := func() StrikeRequest {
 		return StrikeRequest{
 			NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
-			EnumerationBasis:           EnumVenueDirect,
+			EnumerationBasis: EnumVenueDirect,
+			BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
 			Legs:                       []InputLeg{storeLeg()},
 			UnitsOutstanding:           RatMust("10000"),
 			PhantomWriteoffs:           phantoms,
@@ -332,15 +361,110 @@ func TestEpochSeedPresent(t *testing.T) {
 		got.TotalNetAssetsUSD.Cmp(RatMust("12354.2889")) != 0 {
 		t.Fatalf("epoch net=%v want 12354.2889", RatDecimal(got.TotalNetAssetsUSD, 8))
 	}
-	// epoch 初始资金流在册（subscription@1.0 份额发行留痕）
+	// CTO 裁定（baseline/flow 分模型）：epoch 基准=baseline 行非
+	// flow——strike 显式引用 baseline_id，flow 表 epoch 日零订阅
+	// 种子（12354.2889@1.0 非真实资金流，post-epoch 才进 flow）。
+	if got.BaselineID != "epoch:2026-12-10" {
+		t.Fatalf("epoch strike baseline_id=%q want epoch:2026-12-10", got.BaselineID)
+	}
+	bl, err := GetBaseline(ctx, pool, "epoch:2026-12-10")
+	if err != nil {
+		t.Fatalf("GetBaseline epoch: %v", err)
+	}
+	if bl == nil {
+		t.Fatal("epoch baseline 未播种")
+	}
+	if bl.Kind != BaselineEpoch || bl.Status != BaselineShadow {
+		t.Fatalf("epoch baseline kind=%s status=%s want epoch/shadow",
+			bl.Kind, bl.Status)
+	}
+	if bl.CapitalBaseUSD == nil ||
+		bl.CapitalBaseUSD.Cmp(RatMust("12354.2889")) != 0 {
+		t.Fatalf("epoch capital_base=%v want 12354.2889",
+			RatDecimal(bl.CapitalBaseUSD, 8))
+	}
+	if bl.UnitsOutstanding == nil ||
+		bl.UnitsOutstanding.Cmp(RatMust("12354.28890000")) != 0 {
+		t.Fatalf("epoch units=%v want 12354.28890000",
+			RatDecimal(bl.UnitsOutstanding, 8))
+	}
+	if bl.NavPerUnit == nil || bl.NavPerUnit.Cmp(big.NewRat(1, 1)) != 0 {
+		t.Fatalf("epoch npu=%v want 1.00000000", bl.NavPerUnit)
+	}
+	// flow 种子已删——epoch 日 subscription 行=0（重放不双发行）
 	var nf int
 	if err := pool.QueryRow(ctx,
 		`SELECT count(*) FROM fin_perf_nav_flow
 		 WHERE nav_date='2026-12-10' AND flow_type='subscription'`).Scan(&nf); err != nil {
 		t.Fatal(err)
 	}
-	if nf != 1 {
-		t.Fatalf("epoch flow rows=%d want 1", nf)
+	if nf != 0 {
+		t.Fatalf("epoch flow rows=%d want 0（baseline 非 flow——CTO 裁定）", nf)
+	}
+}
+
+// TestBaselineAppendOnly CTO 裁定回归——baseline append-only：
+// shadow 不得 UPDATE 成 official（同 id 重写=冲突丢弃状态不变），
+// shadow→official/重述=插新行，LatestOfficial=最新 official 行；
+// migration 重放/部分重跑不重复发行（ON CONFLICT 幂等）。
+func TestBaselineAppendOnly(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+
+	// 案a：同 id shadow→"official" 重写被拒——状态仍 shadow 单行
+	shadow := BaselineRecord{
+		BaselineID: "baseline:append-test", NavDate: epochTS.AddDate(0, 0, 1),
+		Kind: BaselineEpoch, Status: BaselineShadow,
+		CapitalBaseUSD: RatMust("5000"), UnitsOutstanding: RatMust("5000"),
+		NavPerUnit: big.NewRat(1, 1), EvidenceRef: "v1",
+	}
+	if err := WriteBaseline(ctx, pool, shadow); err != nil {
+		t.Fatalf("WriteBaseline shadow: %v", err)
+	}
+	promote := shadow
+	promote.Status = BaselineOfficial // 伪升级——append-only 拒改
+	if err := WriteBaseline(ctx, pool, promote); err != nil {
+		t.Fatalf("WriteBaseline promote: %v", err)
+	}
+	got, err := GetBaseline(ctx, pool, "baseline:append-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != BaselineShadow {
+		t.Fatalf("status=%s want shadow（UPDATE 径不存在——伪升级丢弃）",
+			got.Status)
+	}
+	var n int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM fin_perf_nav_baseline
+		 WHERE baseline_id='baseline:append-test'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("baseline rows=%d want 1（重放不重复发行）", n)
+	}
+
+	// 案b：正式确认=插新 official 行（restates 链回 shadow）
+	official := BaselineRecord{
+		BaselineID: "baseline:append-test-v2", NavDate: shadow.NavDate,
+		Kind: BaselineEpoch, Status: BaselineOfficial,
+		CapitalBaseUSD: RatMust("5000"), UnitsOutstanding: RatMust("5000"),
+		NavPerUnit:         big.NewRat(1, 1),
+		RestatesBaselineID: "baseline:append-test", EvidenceRef: "confirm-v2",
+	}
+	if err := WriteBaseline(ctx, pool, official); err != nil {
+		t.Fatalf("WriteBaseline official: %v", err)
+	}
+	latest, err := LatestOfficialBaseline(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest == nil || latest.BaselineID != "baseline:append-test-v2" {
+		t.Fatalf("latest official=%v want append-test-v2（最新 official 行=当前基准）",
+			latest)
+	}
+	if latest.RestatesBaselineID != "baseline:append-test" {
+		t.Fatalf("restates=%q want 链回 shadow", latest.RestatesBaselineID)
 	}
 }
 
@@ -367,10 +491,12 @@ func TestWriteStrikeDCDLegKey(t *testing.T) {
 		dcdLeg(NetComponent, "position_ref:333", "450"),
 		dcdLeg(NetAggregate, "product_id:dcd-agg", "1350"),
 	}
+	seedBaseline(t, pool)
 	req := StrikeRequest{
 		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
 		EnumerationBasis: EnumVenueDirect,
-		Legs:             legs, UnitsOutstanding: RatMust("1350"),
+		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+		Legs: legs, UnitsOutstanding: RatMust("1350"),
 	}
 	a, err := Assemble(req)
 	if err != nil {

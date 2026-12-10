@@ -58,9 +58,13 @@ func TestResidualBridgeEpochReplay(t *testing.T) {
 
 	binanceLeg := leg("binance", "main", "BTC", "-0.0687154467", "0.07", "90000", ScopeExcluded)
 
+	usdtLeg := leg("okx", "main", "USDT", "10000", "0", "1", ScopeActive)
+	usdtLeg.ShadowBaseProven = boolp(true) // collector 重建消费径逐腿证据
+	xmLeg := leg("xm", "110660304", "USD", "1038.58", "0", "1", ScopeActive)
+	xmLeg.ShadowBaseProven = boolp(true)
+
 	legs := []InputLeg{
-		leg("okx", "main", "USDT", "10000", "0", "1", ScopeActive),
-		leg("xm", "110660304", "USD", "1038.58", "0", "1", ScopeActive),
+		usdtLeg, xmLeg,
 		doge, nft, fil, accrual, binanceLeg,
 	}
 	a, err := Assemble(req("11038.58", legs))
@@ -154,5 +158,60 @@ func TestResidualBridgeEpochReplay(t *testing.T) {
 	}
 	if b.Reason != "scope_excluded_not_counted" {
 		t.Fatalf("binance reason=%q", b.Reason)
+	}
+}
+
+// TestBridgeLegLevelCoverage CTO 裁定硬验收——同 asset（USDT）
+// 部分腿 covered/部分 uncovered 且符号粗集同命中：coverage=腿级
+// 证据权威，粗筛集只喂 reason 分类。无腿级证据 fail-closed，
+// reason 精确分 asset_symbol_coarse_hit_leg_unproven vs 纯
+// residual absent；粗集外资产的腿级实证同样权威（DOGE proven
+// →InShadowBase=true——符号集不得双向作权威）。
+func TestBridgeLegLevelCoverage(t *testing.T) {
+	mk := func(key string, proven *bool) InputLeg {
+		l := leg("okx", "main", "USDT", "100", "0", "1", ScopeActive)
+		l.LegKey = key
+		l.ShadowBaseProven = proven
+		return l
+	}
+	covered := mk("cash:covered", boolp(true))
+	uncovered := mk("cash:uncovered", nil) // 无腿级证据——fail-closed
+	dogeProven := leg("okx", "savings", "DOGE", "10", "0", "0.05", ScopeActive)
+	dogeProven.LegKey = "earn_principal:doge"
+	dogeProven.ShadowBaseProven = boolp(true) // 粗集外但腿级实证成立
+
+	a, err := Assemble(req("210", []InputLeg{covered, uncovered, dogeProven}))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	rows := ResidualBridge(a, epochTS, shadowBaseV1)
+
+	var cov, unc, dg *BridgeEntry
+	for i := range rows {
+		switch rows[i].LegKey {
+		case "cash:covered":
+			cov = &rows[i]
+		case "cash:uncovered":
+			unc = &rows[i]
+		case "earn_principal:doge":
+			dg = &rows[i]
+		}
+	}
+	if cov == nil || unc == nil || dg == nil {
+		t.Fatal("bridge 缺腿——全量枚举失败")
+	}
+	// 同 asset USDT：covered 腿 true、uncovered 腿 false+精确 reason
+	if !cov.InShadowBase || cov.Reason != "" {
+		t.Fatalf("covered leg inBase=%v reason=%q", cov.InShadowBase, cov.Reason)
+	}
+	if unc.InShadowBase {
+		t.Fatal("uncovered leg InShadowBase=true——符号粗集误作权威")
+	}
+	if unc.Reason != "asset_symbol_coarse_hit_leg_unproven" {
+		t.Fatalf("uncovered reason=%q want asset_symbol_coarse_hit_leg_unproven", unc.Reason)
+	}
+	// 粗集外 DOGE 腿级实证→InShadowBase=true（证据权威非符号集）
+	if !dg.InShadowBase || dg.Reason != "" {
+		t.Fatalf("doge proven inBase=%v reason=%q", dg.InShadowBase, dg.Reason)
 	}
 }

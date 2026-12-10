@@ -179,8 +179,16 @@ type InputLeg struct {
 	PostEpochFlow *bool
 	// ReconNote ledger/native/rebase 对拍结论（spec bridge 逐行
 	// 要素——O-33206 rebase 负腿=会计抹除非出金证据；空=未对拍）。
-	ReconNote   string
-	EvidenceRef string
+	ReconNote string
+	// ShadowBaseProven 腿级 shadow base 覆盖证明（CTO 裁定——
+	// asset 符号集只能粗筛不得作 InShadowBase 权威）。collector
+	// 重建原消费径产逐腿证据（键=venue/account/asset/source_type/
+	// leg_key 或等价逐腿声明）：非 nil 且 true=该腿被 shadow 向量
+	// 消费实证覆盖；nil/false=无腿级证据 fail-closed
+	// （InShadowBase=false，reason 分 coarse_hit_leg_unproven vs
+	// 纯 residual absent）。禁按 asset 符号/比例分摊直觉赋值。
+	ShadowBaseProven *bool
+	EvidenceRef      string
 }
 
 // CountedLeg 计费腿视图——InputLeg+计费标志（dedup/scope 判后）。

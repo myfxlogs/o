@@ -33,16 +33,22 @@ type BridgeEntry struct {
 	PriceSource    string       // 估值价格源标识（spec 逐行要素）
 	PostEpochFlow  *bool        // nil=未核 false=零流量 true=有流量（epoch 数量近似判据）
 	ReconNote      string       // ledger/native/rebase 对拍结论（spec 逐行要素）
-	InShadowBase   bool         // asset ∈ shadowBaseAssets（v1 向量判据）
-	CountedInNav   bool         // counted∩active——计入资产向量
-	Deployable     bool         // counted∩active∩capital_class=deployable——managed_deployable 成员（COS#102063）
-	InUnresolved   bool         // 计入 unresolved_valuation_value
-	Reason         string       // 未纳入 shadow base/未计费原因——空=基内正常计
+	// InShadowBase 腿级覆盖裁定（CTO 裁定——asset 符号集只能粗筛
+	// 不得作权威）：=InputLeg.ShadowBaseProven 显式逐腿证据；无腿级
+	// 证据 fail-closed=false。同 asset 可部分腿 covered/部分
+	// uncovered——符号粗集同命中不改变逐腿判定。
+	InShadowBase bool
+	CountedInNav bool   // counted∩active——计入资产向量
+	Deployable   bool   // counted∩active∩capital_class=deployable——managed_deployable 成员（COS#102063）
+	InUnresolved bool   // 计入 unresolved_valuation_value
+	Reason       string // 未纳入 shadow base/未计费原因——空=基内正常计
 }
 
 // ResidualBridge 装配面全腿→桥接向量（含非计费腿——桥接=事实面
 // 非计费面）。epochTS=业绩 epoch（2026-12-10 00:00Z）；shadowBaseAssets
-// =shadow base v1 资产符号集（caller 供——本包不内嵌口径防漂移）。
+// =shadow base v1 资产符号粗筛集（caller 供——本包不内嵌口径防漂移；
+// 仅用于 reason 分类，InShadowBase 权威=腿级 ShadowBaseProven 证据，
+// CTO 裁定：符号集不得作覆盖权威）。
 //
 // PreEpochExists 判定序（禁猜律）：
 //  1. 腿显式声明（InputLeg.PreEpochExists 非 nil）——collector 流量
@@ -59,7 +65,8 @@ func ResidualBridge(a *StrikeAssembly, epochTS time.Time, shadowBaseAssets map[s
 		lv := RatMul(l.LiabilityQty, l.PriceUSD)
 		value := new(big.Rat).Sub(av, lv)
 		inNav := cl.Counted && cl.InScope
-		inBase := shadowBaseAssets[l.Asset]
+		inCoarse := shadowBaseAssets[l.Asset]
+		inBase := l.ShadowBaseProven != nil && *l.ShadowBaseProven
 		out = append(out, BridgeEntry{
 			Venue: l.Venue, AccountID: l.AccountID, Asset: l.Asset,
 			AssetQty:       new(big.Rat).Set(RatOrNil(l.AssetQty)),
@@ -81,7 +88,7 @@ func ResidualBridge(a *StrikeAssembly, epochTS time.Time, shadowBaseAssets map[s
 			Deployable: inNav && l.ScopeDeployable &&
 				(l.CapitalClass == "" || l.CapitalClass == CapDeployable),
 			InUnresolved: inNav && isUnresolvedLeg(l),
-			Reason:       bridgeReason(cl, inBase),
+			Reason:       bridgeReason(cl, inBase, inCoarse),
 		})
 	}
 	// 账本残差修账声明面入桥（COS#102123 BTT/SHIB 型）——残差
@@ -115,8 +122,11 @@ func preEpochOf(l InputLeg, epochTS time.Time) *bool {
 }
 
 // bridgeReason 未纳入 shadow base/未计费原因——判定序与计费面同构
-// （scope→dedup→基集），earn_accrual 腿追加口径注记（应计非本金）。
-func bridgeReason(cl CountedLeg, inBase bool) string {
+// （scope→dedup→覆盖证据）。inCoarse=asset 符号粗筛命中（仅分类
+// 用——CTO 裁定：无腿级证据 fail-closed，reason 显式分
+// asset_symbol_coarse_hit_leg_unproven vs 纯 residual absent；
+// earn_accrual 腿在粗集外保留专属口径注记）。
+func bridgeReason(cl CountedLeg, inBase, inCoarse bool) string {
 	l := cl.Leg
 	switch {
 	case !cl.InScope:
@@ -124,6 +134,9 @@ func bridgeReason(cl CountedLeg, inBase bool) string {
 	case !cl.Counted:
 		return "net_group_dedup_component"
 	case !inBase:
+		if inCoarse {
+			return "asset_symbol_coarse_hit_leg_unproven"
+		}
 		if l.SourceType == SrcEarnAccrual {
 			return "earn_accrual_not_in_shadow_base"
 		}

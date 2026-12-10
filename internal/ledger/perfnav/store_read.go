@@ -52,6 +52,7 @@ type StrikeRow struct {
 	NavDate                     time.Time
 	State                       StrikeState
 	EnumerationBasis            string
+	BaselineID                  string // 引用基准本金版本键（CTO 裁定——official 不引 shadow）
 	TotalAssetsUSD              *big.Rat
 	TotalLiabUSD                *big.Rat
 	TotalNetAssetsUSD           *big.Rat
@@ -72,18 +73,18 @@ type StrikeRow struct {
 func GetStrike(ctx context.Context, pool *pgxpool.Pool, navDate time.Time) (*StrikeRow, error) {
 	nd := navDate.UTC().Truncate(24 * time.Hour).Format("2006-01-02")
 	var r StrikeRow
-	var state, basis string
+	var state, basis, bl string
 	var ta, tl, tn, un, npu, ot, md, uv, uai any
 	var missJSON, accItemsJSON, phantomJSON []byte
 	var hash string
-	err := pool.QueryRow(ctx, `SELECT nav_date, state, enumeration_basis,
+	err := pool.QueryRow(ctx, `SELECT nav_date, state, enumeration_basis, baseline_id,
 		total_assets_usd, total_liabilities_usd, total_net_assets_usd,
 		units_outstanding, nav_per_unit, owner_total_assets_usd,
 		managed_deployable_capital_usd, unresolved_valuation_usd,
 		unresolved_accrued_income_usd, unresolved_accrued_items,
 		phantom_writeoffs, missing_legs, input_snapshot_hash
 		FROM fin_perf_nav_strike WHERE nav_date=$1`, nd).Scan(
-		&r.NavDate, &state, &basis, &ta, &tl, &tn, &un, &npu, &ot, &md, &uv,
+		&r.NavDate, &state, &basis, &bl, &ta, &tl, &tn, &un, &npu, &ot, &md, &uv,
 		&uai, &accItemsJSON, &phantomJSON, &missJSON, &hash)
 	if err == pgx.ErrNoRows {
 		return nil, nil
@@ -93,6 +94,7 @@ func GetStrike(ctx context.Context, pool *pgxpool.Pool, navDate time.Time) (*Str
 	}
 	r.State = StrikeState(state)
 	r.EnumerationBasis = basis
+	r.BaselineID = bl
 	r.InputSnapshotHash = hash
 	for dst, src := range map[**big.Rat]any{
 		&r.TotalAssetsUSD: ta, &r.TotalLiabUSD: tl, &r.TotalNetAssetsUSD: tn,
@@ -122,4 +124,62 @@ func GetStrike(ctx context.Context, pool *pgxpool.Pool, navDate time.Time) (*Str
 		}
 	}
 	return &r, nil
+}
+
+// BaselineRow 基准本金读回行（append-only 面——GetBaseline 按键、
+// LatestOfficialBaseline=当前 official=最新 official 行）。
+type BaselineRow struct {
+	BaselineRecord
+	CreatedAt time.Time
+}
+
+func scanBaseline(row pgx.Row) (*BaselineRow, error) {
+	var b BaselineRow
+	var kind, status string
+	var nd time.Time
+	var cb, un, npu any
+	err := row.Scan(&b.BaselineID, &nd, &kind, &status,
+		&cb, &un, &npu, &b.RestatesBaselineID, &b.EvidenceRef, &b.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	b.NavDate = nd
+	b.Kind = BaselineKind(kind)
+	b.Status = BaselineStatus(status)
+	for dst, src := range map[**big.Rat]any{
+		&b.CapitalBaseUSD: cb, &b.UnitsOutstanding: un, &b.NavPerUnit: npu,
+	} {
+		v, err := numRat(src)
+		if err != nil {
+			return nil, err
+		}
+		*dst = v
+	}
+	return &b, nil
+}
+
+// GetBaseline 按 baseline_id 读回——nil=不在册。
+func GetBaseline(ctx context.Context, pool *pgxpool.Pool, baselineID string) (*BaselineRow, error) {
+	b, err := scanBaseline(pool.QueryRow(ctx,
+		`SELECT baseline_id, nav_date, kind, status, capital_base_usd,
+		 units_outstanding, nav_per_unit, restates_baseline_id,
+		 evidence, created_at FROM fin_perf_nav_baseline
+		 WHERE baseline_id=$1`, baselineID))
+	if err == pgx.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// LatestOfficialBaseline 当前 official 基准=最新 official 行
+// （created_at DESC——append-only 序即版本序；nil=尚无 official）。
+func LatestOfficialBaseline(ctx context.Context, pool *pgxpool.Pool) (*BaselineRow, error) {
+	return scanBaseline(pool.QueryRow(ctx,
+		`SELECT baseline_id, nav_date, kind, status, capital_base_usd,
+		 units_outstanding, nav_per_unit, restates_baseline_id,
+		 evidence, created_at FROM fin_perf_nav_baseline
+		 WHERE status='official' ORDER BY created_at DESC LIMIT 1`))
 }

@@ -100,6 +100,15 @@ func Assemble(req StrikeRequest) (*StrikeAssembly, error) {
 		}
 	}
 
+	// ── 完备性闸⑥：official 须引用 official baseline（CTO 裁定——
+	// baseline 与 post-epoch flow 分模型；shadow baseline 不得冒充
+	// official 基准；intraday/shadow 面豁免可引 shadow）。
+	if !req.Intraday && (req.BaselineID == "" || req.BaselineStatus != BaselineOfficial) {
+		a.MissingLegs = append(a.MissingLegs, MissingLeg{
+			ScopeState: ScopeActive,
+			Reason:     "baseline_not_official:" + req.BaselineID,
+		})
+	}
 	rejected := len(a.MissingLegs) > 0
 
 	// ── 计费：counted∩active 腿 asset/liability 分向量求和 ──
@@ -161,7 +170,8 @@ func Assemble(req StrikeRequest) (*StrikeAssembly, error) {
 		a.State = StrikeOfficial
 	}
 	a.InputSnapshotHash = snapshotHash(req.Legs, req.PhantomWriteoffs,
-		req.UnresolvedAccruedIncomeUSD, req.UnresolvedAccruedItems)
+		req.UnresolvedAccruedIncomeUSD, req.UnresolvedAccruedItems,
+		req.BaselineID, req.BaselineStatus)
 	return a, nil
 }
 
@@ -210,17 +220,23 @@ func isUnresolvedLeg(l InputLeg) bool {
 		l.ValuationModel == ValNotionalShadow
 }
 
-// legKey 腿指纹（unresolved_items/missing 描述用——venue/account/
-// asset/source_type 四元组可溯）。
+// legKey 腿指纹（unresolved_items/missing 描述+snapshotHash 排序
+// 键——venue/account/asset/source_type 四元组+leg_key 区分同组
+// 多腿；LegKey 空=standalone 不附）。
 func legKey(l InputLeg) string {
-	return fmt.Sprintf("%s/%s/%s/%s", l.Venue, l.AccountID, l.Asset, l.SourceType)
+	k := fmt.Sprintf("%s/%s/%s/%s", l.Venue, l.AccountID, l.Asset, l.SourceType)
+	if l.LegKey != "" {
+		k += "#" + l.LegKey
+	}
+	return k
 }
 
 // snapshotHash 输入快照哈希——规范序列化腿全集+幻影核销+应计未决
 // sha256（重放/审计锚：同输入集合同 hash；含非计费腿与声明面——
 // 快照=事实面非计费面）。
 func snapshotHash(legs []InputLeg, phantoms []PhantomWriteoff,
-	accruedUSD *big.Rat, accruedItems []string) string {
+	accruedUSD *big.Rat, accruedItems []string,
+	baselineID string, baselineStatus BaselineStatus) string {
 	sorted := make([]InputLeg, len(legs))
 	copy(sorted, legs)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -257,6 +273,7 @@ func snapshotHash(legs []InputLeg, phantoms []PhantomWriteoff,
 	}
 	fmt.Fprintf(&sb, "ACCRUED|%s|%s\n",
 		RatOrNil(accruedUSD).RatString(), strings.Join(accruedItems, ","))
+	fmt.Fprintf(&sb, "BASELINE|%s|%s\n", baselineID, baselineStatus)
 	sum := sha256.Sum256([]byte(sb.String()))
 	return hex.EncodeToString(sum[:])
 }

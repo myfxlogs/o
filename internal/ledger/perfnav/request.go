@@ -28,6 +28,40 @@ type PhantomWriteoff struct {
 	EvidenceRef string
 }
 
+// BaselineKind 基准本金类别——epoch=纪元确立基准，restatement=
+// 重述基准（restates_baseline_id 指回被重述行）。
+type BaselineKind string
+
+const (
+	BaselineEpoch       BaselineKind = "epoch"
+	BaselineRestatement BaselineKind = "restatement"
+)
+
+// BaselineStatus 基准状态——shadow=待正式确认，official=正式基准。
+// append-only：shadow→official 禁 UPDATE 翻态，须插新 official 行。
+type BaselineStatus string
+
+const (
+	BaselineShadow   BaselineStatus = "shadow"
+	BaselineOfficial BaselineStatus = "official"
+)
+
+// BaselineRecord epoch/restatement 基准本金行（CTO 裁定——baseline
+// 与 post-epoch flow 分模型：capital_base=基准本金语义合法，
+// 区别于当期 owner_total_assets current 语义；12354.2889@1.0 是
+// shadow baseline 不是资金流，不进 fin_perf_nav_flow）。
+type BaselineRecord struct {
+	BaselineID         string
+	NavDate            time.Time
+	Kind               BaselineKind
+	Status             BaselineStatus
+	CapitalBaseUSD     *big.Rat
+	UnitsOutstanding   *big.Rat
+	NavPerUnit         *big.Rat
+	RestatesBaselineID string // restatement 必填指回被重述 baseline_id
+	EvidenceRef        string
+}
+
 // MissingLeg collector 声明的读败/缺席腿——scope_state=active 的
 // 缺席=official 不可写（rejected_incomplete）。
 type MissingLeg struct {
@@ -63,8 +97,14 @@ type StrikeRequest struct {
 	// EnumVenueDirect，否则 rejected_incomplete（COS 补证②硬口径：
 	// 盲区链双向失真实证，ledger 派生不作枚举基）。
 	EnumerationBasis EnumerationBasis
-	Legs             []InputLeg
-	Missing          []MissingLeg
+	// BaselineID/BaselineStatus 本 strike 引用的基准本金版本键
+	// （CTO 裁定——strike 显式引用 baseline_id；official strike
+	// 不得引用 shadow baseline→完备性闸⑥ rejected_incomplete；
+	// shadow/intraday 可引 shadow baseline 如 epoch 种子）。
+	BaselineID     string
+	BaselineStatus BaselineStatus
+	Legs           []InputLeg
+	Missing        []MissingLeg
 	// UnresolvedAccruedIncomeUSD/COS#102094①：earnings=lifetime
 	// 累计收益字段非未兑付余额——epoch 未实现 Earn 应计入
 	// owner_total 须由 earn_interest 高水位+realization/reset 证据
