@@ -15,6 +15,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"math/big"
 	"time"
 
@@ -134,10 +135,21 @@ func (c coreService) perfnavWriteAttribution(ctx context.Context, navDate time.T
 	}
 	wealthChange := new(big.Rat).Sub(cur.TotalNetAssetsUSD, prevNet)
 	wealthPnL := new(big.Rat).Sub(wealthChange, extCapital)
+	// scope_transfer 探测（增补② CTO a 径）——面A腿身份计费态
+	// 翻转+面B余额族净流入，按 net_group 桶分解；err 只记 WARN
+	// 不阻归因（探测面缺席=分量零残差吸收诚实不虚构）。
+	stTotal, stByGroup, stErr := c.perfnavScopeTransfer(ctx,
+		prevND, navDate.UTC().Truncate(24*time.Hour), extCapital)
+	if stErr != nil {
+		log.Printf("WARN: perfnav scope_transfer 探测败 nav=%s: %v",
+			nd, stErr)
+		stTotal, stByGroup = new(big.Rat), map[string]*big.Rat{}
+	}
 	a := perfnav.AssembleAttribution(navDate, perfnav.AttrDimPortfolio, "",
 		perfnav.AttributionInput{
 			WealthPnL:         wealthPnL,
 			OwnerIntervention: ownerInt,
+			ScopeTransfer:     stTotal,
 		})
 	_ = perfnav.WriteAttribution(ctx, c.pool, a)
 
@@ -145,14 +157,18 @@ func (c coreService) perfnavWriteAttribution(ctx context.Context, navDate time.T
 	// risk_unit 无数据源不产）。wealth_pnl_g=Δ(组内 net_counted 腿
 	// asset−liability 值)；账户级现金流（subscription/redemption/
 	// owner_adjust）无组归属全额落 ungrouped 桶——Σ行 wealth_pnl
-	// =portfolio wealth_pnl 对账成立，不分摊虚构。
+	// =portfolio wealth_pnl 对账成立，不分摊虚构。scope_transfer
+	// 按探测器同桶分解（面B全落 ungrouped——余额族腿天然无组）。
 	groups, gerr := perfnavGroupDeltas(ctx, c.pool,
 		prevND.Format("2006-01-02"), nd)
 	if gerr != nil {
 		return
 	}
 	for _, g := range groups {
-		in := perfnav.AttributionInput{WealthPnL: g.delta}
+		in := perfnav.AttributionInput{
+			WealthPnL:     g.delta,
+			ScopeTransfer: stByGroup[g.key],
+		}
 		if g.ungrouped {
 			in.WealthPnL = new(big.Rat).Sub(g.delta, extCapital)
 			in.OwnerIntervention = ownerInt
