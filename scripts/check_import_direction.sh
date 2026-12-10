@@ -413,6 +413,7 @@ internal/research/dirtrend -> internal/platform/writefail
 internal/research/gridcfd -> internal/platform/writefail
 internal/research/gridfit -> internal/platform/writefail
 internal/research/ossfam -> internal/platform/writefail
+internal/research/qtywatch -> internal/platform/writefail
 internal/research/regime -> internal/platform/writefail
 internal/research/scout -> internal/platform/writefail
 internal/research/sigdist -> internal/platform/writefail
