@@ -732,6 +732,57 @@ func TestSnapshotHashReplayStability(t *testing.T) {
 	}
 }
 
+// TestSnapshotHashCanonicalPrecision CTO 四轮补②——规范序列化
+// 精度面：①SourceTS 无损格式（同秒不同 ms 必异 hash——旧
+// Unix() 秒粒度会碰撞）；②phantoms/accruedItems 语义无序集合
+// canonical sort——同集换序必同 hash（序噪声不得污染 replay/
+// 态机判据）。
+func TestSnapshotHashCanonicalPrecision(t *testing.T) {
+	mkReq := func() StrikeRequest {
+		r := req("10500", []InputLeg{
+			leg("okx", "main", "USDT", "10000", "0", "1", ScopeActive),
+		})
+		r.PhantomWriteoffs = []PhantomWriteoff{
+			{Venue: "okx", AccountID: "main", Asset: "BTT",
+				LedgerClaim: RatMust("320000"), FeeQty: RatMust("320000"),
+				FeeBillRef: "bill#btt", Reason: "fee_repair", EvidenceRef: "ev-b"},
+			{Venue: "okx", AccountID: "main", Asset: "SHIB",
+				LedgerClaim: RatMust("82258.63"), FeeQty: RatMust("82258.63"),
+				FeeBillRef: "bill#shib", Reason: "fee_repair", EvidenceRef: "ev-s"},
+		}
+		r.UnresolvedAccruedItems = []string{"okx/USDT/earn", "okx/DOGE/earn"}
+		return r
+	}
+	hash := func(r StrikeRequest) string {
+		a, err := Assemble(r)
+		if err != nil {
+			t.Fatalf("Assemble: %v", err)
+		}
+		return a.InputSnapshotHash
+	}
+	h0 := hash(mkReq())
+
+	// 案①同集换序——phantoms 两行对调+accruedItems 对调→同 hash
+	rReorder := mkReq()
+	rReorder.PhantomWriteoffs[0], rReorder.PhantomWriteoffs[1] =
+		rReorder.PhantomWriteoffs[1], rReorder.PhantomWriteoffs[0]
+	rReorder.UnresolvedAccruedItems[0], rReorder.UnresolvedAccruedItems[1] =
+		rReorder.UnresolvedAccruedItems[1], rReorder.UnresolvedAccruedItems[0]
+	if hash(rReorder) != h0 {
+		t.Fatal("无序集合换序 hash 变——canonical sort 未生效")
+	}
+
+	// 案②同秒不同亚秒——SourceTS 仅差 500ms（同秒内）→必异
+	// hash（旧 Unix() 秒粒度会碰撞判同快照）
+	rMs := mkReq()
+	rMs.Legs[0].SourceTS = testTS
+	rMs2 := mkReq()
+	rMs2.Legs[0].SourceTS = testTS.Add(500 * time.Millisecond)
+	if hash(rMs) == hash(rMs2) {
+		t.Fatal("SourceTS 亚秒差 hash 不变——无损格式未生效（秒粒度碰撞）")
+	}
+}
+
 // TestOwnerDirectiveBasisGate CTO 裁定①回归——owner_directive
 // 种子基不得过 official 枚举基闸（假标 venue_direct=假证据；
 // 只有真实全量 venue direct 枚举证据才可写 venue_direct）。

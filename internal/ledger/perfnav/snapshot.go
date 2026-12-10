@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"sort"
 	"strings"
+	"time"
 )
 
 // snapshot.go —— 输入快照哈希规范序列化（O-99995 CTO 裁定③——
@@ -25,6 +26,15 @@ func triStr(b *bool) string {
 		return "t"
 	}
 	return "f"
+}
+
+// phantomKey PhantomWriteoff canonical 排序键——与 PHANTOM
+// 序列化行同字段序（语义无序集合的确定性次序）。
+func phantomKey(p PhantomWriteoff) string {
+	return fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%s",
+		p.Venue, p.AccountID, p.Asset,
+		RatOrNil(p.LedgerClaim).RatString(), RatOrNil(p.FeeQty).RatString(),
+		p.FeeBillRef, p.Reason, p.EvidenceRef)
 }
 
 // snapshotHash 输入快照哈希——规范序列化腿全集+幻影核销+应计未决
@@ -64,7 +74,7 @@ func snapshotHash(legs []InputLeg, missing []MissingLeg,
 			}
 		}
 		fmt.Fprintf(&sb,
-			"%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d|%s\n",
+			"%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n",
 			l.Venue, l.AccountID, l.Asset,
 			RatDecimal(l.AssetQty, 18), RatDecimal(l.LiabilityQty, 18),
 			RatOrNil(l.PriceUSD).RatString(),
@@ -73,7 +83,7 @@ func snapshotHash(legs []InputLeg, missing []MissingLeg,
 			l.ValuationModel, l.Confidence, l.PriceSource,
 			triStr(l.PostEpochFlow), l.ReconNote, triStr(l.ShadowBaseProven),
 			l.EvidenceRef, reconJSON,
-			l.SourceTS.Unix(), triStr(l.PreEpochExists))
+			l.SourceTS.UTC().Format(time.RFC3339Nano), triStr(l.PreEpochExists))
 	}
 	// collector 读败声明面入 hash——missing 变化=输入快照变化
 	// （official→rejected 覆写判定依赖：同腿集不同 missing
@@ -92,15 +102,25 @@ func snapshotHash(legs []InputLeg, missing []MissingLeg,
 		fmt.Fprintf(&sb, "MISS|%s|%s|%s|%s|%s\n",
 			m.Venue, m.AccountID, m.Asset, m.ScopeState, m.Reason)
 	}
-	// 幻影核销+应计未决声明面入 hash——声明变更=输入快照变更
-	for _, p := range phantoms {
+	// 幻影核销+应计未决声明面入 hash——声明变更=输入快照变更；
+	// 两集合语义无序→canonical sort 后序列化（CTO 四轮补②——
+	// 同集换序必同 hash，否则重放/态机判据被序噪声污染）。
+	phSorted := make([]PhantomWriteoff, len(phantoms))
+	copy(phSorted, phantoms)
+	sort.Slice(phSorted, func(i, j int) bool {
+		return phantomKey(phSorted[i]) < phantomKey(phSorted[j])
+	})
+	for _, p := range phSorted {
 		fmt.Fprintf(&sb, "PHANTOM|%s|%s|%s|%s|%s|%s|%s|%s\n",
 			p.Venue, p.AccountID, p.Asset,
 			RatOrNil(p.LedgerClaim).RatString(), RatOrNil(p.FeeQty).RatString(),
 			p.FeeBillRef, p.Reason, p.EvidenceRef)
 	}
+	accruedSorted := make([]string, len(accruedItems))
+	copy(accruedSorted, accruedItems)
+	sort.Strings(accruedSorted)
 	fmt.Fprintf(&sb, "ACCRUED|%s|%s\n",
-		RatOrNil(accruedUSD).RatString(), strings.Join(accruedItems, ","))
+		RatOrNil(accruedUSD).RatString(), strings.Join(accruedSorted, ","))
 	fmt.Fprintf(&sb, "BASELINE|%s|%s\n", baselineID, baselineStatus)
 	fmt.Fprintf(&sb, "STRIKE|%s|%t|%s|%s|%s|%s|%s\n",
 		scopeVersion, intraday, enumBasis, valuationConf,

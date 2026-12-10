@@ -38,6 +38,8 @@ import (
 // LendingHistoryRow lending-history 逐小时结算行（API 原值——
 // amt/earnings/rate 为十进制串语义，本包一律 *big.Rat 精确）。
 type LendingHistoryRow struct {
+	CCY string // 币种符号（API ccy 原值——CTO 四轮补①：
+	// 行级资产身份必填，混币行/缺 ccy 行不得入重建面）
 	TS       time.Time // 结算时点（API ts epoch ms→time）
 	Amt      *big.Rat  // 本行结算后 amt（含本次 earnings 滚入）
 	Earnings *big.Rat  // 本行结算收益=滚入 amt 的增量
@@ -112,12 +114,24 @@ type EarnEpochRecon struct {
 // 阈值=90min 硬上限 fail-closed（CTO 二轮补强②——禁用同窗口
 // median 自适应：系统性隔行缺失会把 median 推至 ~120min 自我
 // 放宽；阈值必须独立于嫌疑窗口，90min 为当前实证 cadence 硬界）。
-func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time, rows []LendingHistoryRow, epochTS time.Time, evidenceRef string, flow EarnFlowCheck) (*EarnEpochRecon, error) {
+//
+// 行证据边界（CTO 四轮补①）：asset=目标币种必填——每行 CCY
+// 强制一致（异币混行/缺 ccy 行=输入污染显式拒）；同 ts 重复
+// 行=分页重叠双扣险→fail-closed 显式拒；evidenceRef 必填
+// （行证据源锚缺席不得重建）。
+func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time, rows []LendingHistoryRow, epochTS time.Time, asset, evidenceRef string, flow EarnFlowCheck) (*EarnEpochRecon, error) {
 	if inventoryQty == nil {
 		return nil, fmt.Errorf("perfnav: earn recon inventory_qty nil")
 	}
 	if inventoryTS.IsZero() {
 		return nil, fmt.Errorf("perfnav: earn recon inventory cutoff 缺席——无 cutoff 不得计算精确本金")
+	}
+	asset = strings.ToUpper(strings.TrimSpace(asset))
+	if asset == "" {
+		return nil, fmt.Errorf("perfnav: earn recon asset 缺席——币种一致性闸无靶不得重建")
+	}
+	if strings.TrimSpace(evidenceRef) == "" {
+		return nil, fmt.Errorf("perfnav: earn recon evidence_ref 缺席——行证据源锚必填")
 	}
 	// 本金流建模一致性：ZeroFlowVerified 与 NetPrincipalFlow 互斥
 	// 声明——同给非零流=输入矛盾显式拒。
@@ -137,9 +151,26 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 			return nil, fmt.Errorf("perfnav: earn recon row %s 越界 inventory_cutoff %s——collector 须先按 cutoff 过滤并留证据，禁静默混用",
 				r.TS.UTC().Format(time.RFC3339), inventoryTS.UTC().Format(time.RFC3339))
 		}
+		rowAsset := strings.ToUpper(strings.TrimSpace(r.CCY))
+		if rowAsset == "" {
+			return nil, fmt.Errorf("perfnav: earn recon row %s ccy 缺席——行级资产身份必填",
+				r.TS.UTC().Format(time.RFC3339))
+		}
+		if rowAsset != asset {
+			return nil, fmt.Errorf("perfnav: earn recon row %s ccy=%s 与 asset=%s 不一致——异币混行显式拒",
+				r.TS.UTC().Format(time.RFC3339), r.CCY, asset)
+		}
 		sorted = append(sorted, r)
 	}
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].TS.Before(sorted[j].TS) })
+	// 同 ts 重复行=分页重叠双扣险（earnings 会被重复扣出本金）
+	// ——fail-closed 显式拒，collector 须去重留证据。
+	for i := 1; i < len(sorted); i++ {
+		if sorted[i].TS.Equal(sorted[i-1].TS) {
+			return nil, fmt.Errorf("perfnav: earn recon row %s 重复 ts——分页重叠双扣险显式拒",
+				sorted[i].TS.UTC().Format(time.RFC3339))
+		}
+	}
 
 	var pre, post []LendingHistoryRow
 	for _, r := range sorted {
@@ -191,56 +222,6 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 		recon.RowsSubtracted++
 	}
 	return finishPrincipal(recon, flow, contRsn), nil
-}
-
-// continuityMaxGap 连续性阈值硬上限=90min——CTO 二轮补强②钉死：
-// 阈值独立于嫌疑窗口（禁同窗口 median 自适应——系统性隔行缺失
-// 会把间隔中位数推至 ~120min 使 1.5×median 自我放宽漏检）；90min
-// 为当前实证 cadence 硬界（真行间隔 54.4–66.6min，>90min 缺段=0，
-// 余量 ~35%）。未来 cadence 证据不同须用独立 venue/cadence 证据
-// 或已证完整参考窗，不得用待证窗口自证。
-const continuityMaxGap = 90 * time.Minute
-
-// setPreAnchor 落 pre-epoch 锚点证据面（ts≤epoch 末行）。
-func setPreAnchor(recon *EarnEpochRecon, pre []LendingHistoryRow) {
-	if len(pre) > 0 {
-		recon.LastPreEpochAnchorTS = pre[len(pre)-1].TS
-	}
-}
-
-// continuityGapReason 覆盖窗连续性判据——返回 ""=已证完整，
-// 非空=unproven 原因。覆盖窗=pre-epoch 锚点→post rows→
-// inventory cutoff 全链（CTO 二轮补强③）：
-//   - 无 post-epoch 行=no_post_epoch_settlement_rows；
-//   - 无 pre-epoch 锚点=no_pre_epoch_anchor（epoch 边界无证——
-//     首个 post 行可能是迟到行被误当 epoch 应计且漏扣前序
-//     滚入；spec 明示不得用 first_post−epoch 间隔替代锚点）；
-//   - head_gap=first_post−last_pre 超阈（epoch 后前几行缺失）；
-//   - mid_gap=相邻 post 间隔超阈；tail_gap=cutoff−末行超阈。
-//
-// 任一段缺证=fail-closed unproven。
-func continuityGapReason(pre, post []LendingHistoryRow, cutoff time.Time) string {
-	if len(post) == 0 {
-		return "no_post_epoch_settlement_rows"
-	}
-	if len(pre) == 0 {
-		return "no_pre_epoch_anchor"
-	}
-	if head := post[0].TS.Sub(pre[len(pre)-1].TS); head > continuityMaxGap {
-		return fmt.Sprintf("head_gap_%s>threshold_%s",
-			head, continuityMaxGap)
-	}
-	for i := 1; i < len(post); i++ {
-		if d := post[i].TS.Sub(post[i-1].TS); d > continuityMaxGap {
-			return fmt.Sprintf("mid_gap_%s@%s>threshold_%s",
-				d, post[i].TS.UTC().Format(time.RFC3339), continuityMaxGap)
-		}
-	}
-	if tail := cutoff.Sub(post[len(post)-1].TS); tail > continuityMaxGap {
-		return fmt.Sprintf("tail_gap_%s>threshold_%s",
-			tail, continuityMaxGap)
-	}
-	return ""
 }
 
 // finishPrincipal 本金面收口——连续性+流量双闸（CTO 裁定①②）：

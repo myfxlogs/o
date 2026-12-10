@@ -619,7 +619,7 @@ func TestWriteInputEarnRecon(t *testing.T) {
 	nd := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
 
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch,
+		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch, "DOGE",
 		"forensics-doge", zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
