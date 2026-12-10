@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // 标量契约（T-0018 裁决钉死）：app_config 值=JSON 原生类型——数字存数字、
@@ -76,9 +77,32 @@ func (c *Client) GetStringList(k string) []string {
 	if err != nil {
 		return nil
 	}
-	var out []string
-	if json.Unmarshal(raw, &out) != nil {
+	return ParseStringList(raw)
+}
+
+// ParseStringList 名单值双形解析（O-99830 exec.open_freeze 钉死形）：
+// ①jsonb 数组 ["a","b"]（宽容读——直插 SQL 面）；②jsonb 逗号分隔
+// 字符串 "a,b"（**dmconfig 唯一可写形**——DMSet 标量闸只收
+// 数字/布尔/字符串三形，[]interface{} 结构性拒，CTO 2026-12-10
+// 实证）；两形外/坏 JSON=nil 不参判。空段/空白滤除。
+func ParseStringList(raw json.RawMessage) []string {
+	var arr []string
+	if json.Unmarshal(raw, &arr) == nil {
+		return nonEmptyStrings(arr)
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
 		return nil
+	}
+	return nonEmptyStrings(strings.Split(s, ","))
+}
+
+func nonEmptyStrings(in []string) []string {
+	out := in[:0]
+	for _, s := range in {
+		if t := strings.TrimSpace(s); t != "" {
+			out = append(out, t)
+		}
 	}
 	return out
 }
