@@ -166,8 +166,10 @@ func TestOpenFreezeGate(t *testing.T) {
 		t.Fatalf("冻结键缺席应放行: %v", err)
 	}
 	// 案②名单命中=live 也拒（冻结覆盖全态锚——非 probe 专属判据）。
+	// 名单形=逗号分隔字符串（CTO 03:08 实证：DMSet 标量闸拒 jsonb
+	// 数组——字符串形=dmconfig 唯一可写；夹具用多值逗号形同锚）。
 	if _, err := pool.Exec(ctx, `INSERT INTO app_config(key,value)
-		VALUES('exec.open_freeze','["funding-hedge"]'::jsonb)
+		VALUES('exec.open_freeze','"other_tmpl, funding-hedge"'::jsonb)
 		ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`); err != nil {
 		t.Fatal("freeze 键夹具:", err)
 	}
@@ -184,7 +186,7 @@ func TestOpenFreezeGate(t *testing.T) {
 		t.Fatalf("名单外模板应放行: %v", err)
 	}
 	// 案④名单更新即生效（急闸热更语义——snapshot 重载后新名单拒）。
-	if _, err := pool.Exec(ctx, `UPDATE app_config SET value='["dir_perp_mom"]'::jsonb
+	if _, err := pool.Exec(ctx, `UPDATE app_config SET value='"dir_perp_mom"'::jsonb
 		WHERE key='exec.open_freeze'`); err != nil {
 		t.Fatal(err)
 	}

@@ -14,8 +14,10 @@ func TestDcdExecOpenFreezeGate(t *testing.T) {
 	v := &stubVenue{avail: 1e9}
 
 	// 案①名单含 dcd_call——命中拒开（venue stub 零调用=闸在最顶）。
+	// 名单形=逗号分隔字符串（DMSet 标量闸拒 jsonb 数组——CTO 03:08
+	// 实证；多值逗号+空白形同锚）。
 	if _, err := pool.Exec(ctx, `INSERT INTO app_config(key,value)
-		VALUES('exec.open_freeze','["dcd_call"]'::jsonb)
+		VALUES('exec.open_freeze','" other_x , dcd_call "'::jsonb)
 		ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`); err != nil {
 		t.Fatal(err)
 	}
@@ -41,5 +43,22 @@ func TestDcdExecOpenFreezeGate(t *testing.T) {
 	if _, err := Open(ctx, redeemDeps(t, pool, nil), v, redeemSpec()); err != nil &&
 		strings.Contains(err.Error(), "exec_open_freeze") {
 		t.Fatalf("键缺席不应冻结: %v", err)
+	}
+}
+
+// 案④数组形宽容读锚——直插 SQL 写 jsonb 数组（非 dmconfig 径）
+// 不炸照拒（ParseStringList 双形：数组=宽容读面，字符串=dmconfig
+// 唯一可写形——CTO 03:08 阻断返修钉死）。
+func TestDcdExecOpenFreezeArrayTolerant(t *testing.T) {
+	ctx, pool := redeemFixture(t)
+	v := &stubVenue{avail: 1e9}
+	if _, err := pool.Exec(ctx, `INSERT INTO app_config(key,value)
+		VALUES('exec.open_freeze','["dcd_call"]'::jsonb)
+		ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ctx, redeemDeps(t, pool, nil), v, redeemSpec()); err == nil ||
+		!strings.Contains(err.Error(), "exec_open_freeze") {
+		t.Fatalf("数组形宽容读应同拒: %v", err)
 	}
 }

@@ -28,9 +28,11 @@ import (
 // （lifecycle 事件续试同 open_failed 径）。
 func (h hedgeOpener) preExecReverify(ctx context.Context, spec lifecycle.OpenSpec) error {
 	// ⓪模板级增量开仓冻结（O-99830 追加验收——等价执行前硬闸）：
-	// exec.open_freeze 名单（jsonb 模板数组，dm 域可写）命中
-	// spec.Template=拒开——live/probe 全态覆盖（冻结语义=模板级
-	// 增量停新开，非单策略态判据）；Open 仅 open 径，平仓不受影响。
+	// exec.open_freeze 名单命中 spec.Template=拒开——live/probe 全态
+	// 覆盖（冻结语义=模板级增量停新开，非单策略态判据）；Open 仅 open
+	// 径，平仓不受影响。**名单形=逗号分隔字符串**（CTO 2026-12-10
+	// 实证：DMSet 标量闸只收数字/布尔/字符串，jsonb 数组结构性拒
+	// ——ParseStringList 双形宽容读，字符串形=dmconfig 唯一可写）；
 	// 名单缺/坏=不冻（fail-open——冻结是 opt-in 急闸，键缺席不得
 	// 全线停摆；变更走 dmconfig app_config+ops_event 参数行=可审计面，
 	// probe.fasttrack_enabled 只阻 mint 不阻已存在消费的缺口由此补）。

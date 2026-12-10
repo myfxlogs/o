@@ -379,6 +379,10 @@ internal/trading/okxgrid -> internal/portfolio/riskcap
 internal/trading/dcdexec -> internal/portfolio/riskcap
 internal/trading/dcdexec -> internal/risk
 internal/trading/dcdexec -> internal/trading/okxexec
+# O-99840：dcdexec exec.open_freeze 闸消费 config.ParseStringList
+# 名单解析单源（池直读 app_config 不引 Client 快照面——同
+# execution/okxgrid->config 先例）。
+internal/trading/dcdexec -> internal/platform/config
 # O-70530：订单归因落账——posreason 归因码词表/载荷装配纯叶包
 # （math/json 零回指；guard 平仓判据码归一+execution/dcdexec 开仓
 # 信号族码装配三面同消费禁第二副本漂移，同 decision 单源先例形）。
