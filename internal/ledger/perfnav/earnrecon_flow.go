@@ -10,7 +10,9 @@ import (
 
 // earnrecon_flow.go —— Earn epoch 本金流逐流核验（CTO 四轮②
 // +五轮+六轮+FIX §3.5 裁定拆件）：逐流 asset/ts/direction/
-// qty/flow_key 要素（EvidenceRef 降为描述面不作去重锚）；
+// qty/flow_key/evidence_ref 要素（EvidenceRef 非唯一锚但
+// trim 必填非空——FlowKey 是经济身份不替代出处说明，
+// CTO 八轮预审②）；
 // 净额仅派生=Σin−Σout 交叉校验；流 ts 只允许落在
 // (epochTS, inventoryCutoffTS] 本金窗内——窗外流不属本
 // epoch 面，计入=错扣/错加回；FlowKey=venue 原生经济键
@@ -20,9 +22,11 @@ import (
 // sort（TS→FlowKey→Direction→Qty）保 hash 换序稳定。
 
 // resolveEarnFlows 逐流本金流核验+净额派生+canonical 排序
-// （CTO 四轮②+六轮裁定）：
+// （CTO 四轮②+六轮+八轮预审裁定）：
 //   - 每流 asset=目标币种/ts 非零/direction∈{in,out}/qty>0/
-//     flow_key trim 后非空唯一——缺一=输入污染显式拒；
+//     flow_key trim 后非空唯一/evidence_ref trim 后非空——
+//     缺一=输入污染显式拒（FlowKey 是经济身份不替代出处
+//     说明，CTO 八轮预审②）；
 //   - 流窗闸：epochTS < flow.ts <= cutoffTS——窗外流=非本
 //     epoch 本金面，fail-closed 显式拒（collector 须先按窗
 //     过滤并留机器可读过滤证据，禁静默混入）；
@@ -73,6 +77,12 @@ func resolveEarnFlows(flow EarnFlowCheck, asset string, epochTS, cutoffTS time.T
 		if fk == "" {
 			return nil, nil, false, fmt.Errorf("perfnav: earn recon flow[%d] flow_key 缺席/空白——venue 原生经济键必填", i)
 		}
+		// 逐流 evidence_ref 必填（CTO 八轮预审②——原硬验收仍
+		// 有效：FlowKey 是经济身份不替代出处说明；trim 非空）。
+		ev := strings.TrimSpace(f.EvidenceRef)
+		if ev == "" {
+			return nil, nil, false, fmt.Errorf("perfnav: earn recon flow[%d] evidence_ref 缺席/空白——逐流出处证据必填（bill/cashflow 锚）", i)
+		}
 		if seen[fk] {
 			return nil, nil, false, fmt.Errorf("perfnav: earn recon flow[%d] flow_key=%q 重复——同经济流双扣险显式拒",
 				i, fk)
@@ -88,7 +98,8 @@ func resolveEarnFlows(flow EarnFlowCheck, asset string, epochTS, cutoffTS time.T
 		net.Add(net, signed)
 		fc := f
 		fc.FlowKey = fk
-		fc.TS = f.TS.UTC() // canonical——同一瞬时不同时区同字节（FIX §6）
+		fc.EvidenceRef = ev // canonical——trim 后落账
+		fc.TS = f.TS.UTC()  // canonical——同一瞬时不同时区同字节（FIX §6）
 		flows = append(flows, fc)
 	}
 	// FlowEvidenceRef 集合级扫描证据——零流核验/逐流明细两种

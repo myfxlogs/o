@@ -72,15 +72,16 @@ const (
 // ≠lending 行结算 ts，M4）/direction（collector 按 bill 类型
 // 派生：type75 申购=in、type76 赎回=out；type130/131 划转腿
 // 禁传）/qty（本金量正值）/FlowKey（venue 原生经济键=Earn 侧
-// 腿 bill_id 规范形——唯一性锚防分页双扣；EvidenceRef 退为
-// 说明文本非唯一锚）。
+// 腿 bill_id 规范形——唯一性锚防分页双扣；EvidenceRef=逐流
+// 出处说明必填非空——FlowKey 是经济身份不替代出处证据，
+// CTO 八轮预审②）。
 type EarnPrincipalFlow struct {
 	Asset       string            // 币种（强制= recon asset——异币流显式拒）
 	TS          time.Time         // 流发生时点=bill ts（必填非零，落 (epoch,cutoff] 窗）
 	Direction   EarnFlowDirection // in|out
 	Qty         *big.Rat          // 本金量（asset 数量面，正值）
 	FlowKey     string            // venue 原生经济键（bill_id 规范形）——必填唯一
-	EvidenceRef string            // 说明文本（bill/cashflow 出处——非唯一锚）
+	EvidenceRef string            // 逐流出处说明（bill/cashflow 锚）——必填 trim 非空
 }
 
 // EarnFlowCheck epoch 后本金流核验（CTO 裁定①+四轮②——逐流
@@ -104,41 +105,7 @@ type EarnFlowCheck struct {
 	FlowEvidenceRef  string              // 零流核验集合级证据锚
 }
 
-// EarnEpochRecon Earn epoch 数量重建结果——collector 以
-// InputLeg.EarnRecon 携带，BridgeEntry 透传，input 表 earn_recon
-// jsonb 落账（逐腿证据可审计）。
-type EarnEpochRecon struct {
-	InventoryQty         *big.Rat  // 读时点 amt 原值（未扣前）
-	EpochPrincipalQty    *big.Rat  // 纯本金=inventory−Σ全部post行earnings−netPrincipalFlow（首行应计已剔出——accrued 腿单列防双计；nil=本金流未核/未建模）
-	PrincipalQtyProven   bool      // false=本金流未核/未建模——EpochPrincipalQty 禁用（CTO 裁定① fail-closed）
-	PrincipalUnprovenRsn string    // unproven 原因（空=已证）
-	EpochAccruedQty      *big.Rat  // epoch 应计收益数量=首个 post-epoch 行 earnings（单列计一次；nil=无 post-epoch 行无证据）
-	PostEpochInterestQty *big.Rat  // Σ 全部 post-epoch 行 earnings=自 inventory 扣除总额
-	PostFirstInterestQty *big.Rat  // 首行之后各行 earnings 合计=post-first interest（恒等式第三项）
-	FirstPostEpochTS     time.Time // 首个 post-epoch 行 ts（零值=无）
-	RowsSubtracted       int       // 实际扣减行数=post-epoch 行总数（含首行）
-	NetPrincipalFlowQty  *big.Rat  // 已建模本金流净额（仅派生=Σin−Σout；nil=未建模/零流核验）
-	// PrincipalFlows 逐流本金流明细留痕（CTO 五轮——billId/
-	// clientId/方向/时点逐流证据随 earn_recon jsonb 落账可审
-	// 计；申购时刻≠结算行时刻，流 ts=bill 侧时点）。
-	PrincipalFlows []EarnPrincipalFlow
-	// InventoryCutoffTS inventory 读取时点/cutoff（CTO 裁定②——
-	// 行证据边界：row.ts>cutoff 的结算利息不属于 inventory 读数，
-	// 混入=本金系统性低估；forensics 实证 cutoff=06:35:19Z 时
-	// 07:02 rows 不得计入）。
-	InventoryCutoffTS time.Time
-	// LastPreEpochAnchorTS 最后 epoch 前锚点行 ts（ts≤epoch 的
-	// 末行——CTO 连续性二轮补强①：head 闸证据面；零值=无锚点
-	// →PrincipalQtyProven=false）。
-	LastPreEpochAnchorTS time.Time
-	// 前向闭环锚留痕（FIX §3.4——随 earn_recon jsonb+hash；
-	// unproven 时同样落账自带对拍证据）：
-	ForwardAnchorTS  time.Time // R1 行 ts（借出小时 [epoch,epoch+1h) 结算行）
-	ForwardAnchorAmt *big.Rat  // R1 行 amt=epoch 余额独立直接量测
-	ClosureDiff      *big.Rat  // P_back−R1.Amt（nil=未达闭环判定）
-	ClosureTol       *big.Rat  // (post行数+流条数+1)×1e-8 展示截断上界
-	EvidenceRef      string    // 行证据源标识（例 forensics 文件/端点+拉取时点）
-}
+// EarnEpochRecon 类型定义在 earnrecon_closure.go（行闸棘轮拆件）。
 
 // ReconstructEarnEpochPrincipal 逐小时行→epoch 数量重建。
 // rows 可乱序（API 降序返回）——内部按 TS 升序归一；只取
@@ -188,7 +155,7 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 	// 逐流 asset/ts/direction/qty/flow_key 齐备+流窗 (epoch,cutoff]
 	// +flow_key 唯一+集合级 FlowEvidenceRef 才算声明输入；proven
 	// 由下方 R1 闭环裁决）。
-	netFlow, canonFlows, _, err := resolveEarnFlows(flow, asset, epochTS, inventoryTS)
+	netFlow, canonFlows, declared, err := resolveEarnFlows(flow, asset, epochTS, inventoryTS)
 	if err != nil {
 		return nil, err
 	}
@@ -266,10 +233,14 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 			PostEpochInterestQty: new(big.Rat),
 			PostFirstInterestQty: new(big.Rat),
 			InventoryCutoffTS:    inventoryTS.UTC(),
+			Asset:                asset,
+			EpochTS:              epochTS.UTC(),
+			FlowEvidenceRef:      strings.TrimSpace(flow.FlowEvidenceRef),
+			ZeroFlowVerified:     flow.ZeroFlowVerified,
 			EvidenceRef:          evidenceRef,
 		}
 		setPreAnchor(recon, pre)
-		return finishPrincipal(recon, netFlow, canonFlows, contRsn, post, epochTS), nil
+		return finishPrincipal(recon, netFlow, canonFlows, contRsn, declared, sorted, epochTS), nil
 	}
 
 	recon := &EarnEpochRecon{
@@ -278,6 +249,10 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 		PostFirstInterestQty: new(big.Rat),
 		FirstPostEpochTS:     post[0].TS.UTC(),
 		InventoryCutoffTS:    inventoryTS.UTC(),
+		Asset:                asset,
+		EpochTS:              epochTS.UTC(),
+		FlowEvidenceRef:      strings.TrimSpace(flow.FlowEvidenceRef),
+		ZeroFlowVerified:     flow.ZeroFlowVerified,
 		EvidenceRef:          evidenceRef,
 	}
 	setPreAnchor(recon, pre)
@@ -296,5 +271,5 @@ func ReconstructEarnEpochPrincipal(inventoryQty *big.Rat, inventoryTS time.Time,
 		}
 		recon.RowsSubtracted++
 	}
-	return finishPrincipal(recon, netFlow, canonFlows, contRsn, post, epochTS), nil
+	return finishPrincipal(recon, netFlow, canonFlows, contRsn, declared, sorted, epochTS), nil
 }

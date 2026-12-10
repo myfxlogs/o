@@ -37,10 +37,20 @@ func TestResidualBridgeEpochReplay(t *testing.T) {
 	preEpoch := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
 	postEpoch := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
 
-	doge := leg("okx", "savings", "DOGE", "295.40619158", "0", "0.04857", ScopeActive)
+	// FIX2 成对绑定：DOGE earn 持仓=本金腿+应计腿恰好成对挂同一
+	// proven recon（qty 各绑 EpochPrincipalQty/EpochAccruedQty）——
+	// 合成 partial recon/裸本金腿 official 面已封死。
+	recon, err := ReconstructEarnEpochPrincipal(
+		RatMust("295.40620018"), reconCutoff, dogeRows(), epochTS, "DOGE", "t", zeroFlow())
+	if err != nil || !recon.PrincipalQtyProven {
+		t.Fatalf("recon: %v proven=%v", err, recon != nil && recon.PrincipalQtyProven)
+	}
+	doge := leg("okx", "savings", "DOGE",
+		RatDecimal(recon.EpochPrincipalQty, 18), "0", "0.04857", ScopeActive)
 	doge.SourceTS = preEpoch
 	doge.PreEpochExists = boolp(true) // collector 流量史判定——权威声明
 	doge.Confidence = ConfLow
+	doge.EarnRecon = recon
 
 	nft := leg("okx", "funding", "NFT", "51788586.877993", "0", "0.00000016744", ScopeActive)
 	nft.SourceTS = preEpoch // epoch 前观测实证→派生 yes（无显式声明）
@@ -50,9 +60,10 @@ func TestResidualBridgeEpochReplay(t *testing.T) {
 	fil.SourceTS = postEpoch // 读时点晚于 epoch——不得反推不存在
 	fil.Confidence = ConfMedium
 
-	accrual := leg("okx", "savings", "DOGE", "1.5", "0", "0.04857", ScopeActive)
+	accrual := leg("okx", "savings", "DOGE",
+		RatDecimal(recon.EpochAccruedQty, 18), "0", "0.04857", ScopeActive)
 	accrual.SourceType = SrcEarnAccrual
-	accrual.EarnRecon = &EarnEpochRecon{EpochAccruedQty: RatMust("1.5")} // A1 绑定
+	accrual.EarnRecon = recon // FIX2：应计腿携同一 recon（JSON 同字节）
 	accrual.SourceTS = preEpoch
 	accrual.PreEpochExists = boolp(false) // 应计自 epoch 后开始累计
 	accrual.Confidence = ConfMedium
@@ -68,7 +79,11 @@ func TestResidualBridgeEpochReplay(t *testing.T) {
 		usdtLeg, xmLeg,
 		doge, nft, fil, accrual, binanceLeg,
 	}
-	a, err := Assemble(req("11038.58", legs))
+	// FIX2 补件：official strike 时点= recon.EpochTS（epochTS=12-10）。
+	r := req("11038.58", legs)
+	r.NavDate = epochTS
+	r.StrikeTS = epochTS
+	a, err := Assemble(r)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -108,8 +123,9 @@ func TestResidualBridgeEpochReplay(t *testing.T) {
 	if d.Reason != "residual_not_in_shadow_base_v1" {
 		t.Fatalf("DOGE reason=%q", d.Reason)
 	}
-	// ValueUSD=295.40619158×0.04857（精确有理对拍）
-	expDOGE := RatMul(RatMust("295.40619158"), RatMust("0.04857"))
+	// ValueUSD=EpochPrincipalQty×0.04857（FIX2 后本金腿 qty=recon
+	// 绑定值；精确有理对拍）
+	expDOGE := RatMul(recon.EpochPrincipalQty, RatMust("0.04857"))
 	if d.ValueUSD.Cmp(expDOGE) != 0 {
 		t.Fatalf("DOGE value=%s want %s", RatDecimal(d.ValueUSD, 8), RatDecimal(expDOGE, 8))
 	}

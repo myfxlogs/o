@@ -641,11 +641,17 @@ func TestWriteInputEarnRecon(t *testing.T) {
 	ctx := context.Background()
 	nd := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
 
-	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch, "DOGE",
-		"forensics-doge", zeroFlow())
-	if err != nil {
-		t.Fatalf("Reconstruct: %v", err)
+	// FIX2：official recon 须 Asset+EpochTS=StrikeTS+成对绑定——
+	// 本测试验 earn_recon jsonb 落账，手工构造 proven recon 绑
+	// nd（accrued=0→应计腿不强制，单本金腿即合法对）。
+	recon := &EarnEpochRecon{
+		Asset:              "DOGE",
+		EpochTS:            nd,
+		InventoryQty:       RatMust("295.40620018"),
+		EpochPrincipalQty:  RatMust("295.40612570"),
+		EpochAccruedQty:    new(big.Rat),
+		PrincipalQtyProven: true,
+		EvidenceRef:        "forensics-doge",
 	}
 	earnLeg := leg("okx", "earn", "DOGE",
 		RatDecimal(recon.EpochPrincipalQty, 18), "0", "0.04936", ScopeActive)
@@ -856,9 +862,9 @@ func TestWriteStrikeStateMachine(t *testing.T) {
 }
 
 // TestSchemaAppendOnlyGuards A2（CTO ADDENDUM 裁定）库层闸回归——
-// baseline/flow append-only 触发器（UPDATE/DELETE 一律拒）、
-// restatement 链/official evidence CHECK、strike official 禁 DELETE
-// （shadow/rejected 可删——未确认态清理合法）。
+// baseline/flow/strike append-only 触发器（UPDATE/DELETE 一律拒）
+// +TRUNCATE 语句级闸、restatement 链/official evidence CHECK、
+// strike official 禁 DELETE（shadow/rejected 可删——未确认态清理合法）。
 func TestSchemaAppendOnlyGuards(t *testing.T) {
 	pool := testutil.Pool(t)
 	ctx := context.Background()
@@ -884,16 +890,21 @@ func TestSchemaAppendOnlyGuards(t *testing.T) {
 	if _, err := pool.Exec(ctx, `TRUNCATE fin_perf_nav_flow`); err == nil {
 		t.Fatal("flow TRUNCATE 应被语句级触发器拒")
 	}
+	// 八轮 FIX2③：strike TRUNCATE 同律闸（official 账 append-only）
+	if _, err := pool.Exec(ctx, `TRUNCATE fin_perf_nav_strike`); err == nil {
+		t.Fatal("strike TRUNCATE 应被语句级触发器拒")
+	}
 	// 挂载断言：pg_trigger 在册（tgtype bit5=TRUNCATE，32）
 	var nTrg int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_trigger
 		WHERE tgrelid IN ('fin_perf_nav_baseline'::regclass,
-			'fin_perf_nav_flow'::regclass)
+			'fin_perf_nav_flow'::regclass,
+			'fin_perf_nav_strike'::regclass)
 		  AND NOT tgisinternal AND (tgtype::int & 32) <> 0`).Scan(&nTrg); err != nil {
 		t.Fatalf("trigger catalog: %v", err)
 	}
-	if nTrg != 2 {
-		t.Fatalf("BEFORE TRUNCATE 触发器挂载=%d want 2", nTrg)
+	if nTrg != 3 {
+		t.Fatalf("BEFORE TRUNCATE 触发器挂载=%d want 3", nTrg)
 	}
 
 	// 案b：restatement 链 CHECK——kind=restatement 无回指=孤儿拒

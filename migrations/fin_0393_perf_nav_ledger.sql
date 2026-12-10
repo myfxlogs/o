@@ -172,6 +172,16 @@ DROP TRIGGER IF EXISTS fin_perf_nav_strike_no_delete_trg ON fin_perf_nav_strike;
 CREATE TRIGGER fin_perf_nav_strike_no_delete_trg
 	BEFORE DELETE ON fin_perf_nav_strike
 	FOR EACH ROW EXECUTE FUNCTION fin_perf_nav_strike_no_delete();
+
+-- 八轮 FIX2③ strike TRUNCATE 闸——TRUNCATE=语句级不触发行级
+-- 触发器，UPDATE/DELETE 行级闸管不到整表清空；strike=资本真值
+-- 账 append-only 同律，BEFORE TRUNCATE FOR EACH STATEMENT 全态
+-- 禁截（shadow/rejected 清理仍走 DELETE 行级闸——official 禁删
+-- 已在上闸）。
+DROP TRIGGER IF EXISTS fin_perf_nav_strike_truncate_trg ON fin_perf_nav_strike;
+CREATE TRIGGER fin_perf_nav_strike_truncate_trg
+	BEFORE TRUNCATE ON fin_perf_nav_strike
+	FOR EACH STATEMENT EXECUTE FUNCTION fin_perf_nav_append_only_truncate_guard();
 COMMENT ON TABLE fin_perf_nav_strike IS
 	'O-99995 official performance NAV strike（每日 UTC 00:00 钉死 strike_ts；state=rejected_incomplete=缺active必需腿/枚举依据非venue_direct不写official值——value列NULL+missing_legs审计；intraday只写shadow面不得写official；enumeration_basis=输入枚举权威声明 venue_direct唯一合法official基——ledger盲区链双向失真实证禁复用；owner_total_assets_usd/managed_deployable_capital_usd=当期资本分层current语义分列（CTO术语红线：base词位钉死归epoch/restatement基准本金，禁当期净资产冒充_base）——residual_nondeployable·illiquid_or_dust 腿计owner_total不进deployable，managed=active∧scope开∧class=deployable三重相交，禁一数兼任冲突口径 COS#102063；unresolved_accrued_income=Earn应计重建失败额显式列（earnings=lifetime累计字段非未兑付余额，raw禁直加 COS#102094）；phantom_writeoffs=账本残差修账声明面（COS#102123定案 BTT/SHIB型：ledger残差精确等于2025 withdrawal raw fee同额=未簿费用缺腿非资产——修账=费用补簿+归零+bill证据链；FeeQty同额+FeeBillRef在案才成立否则rejected_incomplete；不列unresolved asset不虚增base不作资产核销）；restrike_evidence=official重述证据锚（CTO裁定②——同日official存在后shadow/rejected禁覆写，official→official重述须显式证据；schema触发器fin_perf_nav_strike_guard+writepath双层fail-closed，幂等重放同hash原样不动）';
 

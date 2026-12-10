@@ -247,7 +247,13 @@ func TestAssembleEarnAccrualSplit(t *testing.T) {
 		leg("okx", "main", "USDT", "10000", "0", "1", ScopeActive),
 		principal, accrual,
 	}
-	a, err := Assemble(req("10000", legs))
+	// FIX2 成对绑定：本测试目的=amt/earnings/pendingAmt 分列
+	// 计价语义（合成 qty 无真 recon 对）——official 面须恰好
+	// principal+accrual 成对绑 proven recon，合成夹具走 intraday
+	// shadow 探索面豁免（探索面本就不判 official）。
+	r := req("10000", legs)
+	r.Intraday = true
+	a, err := Assemble(r)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}

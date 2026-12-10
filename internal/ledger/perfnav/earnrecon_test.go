@@ -59,6 +59,9 @@ func dogeRows() []LendingHistoryRow {
 		lhRow("DOGE", "2026-12-10T03:03:35+00:00", "295.4061485906606911", "0.00001146", "0.0004"),
 		lhRow("DOGE", "2026-12-10T02:01:26+00:00", "295.4061371251261336", "0.00001146", "0.0004"),
 		lhRow("DOGE", "2026-12-10T01:03:03+00:00", "295.4061256595920211", "0.00001146", "0.0004"),
+		// 八轮 FIX2——R₋₂ 双步锚链补件（ts∈(E−2h,E−1h]）：forensics
+		// 真行；无此行=anchor_chain_absent:rm2。
+		lhRow("DOGE", "2026-12-09T22:01:45+00:00", "295.4060912629923536", "0.00001146", "0.0004"),
 	}
 }
 
@@ -103,10 +106,9 @@ func TestEarnReconDOGERealRows(t *testing.T) {
 	}
 }
 
-// TestEarnReconFILRealRows FIL 同型锚——纯本金 0.60643966，
-// accrued 2.2E-7，post-first 0.00000129。
-func TestEarnReconFILRealRows(t *testing.T) {
-	rows := []LendingHistoryRow{
+// filRows forensics 真行（FIX2 抽为共享夹具——S2 变体负例复用）。
+func filRows() []LendingHistoryRow {
+	return []LendingHistoryRow{
 		lhRow("FIL", "2026-12-10T06:01:56+00:00", "0.6064407362325607", "0.00000021", "0.0037"),
 		lhRow("FIL", "2026-12-09T23:02:05+00:00", "0.60643917686584", "0.00000022", "0.0038"),
 		lhRow("FIL", "2026-12-10T00:01:41+00:00", "0.6064394004728969", "0.00000022", "0.0038"),
@@ -115,7 +117,15 @@ func TestEarnReconFILRealRows(t *testing.T) {
 		lhRow("FIL", "2026-12-10T03:02:05+00:00", "0.6064400712945624", "0.00000022", "0.0038"),
 		lhRow("FIL", "2026-12-10T02:00:58+00:00", "0.6064398476872581", "0.00000022", "0.0038"),
 		lhRow("FIL", "2026-12-10T01:01:33+00:00", "0.6064396240800363", "0.00000022", "0.0038"),
+		// 八轮 FIX2——R₋₂ 双步锚链补件（ts∈(E−2h,E−1h]）：forensics 真行。
+		lhRow("FIL", "2026-12-09T22:01:30+00:00", "0.6064389532588612", "0.00000022", "0.0038"),
 	}
+}
+
+// TestEarnReconFILRealRows FIL 同型锚——纯本金 0.60643966，
+// accrued 2.2E-7，post-first 0.00000129。
+func TestEarnReconFILRealRows(t *testing.T) {
+	rows := filRows()
 	recon, err := ReconstructEarnEpochPrincipal(
 		RatMust("0.60644117"), reconCutoff, rows, reconEpoch, "FIL", "forensics-fil", zeroFlow())
 	if err != nil {
@@ -147,19 +157,19 @@ func TestEarnReconEpochBoundary(t *testing.T) {
 		lhRow("USDT", "2026-12-09T23:45:00+00:00", "100.5", "0.5", "0.02"),   // epoch 前锚点行（head 闸：→01:00=75min≤90）
 		lhRow("USDT", "2026-12-10T01:00:00+00:00", "100.51", "0.01", "0.02"), // 首个 post-epoch 行
 	}
-	// FIX §10：唯一 post 行踩 01:00 整点=epoch+1h 边界——R0/R1
-	// 两窗皆不含（读数早于 R1 结算形态）→unproven
-	// forward_anchor_absent；行证据面仍在。
+	// FIX §10+FIX2①：唯一 post 行踩 01:00 整点=epoch+1h 边界——
+	// R0/R1 两窗皆不含（读数早于 R1 结算形态）；R₋₂ 亦缺席——
+	// 双步锚链任一缺席→unproven anchor_chain_absent；行证据面仍在。
 	recon, err := ReconstructEarnEpochPrincipal(
 		RatMust("100.51"), mustTime("2026-12-10T02:00:00Z"), rows, reconEpoch, "USDT", "t", zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
 	if recon.PrincipalQtyProven || recon.EpochPrincipalQty != nil {
-		t.Fatal("无前向锚应 unproven——EpochPrincipalQty 禁精确值")
+		t.Fatal("锚链缺席应 unproven——EpochPrincipalQty 禁精确值")
 	}
-	if !strings.Contains(recon.PrincipalUnprovenRsn, "forward_anchor_absent") {
-		t.Fatalf("unproven 原因=%q want forward_anchor_absent", recon.PrincipalUnprovenRsn)
+	if !strings.Contains(recon.PrincipalUnprovenRsn, "anchor_chain_absent") {
+		t.Fatalf("unproven 原因=%q want anchor_chain_absent", recon.PrincipalUnprovenRsn)
 	}
 	if recon.RowsSubtracted != 1 ||
 		recon.PostEpochInterestQty.Cmp(RatMust("0.01")) != 0 {
@@ -215,11 +225,13 @@ func TestEarnReconGuards(t *testing.T) {
 	}
 	// 扣减超 inventory→负本金降级 unproven（行证据与读数矛盾——
 	// recon 是证据面，负值精确值比无值更误导；fail-closed 同
-	// 流量闸律）
+	// 流量闸律）。FIX2①：合成夹具须先备全四锚链（ρ=0 完好）
+	// 才能走到负值判定。
 	neg := []LendingHistoryRow{
-		lhRow("USDT", "2026-12-09T23:45:00+00:00", "1", "0.4", "0.02"), // pre-epoch 锚点（head=75min）
-		lhRow("USDT", "2026-12-10T01:00:00+00:00", "1", "0", "0.02"),
-		lhRow("USDT", "2026-12-10T02:00:00+00:00", "1", "5", "0.02"),
+		lhRow("USDT", "2026-12-09T22:30:00+00:00", "1", "0", "0.02"),   // R₋₂
+		lhRow("USDT", "2026-12-09T23:45:00+00:00", "1", "0", "0.02"),   // R₋₁
+		lhRow("USDT", "2026-12-10T00:30:00+00:00", "1", "0.6", "0.02"), // R0
+		lhRow("USDT", "2026-12-10T01:30:00+00:00", "1", "0.6", "0.02"), // R1
 	}
 	negRecon, err := ReconstructEarnEpochPrincipal(RatMust("1"), mustTime("2026-12-10T02:00:00Z"), neg, reconEpoch, "USDT", "t", zeroFlow())
 	if err != nil {
@@ -288,9 +300,18 @@ func TestEarnReconAssemblyNoDoubleCount(t *testing.T) {
 	accrued.EarnRecon = recon // A1：应计腿计费 qty 绑 proven accrued
 	accrued.LegKey = "earn_accrual:doge"
 
-	a, err := Assemble(req("295.40613716", []InputLeg{principal, accrued}))
+	// FIX2 补件：official strike 时点必须= recon.EpochTS
+	// （跨 epoch recon 禁复挂）——req 默认 testTS=12-11 与
+	// recon epoch=12-10 不符，须对齐。
+	r := req("295.40613716", []InputLeg{principal, accrued})
+	r.NavDate = reconEpoch
+	r.StrikeTS = reconEpoch
+	a, err := Assemble(r)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
+	}
+	if a.State != StrikeOfficial {
+		t.Fatalf("state=%s want official（成对 recon 应过闸）", a.State)
 	}
 	// epoch 资产面数量=inventory−postFirst=295.40613716（两腿合计）；
 	// net 为 USD 口径=数量×0.04936 epoch close
@@ -312,20 +333,21 @@ func TestEarnReconAssemblyNoDoubleCount(t *testing.T) {
 // 未核/未建模禁输出精确 EpochPrincipalQty；建模流按带方向
 // 净额扣减；零流核验须带证据锚。
 func TestEarnReconFlowGate(t *testing.T) {
-	// 案a：空流声明——声明面缺席但 R1 闭环独立裁决（FIX §3.2：
-	// proven 只能由对拍产生；DOGE 真行闭环 ties→proven）
+	// 案a：空流声明——FIX2④：无声明输入=unproven
+	// flow_declaration_absent（连待验输入都没有，闭环不得凭
+	// 行面自证）；行证据面仍落账。
 	recon, err := ReconstructEarnEpochPrincipal(
 		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch, "DOGE", "t",
 		EarnFlowCheck{})
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
-	if !recon.PrincipalQtyProven || recon.EpochPrincipalQty == nil ||
-		recon.EpochPrincipalQty.Cmp(RatMust("295.40612570")) != 0 {
-		t.Fatalf("空声明+闭环 ties 应 proven: %+v", recon)
+	if recon.PrincipalQtyProven || recon.EpochPrincipalQty != nil ||
+		!strings.Contains(recon.PrincipalUnprovenRsn, "flow_declaration_absent") {
+		t.Fatalf("空声明应 unproven flow_declaration_absent: %+v", recon)
 	}
 	if recon.EpochAccruedQty == nil || recon.RowsSubtracted != 7 {
-		t.Fatal("闭环不应吞行证据面")
+		t.Fatal("unproven 不应吞行证据面")
 	}
 
 	// 案b：零流 verified 但无证据锚→仍 unproven（fail-closed）
@@ -364,7 +386,7 @@ func TestEarnReconFlowGate(t *testing.T) {
 		EarnFlowCheck{ZeroFlowVerified: true, FlowEvidenceRef: "x",
 			Flows: []EarnPrincipalFlow{{
 				Asset: "DOGE", TS: mustTime("2026-12-10T02:00:00Z"),
-				Direction: EarnFlowIn, Qty: RatMust("5"), FlowKey: "bill-x",
+				Direction: EarnFlowIn, Qty: RatMust("5"), FlowKey: "bill-x", EvidenceRef: "bill-ev-x",
 			}}}); err == nil {
 		t.Fatal("flow 矛盾声明应拒")
 	}
@@ -386,6 +408,9 @@ func usdtRows() []LendingHistoryRow {
 		lhRow("USDT", "2026-12-10T03:07:30+00:00", "7182.233727497186731", "0.0140775", "0.0202"),
 		lhRow("USDT", "2026-12-10T04:07:09+00:00", "7301.1520590656560569", "0.0141689", "0.02"),
 		lhRow("USDT", "2026-12-10T05:06:56+00:00", "7301.1661365717178293", "0.01423977", "0.0201"),
+		// 八轮 FIX2——R₋₂ 双步锚链补件（ts∈(E−2h,E−1h]）：forensics
+		// 真行；追加在末位，r[0] 仍=06:05:29 尾行（dropLast 不受影响）。
+		lhRow("USDT", "2026-12-09T22:05:21+00:00", "7182.1776965905962964", "0.01393801", "0.02"),
 	}
 }
 
@@ -401,13 +426,13 @@ func usdtSubFlow() EarnFlowCheck {
 				Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
 				Direction: EarnFlowIn,
 				Qty:       RatMust("52.67683134"),
-				FlowKey:   "ab-105943121186", // type75 申购腿 bill_id（FIX §3.5 经济键）
+				FlowKey:   "ab-105943121186", EvidenceRef: "bill-ev-1186", // type75 申购腿 bill_id（FIX §3.5 经济键）
 			},
 			{
 				Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
 				Direction: EarnFlowIn,
 				Qty:       RatMust("66.22742275"),
-				FlowKey:   "ab-105943122699",
+				FlowKey:   "ab-105943122699", EvidenceRef: "bill-ev-2699",
 			},
 		},
 		NetPrincipalFlow: RatMust("118.90425409"), // 交叉校验=Σ派生
@@ -446,6 +471,9 @@ func TestEarnReconFlowDetailGate(t *testing.T) {
 		"qty_zero":        func(f *EarnPrincipalFlow) { f.Qty = RatMust("0") },
 		"qty_nil":         func(f *EarnPrincipalFlow) { f.Qty = nil },
 		"flow_key_absent": func(f *EarnPrincipalFlow) { f.FlowKey = " " },
+		// CTO 八轮预审②——逐流 evidence_ref 必填（FlowKey 是
+		// 经济身份不替代出处说明）
+		"evidence_ref_absent": func(f *EarnPrincipalFlow) { f.EvidenceRef = " " },
 	} {
 		f := base
 		mut(&f)
@@ -462,13 +490,13 @@ func TestEarnReconFlowDetailGate(t *testing.T) {
 	// 派生净额=118.90425409+20=138.90425409、本金仍 7182.20557265
 	dirFlow := EarnFlowCheck{Flows: []EarnPrincipalFlow{
 		{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
-			Direction: EarnFlowIn, Qty: RatMust("52.67683134"), FlowKey: "ab-105943121186"},
+			Direction: EarnFlowIn, Qty: RatMust("52.67683134"), FlowKey: "ab-105943121186", EvidenceRef: "bill-ev-1186"},
 		{Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
-			Direction: EarnFlowIn, Qty: RatMust("66.22742275"), FlowKey: "ab-105943122699"},
+			Direction: EarnFlowIn, Qty: RatMust("66.22742275"), FlowKey: "ab-105943122699", EvidenceRef: "bill-ev-2699"},
 		{Asset: "USDT", TS: mustTime("2026-12-10T02:30:00Z"),
-			Direction: EarnFlowIn, Qty: RatMust("50"), FlowKey: "bill-in-1"},
+			Direction: EarnFlowIn, Qty: RatMust("50"), FlowKey: "bill-in-1", EvidenceRef: "bill-ev-in"},
 		{Asset: "USDT", TS: mustTime("2026-12-10T03:00:00Z"),
-			Direction: EarnFlowOut, Qty: RatMust("30"), FlowKey: "bill-out-1"},
+			Direction: EarnFlowOut, Qty: RatMust("30"), FlowKey: "bill-out-1", EvidenceRef: "bill-ev-out"},
 	}, FlowEvidenceRef: "synthetic-dir+real-sub"}
 	reconD, err := ReconstructEarnEpochPrincipal(
 		RatMust("7321.2087142"), reconCutoff, usdtRows(), reconEpoch,
@@ -495,6 +523,11 @@ func TestEarnReconFlowDetailGate(t *testing.T) {
 		reconD.PrincipalFlows[3].Direction != EarnFlowOut {
 		t.Fatalf("PrincipalFlows 未 canonical 升序: %+v", reconD.PrincipalFlows)
 	}
+	// CTO 八轮预审①——有流路径同落集合级扫描证据+声明面
+	if reconD.FlowEvidenceRef != "synthetic-dir+real-sub" || reconD.ZeroFlowVerified {
+		t.Fatalf("有流 recon 集合级证据未落账: ev=%q zero=%v",
+			reconD.FlowEvidenceRef, reconD.ZeroFlowVerified)
+	}
 }
 
 // TestEarnReconFlowWindowGate CTO 六轮阻断回归——流窗
@@ -507,7 +540,7 @@ func TestEarnReconFlowWindowGate(t *testing.T) {
 	// ——旧行为把它从 inventory 扣=本金系统性低估 10
 	preFlow := EarnFlowCheck{FlowEvidenceRef: "t", Flows: []EarnPrincipalFlow{{
 		Asset: "USDT", TS: mustTime("2026-12-09T23:30:00Z"),
-		Direction: EarnFlowIn, Qty: RatMust("10"), FlowKey: "bill-pre",
+		Direction: EarnFlowIn, Qty: RatMust("10"), FlowKey: "bill-pre", EvidenceRef: "bill-ev-pre",
 	}}}
 	if _, err := ReconstructEarnEpochPrincipal(
 		inv, reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
@@ -518,7 +551,7 @@ func TestEarnReconFlowWindowGate(t *testing.T) {
 	// 为为它加回 10（out 负向净额反向抬升本金）
 	postFlow := EarnFlowCheck{FlowEvidenceRef: "t", Flows: []EarnPrincipalFlow{{
 		Asset: "USDT", TS: mustTime("2026-12-10T07:00:00Z"),
-		Direction: EarnFlowOut, Qty: RatMust("10"), FlowKey: "bill-post",
+		Direction: EarnFlowOut, Qty: RatMust("10"), FlowKey: "bill-post", EvidenceRef: "bill-ev-post",
 	}}}
 	if _, err := ReconstructEarnEpochPrincipal(
 		inv, reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
@@ -529,9 +562,9 @@ func TestEarnReconFlowWindowGate(t *testing.T) {
 	// 计两次=net 105.35）→fail-closed 拒
 	dupRef := EarnFlowCheck{Flows: []EarnPrincipalFlow{
 		{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
-			Direction: EarnFlowIn, Qty: RatMust("52.67683134"), FlowKey: "ab-dup"},
+			Direction: EarnFlowIn, Qty: RatMust("52.67683134"), FlowKey: "ab-dup", EvidenceRef: "bill-ev-dup"},
 		{Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
-			Direction: EarnFlowIn, Qty: RatMust("52.67683134"), FlowKey: "ab-dup"},
+			Direction: EarnFlowIn, Qty: RatMust("52.67683134"), FlowKey: "ab-dup", EvidenceRef: "bill-ev-dup"},
 	}, FlowEvidenceRef: "t"}
 	if _, err := ReconstructEarnEpochPrincipal(
 		inv, reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
@@ -543,9 +576,9 @@ func TestEarnReconFlowWindowGate(t *testing.T) {
 	// →PrincipalFlows 升序同构
 	boundary := EarnFlowCheck{Flows: []EarnPrincipalFlow{
 		{Asset: "USDT", TS: reconCutoff,
-			Direction: EarnFlowIn, Qty: RatMust("1"), FlowKey: "bill-edge-hi"},
+			Direction: EarnFlowIn, Qty: RatMust("1"), FlowKey: "bill-edge-hi", EvidenceRef: "bill-ev-hi"},
 		{Asset: "USDT", TS: reconEpoch.Add(time.Second),
-			Direction: EarnFlowOut, Qty: RatMust("2"), FlowKey: "bill-edge-lo"},
+			Direction: EarnFlowOut, Qty: RatMust("2"), FlowKey: "bill-edge-lo", EvidenceRef: "bill-ev-lo"},
 	}, FlowEvidenceRef: "synthetic-boundary"}
 	// §4.4 夹具律：net=−1→inv'=7182.20557265+0.09888746−1
 	invB := RatMust("7181.30446011")
@@ -672,6 +705,13 @@ func TestEarnReconCutoffContract(t *testing.T) {
 	if !recon.InventoryCutoffTS.Equal(reconCutoff) {
 		t.Fatal("InventoryCutoffTS 未落证据面")
 	}
+	// CTO 八轮预审①——集合级扫描证据随 recon 落账（earn_recon
+	// jsonb+snapshot_hash 可审；零流声明面同存——等额巧合残余
+	// 例外唯一防线=扫描完备性证据不得校验后丢弃）
+	if !recon.ZeroFlowVerified || recon.FlowEvidenceRef != "forensics-zero-flow" {
+		t.Fatalf("集合级扫描证据未落 recon: zero=%v ev=%q",
+			recon.ZeroFlowVerified, recon.FlowEvidenceRef)
+	}
 
 	// 案c：中段缺段——抽掉 03:03:35 行→间隔~121min>阈→unproven
 	gapped := []LendingHistoryRow{}
@@ -791,11 +831,12 @@ func TestEarnReconContinuityHeadAnchor(t *testing.T) {
 		t.Fatal("mid 缺段案首行 accrued 证据面应保留")
 	}
 
-	// 案③无 pre-epoch 锚点——剔除 23:01:34 锚点行，全 post：
+	// 案③无 pre-epoch 锚点——剔除全部 ts≤epoch 行（23:01:34 与
+	// FIX2 新增 R₋₂ 22:01:45 同属 pre 面），全 post：
 	// epoch 边界无证→unproven，accrued 同废
 	noAnchor := []LendingHistoryRow{}
 	for _, r := range dogeRows() {
-		if !r.TS.Equal(mustTime("2026-12-09T23:01:34+00:00")) {
+		if r.TS.After(reconEpoch) {
 			noAnchor = append(noAnchor, r)
 		}
 	}
@@ -906,19 +947,19 @@ func TestEarnReconClosureProbeMatrix(t *testing.T) {
 		Flows: []EarnPrincipalFlow{
 			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
 				Direction: EarnFlowOut, Qty: RatMust("52.67683134"),
-				FlowKey: "ab-105943121186"},
+				FlowKey: "ab-105943121186", EvidenceRef: "bill-ev-1186"},
 			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
 				Direction: EarnFlowOut, Qty: RatMust("66.22742275"),
-				FlowKey: "ab-105943122699"},
+				FlowKey: "ab-105943122699", EvidenceRef: "bill-ev-2699"},
 		}, FlowEvidenceRef: "fin_venue_bill type75 reversed"}
 	wrongAmt := EarnFlowCheck{
 		Flows: []EarnPrincipalFlow{
 			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
 				Direction: EarnFlowIn, Qty: RatMust("52.67683134"),
-				FlowKey: "ab-105943121186"},
+				FlowKey: "ab-105943121186", EvidenceRef: "bill-ev-1186"},
 			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
 				Direction: EarnFlowIn, Qty: RatMust("62.22742275"),
-				FlowKey: "ab-105943122699"},
+				FlowKey: "ab-105943122699", EvidenceRef: "bill-ev-2699"},
 		}, FlowEvidenceRef: "fin_venue_bill type75 wrong-amt"}
 	// P4 type130/131 划转腿与 type75/76 申购腿同经济流双报——
 	// FlowKey 各异（划转腿 venue 键）→净额双计→闭环断
@@ -926,26 +967,26 @@ func TestEarnReconClosureProbeMatrix(t *testing.T) {
 		Flows: []EarnPrincipalFlow{
 			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
 				Direction: EarnFlowIn, Qty: RatMust("52.67683134"),
-				FlowKey: "ab-105943121186"},
+				FlowKey: "ab-105943121186", EvidenceRef: "bill-ev-1186"},
 			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
 				Direction: EarnFlowIn, Qty: RatMust("52.67683134"),
-				FlowKey: "type130-transfer-105943121050"},
+				FlowKey: "type130-transfer-105943121050", EvidenceRef: "bill-ev-t130"},
 			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
 				Direction: EarnFlowIn, Qty: RatMust("66.22742275"),
-				FlowKey: "ab-105943122699"},
+				FlowKey: "ab-105943122699", EvidenceRef: "bill-ev-2699"},
 			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
 				Direction: EarnFlowIn, Qty: RatMust("66.22742275"),
-				FlowKey: "type131-transfer-105943122565"},
+				FlowKey: "type131-transfer-105943122565", EvidenceRef: "bill-ev-t131"},
 		}, FlowEvidenceRef: "fin_venue_bill double-leg"}
 	// P5 同一 bill 两种 ref 写法→canonical FlowKey 相同→去重显式拒
 	dupKey := EarnFlowCheck{
 		Flows: []EarnPrincipalFlow{
 			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
 				Direction: EarnFlowIn, Qty: RatMust("52.67683134"),
-				FlowKey: "ab-105943121186"},
+				FlowKey: "ab-105943121186", EvidenceRef: "bill-ev-1186"},
 			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
 				Direction: EarnFlowIn, Qty: RatMust("52.67683134"),
-				FlowKey: "ab-105943121186"}, // 同经济键重报
+				FlowKey: "ab-105943121186", EvidenceRef: "bill-ev-1186"}, // 同经济键重报
 		}, FlowEvidenceRef: "fin_venue_bill dup-key"}
 	probes := []probe{
 		{"P0 真值(真inventory+两笔真流)", inv, usdtRows(), reconCutoff, usdtSubFlow(), true, "", false},

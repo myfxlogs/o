@@ -127,7 +127,7 @@ func Assemble(req StrikeRequest) (*StrikeAssembly, error) {
 	// ── 完备性闸⑦+ADDENDUM A1：Earn recon 闸+official 计费
 	// qty 绑定 proven recon（earn_gate.go——strike.go 过行闸
 	// 棘轮拆出）。intraday shadow 豁免。
-	earnReconGates(a, req.Intraday)
+	earnReconGates(a, req.StrikeTS, req.Intraday)
 	rejected := len(a.MissingLegs) > 0
 	// 输入快照哈希无条件落（含 rejected——replay 幂等判据须覆盖
 	// 全输入面：腿+幻影+应计+baseline+枚举基+intraday+strike 级
