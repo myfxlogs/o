@@ -35,13 +35,18 @@ echo '#!/usr/bin/env bash
 echo "OK: check_immune（桩）"; exit 0' > scripts/check_immune.sh
 echo '#!/usr/bin/env bash
 echo "ESC $*" >> "${ESC_LOG:-/dev/null}"; exit 0' > scripts/cognition/escalate.sh
-echo '#!/usr/bin/env bash
+cat > scripts/lp_push_stub.sh <<'EOF'
+#!/usr/bin/env bash
 echo "PUSH $2" >> "${PUSH_LOG:-/dev/null}"
+# O-100002 竞态夹具钩——push 成功后票态翻转（deploy-gate 案：push/簿记后
+# 窗口内票态转负，deploy 前权威复核必须 abort 不外溢）。
+[ -n "${LP_TDB_FLIP_PUSH:-}" ] && sqlite3 "$LP_TDB_FLIP_PUSH" "UPDATE tickets SET state='${LP_TDB_FLIP_STATE:-rejected}' WHERE ticket='${LP_TICKET:-}'" 2>/dev/null || true # tolerate: 桩翻转钩尽力而为——db 缺席/锁争用不阻 stub 主径
 case "${LP_PUSH_MODE:-real}" in
   lie)    exit 0;;                                   # 报成功不真推——WOUND③对拍面
   reject) echo "pre-push 闸: 无绿戳 check-green-x" >&2; exit 1;; # 免疫闸拒——O-70370⑧分类面
 esac
-cd "$LP_REPO_DIR" && git push origin "$2"' > scripts/lp_push_stub.sh
+cd "$LP_REPO_DIR" && git push origin "$2"
+EOF
 echo '#!/usr/bin/env bash
 echo "DEPLOY $1" >> "${DEPLOY_LOG:-/dev/null}"
 [ "${LP_DEPLOY_CLEAN:-0}" = "1" ] && echo "[deploy_image] 谱系证空——镜像面零重建 sha=$1（桩）"
@@ -91,6 +96,9 @@ cat > "$T/bin/checkall_stub.sh" <<'EOF'
 #!/usr/bin/env bash
 sha=$(git rev-parse HEAD); gd=$(git rev-parse --path-format=absolute --git-common-dir)
 echo "CHECKALL $sha mode=${LP_CA_MODE:-stamp}" | tee -a "${CA_LOG:-/dev/null}"
+# O-100002 竞态夹具钩——verify 中票态翻转（rejected-during-verify 案：
+# check_all 跑完票态已负，push 前权威复核必须拦）。
+[ -n "${LP_TDB_FLIP:-}" ] && sqlite3 "$LP_TDB_FLIP" "UPDATE tickets SET state='${LP_TDB_FLIP_STATE:-rejected}' WHERE ticket='${LP_TICKET:-}'" 2>/dev/null || true # tolerate: 桩翻转钩尽力而为——db 缺席/锁争用不阻 stub 主径
 if [ -n "${LP_CA_DRIFT:-}" ]; then
   _df="${LP_CA_DRIFT_FILE:-docs/态势.md}"
   [ "$LP_CA_DRIFT" = "code" ] && _df="drift_code_70380.go"
@@ -151,6 +159,19 @@ cd "${LP_REPO_DIR}" && git ls-remote origin master
 EOF
 chmod +x "$T/bin/lsremote_stub.sh"
 
+# ── O-100002 桩 tickets.db——landpipe 票态负闸权威面（O_LP_TDB 注入）──
+# 全测试票号预置 closed=待消化放行态；负闸案按需 UPDATE tickets /
+# INSERT transitions（ts=julianday——与 seat_ticket 台账同构）。
+sqlite3 "$T/tickets.db" <<'SQL'
+CREATE TABLE tickets(ticket TEXT PRIMARY KEY, title TEXT, spec TEXT, prio INTEGER DEFAULT 2, state TEXT NOT NULL DEFAULT 'dispatched', created_ts REAL DEFAULT (julianday('now')), assignee TEXT);
+CREATE TABLE transitions(id INTEGER PRIMARY KEY AUTOINCREMENT, ticket TEXT NOT NULL, state TEXT NOT NULL, seat TEXT NOT NULL, sha TEXT DEFAULT '', note TEXT DEFAULT '', ts REAL DEFAULT (julianday('now')));
+SQL
+for i in $(seq 90040 90120); do
+	sqlite3 "$T/tickets.db" "INSERT OR IGNORE INTO tickets(ticket,state,assignee) VALUES('O-$i','closed','Dev')"
+done
+tdb_sql() { sqlite3 "$T/tickets.db" "$1"; }
+tdb_tr() { tdb_sql "INSERT INTO transitions(ticket,state,seat,ts) VALUES('$1','$2','Land',julianday('now','${3:-0 seconds}'))"; }
+
 run_lp() { # → 全链 env 注入跑 landpipe（参数=$1票 $2sha 余参直通；--digest 亦走此径）
 	LP_BIND="${LP_BIND:-}" LP_REVIEW="${LP_REVIEW:-}" \
 	LP_CA_MODE="${LP_CA_MODE:-stamp}" LP_PUSH_MODE="${LP_PUSH_MODE:-real}" \
@@ -167,6 +188,7 @@ run_lp() { # → 全链 env 注入跑 landpipe（参数=$1票 $2sha 余参直通
 	REPORT_ENV_FILE="$T/env" OPS_ESC_ENV_FILE="$T/env" \
 	PATH="$T/bin:$PATH" \
 	O_LP_REPO="$T/repo" O_LP_PSQL="$T/bin/psql" O_LP_DSN="postgres://stub" \
+	O_LP_TDB="${O_LP_TDB_OVERRIDE:-$T/tickets.db}" \
 	O_LP_CHECK_ALL="bash $T/bin/checkall_stub.sh" \
 	O_LP_PUSH="bash scripts/lp_push_stub.sh" O_LP_WT="$T/lpwt" \
 	O_LP_LOCK="$T/lp-${LP_TICKET:-x}.lock" O_LP_RESULT_DIR="$T/res" \
@@ -179,6 +201,8 @@ run_lp() { # → 全链 env 注入跑 landpipe（参数=$1票 $2sha 余参直通
 	O_LP_DIGEST_BEAT_S=3600 O_LP_DIGEST_MAX="${LP_DIGEST_MAX:-3}" \
 	O_LP_DIGEST_ATTEMPTS="${LP_DIGEST_ATTEMPTS:-3}" \
 	LP_PSQL_INSERT_RC="${LP_PSQL_INSERT_RC:-0}" LP_FETCH_MODE="${LP_FETCH_MODE:-ok}" \
+	LP_TDB_FLIP="${LP_TDB_FLIP:-}" LP_TDB_FLIP_STATE="${LP_TDB_FLIP_STATE:-rejected}" \
+	LP_TDB_FLIP_PUSH="${LP_TDB_FLIP_PUSH:-}" \
 	FETCH_MARKER="$T/fetch.mark" \
 	LP_LSREMOTE_MODE="${LP_LSREMOTE_MODE:-ok}" LSREMOTE_MARKER="$T/lsremote.mark" \
 	bash "$LP" "$@" 2>&1
@@ -646,6 +670,86 @@ git -C "$T/repo" push -q origin ":refs/heads/$BR" 2>/dev/null
 LP_DIGEST_CAND="O-90075|$BR|$SHA|direct|$(( $(date +%s) - 400 ))|111"
 OUT=$(run_lp --digest --dry-run); RC=$?
 [ "$RC" = 0 ] && echo "$OUT" | grep -q '跳 O-90075.*僵尸壳.*票已落地' && ok "僵尸壳已落地预检跳(cherry空死件)" || { bad "僵尸壳已落地未跳"; echo "$OUT"; }
+
+# ══ O-100002 票态负闸（O-99995 aff59baa 实证根修）══
+# 案A spec① rejected-before-scan——票态=rejected digest 不 spawn 不烧预算；
+# 同票手动径 bind 后 ticketgate 早死不建树不烧验证。
+LP_TICKET=O-90076; BR=fix/90076-rejscan; SHA=$(mk_branch "$BR" w76.txt branch76)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_DIGEST_REVIEW="$SHA"
+LP_DIGEST_CAND="O-90076|$BR|$SHA|direct|$(( $(date +%s) - 400 ))|112"
+tdb_sql "UPDATE tickets SET state='rejected' WHERE ticket='O-90076'"
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/ca.log"
+OUT=$(run_lp --digest --dry-run); RC=$?
+[ "$RC" = 0 ] && echo "$OUT" | grep -q '跳 O-90076.*非待消化' && echo "$OUT" | grep -q 'digest 拍讫 spawned=0' \
+	&& ok "rejected 票 digest 扫描期跳(不spawn不烧预算)" || { bad "rejected 票仍被消化"; echo "$OUT"; }
+! grep -q 'landpipe_digest 启' "$T/inserts.log" && ok "rejected 票零 spawn 行" || bad "rejected 票有 spawn"
+OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" != 0 ] && res | grep -q 'verdict=failed step=ticketgate' && ok "rejected 票手动径 bind后早死" || { bad "rejected 票手动径放行"; echo "$OUT"; res; }
+[ ! -s "$T/ca.log" ] && ok "rejected 票零 check_all 白烧" || bad "rejected 票烧验证"
+tdb_sql "UPDATE tickets SET state='closed' WHERE ticket='O-90076'"
+
+# 案B spec② 轮次序负闸——state=closed 但收口 epoch 后 rejected 转移在案
+# 无新一轮恢复链→旧复审过不得消化（态面干净≠轮次干净）。
+LP_TICKET=O-90077; BR=fix/90077-rejround; SHA=$(mk_branch "$BR" w77.txt branch77)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_DIGEST_REVIEW="$SHA"
+E77=$(( $(date +%s) - 400 ))
+LP_DIGEST_CAND="O-90077|$BR|$SHA|direct|$E77|113"
+tdb_tr O-90077 rejected "-300 seconds"   # 收口(400s前)后 100s 处 rejected
+: > "$T/inserts.log"
+OUT=$(run_lp --digest --dry-run); RC=$?
+[ "$RC" = 0 ] && echo "$OUT" | grep -q '跳 O-90077.*轮次序负闸' && ok "收口后 rejected 无恢复链=轮次序负闸跳" || { bad "轮次序负闸未拦"; echo "$OUT"; }
+! grep -q 'landpipe_digest 启' "$T/inserts.log" && ok "轮次序负闸零 spawn" || bad "轮次序负闸有 spawn"
+
+# 案C spec⑤ 新轮恢复——同上 rejected 后有更新一轮 closed 转移→放行不黑名单。
+LP_TICKET=O-90078; BR=fix/90078-recover; SHA=$(mk_branch "$BR" w78.txt branch78)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_DIGEST_REVIEW="$SHA"
+E78=$(( $(date +%s) - 400 ))
+LP_DIGEST_CAND="O-90078|$BR|$SHA|direct|$E78|114"
+tdb_tr O-90078 rejected "-300 seconds"
+tdb_tr O-90078 closed "-200 seconds"     # rejected 后新一轮 closed=恢复链
+OUT=$(run_lp --digest --dry-run); RC=$?
+[ "$RC" = 0 ] && echo "$OUT" | grep -q 'DRY 可消化 O-90078' && ok "新一轮 closed 恢复链放行(历史 rejected 不黑名单)" || { bad "恢复链误杀"; echo "$OUT"; }
+
+# 案D spec④ rejected-during-verify——check_all 跑完票态翻 rejected，
+# push 前权威复核必须 abort：零推送零簿记零部署，步态=push fail 负闸因由。
+LP_TICKET=O-90079; BR=fix/90079-race; SHA=$(mk_branch "$BR" w79.txt branch79)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_CA_MODE=stamp; LP_PUSH_MODE=real
+LP_TDB_FLIP="$T/tickets.db"
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"; : > "$T/ca.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" != 0 ] && res | grep -q 'verdict=failed step=push' && res | grep -q '票态负闸' \
+	&& ok "verify中rejected→push前负闸abort rc=$RC" || { bad "竞态未拦"; echo "$OUT"; res; }
+[ ! -s "$T/push.log" ] && ok "竞态案零推送(止于push前)" || { bad "竞态案仍推送"; cat "$T/push.log"; }
+! grep -q '落成 支=' "$T/inserts.log" && ok "竞态案零簿记" || bad "竞态案有簿记"
+[ ! -s "$T/deploy.log" ] && ok "竞态案零部署" || bad "竞态案有部署"
+res | grep -q 'step=ticketgate state=ok' && ok "bind后闸过/verify窗内翻转=push闸兜底" || bad "ticketgate 步态缺"
+LP_TDB_FLIP=""
+
+# 案E spec③ deploy 前复核——push 成功后票态翻 rejected：簿记后 deploy
+# 前窗口内负闸 abort 不外溢（merged 留人工裁决，deploy.log 零唤起）。
+LP_TICKET=O-90080; BR=fix/90080-depgate; SHA=$(mk_branch "$BR" w80.txt branch80)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_CA_MODE=stamp; LP_PUSH_MODE=real
+LP_TDB_FLIP_PUSH="$T/tickets.db"
+printf 'o-core:%s|healthy\n' "${SHA:0:12}" > "$T/ssh.resp"
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" = 2 ] && res | grep -q 'verdict=landed.*deploy=fail' && res | grep -q 'step=deploy state=fail.*票态负闸' \
+	&& ok "push后rejected→deploy前负闸abort rc2" || { bad "deploy闸未拦"; echo "$OUT"; res; }
+[ ! -s "$T/deploy.log" ] && ok "deploy 闸零 deploy 唤起(不外溢)" || { bad "deploy 闸仍部署"; cat "$T/deploy.log"; }
+grep -qE "PUSH [0-9a-f]+:master" "$T/push.log" && ok "push 已成(负闸止于deploy不追push)" || bad "push 缺"
+LP_TDB_FLIP_PUSH=""
+
+# 案F spec⑥ tickets.db 不可读——digest 拍 fail-closed 让位；手动径
+# ticketgate 死（禁查询失败默认放行）。
+LP_TICKET=O-90081; BR=fix/90081-nodb; SHA=$(mk_branch "$BR" w81.txt branch81)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_DIGEST_REVIEW="$SHA"
+LP_DIGEST_CAND="O-90081|$BR|$SHA|direct|$(( $(date +%s) - 400 ))|115"
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"
+OUT=$(O_LP_TDB_OVERRIDE="$T/nonexistent.db" run_lp --digest --dry-run); RC=$?
+[ "$RC" != 0 ] && echo "$OUT" | grep -q '票台账不可达' && ok "tickets.db 缺席 digest fail-closed 让位" || { bad "db缺席仍消化"; echo "$OUT"; }
+OUT=$(O_LP_TDB_OVERRIDE="$T/nonexistent.db" run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" != 0 ] && res | grep -q 'verdict=failed step=ticketgate' && ok "tickets.db 缺席手动径负闸死" || { bad "db缺席手动径放行"; echo "$OUT"; res; }
+[ ! -s "$T/push.log" ] && ok "db缺席案零推送" || bad "db缺席案有推送"
 
 echo "════ landpipe_test: $PASS ok / $FAILN fail ════"
 [ "$FAILN" = 0 ]

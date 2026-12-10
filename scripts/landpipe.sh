@@ -67,6 +67,12 @@
 #   ⑰直部署径自动消化——--digest 模式：扫 ops_event 收口绑定行
 #     lane=direct 最新者，预检（已落地/支尖漂移/复审缺/尝试预算/
 #     败因分类）后串行唤起本件全链——收口落账→无人接力自转。
+#   ⑱票态负闸（O-100002——O-99995 aff59baa 实证：CTO 阻断后 digest
+#     仍 spawn、verify 中 Land 签 rejected 靠人工杀停）——消化链
+#     正面要件之外补负面要件：tickets.db 权威票态 closed|reviewing
+#     =待消化放行，其余态/不可读 fail-closed；digest 扫描期+轮次序
+#     （收口后 rejected 无新一轮恢复链）双闸；bind 后/push 前/
+#     deploy 前三处权威态复核——不可逆外溢步前负闸 abort。
 #
 # 边界：本件=会话道（lane=direct 显式声明）专属机械链——lane=train
 # 归 land_queue 列车、lane 未声明 fail-closed 拒；复审过要件沿用
@@ -92,6 +98,8 @@
 #   （重跑间隔秒，缺省5）/O_LP_DIGEST_MAX（digest 单拍票数上限，
 #   缺省3）/O_LP_DIGEST_ATTEMPTS（同票同 sha 自动尝试上限，缺省3）/
 #   O_LP_DIGEST_LOCK（digest 单飞锁，缺省 /tmp/o-landpipe-digest.lock）/
+#   O_LP_TDB（票态负闸 tickets.db 径，缺省 /opt/o-research/share/
+#   tickets.db——O-100002 权威态面）/
 #   O_LP_DIGEST_BEAT_S（LPDIG headless beat 间隔秒，缺省60）。
 set -uo pipefail
 
@@ -185,6 +193,30 @@ sqlq() { printf '%s' "$1" | sed "s/'/''/g"; }
 q() { [ -n "$DSN" ] || return 0; "$PSQL" "$DSN" -qAt -c "$1" 2>/dev/null; }
 bre_esc() { printf '%s' "$1" | sed 's/[][\\.*^$()+?{}|]/\\&/g'; }
 
+# ── O-100002 票态负闸件——tickets.db 权威态/轮次序（spec 验收①②③⑥）──
+# 消化链原只认正面要件（收口行+复审过祖先+绿戳+支尖绑定）；负面要件
+# （rejected/返工/非待审）必须同拍核——O-99995 aff59baa 实证：CTO
+# 阻断落 ops_event 后 digest 仍 spawn，verify 中 Land 签 rejected 才
+# 人工杀停。权威面=tickets.db（seat_ticket 台账）：state 词表
+# dispatched|accepted|building|closed|reviewing|rejected|landed|
+# deployed|dropped；待消化=closed|reviewing（Land 复审签是消化链
+# 正常段非接管——机械落地仍归本件）。库缺席/sqlite3 缺/查询败=
+# 态不可知 fail-closed，禁默认放行。
+TDB="${O_LP_TDB:-/opt/o-research/share/tickets.db}"
+lp_tdb_ok() { [ -f "$TDB" ] && command -v sqlite3 >/dev/null 2>&1; }
+lp_ticket_state() { # <O-N>→stdout=state（rc1=库缺席/sqlite3缺/查询败）
+	lp_tdb_ok || return 1
+	sqlite3 "$TDB" "SELECT state FROM tickets WHERE ticket='$1'" 2>/dev/null
+}
+lp_state_gate() { # <tid> <ctx> rc0=待消化放行 rc1=负闸拒/态不可读
+	local st
+	st=$(lp_ticket_state "$1") || { say "❌ $2 票态不可读（$TDB）——fail-closed"; return 1; }
+	[ -n "$st" ] || { say "❌ $2 票台账无 $1 行——态不可知 fail-closed"; return 1; }
+	case "$st" in closed|reviewing) return 0;; esac
+	say "❌ $2 票态=$st 非待消化（closed/reviewing 外全拒——rejected/返工/已落地负闸）"
+	return 1
+}
+
 # ── O-70550 autopilot 件：验证死重跑径+直部署径自动消化 ──────────
 # lp_run_check_all —— check_all 唤起+验证死自愈（⑮）：
 #   rc≠0 且日志无 ✅/❌ [check-all] 终判行=进程亡无判词（被杀/
@@ -262,6 +294,9 @@ lp_digest() {
 	# 账面可达闸——候选面=账内事实，psql 不可达=不可知 fail-closed
 	[ -n "$DSN" ] && [ -n "$(q 'SELECT 1')" ] \
 		|| { say "❌ digest 账面不可达（DSN/psql）——fail-closed 本拍让位"; return 1; }
+	# O-100002⑥ 票台账可达闸——tickets.db 缺席/sqlite3 缺=负闸全盲，
+	# fail-closed 本拍让位（spec 禁查询失败默认放行）。
+	lp_tdb_ok || { say "❌ digest 票台账不可达（$TDB/sqlite3 缺）——负闸盲 fail-closed 本拍让位"; return 1; }
 	cd "$REPO" 2>/dev/null || { say "❌ digest 仓径不可达 $REPO"; return 1; }
 	bash -c "$FETCH" >/dev/null 2>&1 \
 		|| { sleep 3; bash -c "$FETCH" >/dev/null 2>&1; } \
@@ -310,6 +345,21 @@ lp_digest() {
 		[ -n "$br" ] && [ -n "$bsha" ] || { say "跳 $tid——支名/sha 绑定缺（br=${br:-?} sha=${bsha:-?}）"; skipped=$((skipped+1)); continue; }
 		printf '%s' "$bsha" | grep -qE '^[0-9a-f]{40}$' || { say "跳 $tid——sha 形坏 ${bsha:0:12}"; skipped=$((skipped+1)); continue; }
 		printf '%s' "$br" | grep -qE "$BR_SAFE_RE" || { say "跳 $tid——支名字符集外 $br"; skipped=$((skipped+1)); continue; }
+		# 预检⓪ 票态负闸（O-100002①②——rejected/返工/非待审不 spawn
+		# 不烧预算；轮次序=rejected 转移晚于收口行 epoch 且无其后新一轮
+		# closed/reviewing/landed/deployed 恢复链→旧复审过不得消化本 sha）。
+		local tst trej
+		tst=$(lp_ticket_state "$tid") || { say "跳 $tid——票态不可读 fail-closed"; skipped=$((skipped+1)); continue; }
+		case "$tst" in
+			closed|reviewing) ;;
+			*) say "跳 $tid——票态=${tst:-台账无行} 非待消化（负闸）"; skipped=$((skipped+1)); continue;;
+		esac
+		trej=$(sqlite3 "$TDB" "SELECT COUNT(*) FROM transitions t1 WHERE t1.ticket='$tid' AND t1.state='rejected' AND (t1.ts-2440587.5)*86400 > ${ets:-0} AND NOT EXISTS (SELECT 1 FROM transitions t2 WHERE t2.ticket=t1.ticket AND t2.state IN ('closed','reviewing','landed','deployed') AND (t2.ts-2440587.5)*86400 > (t1.ts-2440587.5)*86400)" 2>/dev/null) \
+			|| trej="ERR"
+		case "$trej" in
+			0) ;;
+			*) say "跳 $tid——轮次序负闸：收口后 rejected 在案无新一轮恢复链（trej=${trej:-空}）"; skipped=$((skipped+1)); continue;;
+		esac
 		# grace 窗——收口未满即跳（会话手动接力期不抢跑；落地后祖先判自滤）
 		[ $((now_s - ${ets:-0})) -ge "$grace" ] || { say "跳 $tid——收口 grace 窗内（age=$((now_s-${ets:-0}))s<${grace}s）"; skipped=$((skipped+1)); continue; }
 		# 预检② 已落地——祖先判（landed 簿记后自滤；sha 对象缺席=支未取跳过）
@@ -498,6 +548,13 @@ TIP=$(git rev-parse --verify -q "refs/heads/$BR" 2>/dev/null \
 res_line bind ok "br=$BR lane=$BLANE"
 ops_row "step=bind state=ok br=$BR lane=$BLANE"
 
+# ── 1b 票态负闸（O-100002③前置——bind 后即审：rejected/返工/非待审
+#    态早死不建树不烧验证；权威面 tickets.db，closed|reviewing=待消化）──
+lp_state_gate "$TICKET" "bind后票态闸" \
+	|| die ticketgate "票态负闸拒——tickets.db 权威态非待消化/不可读，不建树不烧验证"
+res_line ticketgate ok
+ops_row "step=ticketgate state=ok"
+
 # ── 2 工树：本件专属 detached wt（不碰会话在制树——支不双 checkout）─
 WT="$WTBASE/$TICKET/wt"
 if [ -d "$WT" ]; then
@@ -652,6 +709,11 @@ while :; do
 		fi
 		continue
 	fi
+	# O-100002③ push 前权威票态复核——verify/resync 窗内票态可再转负
+	# （rejected/返工）：不可逆步前必复核，负闸 abort 不 push 不簿记
+	# （竞态案=verify 中 Land 签 rejected 必止于 push 前）。
+	lp_state_gate "$TICKET" "push前票态复核" \
+		|| die push "票态负闸 abort——权威票态复核拒（rejected/返工/不可读）未 push 未簿记"
 	if ( cd "$REPO" && bash -c "$PUSH_CMD origin $M:master" ) >"$LOGDIR/push.log" 2>&1; then
 		break
 	fi
@@ -709,42 +771,52 @@ if [ "$NODEPLOY" = 1 ]; then
 	res_line deploy skip "--no-deploy"
 	ops_row "step=deploy state=skip"
 else
-	git -C "$REPO" fetch origin master -q 2>/dev/null || true # tolerate: fetch 败=沿用旧 ref（push 径已对拍过）
-	DEP_SHA=$(git -C "$REPO" rev-parse origin/master 2>/dev/null || echo "$M") # tolerate: rev-parse 败=M 兜底（本拍刚推上者必是祖先面内）
-	# deploy_verify 假绿根修（O-70370⑪）：DEP_STATE 显式变量追踪——
-	# 原 tail-1 grep 'step=deploy' 会被后写 deploy_verify 行覆盖/掩蔽
-	# deploy fail（deploy_at_sha 败后对拍 ok 反写 deploy ok=账实分叉）。
-	O_DEPLOY_AT_REPO="$REPO" O_STAGE_TICKET="$TICKET" bash -c "$DEPLOY $DEP_SHA" >"$LOGDIR/deploy.log" 2>&1 \
-		|| { DEP_STATE="fail"; res_line deploy fail "deploy_at_sha rc≠0（sha=${DEP_SHA:0:12} 显式实参）log=$LOGDIR/deploy.log"; ops_row "step=deploy state=fail sha=${DEP_SHA:0:12}"; say "⚠️ 落成已立但部署败——追 deploy_at_sha 输出 log=$LOGDIR/deploy.log"; }
-	if [ "$DEP_STATE" != "fail" ]; then
-		if grep -q '谱系证空' "$LOGDIR/deploy.log" 2>/dev/null; then
-			# O-70730 证空跳径：deploy_image 判 diff 全件在 cmd/core
-			# 依赖闭包外→镜像零重建（SG 镜像面本就无需动），部署义务
-			# 由 tree_sync+水位行履约——如实记 clean-skip 不冒充换件
-			# （O-70800 标签对齐 deploy 行 image=clean-skip 词表——
-			# verdict deploy=clean-skip 与部署实况行同词，读账不误判）。
-			DEP_STATE="clean-skip"
-			res_line deploy clean-skip "clean-skip sha=${DEP_SHA:0:12}——镜像面证空零重建（deploy_image闸），tree_sync+水位落"
-			ops_row "step=deploy state=clean-skip sha=${DEP_SHA:0:12}"
-		else
-		DEP_STATE="ok"
-		# 部署后 SG 对拍：镜像 tag==o-core:<DEP_SHA12> ∧ 健康态∈{healthy,none}
-		INS=$($SSH "$SG" "docker inspect o-core --format '{{.Config.Image}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}'" 2>/dev/null || true) # tolerate: ssh 败=空串落下行判拒
-		EXP="o-core:${DEP_SHA:0:12}"
-		case "$INS" in
-			"$EXP|healthy"|"$EXP|none")
-				res_line deploy ok "image=$EXP health=${INS##*|}"
-				ops_row "step=deploy state=ok image=$EXP";;
-			"")
-				DEP_STATE="verify_fail"
-				res_line deploy_verify fail "ssh 对拍无回包"
-				ops_row "step=deploy_verify state=fail";;
-			*)
-				DEP_STATE="verify_fail"
-				res_line deploy_verify fail "SG 实况=$INS 期望=$EXP|healthy——白跑旧件实证面"
-				ops_row "step=deploy_verify state=fail actual=$INS";;
-		esac
+	# O-100002③ deploy 前权威票态复核——push/簿记后窗口内票态可再转负
+	# （rejected/返工）：外溢步前必复核，负闸 abort 不 deploy（已合
+	# master 码面留待人工裁决——rejected 码不外溢）。
+	if lp_state_gate "$TICKET" "deploy前票态复核"; then
+		git -C "$REPO" fetch origin master -q 2>/dev/null || true # tolerate: fetch 败=沿用旧 ref（push 径已对拍过）
+		DEP_SHA=$(git -C "$REPO" rev-parse origin/master 2>/dev/null || echo "$M") # tolerate: rev-parse 败=M 兜底（本拍刚推上者必是祖先面内）
+		# deploy_verify 假绿根修（O-70370⑪）：DEP_STATE 显式变量追踪——
+		# 原 tail-1 grep 'step=deploy' 会被后写 deploy_verify 行覆盖/掩蔽
+		# deploy fail（deploy_at_sha 败后对拍 ok 反写 deploy ok=账实分叉）。
+		O_DEPLOY_AT_REPO="$REPO" O_STAGE_TICKET="$TICKET" bash -c "$DEPLOY $DEP_SHA" >"$LOGDIR/deploy.log" 2>&1 \
+			|| { DEP_STATE="fail"; res_line deploy fail "deploy_at_sha rc≠0（sha=${DEP_SHA:0:12} 显式实参）log=$LOGDIR/deploy.log"; ops_row "step=deploy state=fail sha=${DEP_SHA:0:12}"; say "⚠️ 落成已立但部署败——追 deploy_at_sha 输出 log=$LOGDIR/deploy.log"; }
+		if [ "$DEP_STATE" != "fail" ]; then
+			if grep -q '谱系证空' "$LOGDIR/deploy.log" 2>/dev/null; then
+				# O-70730 证空跳径：deploy_image 判 diff 全件在 cmd/core
+				# 依赖闭包外→镜像零重建（SG 镜像面本就无需动），部署义务
+				# 由 tree_sync+水位行履约——如实记 clean-skip 不冒充换件
+				# （O-70800 标签对齐 deploy 行 image=clean-skip 词表——
+				# verdict deploy=clean-skip 与部署实况行同词，读账不误判）。
+				DEP_STATE="clean-skip"
+				res_line deploy clean-skip "clean-skip sha=${DEP_SHA:0:12}——镜像面证空零重建（deploy_image闸），tree_sync+水位落"
+				ops_row "step=deploy state=clean-skip sha=${DEP_SHA:0:12}"
+			else
+			DEP_STATE="ok"
+			# 部署后 SG 对拍：镜像 tag==o-core:<DEP_SHA12> ∧ 健康态∈{healthy,none}
+			INS=$($SSH "$SG" "docker inspect o-core --format '{{.Config.Image}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}'" 2>/dev/null || true) # tolerate: ssh 败=空串落下行判拒
+			EXP="o-core:${DEP_SHA:0:12}"
+			case "$INS" in
+				"$EXP|healthy"|"$EXP|none")
+					res_line deploy ok "image=$EXP health=${INS##*|}"
+					ops_row "step=deploy state=ok image=$EXP";;
+				"")
+					DEP_STATE="verify_fail"
+					res_line deploy_verify fail "ssh 对拍无回包"
+					ops_row "step=deploy_verify state=fail";;
+				*)
+					DEP_STATE="verify_fail"
+					res_line deploy_verify fail "SG 实况=$INS 期望=$EXP|healthy——白跑旧件实证面"
+					ops_row "step=deploy_verify state=fail actual=$INS";;
+			esac
+			fi
 		fi
+	else
+		DEP_STATE="fail"
+		res_line deploy fail "票态负闸——deploy前权威态复核拒 abort不外溢"
+		ops_row "step=deploy state=fail reason=票态负闸"
+		say "⚠️ 落成已立但票态负闸——deploy abort（merged 码面待人工裁决）"
 	fi
 fi
 
