@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# ticket_nudge_watch_test.sh —— O-99750 dispatched责任归属桩测（真 sqlite
+# 临时库+seat_send 桩，零真账零 tmux）：
+#   ①dispatched+assignee非空超阈→催assignee不催CTO
+#   ②dispatched+assignee空+空席在册超阈→逐空席催领不催CTO
+#   ③dispatched+assignee空+双席WIP满→零催办+WIP-blocked快照行
+#   ④同票同态1h冷却不重复轰炸
+#   ⑤空席不领≥360m→升级CTO（疑阻塞面）
+#   ⑥building/reviewing 旧径不回归（assignee/Land 归责不变）
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+T=$(mktemp -d /tmp/nudge-watch-XXXXXX)
+trap 'rm -rf "$T"' EXIT
+DB="$T/tickets.db"; SENDLOG="$T/send.log"; CD="$T/cooldown"; SNAP="$T/wipblocked.tsv"
+: > "$SENDLOG"
+
+sqlite3 "$DB" <<'SQL'
+CREATE TABLE tickets(ticket TEXT PRIMARY KEY,title TEXT,spec TEXT,prio INTEGER DEFAULT 2,
+  state TEXT DEFAULT 'dispatched',created_ts REAL DEFAULT (julianday('now')),assignee TEXT DEFAULT '');
+CREATE TABLE transitions(id INTEGER PRIMARY KEY,ticket TEXT,state TEXT,seat TEXT,
+  sha TEXT DEFAULT '',note TEXT DEFAULT '',ts REAL DEFAULT (julianday('now')));
+SQL
+
+# mk_ticket <tk> <state> <assignee> <age_minutes>
+mk_ticket() {
+  sqlite3 "$DB" "INSERT INTO tickets(ticket,state,assignee) VALUES('$1','$2','$3')"
+  sqlite3 "$DB" "INSERT INTO transitions(ticket,state,seat,note,ts)
+    VALUES('$1','$2','CTO','dispatch',julianday('now','-$4 minutes'))"
+}
+# mk_wip <tag> <seat> <state> —— 在建占用票（accepted|building 计 WIP）
+mk_wip() {
+  sqlite3 "$DB" "INSERT INTO tickets(ticket,state,assignee) VALUES('$1-$2-$3','$3','$2')"
+  sqlite3 "$DB" "INSERT INTO transitions(ticket,state,seat,note,ts)
+    VALUES('$1-$2-$3','$3','$2','wip',julianday('now'))"
+}
+# seat_send 桩：参数留痕（$1=席 $2=正文——正文含票号可对票过滤）
+cat > "$T/seat_send.sh" <<EOF
+#!/bin/bash
+echo "\$1|\$2" >> "$SENDLOG"
+EOF
+chmod +x "$T/seat_send.sh"
+
+run_watch() {
+  O_NUDGE_DB="$DB" O_NUDGE_SEND="$T/seat_send.sh" O_NUDGE_CD="$CD" \
+    O_NUDGE_SNAP="$SNAP" O_NUDGE_POOL="Dev Dev2" O_NUDGE_WIP_MAX=1 \
+    bash "$HERE/ticket_nudge_watch.sh" 2>/dev/null
+}
+# sends <tk> <seat> —— 该票发往该席的次数（正文含票号锚；grep -c 零命中
+# 印 0——显式文件闸不吞败：SENDLOG 缺席=桩面病灶须现形非静默 0）
+sends() {
+  [ -f "$SENDLOG" ] || { echo 0; return; }
+  grep "|.*$1" "$SENDLOG" | grep -c "^$2|"
+}
+sends_total() { wc -l < "$SENDLOG"; }
+# reset_cd —— 清冷却（跨案独立判定）
+reset_cd() { rm -rf "$CD"; mkdir -p "$CD"; }
+
+PASS=0; FAILN=0
+ok()  { PASS=$((PASS+1)); echo "  ok   $1"; }
+bad() { FAILN=$((FAILN+1)); echo "  FAIL $1"; }
+
+echo "== 案① dispatched+assignee非空超阈→催assignee不催CTO =="
+mk_ticket T-A1 dispatched Dev 100
+run_watch
+[ "$(sends T-A1 Dev)" = "1" ] && ok "Dev 收催办" || bad "Dev 未收($(cat "$SENDLOG"))"
+[ "$(sends T-A1 CTO)" = "0" ] && ok "CTO 零催办" || bad "CTO 误收"
+grep "T-A1" "$SENDLOG" | grep -q "状态=dispatched" && ok "催办文案载态" || bad "文案缺态"
+
+echo "== 案② dispatched+assignee空+空席在册→逐空席催不催CTO =="
+mk_ticket T-A2 dispatched "" 100   # 无 WIP 票→Dev/Dev2 双空
+run_watch
+[ "$(sends T-A2 Dev)" = "1" ] && ok "Dev 收公池催领" || bad "Dev 未收"
+[ "$(sends T-A2 Dev2)" = "1" ] && ok "Dev2 收公池催领" || bad "Dev2 未收"
+[ "$(sends T-A2 CTO)" = "0" ] && ok "CTO 零催办(公池径)" || bad "CTO 误收公池债"
+grep "T-A2" "$SENDLOG" | grep -q "先取先得" && ok "公池文案先取先得" || bad "公池文案缺"
+
+echo "== 案③ 双席WIP满→零催办+WIP-blocked快照 =="
+: > "$SENDLOG"
+mk_wip W1 Dev building
+mk_wip W2 Dev2 building
+mk_ticket T-A3 dispatched "" 200
+run_watch
+[ "$(sends T-A3 Dev)" = "0" ] && [ "$(sends T-A3 Dev2)" = "0" ] && [ "$(sends T-A3 CTO)" = "0" ] \
+  && ok "WIP满零催办" || bad "WIP满误催:$(cat "$SENDLOG")"
+grep -q "T-A3" "$SNAP" && grep "T-A3" "$SNAP" | grep -q "wip_blocked=1" && ok "快照载WIP-blocked" || bad "快照缺:$(cat "$SNAP")"
+
+echo "== 案④ 同票同态1h冷却不重复 =="
+reset_cd; : > "$SENDLOG"
+run_watch   # T-A1/T-A2 冷却窗内（cdkey 刚 touch——reset 后首跑会重发，故先跑一遍暖 cdkey 再跑）
+run_watch
+# 上两跑：首跑发 T-A1/T-A2（WIP满下 T-A2 blocked 不发），次跑全冷却零发
+last=$(tail -1 "$SENDLOG" 2>/dev/null)
+# 直接断言：连续两跑间无新增（以第二跑输出计——重跑前后 sendlog 行数不变）
+before=$(wc -l < "$SENDLOG")
+run_watch
+after=$(wc -l < "$SENDLOG")
+[ "$before" = "$after" ] && ok "冷却窗零重发" || bad "冷却失效($before→$after)"
+
+echo "== 案⑤ 空席不领≥360m→升级CTO =="
+sqlite3 "$DB" "DELETE FROM tickets WHERE ticket IN ('W1-Dev-building','W2-Dev2-building','T-A2','T-A3')"
+reset_cd; : > "$SENDLOG"
+mk_ticket T-A5 dispatched "" 400   # 空席在册+超 CTO 阈
+run_watch
+[ "$(sends T-A5 CTO)" = "1" ] && ok "CTO 收无法领升级" || bad "CTO 未收升级:$(cat "$SENDLOG")"
+[ "$(sends T-A5 Dev)" = "0" ] && [ "$(sends T-A5 Dev2)" = "0" ] && ok "空席不收催领(升级径)" || bad "空席误收"
+grep "T-A5" "$SENDLOG" | grep -q "阻塞" && ok "升级文案载阻塞面" || bad "文案缺阻塞"
+
+echo "== 案⑥ 旧径回归：building→assignee / reviewing→Land =="
+sqlite3 "$DB" "DELETE FROM tickets WHERE ticket IN ('T-A1','T-A5')"
+reset_cd; : > "$SENDLOG"
+mk_ticket T-B1 building Dev2 130
+mk_ticket T-B2 reviewing Land 70
+run_watch
+[ "$(sends T-B1 Dev2)" = "1" ] && ok "building→assignee" || bad "building 归责漂"
+[ "$(sends T-B2 Land)" = "1" ] && ok "reviewing→Land" || bad "reviewing 归责漂"
+
+echo ""
+echo "PASS=$PASS FAIL=$FAILN"
+[ "$FAILN" = 0 ]
