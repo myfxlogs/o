@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS md_books5_snap (
 COMMENT ON TABLE md_books5_snap IS
     'OKX books5 1min 拍五档快照（O-100006 T0——snap_minute=采集分钟桶/ts=venue帧戳；bids/asks=五档原文数组）';
 COMMENT ON COLUMN md_books5_snap.snap_minute IS '采集侧分钟桶（覆盖率判据分桶键——date_trunc 分钟对齐）';
-DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM timescaledb_information.hypertables WHERE hypertable_name='md_books5_snap') THEN PERFORM create_hypertable('md_books5_snap', 'ts', if_not_exists => TRUE); END IF; END $$;
+SELECT create_hypertable('md_books5_snap', 'ts', if_not_exists => TRUE);
 CREATE INDEX IF NOT EXISTS md_books5_snap_snap_minute_idx ON md_books5_snap (snap_minute);
 
 CREATE TABLE IF NOT EXISTS md_trades_raw (
@@ -44,7 +44,7 @@ COMMENT ON TABLE md_trades_raw IS
     'OKX trades 事件级原始成交（O-100006 T0 top 流动性集——trade_id=venue 幂等键成分；sz=venue 原文单位，base_sz=基础币折算）';
 COMMENT ON COLUMN md_trades_raw.sz IS 'venue 原文数量（SWAP=张数/SPOT=基础币数——语义按 inst_id 品种族）';
 COMMENT ON COLUMN md_trades_raw.base_sz IS '基础币折算量（SWAP=sz×ctVal 实读/SPOT=sz 同值；NULL=折算缺席如实）';
-DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM timescaledb_information.hypertables WHERE hypertable_name='md_trades_raw') THEN PERFORM create_hypertable('md_trades_raw', 'ts', if_not_exists => TRUE); END IF; END $$;
+SELECT create_hypertable('md_trades_raw', 'ts', if_not_exists => TRUE);
 CREATE INDEX IF NOT EXISTS md_trades_raw_inst_ts_idx ON md_trades_raw (inst_id, ts DESC);
 
 CREATE TABLE IF NOT EXISTS md_trades_1m (
@@ -69,7 +69,7 @@ COMMENT ON TABLE md_trades_1m IS
 COMMENT ON COLUMN md_trades_1m.bucket IS '墙钟分钟桶（采集侧 recv 对齐——venue ts 精度见 md_trades_raw）';
 COMMENT ON COLUMN md_trades_1m.volume IS '基础币成交量（SWAP 已 ctVal 折算）';
 COMMENT ON COLUMN md_trades_1m.quote_vol IS 'USDT 计价成交量=Σ(px×base_sz)';
-DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM timescaledb_information.hypertables WHERE hypertable_name='md_trades_1m') THEN PERFORM create_hypertable('md_trades_1m', 'bucket', if_not_exists => TRUE); END IF; END $$;
+SELECT create_hypertable('md_trades_1m', 'bucket', if_not_exists => TRUE);
 
 -- 压缩三板斧①：48h 后压缩（segmentby=inst_id 同键聚簇+ts/bucket DESC 序）。
 ALTER TABLE md_books5_snap SET (timescaledb.compress, timescaledb.compress_segmentby = 'inst_id', timescaledb.compress_orderby = 'ts DESC');
@@ -80,7 +80,8 @@ DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['md_books5_snap','md_trades_raw','md_trades_1m'] LOOP
     IF NOT EXISTS (SELECT 1 FROM timescaledb_information.jobs
-                   WHERE hypertable_name = t AND proc_name = 'policy_compression') THEN
+                   WHERE hypertable_schema = current_schema()
+                     AND hypertable_name = t AND proc_name = 'policy_compression') THEN
       PERFORM add_compression_policy(t, INTERVAL '48 hours');
     END IF;
   END LOOP;
@@ -96,7 +97,8 @@ BEGIN
     ('md_trades_1m',  interval '90 days')
   ) AS v(t, d) LOOP
     IF NOT EXISTS (SELECT 1 FROM timescaledb_information.jobs
-                   WHERE hypertable_name = r.t AND proc_name = 'policy_retention') THEN
+                   WHERE hypertable_schema = current_schema()
+                     AND hypertable_name = r.t AND proc_name = 'policy_retention') THEN
       PERFORM add_retention_policy(r.t, r.d);
     END IF;
   END LOOP;
