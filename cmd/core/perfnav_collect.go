@@ -81,14 +81,17 @@ func (c coreService) perfnavAssembleReq(ctx context.Context,
 		}
 	}
 
-	// ── 族③ Earn savings 库存腿（earn_bal:<ccy>——amt 单字段
-	// 已含 pendingAmt；epoch recon 腿由 B2 earnscan 供证不在
-	// 此面产——strike 读库存腿/recon 读流腿两面不重叠）──────
+	// ── 族③ Earn savings 腿——面分裂（O-100003 B2+CTO②裁）：
+	// intraday shadow=earn_bal:<ccy> 裸库存腿（amt 单字段已含
+	// pendingAmt；earnings lifetime 不入腿）；official=epoch
+	// recon 面——逐 ccy lending-history+bills 流证据→闭环 recon
+	// →earn_principal/earn_accrual 成对腿（库存腿与 recon 腿
+	// 同组并存=组级闸违例，故 official 面不产 earn_bal 腿）。
 	if c.perfnavReads.earnBal == nil {
 		addMiss("okx:earn", "read_absent:earn_bal")
 	} else if rows, err := c.perfnavReads.earnBal(ctx); err != nil {
 		addMiss("okx:earn", "venue_read_failed:savings_balance:"+err.Error())
-	} else {
+	} else if intraday {
 		er := make([]perfnav.EarnRow, 0, len(rows))
 		for _, r := range rows {
 			er = append(er, perfnav.EarnRow{
@@ -100,6 +103,9 @@ func (c coreService) perfnavAssembleReq(ctx context.Context,
 		for _, b := range bad {
 			addMiss("okx:earn", "leg_parse_failed:"+b)
 		}
+	} else {
+		legs = append(legs, c.perfnavEarnOfficialLegs(ctx, navDate, now,
+			rows, scopeFn, pxFn, addMiss)...)
 	}
 
 	// ── 族④ SWAP/FUTURES 持仓腿（MTM 形——AssetQty=pos 敞口，

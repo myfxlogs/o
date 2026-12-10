@@ -19,18 +19,24 @@ import (
 // ── 拍态（包级——coreService 单例语义同 mdStats 律）─────────────
 
 var perfnavBeat struct {
-	mu            sync.Mutex
-	lastShadowNav string    // 最近成功 shadow 落账的 nav_date
-	lastShadowAt  time.Time // 节流锚
-	officialTried map[string]bool
+	mu              sync.Mutex
+	lastShadowNav   string               // 最近成功 shadow 落账的 nav_date
+	lastShadowAt    time.Time            // 节流锚
+	lastOfficialTry map[string]time.Time // nav_date→上次 official 尝试时点（窗内重试节流锚）
 }
 
 const perfnavShadowInterval = 4 * time.Hour
-const perfnavOfficialWindow = 90 * time.Minute // UTC 00:00 起 90min
+const perfnavOfficialWindow = 90 * time.Minute     // UTC 00:00 起 90min
+const perfnavOfficialRetryEvery = 15 * time.Minute // official 窗内重试节拍
 
 // perfnavStrikeBeat B6 scheduler 拍件——metricBeats 群挂点。
 // 全程 fail-soft：读败/写败=log WARN 不炸 feed 环；写径幂等
 // （同 hash=原样不动）重拍安全。
+//
+// official 窗内重试律（O-100003 B2——earn recon 前向锚 R1 结算
+// 行 ts∈(E+1h,E+2h) 晚于日界，首拍必 unproven→rejected；窗内
+// 每 15min 重试至 official 落账或窗尽，rejected→official 由
+// store 态机放行覆写；窗尽仍 rejected=诚实终态不硬凑）。
 func (c coreService) perfnavStrikeBeat(ctx context.Context) {
 	if c.perfnavReads == nil {
 		return // 读件束缺席=面不启（凭据缺期零误报）
@@ -39,16 +45,27 @@ func (c coreService) perfnavStrikeBeat(ctx context.Context) {
 	navDate := now.Truncate(24 * time.Hour)
 	nd := navDate.Format("2006-01-02")
 
+	// official 终态预查——已 official 日短路（重启后态机内存
+	// 空，DB 行是权威；official→official 重写须 restrike 锚，
+	// 白费 venue 读面且必败）。
+	officialDone := false
+	if row, err := perfnav.GetStrike(ctx, c.pool, navDate); err == nil &&
+		row != nil && row.State == perfnav.StrikeOfficial {
+		officialDone = true
+	}
+
 	perfnavBeat.mu.Lock()
 	inOfficialWindow := now.Sub(navDate) < perfnavOfficialWindow
-	officialDue := inOfficialWindow && !perfnavBeat.officialTried[nd]
-	shadowDue := !officialDue && perfnavShadowDueLocked(nd, now)
+	lastTry := perfnavBeat.lastOfficialTry[nd]
+	officialDue := inOfficialWindow && !officialDone &&
+		(lastTry.IsZero() || now.Sub(lastTry) >= perfnavOfficialRetryEvery)
 	if officialDue {
-		if perfnavBeat.officialTried == nil {
-			perfnavBeat.officialTried = map[string]bool{}
+		if perfnavBeat.lastOfficialTry == nil {
+			perfnavBeat.lastOfficialTry = map[string]time.Time{}
 		}
-		perfnavBeat.officialTried[nd] = true
+		perfnavBeat.lastOfficialTry[nd] = now
 	}
+	shadowDue := !officialDue && perfnavShadowDueLocked(nd, now)
 	perfnavBeat.mu.Unlock()
 
 	if officialDue {

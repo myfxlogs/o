@@ -27,7 +27,7 @@ import (
 func perfnavFlowEvidenceB2(ctx context.Context, pool *pgxpool.Pool,
 	navDate time.Time, asset, evidenceRef string,
 	scan *perfnav.EarnBillScan) {
-	if scan == nil {
+	if scan == nil || pool == nil {
 		return
 	}
 	var sb strings.Builder

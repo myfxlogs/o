@@ -8,7 +8,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
+	"o/internal/ledger/perfnav"
 	"o/internal/trading/okxexec"
 )
 
@@ -17,6 +19,12 @@ type perfnavReads struct {
 	fundingBal func(ctx context.Context) ([]okxAssetBal, error)
 	earnBal    func(ctx context.Context) ([]okxEarnBal, error)
 	dcdAll     func(ctx context.Context) ([]okxexec.DcdOrder, error)
+	// B2 Earn epoch recon 读件对（official 面专用——intraday shadow
+	// 不触）：lendingHist=借出结算史行；assetBills=/asset/bills
+	// 分页本金流扫描源（返回 perfnav.AssetBillRow——balChg 须保
+	// 十进制原串，Raw 重解析防 float64 精度损）。
+	lendingHist func(ctx context.Context, ccy string, afterMs, beforeMs int64, limit int) ([]okxexec.LendingRow, error)
+	assetBills  func(ctx context.Context, afterBillID string) ([]perfnav.AssetBillRow, error)
 }
 
 // okxAssetBal /asset/balances 行（funding 户——bal=总余额原值）。
@@ -71,6 +79,29 @@ func perfnavReadsFor(okcli *okxexec.Client) *perfnavReads {
 		},
 		dcdAll: func(ctx context.Context) ([]okxexec.DcdOrder, error) {
 			return okcli.DcdOrders(ctx) // 60s TTL 单飞缓存在 okxexec 内
+		},
+		lendingHist: func(ctx context.Context, ccy string, afterMs, beforeMs int64, limit int) ([]okxexec.LendingRow, error) {
+			return okcli.LendingHistory(ctx, ccy, afterMs, beforeMs, limit)
+		},
+		assetBills: func(ctx context.Context, afterBillID string) ([]perfnav.AssetBillRow, error) {
+			rows, err := okcli.AssetBills(ctx, afterBillID)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]perfnav.AssetBillRow, 0, len(rows))
+			for _, r := range rows {
+				// balChg 原串重解析——AssetBill.BalChg float64 已
+				// 精度损，Raw json 行内字段才是 venue 原值。
+				var raw struct {
+					BalChg json.RawMessage `json:"balChg"`
+				}
+				_ = json.Unmarshal(r.Raw, &raw)
+				out = append(out, perfnav.AssetBillRow{
+					BillID: r.BillID, Ccy: r.Ccy, TsMs: r.TsMs,
+					Type: r.Type, BalChg: strings.Trim(string(raw.BalChg), `"`),
+				})
+			}
+			return out, nil
 		},
 	}
 }

@@ -57,6 +57,10 @@ type CashRow struct {
 // （source="usd_par" 显式锚非行情猜——报价币本位恒等）。
 var usdPeg = map[string]bool{"USDT": true, "USDC": true, "USD": true, "USDD": true}
 
+// UsdPegAsset USD 锚定币判据导出面——cmd 侧腿计价同源引用
+// （防 usdPeg 双源漂移）。
+func UsdPegAsset(ccy string) bool { return usdPeg[ccy] }
+
 // CollectCashLegs 现金腿装配——每 (venue,account,ccy) 一腿：
 // LegKey="cash:<ccy>" 稳定语义键（无源生键——spec 允许面）；
 // ValuationModel=spot_mark；scope 未登记→ScopeState=pending
