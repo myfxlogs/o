@@ -114,6 +114,78 @@ run_watch
 [ "$(sends T-B1 Dev2)" = "1" ] && ok "building→assignee" || bad "building 归责漂"
 [ "$(sends T-B2 Land)" = "1" ] && ok "reviewing→Land" || bad "reviewing 归责漂"
 
+# ══ O-100004 §16律三 空载-滞留并存拍案 ══
+# 现状盘点:Dev 无任何票(空载,无 Dev 签字史→idle 满龄);Dev2 持 T-B1
+# building 130m=滞留;T-B2 assignee=Land 不入池席滞留集。
+
+echo "== 案⑦ 空载+滞留并存→升CTO =="
+# Dev 签字史清零——mk_wip 残留的 seat='Dev' 转移行(ts≈now)会让 idle≈0
+sqlite3 "$DB" "DELETE FROM transitions WHERE seat='Dev'"
+reset_cd; : > "$SENDLOG"
+run_watch
+[ "$(grep -c '负载失衡升件' "$SENDLOG" 2>/dev/null || echo 0)" = "1" ] \
+  && ok "CTO 收一封负载失衡升件" || bad "升件缺/重: $(grep '负载失衡' "$SENDLOG" 2>/dev/null)"
+grep "负载失衡" "$SENDLOG" | grep -q "^CTO|" && grep "负载失衡" "$SENDLOG" | grep -q "Dev空载" \
+  && ok "升件文案载空载席+滞留集" || bad "升件文案缺面"
+grep "负载失衡" "$SENDLOG" | grep -q "T-B1" && ok "升件载滞留票号" || bad "升件缺票号"
+[ -f "$CD/lb_Dev" ] && ok "episode 档 lb_Dev 立" || bad "episode 档缺"
+
+echo "== 案⑧a 超30m无裁定痕→升COS =="
+_ep=$(( $(date +%s) - 2000 ))
+echo "$_ep|0|0" > "$CD/lb_Dev"
+: > "$SENDLOG"
+run_watch
+grep "负载失衡超时" "$SENDLOG" | grep -q "^COS|" && ok "COS 收超时升级" || bad "COS 未收: $(cat "$SENDLOG")"
+[ "$(cat "$CD/lb_Dev" | cut -d'|' -f2)" = "1" ] && ok "cos_sent=1 落档" || bad "cos_sent 未落"
+
+echo "== 案⑧b cos_sent=1 不重复轰炸 =="
+: > "$SENDLOG"
+run_watch
+[ "$(grep -c '负载失衡' "$SENDLOG" 2>/dev/null)" = "0" ] \
+  && ok "cos 后零重发" || bad "重复轰炸: $(cat "$SENDLOG")"
+
+echo "== 案⑧c wip_auth 裁定痕→ruled 压制 =="
+sqlite3 "$DB" "CREATE TABLE IF NOT EXISTS wip_auth(id INTEGER PRIMARY KEY AUTOINCREMENT,seat TEXT NOT NULL,ticket TEXT,max_parallel INTEGER NOT NULL,expires_at REAL NOT NULL,reason TEXT NOT NULL,granted_by TEXT NOT NULL,created_ts REAL DEFAULT (julianday('now')))"
+sqlite3 "$DB" "INSERT INTO wip_auth(seat,ticket,max_parallel,expires_at,reason,granted_by) VALUES('Dev2','T-B1',2,julianday('now')+1,'test','CTO')"
+_ep=$(( $(date +%s) - 100 ))
+echo "$_ep|0|0" > "$CD/lb_Dev"
+: > "$SENDLOG"
+run_watch
+[ "$(cut -d'|' -f3 "$CD/lb_Dev")" = "1" ] && ok "ruled=1 落档" || bad "ruled 未落: $(cat "$CD/lb_Dev")"
+: > "$SENDLOG"
+run_watch
+[ "$(grep -c '负载失衡' "$SENDLOG" 2>/dev/null)" = "0" ] \
+  && ok "裁定在案零轰炸(含COS窗)" || bad "裁定后仍轰炸: $(cat "$SENDLOG")"
+sqlite3 "$DB" "DELETE FROM wip_auth"
+
+echo "== 案⑧d CTO涉票签字=裁定痕(独立episode) =="
+rm -f "$CD/lb_Dev"; : > "$SENDLOG"
+run_watch   # 新episode首报CTO
+[ "$(grep -c '负载失衡升件' "$SENDLOG")" = "1" ] && ok "新episode重报CTO" || bad "episode 未重报"
+# CTO 签字行(ts>ep)是裁定痕;但它会把票龄刷成≈0使滞留集消解——补一条
+# 更旧的 Dev2 签字行垫高 id 保持「未动」态,隔离测 _ct 判据本身
+sqlite3 "$DB" "INSERT INTO transitions(ticket,state,seat,note,ts) VALUES('T-B1','building','CTO','改派裁定',julianday('now'))"
+sqlite3 "$DB" "INSERT INTO transitions(ticket,state,seat,note,ts) VALUES('T-B1','building','Dev2','仍在',julianday('now','-125 minutes'))"
+run_watch
+[ "$(cut -d'|' -f3 "$CD/lb_Dev" 2>/dev/null)" = "1" ] && ok "CTO签裁定痕→ruled" || bad "CTO签未识别: $(cat "$CD/lb_Dev" 2>/dev/null)"
+
+echo "== 案⑨ 直派超时不误报(accepted/building 外不入滞留集) =="
+sqlite3 "$DB" "DELETE FROM tickets WHERE ticket IN ('T-B1','T-B2')"
+sqlite3 "$DB" "DELETE FROM transitions WHERE ticket IN ('T-B1','T-B2')"
+rm -f "$CD"/lb_*; : > "$SENDLOG"
+mk_ticket T-C1 dispatched Dev2 200   # 直派超时——归面判责非本拍
+run_watch
+grep "负载失衡" "$SENDLOG" | grep -q "^CTO|" && bad "直派超时误报负载失衡" || ok "直派超时零负载失衡误报"
+[ "$(sends T-C1 Dev2)" = "1" ] && ok "直派超时仍归 Dev2 催办(旧径)" || bad "旧径催办丢"
+
+echo "== 案⑩ 空载不足30m不触发 =="
+mk_ticket T-D1 building Dev2 130
+sqlite3 "$DB" "INSERT INTO transitions(ticket,state,seat,note,ts) VALUES('T-D0','closed','Dev','收口',julianday('now','-10 minutes'))"
+rm -f "$CD"/lb_*; : > "$SENDLOG"
+run_watch
+grep "负载失衡" "$SENDLOG" | grep -q "^CTO|" && bad "空载10m误报" || ok "空载10m<30m阈零误报"
+[ ! -f "$CD/lb_Dev" ] && ok "未立 episode 档" || bad "episode 档误立"
+
 echo ""
 echo "PASS=$PASS FAIL=$FAILN"
 [ "$FAILN" = 0 ]

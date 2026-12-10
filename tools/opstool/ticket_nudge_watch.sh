@@ -16,6 +16,12 @@
 #   拒领/冷却事实：transitions 无拒领态（ticket_start 原子领败=他席已领
 #   零写零账）——冷却=本哨 CD 1h/票文件，判责输出审计字段齐
 #   （ticket/state/assignee/free_seats/wip_blocked/reason/target 全行携）。
+# O-100004 编制§16律三 空载-滞留并存拍（实证锚=O-99998 绑席陪葬6h+
+#   Dev空载4.5h无人察觉）：池席空载（无dispatched/accepted/building
+#   绑票）持续≥30m ∧ 他席绑票 accepted>30m∨building>120m 未动
+#   →升CTO裁（改派/入池/并行授权/带解禁时点延期）；30m无台账裁定痕
+#   →升COS。机器只报警不改派——裁决归CTO/COS。episode 键
+#   $CD/lb_<空载席> 态文件=epoch|cos_sent|ruled，条件消解即删档重计。
 set -uo pipefail
 DB="${O_NUDGE_DB:-/opt/o-research/share/tickets.db}"
 SEND="${O_NUDGE_SEND:-/opt/o-research/bin/seat_send.sh}"
@@ -99,4 +105,71 @@ while IFS='|' read -r tk st asn ts; do
   touch "$cdkey"
   audit "$tk" "$st" "$asn" "${free:-$who}" "$wipb" "${reason:-state=$st 超阈}" "$who" "$mins"
   echo "$(date +%H:%M:%S) 催办 $tk→$who ($st ${mins}m)"
+done
+
+# ══ O-100004 空载-滞留并存拍（编制§16律三——独立于上方逐票判责，
+#   本拍判「席间错配」结构事实非单票债）：
+LB_IDLE_MIN=30    # 空载持续阈(分)
+LB_CTO_WIN=1800   # CTO裁决窗(秒)=30min,超时升COS
+_pool_in=$(printf "'%s'," $O_POOL_SEATS); _pool_in="${_pool_in%,}"
+for _is in $O_POOL_SEATS; do
+  LB="$CD/lb_$_is"
+  # ①本席负载=dispatched/accepted/building 绑票任一（编制§16口径三态）
+  _ln=$(sqlite3 "$DB" "SELECT COUNT(*) FROM tickets WHERE assignee='$_is' AND state IN ('dispatched','accepted','building')" 2>/dev/null)
+  if [ "${_ln:-0}" -gt 0 ]; then rm -f "$LB"; continue; fi
+  # ②空载时长=本席最近签字龄（无签字史=视为空载满龄）
+  _lts=$(sqlite3 "$DB" "SELECT MAX((ts-2440587.5)*86400) FROM transitions WHERE seat='$_is'" 2>/dev/null)
+  _idle=9999
+  if [ -n "$_lts" ]; then
+    _idle=$(( (now - ${_lts%.*}) / 60 ))
+    [ "$_idle" -ge "$LB_IDLE_MIN" ] || { rm -f "$LB"; continue; }
+  fi
+  # ③他席滞留集=池席绑票 accepted>30m∨building>120m（dispatched 不算滞留——
+  #   直派超时归上方面判责，本拍不误报）
+  _stuck=$(sqlite3 "$DB" "
+    SELECT group_concat(tag,' ') FROM (
+      SELECT t.ticket||'('||t.state||'/'||t.assignee||'/'||
+        CAST(ROUND((julianday('now')-(
+          SELECT tr.ts FROM transitions tr WHERE tr.ticket=t.ticket ORDER BY tr.id DESC LIMIT 1
+        ))*1440) AS INTEGER)||'m)' AS tag
+      FROM tickets t
+      WHERE t.state IN ('accepted','building')
+        AND t.assignee IN ($_pool_in) AND t.assignee != '$_is'
+        AND (
+          (t.state='accepted' AND (julianday('now')-(SELECT tr.ts FROM transitions tr WHERE tr.ticket=t.ticket ORDER BY tr.id DESC LIMIT 1))*1440 > 30)
+          OR (t.state='building' AND (julianday('now')-(SELECT tr.ts FROM transitions tr WHERE tr.ticket=t.ticket ORDER BY tr.id DESC LIMIT 1))*1440 > 120)
+        )
+    )" 2>/dev/null)
+  [ -n "$_stuck" ] || { rm -f "$LB"; continue; }
+  _stk_in=$(echo "$_stuck" | tr ' ' '\n' | sed 's/(.*//' | sed "s/.*/'&'/" | paste -sd, -)
+  _stk_seats=$(echo "$_stuck" | tr ' ' '\n' | sed 's/.*(\([^)]*\)).*/\1/' | cut -d/ -f2 | sort -u | sed "s/.*/'&'/" | paste -sd, -)
+  if [ -f "$LB" ]; then
+    _b=$(cat "$LB" 2>/dev/null); _ep="${_b%%|*}"; _rest="${_b#*|}"
+    _cos="${_rest%%|*}"; _ru="${_rest##*|}"
+    case "$_ep" in ''|*[!0-9]*) rm -f "$LB"; continue;; esac
+    [ "${_ru:-0}" = "1" ] && continue   # 裁定在案——本episode压制不轰炸
+    # 裁定痕三式(台账内可机判):①涉票CTO签字行(改派/重派/延期note)
+    #   ②wip_auth涉票∨涉席(ticket NULL 席域授权)新行——表可能未建,败=0
+    _jd="(${_ep}/86400.0+2440587.5)"
+    _ct=$(sqlite3 "$DB" "SELECT COUNT(*) FROM transitions WHERE seat='CTO' AND ts > $_jd AND ticket IN ($_stk_in)" 2>/dev/null)
+    _wa=$(sqlite3 "$DB" "SELECT COUNT(*) FROM wip_auth WHERE created_ts > $_jd AND (ticket IN ($_stk_in) OR (ticket IS NULL AND seat IN ('$_is',${_stk_seats})))" 2>/dev/null)
+    if [ "${_ct:-0}" -gt 0 ] || [ "${_wa:-0}" -gt 0 ]; then
+      echo "${_ep}|${_cos:-0}|1" > "$LB"
+      audit "LB-${_is}" coexist "$_is" "-" 0 "idle_stuck_ruled" "-" "$_idle"
+      echo "$(date +%H:%M:%S) 负载失衡裁定在案 $_is→抑制(滞留:$_stuck)"
+      continue
+    fi
+    if [ "${_cos:-0}" != "1" ] && [ $((now - _ep)) -ge "$LB_CTO_WIN" ]; then
+      bash "$SEND" COS "[负载失衡超时]${_is}空载+他席滞留并存超$((LB_CTO_WIN/60))m CTO未裁——${_stuck}；请COS裁决(改派/入池/并行授权/带解禁时点延期)" >/dev/null 2>&1
+      echo "${_ep}|1|0" > "$LB"
+      audit "LB-${_is}" coexist "$_is" "-" 0 "idle_stuck_cos" "COS" "$_idle"
+      echo "$(date +%H:%M:%S) 负载失衡超时→COS $_is(滞留:$_stuck)"
+    fi
+    continue
+  fi
+  # 新episode:立档+升CTO(每episode各一报——条件消解删档后重报不属轰炸)
+  echo "$now|0|0" > "$LB"
+  bash "$SEND" CTO "[负载失衡升件]${_is}空载${_idle}m∧他席滞留在案: ${_stuck}——三选一裁决:①改派/释放入公池 ②wip_auth并行授权(带ttl) ③显式延期(带解禁时点/条件);台账裁定痕=wip_auth新行∨涉票CTO签;${LB_CTO_WIN}s无痕→升COS" >/dev/null 2>&1
+  audit "LB-${_is}" coexist "$_is" "-" 0 "idle_stuck_cto" "CTO" "$_idle"
+  echo "$(date +%H:%M:%S) 负载失衡升件→CTO $_is(空载${_idle}m 滞留:$_stuck)"
 done
