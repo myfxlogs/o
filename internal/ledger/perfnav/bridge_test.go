@@ -52,6 +52,7 @@ func TestResidualBridgeEpochReplay(t *testing.T) {
 
 	accrual := leg("okx", "savings", "DOGE", "1.5", "0", "0.04857", ScopeActive)
 	accrual.SourceType = SrcEarnAccrual
+	accrual.EarnRecon = &EarnEpochRecon{EpochAccruedQty: RatMust("1.5")} // A1 绑定
 	accrual.SourceTS = preEpoch
 	accrual.PreEpochExists = boolp(false) // 应计自 epoch 后开始累计
 	accrual.Confidence = ConfMedium

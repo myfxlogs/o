@@ -1,6 +1,7 @@
 package perfnav
 
 import (
+	"encoding/json"
 	"math/big"
 	"strings"
 	"testing"
@@ -146,14 +147,19 @@ func TestEarnReconEpochBoundary(t *testing.T) {
 		lhRow("USDT", "2026-12-09T23:45:00+00:00", "100.5", "0.5", "0.02"),   // epoch 前锚点行（head 闸：→01:00=75min≤90）
 		lhRow("USDT", "2026-12-10T01:00:00+00:00", "100.51", "0.01", "0.02"), // 首个 post-epoch 行
 	}
+	// FIX §10：唯一 post 行踩 01:00 整点=epoch+1h 边界——R0/R1
+	// 两窗皆不含（读数早于 R1 结算形态）→unproven
+	// forward_anchor_absent；行证据面仍在。
 	recon, err := ReconstructEarnEpochPrincipal(
 		RatMust("100.51"), mustTime("2026-12-10T02:00:00Z"), rows, reconEpoch, "USDT", "t", zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
-	if recon.EpochPrincipalQty.Cmp(RatMust("100.50")) != 0 {
-		t.Fatalf("principal=%s want 100.50（纯本金=inventory−首行earnings）",
-			RatDecimal(recon.EpochPrincipalQty, 8))
+	if recon.PrincipalQtyProven || recon.EpochPrincipalQty != nil {
+		t.Fatal("无前向锚应 unproven——EpochPrincipalQty 禁精确值")
+	}
+	if !strings.Contains(recon.PrincipalUnprovenRsn, "forward_anchor_absent") {
+		t.Fatalf("unproven 原因=%q want forward_anchor_absent", recon.PrincipalUnprovenRsn)
 	}
 	if recon.RowsSubtracted != 1 ||
 		recon.PostEpochInterestQty.Cmp(RatMust("0.01")) != 0 {
@@ -161,9 +167,6 @@ func TestEarnReconEpochBoundary(t *testing.T) {
 	}
 	if recon.PostFirstInterestQty.Sign() != 0 {
 		t.Fatal("单 post-epoch 行 post-first 应=0")
-	}
-	if recon.EpochAccruedQty.Cmp(RatMust("0.01")) != 0 {
-		t.Fatalf("accrued=%v want 0.01", recon.EpochAccruedQty)
 	}
 }
 
@@ -282,6 +285,7 @@ func TestEarnReconAssemblyNoDoubleCount(t *testing.T) {
 	accrued := leg("okx", "earn", "DOGE",
 		RatDecimal(recon.EpochAccruedQty, 18), "0", "0.04936", ScopeActive)
 	accrued.SourceType = SrcEarnAccrual
+	accrued.EarnRecon = recon // A1：应计腿计费 qty 绑 proven accrued
 	accrued.LegKey = "earn_accrual:doge"
 
 	a, err := Assemble(req("295.40613716", []InputLeg{principal, accrued}))
@@ -308,47 +312,41 @@ func TestEarnReconAssemblyNoDoubleCount(t *testing.T) {
 // 未核/未建模禁输出精确 EpochPrincipalQty；建模流按带方向
 // 净额扣减；零流核验须带证据锚。
 func TestEarnReconFlowGate(t *testing.T) {
-	// 案a：未核未建模→unproven，principal=nil 不出精确值
+	// 案a：空流声明——声明面缺席但 R1 闭环独立裁决（FIX §3.2：
+	// proven 只能由对拍产生；DOGE 真行闭环 ties→proven）
 	recon, err := ReconstructEarnEpochPrincipal(
 		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch, "DOGE", "t",
 		EarnFlowCheck{})
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
-	if recon.PrincipalQtyProven || recon.EpochPrincipalQty != nil {
-		t.Fatal("未核流应 unproven——EpochPrincipalQty 禁精确值")
+	if !recon.PrincipalQtyProven || recon.EpochPrincipalQty == nil ||
+		recon.EpochPrincipalQty.Cmp(RatMust("295.40612570")) != 0 {
+		t.Fatalf("空声明+闭环 ties 应 proven: %+v", recon)
 	}
-	if recon.PrincipalUnprovenRsn == "" {
-		t.Fatal("unproven 原因应显式")
-	}
-	// accrued/postFirst 行证据面仍在（行事实不受流量闸影响）
 	if recon.EpochAccruedQty == nil || recon.RowsSubtracted != 7 {
-		t.Fatal("流量闸不应吞行证据面")
+		t.Fatal("闭环不应吞行证据面")
 	}
 
 	// 案b：零流 verified 但无证据锚→仍 unproven（fail-closed）
-	recon2, err := ReconstructEarnEpochPrincipal(
+	if _, err := ReconstructEarnEpochPrincipal(
 		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch, "DOGE", "t",
-		EarnFlowCheck{ZeroFlowVerified: true})
-	if err != nil {
-		t.Fatalf("Reconstruct2: %v", err)
-	}
-	if recon2.PrincipalQtyProven {
-		t.Fatal("零流无证据锚应 unproven")
+		EarnFlowCheck{ZeroFlowVerified: true}); err == nil {
+		t.Fatal("零流核验缺 FlowEvidenceRef 应拒——集合级扫描证据必填")
 	}
 
 	// 案c：逐流明细建模本金流（CTO 五轮硬回归——USDT 申购
 	// 实证锚：118.90425409=两笔同向申购 bill 链，bill ts≠
 	// lending-history 结算行 ts；净额仅派生+交叉校验）
 	recon3, err := ReconstructEarnEpochPrincipal(
-		RatMust("7301.1803054741155594"), reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
+		RatMust("7301.2087142"), reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
 		usdtSubFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct3: %v", err)
 	}
 	// principal=inventory−Σ全部post行earnings−派生净流入
 	want := new(big.Rat).Sub(
-		new(big.Rat).Sub(RatMust("7301.1803054741155594"), RatMust("0.09888746")),
+		new(big.Rat).Sub(RatMust("7301.2087142"), RatMust("0.09888746")),
 		RatMust("118.90425409"))
 	if !recon3.PrincipalQtyProven || recon3.EpochPrincipalQty.Cmp(want) != 0 {
 		t.Fatalf("逐流建模 principal=%v want %s",
@@ -366,8 +364,7 @@ func TestEarnReconFlowGate(t *testing.T) {
 		EarnFlowCheck{ZeroFlowVerified: true, FlowEvidenceRef: "x",
 			Flows: []EarnPrincipalFlow{{
 				Asset: "DOGE", TS: mustTime("2026-12-10T02:00:00Z"),
-				Direction: EarnFlowIn, Qty: RatMust("5"),
-				EvidenceRef: "bill#x",
+				Direction: EarnFlowIn, Qty: RatMust("5"), FlowKey: "bill-x",
 			}}}); err == nil {
 		t.Fatal("flow 矛盾声明应拒")
 	}
@@ -402,18 +399,19 @@ func usdtSubFlow() EarnFlowCheck {
 		Flows: []EarnPrincipalFlow{
 			{
 				Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
-				Direction:   EarnFlowIn,
-				Qty:         RatMust("52.67683134"),
-				EvidenceRef: "fin_venue_bill#ab-105943121050/1186",
+				Direction: EarnFlowIn,
+				Qty:       RatMust("52.67683134"),
+				FlowKey:   "ab-105943121186", // type75 申购腿 bill_id（FIX §3.5 经济键）
 			},
 			{
 				Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
-				Direction:   EarnFlowIn,
-				Qty:         RatMust("66.22742275"),
-				EvidenceRef: "fin_venue_bill#ab-105943122565/2699",
+				Direction: EarnFlowIn,
+				Qty:       RatMust("66.22742275"),
+				FlowKey:   "ab-105943122699",
 			},
 		},
 		NetPrincipalFlow: RatMust("118.90425409"), // 交叉校验=Σ派生
+		FlowEvidenceRef:  "fin_venue_bill type75 window=02:00-03:00Z pages=1",
 	}
 }
 
@@ -447,48 +445,55 @@ func TestEarnReconFlowDetailGate(t *testing.T) {
 		"direction_bad":   func(f *EarnPrincipalFlow) { f.Direction = "sideways" },
 		"qty_zero":        func(f *EarnPrincipalFlow) { f.Qty = RatMust("0") },
 		"qty_nil":         func(f *EarnPrincipalFlow) { f.Qty = nil },
-		"evidence_absent": func(f *EarnPrincipalFlow) { f.EvidenceRef = " " },
+		"flow_key_absent": func(f *EarnPrincipalFlow) { f.FlowKey = " " },
 	} {
 		f := base
 		mut(&f)
 		if _, err := ReconstructEarnEpochPrincipal(
 			RatMust("100"), reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
-			EarnFlowCheck{Flows: []EarnPrincipalFlow{f}}); err == nil {
+			EarnFlowCheck{Flows: []EarnPrincipalFlow{f}, FlowEvidenceRef: "t"}); err == nil {
 			t.Fatalf("%s 应拒——逐流证据面缺一不可", name)
 		}
 	}
 	// 案d：出金方向建模——in 50/out 30→派生净额=+20 从 inventory 扣
 	// （申购正/赎回负统一按带方向净额扣除）
+	// FIX §10/§4.4：USDT 真行底必须照报两笔真申购（行内带
+	// 118.90425409 跳变）再叠加合成流——inv=7321.2087142、
+	// 派生净额=118.90425409+20=138.90425409、本金仍 7182.20557265
 	dirFlow := EarnFlowCheck{Flows: []EarnPrincipalFlow{
 		{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
-			Direction: EarnFlowIn, Qty: RatMust("50"), EvidenceRef: "bill#in"},
+			Direction: EarnFlowIn, Qty: RatMust("52.67683134"), FlowKey: "ab-105943121186"},
+		{Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
+			Direction: EarnFlowIn, Qty: RatMust("66.22742275"), FlowKey: "ab-105943122699"},
+		{Asset: "USDT", TS: mustTime("2026-12-10T02:30:00Z"),
+			Direction: EarnFlowIn, Qty: RatMust("50"), FlowKey: "bill-in-1"},
 		{Asset: "USDT", TS: mustTime("2026-12-10T03:00:00Z"),
-			Direction: EarnFlowOut, Qty: RatMust("30"), EvidenceRef: "bill#out"},
-	}}
+			Direction: EarnFlowOut, Qty: RatMust("30"), FlowKey: "bill-out-1"},
+	}, FlowEvidenceRef: "synthetic-dir+real-sub"}
 	reconD, err := ReconstructEarnEpochPrincipal(
-		RatMust("7301.1803054741155594"), reconCutoff, usdtRows(), reconEpoch,
+		RatMust("7321.2087142"), reconCutoff, usdtRows(), reconEpoch,
 		"USDT", "t", dirFlow)
 	if err != nil {
 		t.Fatalf("出入金混合案应过: %v", err)
 	}
 	if reconD.NetPrincipalFlowQty == nil ||
-		reconD.NetPrincipalFlowQty.Cmp(RatMust("20")) != 0 {
-		t.Fatalf("派生净额=%v want 20（Σin−Σout）", reconD.NetPrincipalFlowQty)
+		reconD.NetPrincipalFlowQty.Cmp(RatMust("138.90425409")) != 0 {
+		t.Fatalf("派生净额=%v want 138.90425409（Σin−Σout）", reconD.NetPrincipalFlowQty)
 	}
 	// principal=inventory−0.09888746−20
 	wantD := new(big.Rat).Sub(
-		new(big.Rat).Sub(RatMust("7301.1803054741155594"), RatMust("0.09888746")),
-		RatMust("20"))
+		new(big.Rat).Sub(RatMust("7321.2087142"), RatMust("0.09888746")),
+		RatMust("138.90425409"))
 	if !reconD.PrincipalQtyProven || reconD.EpochPrincipalQty.Cmp(wantD) != 0 {
 		t.Fatalf("混合流 principal=%v want %s",
 			reconD.EpochPrincipalQty, RatDecimal(wantD, 8))
 	}
 	// PrincipalFlows 留痕=canonical 排序（CTO 六轮③——入参序
 	// 不影响序列化；本案 in 流 ts 较早应排前）
-	if len(reconD.PrincipalFlows) != 2 ||
-		reconD.PrincipalFlows[0].Direction != EarnFlowIn ||
-		reconD.PrincipalFlows[1].Direction != EarnFlowOut {
-		t.Fatalf("PrincipalFlows 未 canonical 排序: %+v", reconD.PrincipalFlows)
+	if len(reconD.PrincipalFlows) != 4 ||
+		!reconD.PrincipalFlows[0].TS.Before(reconD.PrincipalFlows[3].TS) ||
+		reconD.PrincipalFlows[3].Direction != EarnFlowOut {
+		t.Fatalf("PrincipalFlows 未 canonical 升序: %+v", reconD.PrincipalFlows)
 	}
 }
 
@@ -497,12 +502,12 @@ func TestEarnReconFlowDetailGate(t *testing.T) {
 // 排序三闸（实证错数：epoch 前申购误扣 7301.08→7291.08、
 // cutoff 后赎回误加回→7311.08、重复流双扣 52.67→105.35）。
 func TestEarnReconFlowWindowGate(t *testing.T) {
-	inv := RatMust("7301.1803054741155594")
+	inv := RatMust("7301.2087142")
 	// 案a：epoch 前申购流（ts=epoch 前）→窗外 fail-closed 拒
 	// ——旧行为把它从 inventory 扣=本金系统性低估 10
-	preFlow := EarnFlowCheck{Flows: []EarnPrincipalFlow{{
+	preFlow := EarnFlowCheck{FlowEvidenceRef: "t", Flows: []EarnPrincipalFlow{{
 		Asset: "USDT", TS: mustTime("2026-12-09T23:30:00Z"),
-		Direction: EarnFlowIn, Qty: RatMust("10"), EvidenceRef: "bill#pre",
+		Direction: EarnFlowIn, Qty: RatMust("10"), FlowKey: "bill-pre",
 	}}}
 	if _, err := ReconstructEarnEpochPrincipal(
 		inv, reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
@@ -511,9 +516,9 @@ func TestEarnReconFlowWindowGate(t *testing.T) {
 	}
 	// 案b：cutoff 后赎回流（ts>inventoryCutoff）→窗外拒——旧行
 	// 为为它加回 10（out 负向净额反向抬升本金）
-	postFlow := EarnFlowCheck{Flows: []EarnPrincipalFlow{{
+	postFlow := EarnFlowCheck{FlowEvidenceRef: "t", Flows: []EarnPrincipalFlow{{
 		Asset: "USDT", TS: mustTime("2026-12-10T07:00:00Z"),
-		Direction: EarnFlowOut, Qty: RatMust("10"), EvidenceRef: "bill#post",
+		Direction: EarnFlowOut, Qty: RatMust("10"), FlowKey: "bill-post",
 	}}}
 	if _, err := ReconstructEarnEpochPrincipal(
 		inv, reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
@@ -524,28 +529,28 @@ func TestEarnReconFlowWindowGate(t *testing.T) {
 	// 计两次=net 105.35）→fail-closed 拒
 	dupRef := EarnFlowCheck{Flows: []EarnPrincipalFlow{
 		{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
-			Direction: EarnFlowIn, Qty: RatMust("52.67683134"),
-			EvidenceRef: "fin_venue_bill#ab-dup"},
+			Direction: EarnFlowIn, Qty: RatMust("52.67683134"), FlowKey: "ab-dup"},
 		{Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
-			Direction: EarnFlowIn, Qty: RatMust("52.67683134"),
-			EvidenceRef: "fin_venue_bill#ab-dup"},
-	}}
+			Direction: EarnFlowIn, Qty: RatMust("52.67683134"), FlowKey: "ab-dup"},
+	}, FlowEvidenceRef: "t"}
 	if _, err := ReconstructEarnEpochPrincipal(
 		inv, reconCutoff, usdtRows(), reconEpoch, "USDT", "t",
 		dupRef); err == nil {
-		t.Fatal("evidence_ref 重复应拒——分页双扣险")
+		t.Fatal("flow_key 重复应拒——同经济流双扣险")
 	}
 	// 案d：边界正锚——flow.ts=epochTS+1s 与 =cutoff 均在窗内
 	// （(epoch,cutoff] 左开右闭）；canonical 排序：入参倒序
 	// →PrincipalFlows 升序同构
 	boundary := EarnFlowCheck{Flows: []EarnPrincipalFlow{
 		{Asset: "USDT", TS: reconCutoff,
-			Direction: EarnFlowIn, Qty: RatMust("1"), EvidenceRef: "bill#edge-hi"},
+			Direction: EarnFlowIn, Qty: RatMust("1"), FlowKey: "bill-edge-hi"},
 		{Asset: "USDT", TS: reconEpoch.Add(time.Second),
-			Direction: EarnFlowOut, Qty: RatMust("2"), EvidenceRef: "bill#edge-lo"},
-	}}
+			Direction: EarnFlowOut, Qty: RatMust("2"), FlowKey: "bill-edge-lo"},
+	}, FlowEvidenceRef: "synthetic-boundary"}
+	// §4.4 夹具律：net=−1→inv'=7182.20557265+0.09888746−1
+	invB := RatMust("7181.30446011")
 	reconB, err := ReconstructEarnEpochPrincipal(
-		inv, reconCutoff, usdtRows(), reconEpoch, "USDT", "t", boundary)
+		invB, reconCutoff, usdtRows(), reconEpoch, "USDT", "t", boundary)
 	if err != nil {
 		t.Fatalf("窗边界正锚应过: %v", err)
 	}
@@ -562,7 +567,7 @@ func TestEarnReconFlowWindowGate(t *testing.T) {
 	// 案e：同集换序→PrincipalFlows 序列化同构（hash 稳定锚）
 	rev := EarnFlowCheck{Flows: []EarnPrincipalFlow{
 		usdtSubFlow().Flows[1], usdtSubFlow().Flows[0],
-	}}
+	}, FlowEvidenceRef: "fin_venue_bill type75 window=02:00-03:00Z pages=1"}
 	rev.NetPrincipalFlow = RatMust("118.90425409")
 	reconR, err := ReconstructEarnEpochPrincipal(
 		inv, reconCutoff, usdtRows(), reconEpoch, "USDT", "t", rev)
@@ -575,8 +580,8 @@ func TestEarnReconFlowWindowGate(t *testing.T) {
 		t.Fatalf("正序案应过: %v", err)
 	}
 	if len(reconR.PrincipalFlows) != 2 || len(reconF.PrincipalFlows) != 2 ||
-		reconR.PrincipalFlows[0].EvidenceRef != reconF.PrincipalFlows[0].EvidenceRef ||
-		reconR.PrincipalFlows[1].EvidenceRef != reconF.PrincipalFlows[1].EvidenceRef {
+		reconR.PrincipalFlows[0].FlowKey != reconF.PrincipalFlows[0].FlowKey ||
+		reconR.PrincipalFlows[1].FlowKey != reconF.PrincipalFlows[1].FlowKey {
 		t.Fatal("换序后 PrincipalFlows 序不同——hash 稳定性破")
 	}
 }
@@ -585,9 +590,12 @@ func TestEarnReconFlowWindowGate(t *testing.T) {
 // strike 遇 unproven EarnRecon 腿=rejected_incomplete（按腿
 // 必需性 fail-closed）；intraday shadow 豁免。
 func TestEarnReconUnprovenAssemblyGate(t *testing.T) {
+	// 闭环时代 unproven 制造=对拍断裂：inventory +0.001 使
+	// P_back−R1.Amt 超 tol→closure_break（FIX §3.2——声明只是
+	// 输入，proven 由闭环裁决）。
 	recon, err := ReconstructEarnEpochPrincipal(
-		RatMust("295.40620018"), reconCutoff, dogeRows(), reconEpoch, "DOGE", "t",
-		EarnFlowCheck{}) // 未核流——unproven
+		RatMust("295.40720018"), reconCutoff, dogeRows(), reconEpoch, "DOGE", "t",
+		zeroFlow())
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
@@ -859,5 +867,166 @@ func TestEarnReconRowIdentityGate(t *testing.T) {
 	}
 	if !recon.PrincipalQtyProven {
 		t.Fatal("归一 asset 下真行锚应 proven")
+	}
+}
+
+// TestEarnReconClosureProbeMatrix FIX §4.3/P0–P10 全量回归——
+// COS 六轮探针案转正为仓内回归：proven 只能由 R1 前向锚闭环
+// 对拍产生（|P_back−R1.Amt|≤tol），声明面（ZeroFlowVerified/
+// Flows）只是待验输入——P1–P10 缺陷输入全须 unproven/error，
+// EpochPrincipalQty=nil 禁精确值。
+func TestEarnReconClosureProbeMatrix(t *testing.T) {
+	inv := "7301.2087142" // okx_inventory_20261210T0635Z savings USDT amt
+	type probe struct {
+		name   string
+		inv    string
+		rows   []LendingHistoryRow
+		cutoff time.Time
+		flow   EarnFlowCheck
+		wantOK bool   // true=应 proven
+		wantRS string // unproven 时原因子串（""=不校验）
+		wantEr bool   // true=应 error（行级拒）
+	}
+	dropLast := func() []LendingHistoryRow {
+		r := usdtRows()
+		return r[1:] // usdtRows[0]=06:05:29 尾行（降序原序——去掉它）
+	}
+	negEarnRows := func() []LendingHistoryRow {
+		r := usdtRows()
+		for i := range r {
+			if r[i].TS.Equal(mustTime("2026-12-10T03:07:30Z")) {
+				r[i].Earnings = RatMust("-5")
+			}
+		}
+		return r
+	}
+	oneFlow := EarnFlowCheck{Flows: usdtSubFlow().Flows[:1],
+		FlowEvidenceRef: "fin_venue_bill type75 partial"}
+	revFlow := EarnFlowCheck{
+		Flows: []EarnPrincipalFlow{
+			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
+				Direction: EarnFlowOut, Qty: RatMust("52.67683134"),
+				FlowKey: "ab-105943121186"},
+			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
+				Direction: EarnFlowOut, Qty: RatMust("66.22742275"),
+				FlowKey: "ab-105943122699"},
+		}, FlowEvidenceRef: "fin_venue_bill type75 reversed"}
+	wrongAmt := EarnFlowCheck{
+		Flows: []EarnPrincipalFlow{
+			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
+				Direction: EarnFlowIn, Qty: RatMust("52.67683134"),
+				FlowKey: "ab-105943121186"},
+			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
+				Direction: EarnFlowIn, Qty: RatMust("62.22742275"),
+				FlowKey: "ab-105943122699"},
+		}, FlowEvidenceRef: "fin_venue_bill type75 wrong-amt"}
+	// P4 type130/131 划转腿与 type75/76 申购腿同经济流双报——
+	// FlowKey 各异（划转腿 venue 键）→净额双计→闭环断
+	doubleLeg := EarnFlowCheck{
+		Flows: []EarnPrincipalFlow{
+			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
+				Direction: EarnFlowIn, Qty: RatMust("52.67683134"),
+				FlowKey: "ab-105943121186"},
+			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
+				Direction: EarnFlowIn, Qty: RatMust("52.67683134"),
+				FlowKey: "type130-transfer-105943121050"},
+			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
+				Direction: EarnFlowIn, Qty: RatMust("66.22742275"),
+				FlowKey: "ab-105943122699"},
+			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:08Z"),
+				Direction: EarnFlowIn, Qty: RatMust("66.22742275"),
+				FlowKey: "type131-transfer-105943122565"},
+		}, FlowEvidenceRef: "fin_venue_bill double-leg"}
+	// P5 同一 bill 两种 ref 写法→canonical FlowKey 相同→去重显式拒
+	dupKey := EarnFlowCheck{
+		Flows: []EarnPrincipalFlow{
+			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
+				Direction: EarnFlowIn, Qty: RatMust("52.67683134"),
+				FlowKey: "ab-105943121186"},
+			{Asset: "USDT", TS: mustTime("2026-12-10T02:18:05Z"),
+				Direction: EarnFlowIn, Qty: RatMust("52.67683134"),
+				FlowKey: "ab-105943121186"}, // 同经济键重报
+		}, FlowEvidenceRef: "fin_venue_bill dup-key"}
+	probes := []probe{
+		{"P0 真值(真inventory+两笔真流)", inv, usdtRows(), reconCutoff, usdtSubFlow(), true, "", false},
+		{"P1 错锚 inventory=06:05行amt", "7301.1803054741155594", usdtRows(), reconCutoff, usdtSubFlow(), false, "closure_break", false},
+		{"P2 零流谎报(行内有118.9跳变)", inv, usdtRows(), reconCutoff, zeroFlow(), false, "closure_break", false},
+		{"P3 漏一笔流", inv, usdtRows(), reconCutoff, oneFlow, false, "closure_break", false},
+		{"P4 type130/131 双腿同经济流", inv, usdtRows(), reconCutoff, doubleLeg, false, "closure_break", false},
+		{"P5 同 bill 重复 FlowKey", inv, usdtRows(), reconCutoff, dupKey, false, "", true},
+		{"P6 方向填反(申购报out)", inv, usdtRows(), reconCutoff, revFlow, false, "closure_break", false},
+		{"P7 数额错位", inv, usdtRows(), reconCutoff, wrongAmt, false, "closure_break", false},
+		{"P8 尾行缺失(earnings漏扣)", inv, dropLast(), reconCutoff, usdtSubFlow(), false, "closure_break", false},
+		{"P9 inventory/cutoff 错配读数", "7301.22281234", usdtRows(), reconCutoff, usdtSubFlow(), false, "closure_break", false},
+		{"P10 行earnings为负", inv, negEarnRows(), reconCutoff, usdtSubFlow(), false, "", true},
+	}
+	for _, p := range probes {
+		recon, err := ReconstructEarnEpochPrincipal(
+			RatMust(p.inv), p.cutoff, p.rows, reconEpoch, "USDT", "matrix", p.flow)
+		if p.wantEr {
+			if err == nil {
+				t.Fatalf("%s: 应 error 拒（行级/声明级缺陷）", p.name)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: Reconstruct err=%v", p.name, err)
+		}
+		if p.wantOK {
+			if !recon.PrincipalQtyProven || recon.EpochPrincipalQty == nil {
+				t.Fatalf("%s: 应 proven 得 unproven rsn=%s", p.name, recon.PrincipalUnprovenRsn)
+			}
+			if recon.EpochPrincipalQty.Cmp(RatMust("7182.20557265")) != 0 {
+				t.Fatalf("%s: principal=%s want 7182.20557265",
+					p.name, RatDecimal(recon.EpochPrincipalQty, 12))
+			}
+			if recon.ForwardAnchorTS.IsZero() || recon.ForwardAnchorAmt == nil ||
+				recon.ClosureDiff == nil || recon.ClosureTol == nil {
+				t.Fatalf("%s: 闭环留痕字段缺席 %+v", p.name, recon)
+			}
+			continue
+		}
+		if recon.PrincipalQtyProven || recon.EpochPrincipalQty != nil {
+			t.Fatalf("%s: 缺陷输入 proven=true qty=%v——闭环失守",
+				p.name, recon.EpochPrincipalQty)
+		}
+		if p.wantRS != "" && !strings.Contains(recon.PrincipalUnprovenRsn, p.wantRS) {
+			t.Fatalf("%s: rsn=%q want 含 %q", p.name, recon.PrincipalUnprovenRsn, p.wantRS)
+		}
+	}
+}
+
+// TestEarnReconJSONTimezoneCanonical FIX §6 回归——同一瞬时
+// UTC 与 +08:00 输入→earn_recon JSON 同字节（snapshot_hash 不
+// 得随时区漂移）。
+func TestEarnReconJSONTimezoneCanonical(t *testing.T) {
+	cst := time.FixedZone("CST", 8*3600)
+	shift := func(rows []LendingHistoryRow) []LendingHistoryRow {
+		out := make([]LendingHistoryRow, len(rows))
+		copy(out, rows)
+		for i := range out {
+			out[i].TS = out[i].TS.In(cst)
+		}
+		return out
+	}
+	reconUTC, err := ReconstructEarnEpochPrincipal(
+		RatMust("7301.2087142"), reconCutoff, usdtRows(), reconEpoch,
+		"USDT", "tz", usdtSubFlow())
+	if err != nil {
+		t.Fatalf("Reconstruct UTC: %v", err)
+	}
+	reconCST, err := ReconstructEarnEpochPrincipal(
+		RatMust("7301.2087142"), reconCutoff.In(cst), shift(usdtRows()),
+		reconEpoch.In(cst), "USDT", "tz", usdtSubFlow())
+	if err != nil {
+		t.Fatalf("Reconstruct CST: %v", err)
+	}
+	b1, err1 := json.Marshal(reconUTC)
+	b2, err2 := json.Marshal(reconCST)
+	if err1 != nil || err2 != nil {
+		t.Fatalf("marshal: %v / %v", err1, err2)
+	}
+	if string(b1) != string(b2) {
+		t.Fatalf("earn_recon JSON 时区漂移:\nUTC=%s\nCST=%s", b1, b2)
 	}
 }

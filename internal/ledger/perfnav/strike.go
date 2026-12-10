@@ -124,25 +124,10 @@ func Assemble(req StrikeRequest) (*StrikeAssembly, error) {
 	// PrincipalQtyProven=false=禁输出精确 EpochPrincipalQty——
 	// 按腿必需性 fail-closed→rejected_incomplete；intraday
 	// shadow 探索面豁免（shadow 本就不得转正）。
-	if !req.Intraday {
-		for _, cl := range a.Counted {
-			l := cl.Leg
-			if !cl.Counted || !cl.InScope || l.EarnRecon == nil {
-				continue
-			}
-			if !l.EarnRecon.PrincipalQtyProven {
-				rs := l.EarnRecon.PrincipalUnprovenRsn
-				if rs == "" {
-					rs = "unproven"
-				}
-				a.MissingLegs = append(a.MissingLegs, MissingLeg{
-					Venue: l.Venue, AccountID: l.AccountID, Asset: l.Asset,
-					ScopeState: l.ScopeState,
-					Reason:     "earn_principal_flow_unproven:" + rs,
-				})
-			}
-		}
-	}
+	// ── 完备性闸⑦+ADDENDUM A1：Earn recon 闸+official 计费
+	// qty 绑定 proven recon（earn_gate.go——strike.go 过行闸
+	// 棘轮拆出）。intraday shadow 豁免。
+	earnReconGates(a, req.Intraday)
 	rejected := len(a.MissingLegs) > 0
 	// 输入快照哈希无条件落（含 rejected——replay 幂等判据须覆盖
 	// 全输入面：腿+幻影+应计+baseline+枚举基+intraday+strike 级

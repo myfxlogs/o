@@ -53,12 +53,36 @@ CREATE TABLE IF NOT EXISTS fin_perf_nav_baseline (
 	nav_per_unit         numeric(38,18) NOT NULL,
 	restates_baseline_id text NOT NULL DEFAULT '',
 	evidence             text NOT NULL DEFAULT '',
-	created_at           timestamptz NOT NULL DEFAULT now()
+	created_at           timestamptz NOT NULL DEFAULT now(),
+	-- A2（CTO ADDENDUM 裁定）库层闸：restatement 链必带回指
+	-- （kind=restatement⇒restates_baseline_id 非空——重述无链
+	-- =孤儿不可追）；official 必带 evidence（正式基准无证据
+	-- 锚=不得落 official 态）。
+	CONSTRAINT fin_perf_nav_baseline_chain_chk CHECK (
+		kind <> 'restatement' OR btrim(restates_baseline_id) <> ''),
+	CONSTRAINT fin_perf_nav_baseline_official_evidence_chk CHECK (
+		status <> 'official' OR btrim(evidence) <> '')
 );
 COMMENT ON TABLE fin_perf_nav_baseline IS
 	'O-99995 epoch/restatement 基准本金 append-only 面（CTO 裁定——capital_base=基准本金语义合法，区别于当期 owner_total_assets current 语义；baseline 与 post-epoch flow 分模型：发行/赎回只进 fin_perf_nav_flow 真流，baseline 行只在 epoch 确立或 restatement 重述时插入新行；shadow→official 禁 UPDATE 翻态=插新 official 行，当前 official=最新 official 行）';
 CREATE INDEX IF NOT EXISTS fin_perf_nav_baseline_status_i
 	ON fin_perf_nav_baseline (status, created_at DESC);
+
+-- A2 append-only 触发器（CTO ADDENDUM 裁定——baseline/flow 库层
+-- fail-closed：UPDATE/DELETE 一律拒；状态推进/重述=插新行，
+-- 历史行永久留痕不可改写不可删）。
+CREATE OR REPLACE FUNCTION fin_perf_nav_append_only_guard() RETURNS trigger AS $$
+BEGIN
+	RAISE EXCEPTION 'perf_nav %: append-only——% 禁 (key=%)',
+		TG_TABLE_NAME, TG_OP,
+		COALESCE(to_jsonb(OLD)->>'baseline_id', to_jsonb(OLD)->>'dedupe_key',
+			to_jsonb(NEW)->>'baseline_id', to_jsonb(NEW)->>'dedupe_key', '?');
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS fin_perf_nav_baseline_append_only_trg ON fin_perf_nav_baseline;
+CREATE TRIGGER fin_perf_nav_baseline_append_only_trg
+	BEFORE UPDATE OR DELETE ON fin_perf_nav_baseline
+	FOR EACH ROW EXECUTE FUNCTION fin_perf_nav_append_only_guard();
 
 CREATE TABLE IF NOT EXISTS fin_perf_nav_strike (
 	nav_date                 date PRIMARY KEY,
@@ -119,6 +143,24 @@ DROP TRIGGER IF EXISTS fin_perf_nav_strike_guard_trg ON fin_perf_nav_strike;
 CREATE TRIGGER fin_perf_nav_strike_guard_trg
 	BEFORE UPDATE ON fin_perf_nav_strike
 	FOR EACH ROW EXECUTE FUNCTION fin_perf_nav_strike_guard();
+
+-- A2 strike DELETE 闸（CTO ADDENDUM 裁定——official strike 行
+-- 禁删：official=已确认资本真值，删除=事实抹除；纠错径=
+-- official→official 重述（restrike_evidence）非 DELETE。
+-- shadow/rejected 行可删（未确认态清理合法）。
+CREATE OR REPLACE FUNCTION fin_perf_nav_strike_no_delete() RETURNS trigger AS $$
+BEGIN
+	IF OLD.state = 'official' THEN
+		RAISE EXCEPTION 'perf_nav_strike: official strike 禁 DELETE (nav_date=%)',
+			OLD.nav_date;
+	END IF;
+	RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS fin_perf_nav_strike_no_delete_trg ON fin_perf_nav_strike;
+CREATE TRIGGER fin_perf_nav_strike_no_delete_trg
+	BEFORE DELETE ON fin_perf_nav_strike
+	FOR EACH ROW EXECUTE FUNCTION fin_perf_nav_strike_no_delete();
 COMMENT ON TABLE fin_perf_nav_strike IS
 	'O-99995 official performance NAV strike（每日 UTC 00:00 钉死 strike_ts；state=rejected_incomplete=缺active必需腿/枚举依据非venue_direct不写official值——value列NULL+missing_legs审计；intraday只写shadow面不得写official；enumeration_basis=输入枚举权威声明 venue_direct唯一合法official基——ledger盲区链双向失真实证禁复用；owner_total_assets_usd/managed_deployable_capital_usd=当期资本分层current语义分列（CTO术语红线：base词位钉死归epoch/restatement基准本金，禁当期净资产冒充_base）——residual_nondeployable·illiquid_or_dust 腿计owner_total不进deployable，managed=active∧scope开∧class=deployable三重相交，禁一数兼任冲突口径 COS#102063；unresolved_accrued_income=Earn应计重建失败额显式列（earnings=lifetime累计字段非未兑付余额，raw禁直加 COS#102094）；phantom_writeoffs=账本残差修账声明面（COS#102123定案 BTT/SHIB型：ledger残差精确等于2025 withdrawal raw fee同额=未簿费用缺腿非资产——修账=费用补簿+归零+bill证据链；FeeQty同额+FeeBillRef在案才成立否则rejected_incomplete；不列unresolved asset不虚增base不作资产核销）；restrike_evidence=official重述证据锚（CTO裁定②——同日official存在后shadow/rejected禁覆写，official→official重述须显式证据；schema触发器fin_perf_nav_strike_guard+writepath双层fail-closed，幂等重放同hash原样不动）';
 
@@ -183,6 +225,13 @@ CREATE TABLE IF NOT EXISTS fin_perf_nav_flow (
 COMMENT ON TABLE fin_perf_nav_flow IS
 	'O-99995 资金流份额化——subscription=amount/pre_flow_nav_per_unit 发份额、redemption=units×pre_flow_nav_per_unit 兑付；owner 入金/出金不直接污染收益率；owner_intervention_adjustment 另标供 machine edge 归因剔除；dedupe_key NOT NULL 非空稳定唯一（CTO 裁定——UNIQUE(NULL) 不冲突，同 subscription/redemption 重放可双发份额；owner_adjust 特殊路同不得留 NULL 后门，空白键 CHECK 拒）';
 CREATE INDEX IF NOT EXISTS fin_perf_nav_flow_date_i ON fin_perf_nav_flow (nav_date);
+
+-- A2 flow append-only（同 baseline 闸——资金流历史行永久留痕，
+-- UPDATE/DELETE 一律拒；重放幂等走 dedupe_key ON CONFLICT）。
+DROP TRIGGER IF EXISTS fin_perf_nav_flow_append_only_trg ON fin_perf_nav_flow;
+CREATE TRIGGER fin_perf_nav_flow_append_only_trg
+	BEFORE UPDATE OR DELETE ON fin_perf_nav_flow
+	FOR EACH ROW EXECUTE FUNCTION fin_perf_nav_append_only_guard();
 
 CREATE TABLE IF NOT EXISTS fin_perf_nav_attribution (
 	nav_date               date NOT NULL,

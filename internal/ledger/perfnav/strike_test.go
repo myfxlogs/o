@@ -240,8 +240,9 @@ func TestAssembleEarnAccrualSplit(t *testing.T) {
 	principal := leg("okx", "earn", "DOGE", "295.40619158", "0", "0.04857", ScopeActive)
 	principal.SourceType = SrcVenueAPI
 	accrual := leg("okx", "earn", "DOGE", "1.5", "0", "0.04857", ScopeActive)
-	accrual.SourceType = SrcEarnAccrual // earnings 应计——与本金分列
-	accrual.Confidence = ConfMedium     // 应计口径=估计面
+	accrual.SourceType = SrcEarnAccrual                                  // earnings 应计——与本金分列
+	accrual.EarnRecon = &EarnEpochRecon{EpochAccruedQty: RatMust("1.5")} // A1 绑定
+	accrual.Confidence = ConfMedium                                      // 应计口径=估计面
 	legs := []InputLeg{
 		leg("okx", "main", "USDT", "10000", "0", "1", ScopeActive),
 		principal, accrual,

@@ -9,29 +9,32 @@ import (
 )
 
 // earnrecon_flow.go —— Earn epoch 本金流逐流核验（CTO 四轮②
-// +五轮+六轮裁定拆件）：逐流 asset/ts/direction/qty/
-// evidence_ref 五要素；净额仅派生=Σin−Σout 交叉校验；流 ts
-// 只允许落在 (epochTS, inventoryCutoffTS] 本金窗内——窗外流
-// 不属本 epoch 面，计入=错扣/错加回（CTO 六轮实证：epoch 前
-// 申购误扣、cutoff 后赎回误加回）；evidence_ref 唯一防分页
-// 双扣；PrincipalFlows canonical sort 保 hash 换序稳定。
+// +五轮+六轮+FIX §3.5 裁定拆件）：逐流 asset/ts/direction/
+// qty/flow_key 要素（EvidenceRef 降为描述面不作去重锚）；
+// 净额仅派生=Σin−Σout 交叉校验；流 ts 只允许落在
+// (epochTS, inventoryCutoffTS] 本金窗内——窗外流不属本
+// epoch 面，计入=错扣/错加回；FlowKey=venue 原生经济键
+// （bill_id 规范形）唯一防同经济流双扣（type130/131 划转
+// 腿禁传归 collector，混入由 R1 闭环兜底）；FlowEvidenceRef
+// 集合级扫描证据零流/有流同必填；PrincipalFlows canonical
+// sort（TS→FlowKey→Direction→Qty）保 hash 换序稳定。
 
 // resolveEarnFlows 逐流本金流核验+净额派生+canonical 排序
 // （CTO 四轮②+六轮裁定）：
 //   - 每流 asset=目标币种/ts 非零/direction∈{in,out}/qty>0/
-//     evidence_ref trim 后非空——缺一=输入污染显式拒；
+//     flow_key trim 后非空唯一——缺一=输入污染显式拒；
 //   - 流窗闸：epochTS < flow.ts <= cutoffTS——窗外流=非本
 //     epoch 本金面，fail-closed 显式拒（collector 须先按窗
 //     过滤并留机器可读过滤证据，禁静默混入）；
-//   - evidence_ref 唯一——重复=分页/重试双扣险 fail-closed
+//   - flow_key 唯一——重复=同经济流双扣险 fail-closed
 //     显式拒；
 //   - 净额仅派生=Σin−Σout——手喂 NetPrincipalFlow 无明细=不
 //     充分证据显式拒；NetPrincipalFlow 非 nil 时须=派生净额
 //     （不一致=输入矛盾显式拒）；
 //   - ZeroFlowVerified 与逐流明细互斥——并存=输入矛盾显式拒；
-//   - proven=零流核验（须集合级证据锚）∨ 明细非空（逐流锚
-//     已在校验层保证）；
-//   - 返回 flows=canonical 排序副本（TS→EvidenceRef→Direction
+//   - 声明面（zero_verified/flows 非空）只是待验输入——
+//     PrincipalQtyProven 由 R1 前向锚闭环独立裁决（FIX §3.2）；
+//   - 返回 flows=canonical 排序副本（TS→FlowKey→Direction
 //     →Qty）——落 EarnEpochRecon.PrincipalFlows 后随
 //     earn_recon jsonb+snapshot_hash 序列化，换序必同 hash。
 func resolveEarnFlows(flow EarnFlowCheck, asset string, epochTS, cutoffTS time.Time) (net *big.Rat, flows []EarnPrincipalFlow, proven bool, err error) {
@@ -62,17 +65,19 @@ func resolveEarnFlows(flow EarnFlowCheck, asset string, epochTS, cutoffTS time.T
 		if f.Qty == nil || f.Qty.Sign() <= 0 {
 			return nil, nil, false, fmt.Errorf("perfnav: earn recon flow[%d] qty 非正/nil——本金量必填", i)
 		}
-		evRef := strings.TrimSpace(f.EvidenceRef)
-		if evRef == "" {
-			return nil, nil, false, fmt.Errorf("perfnav: earn recon flow[%d] evidence_ref 缺席/空白——逐流证据锚必填", i)
+		// FlowKey=venue 原生经济键（FIX §3.5——bill_id 规范形）
+		// 唯一性锚：同经济流重复/分页重叠双扣 fail-closed；
+		// type130/131 划转腿禁传由 collector 保证，domain 靠
+		// R1 闭环兜底（混入亦断）。
+		fk := strings.TrimSpace(f.FlowKey)
+		if fk == "" {
+			return nil, nil, false, fmt.Errorf("perfnav: earn recon flow[%d] flow_key 缺席/空白——venue 原生经济键必填", i)
 		}
-		// flow 唯一性闸（CTO 六轮②）：evidence_ref=逐流稳定身份
-		// ——重复=分页重叠/重试双扣险 fail-closed 显式拒。
-		if seen[evRef] {
-			return nil, nil, false, fmt.Errorf("perfnav: earn recon flow[%d] evidence_ref=%q 重复——分页双扣险显式拒",
-				i, evRef)
+		if seen[fk] {
+			return nil, nil, false, fmt.Errorf("perfnav: earn recon flow[%d] flow_key=%q 重复——同经济流双扣险显式拒",
+				i, fk)
 		}
-		seen[evRef] = true
+		seen[fk] = true
 		if net == nil {
 			net = new(big.Rat)
 		}
@@ -82,8 +87,17 @@ func resolveEarnFlows(flow EarnFlowCheck, asset string, epochTS, cutoffTS time.T
 		}
 		net.Add(net, signed)
 		fc := f
-		fc.EvidenceRef = evRef // trim 后规范值入留痕面
+		fc.FlowKey = fk
+		fc.TS = f.TS.UTC() // canonical——同一瞬时不同时区同字节（FIX §6）
 		flows = append(flows, fc)
+	}
+	// FlowEvidenceRef 集合级扫描证据——零流核验/逐流明细两种
+	// 声明情形都必填（FIX §3.5——窗口/分页/条数；空白=扫描完
+	// 备性无证 fail-closed）。完全空声明（无 zero_verified 无
+	// 明细）=无声明输入，由 R1 闭环独立裁决，不在此拒。
+	if (flow.ZeroFlowVerified || len(flow.Flows) > 0) &&
+		strings.TrimSpace(flow.FlowEvidenceRef) == "" {
+		return nil, nil, false, fmt.Errorf("perfnav: earn recon flow_flow_evidence_ref 缺席/空白——集合级扫描证据必填（零流/有流同要求）")
 	}
 	if flow.ZeroFlowVerified && len(flow.Flows) > 0 {
 		return nil, nil, false, fmt.Errorf("perfnav: earn recon flow 矛盾——zero_verified 与逐流明细并存")
@@ -105,8 +119,8 @@ func resolveEarnFlows(flow EarnFlowCheck, asset string, epochTS, cutoffTS time.T
 		if !a.TS.Equal(b.TS) {
 			return a.TS.Before(b.TS)
 		}
-		if a.EvidenceRef != b.EvidenceRef {
-			return a.EvidenceRef < b.EvidenceRef
+		if a.FlowKey != b.FlowKey {
+			return a.FlowKey < b.FlowKey
 		}
 		if a.Direction != b.Direction {
 			return a.Direction < b.Direction
@@ -114,5 +128,6 @@ func resolveEarnFlows(flow EarnFlowCheck, asset string, epochTS, cutoffTS time.T
 		return a.Qty.Cmp(b.Qty) < 0
 	})
 	proven = (flow.ZeroFlowVerified && strings.TrimSpace(flow.FlowEvidenceRef) != "") || len(flow.Flows) > 0
+	_ = proven // 声明面——proven 与否由 R1 闭环裁决（FIX §3.2）
 	return net, flows, proven, nil
 }

@@ -647,7 +647,8 @@ func TestWriteInputEarnRecon(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Reconstruct: %v", err)
 	}
-	earnLeg := leg("okx", "earn", "DOGE", "295.40613716", "0", "0.04936", ScopeActive)
+	earnLeg := leg("okx", "earn", "DOGE",
+		RatDecimal(recon.EpochPrincipalQty, 18), "0", "0.04936", ScopeActive)
 	earnLeg.SourceType = SrcVenueAPI
 	earnLeg.LegKey = "earn_principal:doge"
 	earnLeg.EarnRecon = recon
@@ -851,5 +852,105 @@ func TestWriteStrikeStateMachine(t *testing.T) {
 	got2, _ := GetStrike(ctx, pool, nd2)
 	if got2.State != StrikeOfficial {
 		t.Fatalf("nd2 state=%s want official", got2.State)
+	}
+}
+
+// TestSchemaAppendOnlyGuards A2（CTO ADDENDUM 裁定）库层闸回归——
+// baseline/flow append-only 触发器（UPDATE/DELETE 一律拒）、
+// restatement 链/official evidence CHECK、strike official 禁 DELETE
+// （shadow/rejected 可删——未确认态清理合法）。
+func TestSchemaAppendOnlyGuards(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+
+	// 案a：baseline UPDATE/DELETE 直拒（append-only——状态推进
+	// =插新行非改写；migration epoch 种子行在册作靶）
+	if _, err := pool.Exec(ctx,
+		`UPDATE fin_perf_nav_baseline SET status='official'
+		 WHERE baseline_id='epoch:2026-12-10'`); err == nil {
+		t.Fatal("baseline UPDATE 应被 append-only 触发器拒")
+	}
+	if _, err := pool.Exec(ctx,
+		`DELETE FROM fin_perf_nav_baseline
+		 WHERE baseline_id='epoch:2026-12-10'`); err == nil {
+		t.Fatal("baseline DELETE 应被 append-only 触发器拒")
+	}
+
+	// 案b：restatement 链 CHECK——kind=restatement 无回指=孤儿拒
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_perf_nav_baseline
+		(baseline_id, nav_date, kind, status, capital_base_usd,
+		 units_outstanding, nav_per_unit, evidence)
+		VALUES ('baseline:a2-chain-test','2026-12-11','restatement',
+		 'shadow',1,1,1,'ev')`); err == nil {
+		t.Fatal("restatement 无 restates_baseline_id 应 CHECK 拒")
+	}
+	// 案c：official baseline 空 evidence=无证据锚拒
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_perf_nav_baseline
+		(baseline_id, nav_date, kind, status, capital_base_usd,
+		 units_outstanding, nav_per_unit, evidence)
+		VALUES ('baseline:a2-ev-test','2026-12-11','epoch',
+		 'official',1,1,1,'')`); err == nil {
+		t.Fatal("official baseline 空 evidence 应 CHECK 拒")
+	}
+	// 对照：restatement 带回指+evidence=放行
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_perf_nav_baseline
+		(baseline_id, nav_date, kind, status, capital_base_usd,
+		 units_outstanding, nav_per_unit, restates_baseline_id, evidence)
+		VALUES ('baseline:a2-chain-ok','2026-12-11','restatement',
+		 'shadow',1,1,1,'epoch:2026-12-10','ev')`); err != nil {
+		t.Fatalf("restatement 带链应过: %v", err)
+	}
+
+	// 案d：flow UPDATE/DELETE 直拒（历史流永久留痕）
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_perf_nav_flow
+		(flow_ts, nav_date, flow_type, amount_usd, units_delta,
+		 pre_flow_nav_per_unit, nav_per_unit_used, dedupe_key)
+		VALUES ('2026-12-11 01:00+00','2026-12-11','subscription',
+		 100,100,1,1,'a2-guard-flow-1')`); err != nil {
+		t.Fatalf("flow seed: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE fin_perf_nav_flow SET amount_usd=0
+		 WHERE dedupe_key='a2-guard-flow-1'`); err == nil {
+		t.Fatal("flow UPDATE 应被 append-only 触发器拒")
+	}
+	if _, err := pool.Exec(ctx,
+		`DELETE FROM fin_perf_nav_flow
+		 WHERE dedupe_key='a2-guard-flow-1'`); err == nil {
+		t.Fatal("flow DELETE 应被 append-only 触发器拒")
+	}
+
+	// 案e：strike official 禁 DELETE / shadow 可删
+	nd := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	seedBaseline(t, pool)
+	req := StrikeRequest{
+		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
+		EnumerationBasis: EnumVenueDirect,
+		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+		Legs: []InputLeg{storeLeg()}, UnitsOutstanding: RatMust("10000"),
+	}
+	a, err := Assemble(req)
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if a.State != StrikeOfficial {
+		t.Fatalf("state=%s want official", a.State)
+	}
+	if err := WriteStrike(ctx, pool, req, a); err != nil {
+		t.Fatalf("WriteStrike: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`DELETE FROM fin_perf_nav_strike WHERE nav_date='2026-12-20'`); err == nil {
+		t.Fatal("official strike DELETE 应被触发器拒")
+	}
+	// shadow 行可删（未确认态清理合法）
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_perf_nav_strike
+		(nav_date, strike_ts, units_outstanding, state)
+		VALUES ('2026-12-21','2026-12-21 00:00+00',1,'shadow')`); err != nil {
+		t.Fatalf("shadow strike seed: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`DELETE FROM fin_perf_nav_strike WHERE nav_date='2026-12-21'`); err != nil {
+		t.Fatalf("shadow strike DELETE 应放行: %v", err)
 	}
 }

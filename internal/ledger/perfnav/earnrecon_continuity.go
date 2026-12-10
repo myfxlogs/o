@@ -19,7 +19,7 @@ const continuityMaxGap = 90 * time.Minute
 // setPreAnchor 落 pre-epoch 锚点证据面（ts≤epoch 末行）。
 func setPreAnchor(recon *EarnEpochRecon, pre []LendingHistoryRow) {
 	if len(pre) > 0 {
-		recon.LastPreEpochAnchorTS = pre[len(pre)-1].TS
+		recon.LastPreEpochAnchorTS = pre[len(pre)-1].TS.UTC() // FIX §6 canonical
 	}
 }
 

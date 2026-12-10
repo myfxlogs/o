@@ -61,14 +61,16 @@ func (s *sharedPkg) applyReset(t *testing.T, pool *pgxpool.Pool) {
 		t.Fatalf("shared reset app_config del: %v", err)
 	}
 	for _, tb := range s.seedTbls {
-		if _, err := pool.Exec(ctx, fmt.Sprintf("DELETE FROM %s", tb)); err != nil {
-			t.Fatalf("shared reset %s del: %v", tb, err)
-		}
+		s.withTriggersBypassed(t, pool, tb, func() error {
+			_, err := pool.Exec(ctx, fmt.Sprintf("DELETE FROM %s", tb))
+			return err
+		})
 	}
 	for _, tb := range s.reset {
-		if _, err := pool.Exec(ctx, fmt.Sprintf("DELETE FROM %s", tb)); err != nil {
-			t.Fatalf("shared reset %s: %v", tb, err)
-		}
+		s.withTriggersBypassed(t, pool, tb, func() error {
+			_, err := pool.Exec(ctx, fmt.Sprintf("DELETE FROM %s", tb))
+			return err
+		})
 	}
 	// B 相：种子还原（逆序=父→子——ops_precedent→ops_event 类种子
 	// FK 在此相才有父行可指）。NoTrigger 表 INSERT 包
@@ -80,6 +82,32 @@ func (s *sharedPkg) applyReset(t *testing.T, pool *pgxpool.Pool) {
 		tb := s.seedTbls[i]
 		s.restoreSeed(t, pool, ctx, tb, "_testutil_seed_"+tb,
 			strings.Join(s.seedCols[tb], ","))
+	}
+}
+
+// withTriggersBypassed NoTrigger 表包 DISABLE/ENABLE TRIGGER USER
+// 执行 fn——清表 DELETE 相同须旁路（append-only/official 禁删触发器
+// 会挡测试行清场；A2 perf_nav append-only 实证）。ENABLE 必达——
+// Fatal 前先复位防半禁态漏给后续测试。
+func (s *sharedPkg) withTriggersBypassed(t *testing.T, pool *pgxpool.Pool,
+	table string, fn func() error) {
+	t.Helper()
+	if !s.noTrigger[table] {
+		if err := fn(); err != nil {
+			t.Fatalf("shared reset %s: %v", table, err)
+		}
+		return
+	}
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, "ALTER TABLE "+table+" DISABLE TRIGGER USER"); err != nil {
+		t.Fatalf("shared reset %s disable trg: %v", table, err)
+	}
+	err := fn()
+	if _, e := pool.Exec(ctx, "ALTER TABLE "+table+" ENABLE TRIGGER USER"); e != nil {
+		t.Fatalf("shared reset %s enable trg: %v", table, e)
+	}
+	if err != nil {
+		t.Fatalf("shared reset %s: %v", table, err)
 	}
 }
 

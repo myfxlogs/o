@@ -13,7 +13,9 @@ func TestMain(m *testing.M) {
 		Migrate: pgstore.Migrate,
 		Reset:   []string{"fin_perf_nav_input", "fin_perf_nav_attribution"},
 		// epoch 种子表走 SeedRestore——基线行保、测试行清（strike/flow
-		// 有迁移种子子行，禁 Reset 全清）。
+		// 有迁移种子子行，禁 Reset 全清）。NoTrigger=append-only/
+		// official 禁删触发器面——清表 DELETE 相须旁路（A2 迁移闸）。
 		SeedRestore: []string{"fin_perf_nav_baseline", "fin_perf_nav_strike", "fin_perf_nav_flow"},
+		NoTrigger:   []string{"fin_perf_nav_baseline", "fin_perf_nav_strike", "fin_perf_nav_flow"},
 	})
 }
