@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,7 +17,8 @@ import (
 // 补 strike 不双行）+态机守卫（CTO 裁定②：同 hash 幂等重放原样
 // 不动；official 后 shadow/rejected 禁覆写、official 重述须
 // RestrikeEvidence——事务内先判态再写+schema 触发器双层
-// fail-closed）；flow 按 dedupe_key 幂等（NULL 不撞唯一）；
+// fail-closed）；flow 按 dedupe_key 幂等（NOT NULL 非空稳定
+// 唯一——空键 WriteFlow 显式拒，防重放双发份额）；
 // attribution 按 nav_date UPSERT。numeric(38,18) 经 RatDecimal
 // 定点串入、string 读出 ParseRat 回环——float 永不入权威径。
 
@@ -225,14 +227,16 @@ func WriteBaseline(ctx context.Context, pool *pgxpool.Pool, b BaselineRecord) er
 	return nil
 }
 
-// WriteFlow 资金流落账——dedupe_key 幂等（NULL 不撞唯一=不幂等流
-// 允许多行）。
+// WriteFlow 资金流落账——dedupe_key 幂等（CTO 裁定：NOT NULL
+// 非空稳定唯一——空/空白键 fail-closed 显式拒，防同
+// subscription/redemption 重放双发份额；UNIQUE 冲突 DO NOTHING
+// =同键重放不双计）。
 func WriteFlow(ctx context.Context, pool *pgxpool.Pool, f FlowRecord, p *PricedFlow) error {
-	nd := f.NavDate.UTC().Truncate(24 * time.Hour).Format("2006-01-02")
-	var dk *string
-	if f.DedupeKey != "" {
-		dk = &f.DedupeKey
+	if strings.TrimSpace(f.DedupeKey) == "" {
+		return fmt.Errorf("perfnav: flow dedupe_key 空/空白——资金流必须稳定唯一键防重放双发（flow_type=%s）",
+			f.FlowType)
 	}
+	nd := f.NavDate.UTC().Truncate(24 * time.Hour).Format("2006-01-02")
 	_, err := pool.Exec(ctx, `INSERT INTO fin_perf_nav_flow
 		(flow_ts, nav_date, flow_type, amount_usd, units_delta,
 		 pre_flow_nav_per_unit, nav_per_unit_used, dedupe_key, evidence_ref)
@@ -241,7 +245,7 @@ func WriteFlow(ctx context.Context, pool *pgxpool.Pool, f FlowRecord, p *PricedF
 		f.FlowTS, nd, string(f.FlowType),
 		numStr(p.AmountUSD), numStr(p.UnitsDelta),
 		numStr(p.PreFlowNavPerUnit), numStr(p.NavPerUnitUsed),
-		dk, f.EvidenceRef)
+		f.DedupeKey, f.EvidenceRef)
 	if err != nil {
 		return fmt.Errorf("perfnav: flow: %w", err)
 	}

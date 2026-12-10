@@ -18,7 +18,8 @@
 --     scope_state 四态值域，valuation_model/confidence/net_group
 --     承载 DCD notional_shadow 与对冲组净额去重）；
 --   ③fin_perf_nav_flow——资金流份额化（subscription/redemption/
---     owner_intervention_adjustment；dedupe_key 幂等，NULL 不撞）；
+--     owner_intervention_adjustment；dedupe_key NOT NULL 非空
+--     稳定唯一幂等——UNIQUE(NULL) 不冲突防重放双发）；
 --   ④fin_perf_nav_attribution——每日归因八段（wealth_pnl/
 --     price_effect/quantity_flow/realized_income/fees/funding/
 --     unattributed_residual/owner_intervention——残差最后落）。
@@ -173,13 +174,14 @@ CREATE TABLE IF NOT EXISTS fin_perf_nav_flow (
 	units_delta            numeric(38,18) NOT NULL,
 	pre_flow_nav_per_unit  numeric(38,18) NOT NULL,
 	nav_per_unit_used      numeric(38,18) NOT NULL,
-	dedupe_key             text,
+	dedupe_key             text NOT NULL
+		CHECK (btrim(dedupe_key) <> ''),
 	evidence_ref           text NOT NULL DEFAULT '',
 	created_at             timestamptz NOT NULL DEFAULT now(),
 	UNIQUE (dedupe_key)
 );
 COMMENT ON TABLE fin_perf_nav_flow IS
-	'O-99995 资金流份额化——subscription=amount/pre_flow_nav_per_unit 发份额、redemption=units×pre_flow_nav_per_unit 兑付；owner 入金/出金不直接污染收益率；owner_intervention_adjustment 另标供 machine edge 归因剔除；dedupe_key NULL 不撞唯一';
+	'O-99995 资金流份额化——subscription=amount/pre_flow_nav_per_unit 发份额、redemption=units×pre_flow_nav_per_unit 兑付；owner 入金/出金不直接污染收益率；owner_intervention_adjustment 另标供 machine edge 归因剔除；dedupe_key NOT NULL 非空稳定唯一（CTO 裁定——UNIQUE(NULL) 不冲突，同 subscription/redemption 重放可双发份额；owner_adjust 特殊路同不得留 NULL 后门，空白键 CHECK 拒）';
 CREATE INDEX IF NOT EXISTS fin_perf_nav_flow_date_i ON fin_perf_nav_flow (nav_date);
 
 CREATE TABLE IF NOT EXISTS fin_perf_nav_attribution (
@@ -247,7 +249,7 @@ INSERT INTO fin_surface_lifecycle(surface,accumulates,consumer_ref,terminal_path
    '随 strike upsert 重写（nav_date+venue+account+asset 键集整删重插）；退役随 strike'),
   ('fin_perf_nav_flow', true,
    '资金流定价后落账；归因/份额 carry-forward 消费',
-   'dedupe_key ON CONFLICT DO NOTHING——同流不双计；历史流 append-only 永久留痕'),
+   'dedupe_key NOT NULL ON CONFLICT DO NOTHING——同流不双计、空键 CHECK 拒；历史流 append-only 永久留痕'),
   ('fin_perf_nav_attribution', true,
    '收益归因日结写读；复盘直读',
    'nav_date 主键 upsert——每日归因原地重算覆盖；退役随 strike')

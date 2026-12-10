@@ -82,7 +82,7 @@ type FlowRecord struct {
 	FlowType    FlowType
 	AmountUSD   *big.Rat
 	UnitsDelta  *big.Rat // redemption 为负
-	DedupeKey   string   // 空=不幂等键（DB NULL 不撞唯一）
+	DedupeKey   string   // 必填非空稳定唯一（CTO 裁定——空键 WriteFlow fail-closed；UNIQUE(NULL) 不冲突防重放双发，owner_adjust 同不得留后门）
 	EvidenceRef string
 }
 

@@ -3,6 +3,7 @@ package perfnav
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"math/big"
 	"testing"
 	"time"
@@ -230,6 +231,54 @@ func TestWriteFlowIdempotent(t *testing.T) {
 	}
 	if npu != "1.100000000000000000" {
 		t.Fatalf("npu_used=%s want 1.1", npu)
+	}
+}
+
+// TestWriteFlowDedupeKeyGate CTO 裁定（同轮必修——UNIQUE(NULL)
+// 不冲突，同 subscription/redemption 重放可双发份额）：dedupe_key
+// NOT NULL 非空稳定唯一——空/空白键 WriteFlow fail-closed 显式拒
+// （三 flow_type 同闸——owner_adjust 特殊路不得留 NULL 后门）；
+// schema 层 NOT NULL+CHECK 双保险（直插绕 Go 闸同拒）；同键重放
+// 不双发由 TestWriteFlowIdempotent 在案。
+func TestWriteFlowDedupeKeyGate(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	nd := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	preU, preN := RatMust("10000"), RatMust("11000")
+
+	flows := []FlowRecord{
+		{FlowTS: nd.Add(6 * time.Hour), NavDate: nd, FlowType: FlowSubscription,
+			AmountUSD: RatMust("10")},
+		{FlowTS: nd.Add(7 * time.Hour), NavDate: nd, FlowType: FlowRedemption,
+			UnitsDelta: RatMust("-1")},
+		{FlowTS: nd.Add(8 * time.Hour), NavDate: nd, FlowType: FlowOwnerAdjust,
+			AmountUSD: RatMust("10"), UnitsDelta: RatMust("0")},
+	}
+	for _, f := range flows {
+		for _, dk := range []string{"", "   "} {
+			f.DedupeKey = dk
+			p, err := PriceFlow(preU, preN, f)
+			if err != nil {
+				t.Fatalf("PriceFlow %s: %v", f.FlowType, err)
+			}
+			if err := WriteFlow(ctx, pool, f, p); err == nil {
+				t.Fatalf("WriteFlow %s dedupe_key=%q 应拒——空键防重放双发",
+					f.FlowType, dk)
+			}
+		}
+	}
+	// schema 层：直插 NULL/空白绕 Go 闸同拒（NOT NULL+CHECK）
+	for _, dk := range []string{"NULL", "''", "'   '"} {
+		var n int
+		err := pool.QueryRow(ctx, fmt.Sprintf(
+			`INSERT INTO fin_perf_nav_flow
+			 (flow_ts, nav_date, flow_type, amount_usd, units_delta,
+			  pre_flow_nav_per_unit, nav_per_unit_used, dedupe_key)
+			 VALUES (now(), '2026-12-15', 'subscription', 1, 1, 1, 1, %s)
+			 RETURNING 1`, dk)).Scan(&n)
+		if err == nil {
+			t.Fatalf("直插 dedupe_key=%s 应被 schema 拒", dk)
+		}
 	}
 }
 
