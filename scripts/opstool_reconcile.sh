@@ -9,6 +9,8 @@
 # $HOME/.config/systemd/user 并 enable+start timer——deploy_watch 15min 拍
 # 调本件=落地后首装径（仓缺件=旧树兼容空转，同 pipewatch 挂点先例），
 # 此后 o-opstool-reconcile.timer 1min 自走。
+# O-99770：单元对清单化——o-cto-dispatch.{service,timer}（CTO supervisor
+#   判定拍壳）同径收敛；可选对旧树缺席=跳过（必需对缺席仍 exit 1）。
 # 测试缝：O_OT_SRC_DIR/O_OT_DST_DIR/O_OT_DEPLOY_DIR/O_OT_SYSTEMD_DIR/
 #   O_OT_SYSTEMCTL/O_OT_DSN/O_OT_LOCK/O_OT_ENV_FILE（systemd/psql 全可桩）。
 set -euo pipefail
@@ -21,8 +23,6 @@ SYSTEMCTL=${O_OT_SYSTEMCTL:-systemctl --user}
 LOCK=${O_OT_LOCK:-/tmp/o-opstool-reconcile.lock}
 ENVF=${O_OT_ENV_FILE:-/opt/o-research/env}
 DSN=${O_OT_DSN-$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"' || true)} # tolerate: env缺席=DSN空,簿记段自跳过不翻物理reconcile；O_OT_DSN显式空=桩测禁写实库
-SERVICE=o-opstool-reconcile.service
-TIMER=o-opstool-reconcile.timer
 say(){ echo "[opstool] $*"; }
 
 exec 9>"$LOCK" || { say "锁件开败 $LOCK"; exit 1; }
@@ -60,34 +60,57 @@ done
 # ── reconcile 拍壳单元自举（同 pipewatch 件内装机闭路：unit 入仓不等于
 # 启用；变更须 daemon-reload+timer restart 排程面，未 enable/active 则
 # enable+start。service=oneshot 不需 restart）──
-unit_changed=0
-for un in "$SERVICE" "$TIMER"; do
-	src="$DEPLOY_DIR/$un"
-	[ -f "$src" ] || { say "单元源缺席 $src"; exit 1; }
-	mkdir -p "$UNIT_DIR"
-	if [ ! -f "$UNIT_DIR/$un" ] || ! cmp -s "$src" "$UNIT_DIR/$un"; then
-		cp "$src" "$UNIT_DIR/$un.tmp"
-		mv -f "$UNIT_DIR/$un.tmp" "$UNIT_DIR/$un"
-		unit_changed=1
-		actions="${actions}unit "
+# O-99770：单元对清单化——o-opstool-reconcile=必需件（源缺席 exit 1，
+#   reconcile 自身生命线不容缺）；o-cto-dispatch=可选件（旧树 deploy/
+#   尚无本对件=整对跳过不翻 reconcile——部署树未含=本票未落地）。
+unit_changed=0; timers_seen=""; changed_timers=""
+for ub in o-opstool-reconcile o-cto-dispatch; do
+	pair_ok=1; pair_chg=0
+	for un in "$ub.service" "$ub.timer"; do
+		[ -f "$DEPLOY_DIR/$un" ] || pair_ok=0
+	done
+	if [ "$pair_ok" != 1 ]; then
+		[ "$ub" = "o-opstool-reconcile" ] && { say "单元源缺席 $DEPLOY_DIR/$ub.*"; exit 1; }
+		continue
 	fi
+	for un in "$ub.service" "$ub.timer"; do
+		src="$DEPLOY_DIR/$un"
+		mkdir -p "$UNIT_DIR"
+		if [ ! -f "$UNIT_DIR/$un" ] || ! cmp -s "$src" "$UNIT_DIR/$un"; then
+			cp "$src" "$UNIT_DIR/$un.tmp"
+			mv -f "$UNIT_DIR/$un.tmp" "$UNIT_DIR/$un"
+			unit_changed=1; pair_chg=1
+			actions="${actions}unit "
+		fi
+	done
+	[ "$pair_chg" = 1 ] && changed_timers="$changed_timers $ub.timer"
+	timers_seen="$timers_seen $ub.timer"
 done
 if [ "$unit_changed" = 1 ]; then
 	$SYSTEMCTL daemon-reload >/dev/null 2>&1 || { say "daemon-reload 败"; exit 1; }
 fi
-if ! $SYSTEMCTL is-enabled "$TIMER" >/dev/null 2>&1; then
-	$SYSTEMCTL enable "$TIMER" >/dev/null 2>&1 || { say "enable $TIMER 败"; exit 1; }
-	actions="${actions}timer-enable "
-fi
-timer_active=0
-$SYSTEMCTL is-active "$TIMER" >/dev/null 2>&1 && timer_active=1
-if [ "$unit_changed" = 1 ] && [ "$timer_active" = 1 ]; then
-	$SYSTEMCTL restart "$TIMER" >/dev/null 2>&1 || { say "restart $TIMER 败"; exit 1; }
-	actions="${actions}timer-restart "
-elif [ "$timer_active" != 1 ]; then
-	$SYSTEMCTL start "$TIMER" >/dev/null 2>&1 || { say "start $TIMER 败"; exit 1; }
-	actions="${actions}timer-start "
-fi
+for TIMER in $timers_seen; do
+	if ! $SYSTEMCTL is-enabled "$TIMER" >/dev/null 2>&1; then
+		$SYSTEMCTL enable "$TIMER" >/dev/null 2>&1 || { say "enable $TIMER 败"; exit 1; }
+		actions="${actions}timer-enable "
+	fi
+	timer_active=0
+	$SYSTEMCTL is-active "$TIMER" >/dev/null 2>&1 && timer_active=1
+	case " $changed_timers " in
+		*" $TIMER "*)
+			if [ "$timer_active" = 1 ]; then
+				$SYSTEMCTL restart "$TIMER" >/dev/null 2>&1 || { say "restart $TIMER 败"; exit 1; }
+				actions="${actions}timer-restart "
+			else
+				$SYSTEMCTL start "$TIMER" >/dev/null 2>&1 || { say "start $TIMER 败"; exit 1; }
+				actions="${actions}timer-start "
+			fi;;
+		*)
+			[ "$timer_active" != 1 ] && {
+				$SYSTEMCTL start "$TIMER" >/dev/null 2>&1 || { say "start $TIMER 败"; exit 1; }
+				actions="${actions}timer-start "; };;
+	esac
+done
 
 if [ -n "$actions" ]; then
 	sha=$(git rev-parse --short=12 HEAD 2>/dev/null || echo '?')

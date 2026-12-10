@@ -357,4 +357,14 @@ fi
 # state 落盘：新态文件=本拍 findings 全键（消亡键自然出账=resolved 已记）
 mv "$NEWSTATE" "$STATE" 2>/dev/null || true # tolerate: state写败下拍findings重建记忆
 rm -f "$FINDINGS_FILE" "$DEPLOYED_FILE" "$NEWSTATE.adj"
+
+# O-99770：扫描拍尾踹 CTO supervisor 判定件——state 有已报键(ntf=1)即踹
+# （触发面/空闲/冷却/预算全归 cto_supervisor 自判——钦定：扫描器只踹
+# 不判，防扫描器散踹 tmux；unit 未装/踹败=静默，o-cto-dispatch.timer 兜底）。
+# 测试缝：COS_SCAN_CTO_KICK=覆写踹命令（置空=禁踹）。
+_ctokick="${COS_SCAN_CTO_KICK-systemctl --user start o-cto-dispatch.service}"
+if [ -n "$_ctokick" ] && [ -f "$STATE" ] \
+   && awk -F'\t' '$6==1{f=1} END{exit !f}' "$STATE" 2>/dev/null; then
+  $_ctokick >/dev/null 2>&1 || true # tolerate: 踹败不翻扫描面
+fi
 echo "$(date -u '+%H:%M:%SZ') cos_scan done p0=$(printf '%s' "$P0MSG" | grep -c . || true) p1=$(printf '%s' "$P1LINES" | grep -c . || true) resolved=$(( $(printf '%s' "$RESOLVED0" | grep -c . || true) + $(printf '%s' "$RESOLVED1" | grep -c . || true) )) findings=$(grep -c . "$STATE" 2>/dev/null || echo 0) sendfail=$((P0FAIL+P1FAIL))" # tolerate: done行计数回退非失败面
