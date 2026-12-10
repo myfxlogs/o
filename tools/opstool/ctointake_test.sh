@@ -20,8 +20,15 @@ cat > "$CTO_INTAKE_SQL_LOG"
 if grep -q 'ops_cto_triage' "$CTO_INTAKE_SQL_LOG"; then echo "424242"; exit 0; fi
 if grep -q 'INSERT INTO ops_event' "$CTO_INTAKE_SQL_LOG"; then exit 0; fi
 cat <<'ROWS'
-open|37
+open_untriaged|37
 actionable|85
+seg|open_untriaged|60
+seg|triaged|10
+seg|waiting_cos|7
+seg|waiting_owner|1
+seg|blocked|15
+seg|promoted|2
+seg|closed|22
 state|open|60
 state|blocked|15
 state|closed|22
@@ -53,6 +60,10 @@ echo "$out" | grep -q 'cto_intake top' && ok "top 头" || bad "top 头缺"
 grep -q "state NOT IN ('closed','promoted')" "$CTO_INTAKE_SQL_LOG" && ok "top 未终态闸" || bad "top 闸缺"
 grep -q 'LIMIT 5' "$CTO_INTAKE_SQL_LOG" && ok "top LIMIT 透传" || bad "top LIMIT 缺"
 echo "$out" | grep -q 'dk=' && ok "top 带 dedupe_key" || bad "top dk 缺"
+# O-99670 五段分桶——top 头下 seg 汇总行（open→open_untriaged 规格名）
+echo "$out" | grep -q '分桶 open_untriaged=60' && echo "$out" | grep -q 'waiting_cos=7' \
+  && echo "$out" | grep -q 'closed=22' \
+  && ok "top 五段分桶行" || bad "top 分桶缺/错: $(echo "$out" | grep 分桶)"
 
 # ── 案2：list 过滤——WHERE 拼接+safe_key ──────────────────────
 : > "$CTO_INTAKE_SQL_LOG"
@@ -71,9 +82,15 @@ echo "$out" | grep -q '不在册' && bad "show 夹具行被误判缺" || ok "sho
 
 # ── 案4：metrics 展示——位置字段解析（oldest| 三段不炸算）─────
 out=$(bash "$CLI" metrics 2>&1)
-echo "$out" | grep -q 'open.*37' && ok "metrics open=37" || bad "metrics open 缺"
+echo "$out" | grep -q 'open_untriaged.*37' && ok "metrics open_untriaged=37" || bad "metrics open_untriaged 缺"
 echo "$out" | grep -q 'maxage_s' && ok "metrics maxage 行" || bad "metrics maxage 缺"
 echo "$out" | grep -q 'live 终局断流' && ok "metrics oldest 标题带出" || bad "oldest 解析破"
+# O-99670 五段 seg 行展示——规格名 open_untriaged/triaged/waiting_cos/promoted/closed
+echo "$out" | grep -q 'seg.*open_untriaged.*60' && echo "$out" | grep -q 'seg.*waiting_cos.*7' \
+  && echo "$out" | grep -q 'seg.*promoted.*2' && echo "$out" | grep -q 'seg.*closed.*22' \
+  && ok "metrics 五段 seg 行" || bad "metrics seg 段缺: $(echo "$out" | grep seg)"
+grep -q "WHEN 'open' THEN 'open_untriaged'" "$CTO_INTAKE_SQL_LOG" \
+  && ok "metrics SQL 五段映射形" || bad "metrics seg SQL 缺"
 echo "$out" | grep -q '量表已落' && bad "未 --write 不该落账" || ok "metrics 默认不写库"
 
 # ── 案5：metrics --write——量表行形+ticket 钉死 ────────────────
@@ -82,7 +99,9 @@ out=$(bash "$CLI" metrics --write 2>&1)
 grep -q "INSERT INTO ops_event" "$CTO_INTAKE_SQL_LOG" && ok "--write 走 INSERT" || bad "--write 未写"
 grep -q "seat.*CTO\|'CTO'" "$CTO_INTAKE_SQL_LOG" && grep -q "cto_intake_backlog" "$CTO_INTAKE_SQL_LOG" \
   && ok "量表 seat/ticket 钉死" || bad "量表行形错"
-grep -q "open=37" "$CTO_INTAKE_SQL_LOG" && ok "量表 note 载 open=37" || bad "量表 note 缺 open"
+grep -q "open_untriaged=37" "$CTO_INTAKE_SQL_LOG" && ok "量表 note 载 open_untriaged=37" || bad "量表 note 缺 open_untriaged"
+grep -q "seg: open_untriaged:60" "$CTO_INTAKE_SQL_LOG" && grep -q "waiting_cos:7" "$CTO_INTAKE_SQL_LOG" \
+  && ok "量表 note 载五段 seg" || bad "量表 note 缺 seg 段"
 echo "$out" | grep -q '量表已落' && ok "--write 回显落账" || bad "--write 回显缺"
 
 # ── 案6：snapshot——derived 标+落盘 ───────────────────────────
