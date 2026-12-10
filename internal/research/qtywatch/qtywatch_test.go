@@ -3,13 +3,17 @@ package qtywatch
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"o/internal/platform/config"
 	"o/internal/platform/testutil"
+	"o/internal/platform/writefail"
 	"o/internal/store/pgstore"
 )
 
@@ -302,6 +306,54 @@ func TestCostReplayLedger(t *testing.T) {
 	}
 	if c.avg < 64900 || c.avg > 65100 {
 		t.Fatalf("BTC avg=%.0f 应≈65000", c.avg)
+	}
+}
+
+// wfPool writefail.Pool 桩——截获自报 Exec 实参（dedup=SQL 侧
+// NOT EXISTS 24h，writefail_test.go 已钉语句形；本桩只证臂侧
+// 调用面：seat/ticket/scope/detail 实参与不泄密判据）。
+type wfPool struct {
+	calls int
+	args  []any
+}
+
+func (w *wfPool) Exec(_ context.Context, _ string, arguments ...any) (pgconn.CommandTag, error) {
+	w.calls++
+	w.args = arguments
+	return pgconn.NewCommandTag("INSERT 0 1"), nil
+}
+
+// TestScanFailReportsEscalation O-99998 验收④⑥：拍败自报升件——
+// heartbeat 只证进程活，扫描败必须落可去重升件行（writefail
+// RESEARCH-TICK/qtywatch scope 24h 窗）；detail=err 原文且不载
+// DSN/凭据形（://、password、PG_DSN 字样皆禁——观测面不外泄）。
+func TestScanFailReportsEscalation(t *testing.T) {
+	fp := &wfPool{}
+	writefail.SetPool(fp)
+	defer writefail.SetPool(nil)
+	r := &Runner{}
+	err := errors.New("ReconSets 读败: ERROR: permission denied for table fin_risk_decision (SQLSTATE 42501)")
+	r.scanFail(context.Background(), err)
+	if fp.calls != 1 {
+		t.Fatalf("自报 Exec 次数=%d 应=1", fp.calls)
+	}
+	if fp.args[0] != "research/qtywatch" || fp.args[1] != "工单#O-99998" ||
+		fp.args[3] != "RESEARCH-TICK/qtywatch" {
+		t.Fatalf("自报实参 seat/ticket/scope=%v/%v/%v", fp.args[0], fp.args[1], fp.args[3])
+	}
+	note, _ := fp.args[2].(string)
+	if !strings.Contains(note, "拍败: ReconSets 读败") {
+		t.Fatalf("note 缺败因原文: %s", note)
+	}
+	for _, leak := range []string{"://", "password", "PG_DSN", "sslmode"} {
+		if strings.Contains(note, leak) {
+			t.Fatalf("note 泄密形 %q: %s", leak, note)
+		}
+	}
+	// 连败两拍=两次调用（去重判据在库侧 NOT EXISTS——臂侧不吞报）。
+	r.scanFail(context.Background(), err)
+	if fp.calls != 2 {
+		t.Fatalf("连败自报次数=%d 应=2（去重归 SQL 窗非臂侧）", fp.calls)
 	}
 }
 

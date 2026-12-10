@@ -42,6 +42,7 @@ import (
 	"o/internal/platform/notify"
 	"o/internal/platform/rejects"
 	"o/internal/platform/roster"
+	"o/internal/platform/writefail"
 )
 
 // Getter venue 签名 GET 窄面（cmd/research authClient 同形满足——
@@ -91,7 +92,7 @@ func (r *Runner) Run(ctx context.Context, errc chan<- error) {
 			interval = time.Duration(v * float64(time.Minute))
 		}
 		if err := r.scan(ctx); err != nil {
-			log.Printf("WARN [qtywatch] 拍败（让位下拍）: %v", err)
+			r.scanFail(ctx, err)
 		}
 		select {
 		case <-ctx.Done():
@@ -99,6 +100,17 @@ func (r *Runner) Run(ctx context.Context, errc chan<- error) {
 		case <-time.After(interval): // sched-exempt-ok 观测面无推送源——周期拍唯一径
 		}
 	}
+}
+
+// scanFail 拍败自报（O-99998 观测失明根修——roster heartbeat 只证
+// 进程活不证扫描成，permission denied 连刷两日零升件实证）：走
+// writefail 唯一自报径——esc_class='写败' scope=RESEARCH-TICK/
+// qtywatch 24h 同 scope 去重（peer 臂同式判例域）；detail=err 原文
+// （pgx/venue 错误不载凭据——同族臂同判例）。
+func (r *Runner) scanFail(ctx context.Context, err error) {
+	log.Printf("WARN [qtywatch] 拍败（让位下拍）: %v", err)
+	writefail.Report(ctx, "research/qtywatch", "工单#O-99998",
+		"RESEARCH-TICK/qtywatch", "拍败: "+err.Error())
 }
 
 // scan 一拍：venue 快照→账本向量→价面→双判据→升件+量表快照。
