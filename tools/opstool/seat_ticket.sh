@@ -46,11 +46,49 @@ case "$_cur" in
   landed) case "$S" in accepted|building|closed|reviewing) echo "拒签:票已landed——$S系回退"; exit 2;; esac;;
 esac
 ASN="${ASSIGNEE:-}"
-sqlite3 "$DB" <<SQL
-INSERT INTO transitions(ticket,state,seat,sha,note) VALUES('$T','$S','$SEAT','$SHA','$(printf '%s' "$N" | sed "s/'/''/g")');
-INSERT INTO tickets(ticket,state,assignee) VALUES('$T','$S',NULLIF('$ASN',''))
-  ON CONFLICT(ticket) DO UPDATE SET state='$S',assignee=COALESCE(NULLIF('$ASN',''),assignee);
+# ══ O-99760 WIP帽签字闸:施工席(Dev|Dev2)签 accepted|building=占建位——
+#   公池预绑 assignee 的 dispatched 票可 seat_ticket 直签绕
+#   ticket_start 原子领取，帽必在签字点同设防。判据 SQL 与
+#   ticket_start 领取帽同片（在建=accepted∪building 异票<授权上限，
+#   已持票重签豁免）——两处禁漂移。BEGIN IMMEDIATE 写锁内条件写：
+#   帽拒=双 INSERT 零行+CAPOK|0——零写零通知（拒签不改票态）。
+_capwhere="1=1"
+case "$SEAT" in
+  Dev|Dev2) case "$S" in
+    accepted|building)
+      _capwhere="((SELECT COUNT(*) FROM tickets WHERE assignee='$SEAT' AND state IN ('accepted','building') AND ticket != '$T') < COALESCE((SELECT MAX(max_parallel) FROM wip_auth WHERE seat='$SEAT' AND expires_at > julianday('now')),1)) OR (((SELECT state FROM tickets WHERE ticket='$T') IN ('accepted','building')) AND ((SELECT assignee FROM tickets WHERE ticket='$T')='$SEAT'))";;
+  esac;;
+esac
+_wout=$(sqlite3 "$DB" <<SQL
+.timeout 10000
+.bail on
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS wip_auth(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  seat TEXT NOT NULL,
+  ticket TEXT,
+  max_parallel INTEGER NOT NULL,
+  expires_at REAL NOT NULL,
+  reason TEXT NOT NULL,
+  granted_by TEXT NOT NULL,
+  created_ts REAL DEFAULT (julianday('now')));
+INSERT INTO transitions(ticket,state,seat,sha,note)
+SELECT '$T','$S','$SEAT','$SHA','$(printf '%s' "$N" | sed "s/'/''/g")'
+WHERE $_capwhere;
+INSERT INTO tickets(ticket,state,assignee)
+SELECT '$T','$S',NULLIF('$ASN','')
+WHERE $_capwhere
+ON CONFLICT(ticket) DO UPDATE SET state='$S',assignee=COALESCE(NULLIF('$ASN',''),assignee);
+SELECT 'CAPOK|' || CASE WHEN $_capwhere THEN 1 ELSE 0 END;
+COMMIT;
 SQL
+) || { echo "拒签:写事务败(库锁/SQL错——重试或查库)"; exit 1; }
+if printf '%s' "$_wout" | grep -qF 'CAPOK|0'; then
+  _held=$(sqlite3 "$DB" "SELECT group_concat(ticket||'('||state||')',' ') FROM (SELECT ticket,state FROM tickets WHERE assignee='$SEAT' AND state IN ('accepted','building') AND ticket != '$T' ORDER BY ticket)" 2>/dev/null)
+  _cap=$(sqlite3 "$DB" "SELECT COALESCE(MAX(max_parallel),0) FROM wip_auth WHERE seat='$SEAT' AND expires_at > julianday('now')" 2>/dev/null)
+  if [ "${_cap:-0}" = "0" ]; then _why="无有效CTO并行授权（wip_auth 未过期行缺席）"; else _why="授权上限 max_parallel=$_cap 在建已满"; fi
+  echo "拒签:WIP帽——$T $S 同席在建[${_held:-无}]；$_why（CTO ticket_wip_auth 落账方可并行）"; exit 2
+fi
 # 文档重渲染——人查案面（机器生成禁手编）
 {
 echo "# 总工办票据台账（机器渲染 $(date '+%F %T')——手编无效，写入走 seat_ticket.sh）"

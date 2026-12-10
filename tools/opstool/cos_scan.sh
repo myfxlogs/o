@@ -204,12 +204,15 @@ while IFS='|' read -r tag f1 f2 f3 f4 f5 f6 f7 f8 f9 f10; do
       [ "${f1:-0}" -gt 0 ] 2>/dev/null && emit "landpipe:deployfail24h" P1 \
         "24h landpipe deploy=fail 共 $f1 笔" "最新ops_event#$f2" "n$f1.m$f2";;
     INTAKE)
-      # O-99560 票B门铃+O-99670 五段口径：INTAKE|untriaged|triaged|
-      # waiting_cos|waiting_owner|blocked|promoted|closed|prio1|timeout|
-      # maxage_h——可动作面=非终态五段和(untr+tri+wcos+wown+blk)，
-      # prio1/超时/阻塞任一>0才响（纯在途常态不轰炸）；禁 open 总数
-      # 混淆未处理与在途。门铃非清单本体，指路 ctointake.sh top。
-      if [ $(( ${f1:-0}+${f2:-0}+${f3:-0}+${f4:-0}+${f5:-0} )) -gt 0 ] && \
+      # O-99560 票B门铃+O-99670 五段口径+O-99720 门铃语义根修：
+      # INTAKE|untriaged|triaged|waiting_cos|waiting_owner|blocked|
+      # promoted|closed|prio1|timeout|maxage_h——禁 open 总数混淆
+      # 未处理与在途。O-99720：响铃=untriaged>20 ∨ prio1/timeout/
+      # blocked 任一>0（修前要求可动作面∧告警面双满，untriaged=57
+      # 无告警旗标时永静默=假阴性实证）；resolved 仅在 untriaged
+      # <=20 且三闸全 0 时自然出账。门铃非清单本体，指路
+      # ctointake.sh top。
+      if [ $(( ${f1:-0} )) -gt 20 ] 2>/dev/null || \
          [ $(( ${f8:-0}+${f9:-0}+${f5:-0} )) -gt 0 ] 2>/dev/null; then
         # 指路须在 title——P1 聚合件剥 detail（' — ' 后全删），放 detail=永不到席
         emit "intake:backlog" P1 \

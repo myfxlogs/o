@@ -216,8 +216,9 @@ func (r *Runner) promote(ctx context.Context, minH, minNet, maxDD float64, liveS
 		}
 		if isCarry {
 			// O-70590 收租轨：墙钟/置信下界不适用——真仓执行成本实证
-			//（fin_cashflow 实收 funding_settle 样本数+净捕获稳定性+费率界）。
-			if ok, why := r.carryLiveGate(ctx, c.id, c.notional); !ok {
+			//（fin_cashflow 族册实收 kind 样本数+净捕获稳定性+费率界——
+			// O-99730 族感知：funding_settle/trade_pnl/interest 按族取分量）。
+			if ok, why := r.carryLiveGate(ctx, c.id, c.tmpl, c.notional); !ok {
 				r.rej.Inc("carry_exec_evidence")
 				log.Printf("[lifecycle] #%d probe→live 拦：%s", c.id, why)
 				continue
