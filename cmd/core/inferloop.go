@@ -93,6 +93,7 @@ func (c coreService) lessonConsume(ctx context.Context, deadSince map[string]tim
 					l.id, l.signature, learnStaleDays)
 			})
 	}
+	c.lessonEscOrphanSweep(ctx)
 }
 
 // splitEscSig 签名拆「升件:<cls>:<scope>」形——cls:scope 等值键为矿工
