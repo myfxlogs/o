@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"o/internal/gen/dashboardv1"
+	"o/internal/platform/capscope"
 	"o/internal/platform/testutil"
 	"o/internal/store/pgstore"
 )
@@ -41,7 +42,7 @@ func TestBinanceMoneyRowsOwnerAttribution(t *testing.T) {
 		return map[string]float64{"BTC": 3.0, "USDT": 100}, nil
 	}}
 	o := &dashboardv1.OverviewResponse{}
-	svc.binanceMoneyRows(ctx, o)
+	svc.binanceMoneyRows(ctx, o, nil)
 	// BTC 行=全额3−应付1.5=业主归属1.5；USDT 在册余额非钦定域零行；
 	// okx 999 应付不混入。
 	var btcRow, usdtRow *dashboardv1.MoneyRow
@@ -101,7 +102,7 @@ func TestBinanceMoneyRowsNegativePayable(t *testing.T) {
 		return map[string]float64{"BTC": 5.0}, nil
 	}}
 	o := &dashboardv1.OverviewResponse{}
-	svc.binanceMoneyRows(ctx, o)
+	svc.binanceMoneyRows(ctx, o, nil)
 	if len(o.Money) != 1 {
 		t.Fatalf("应一 BTC 行: %+v", o.Money)
 	}
@@ -122,7 +123,7 @@ func TestBinanceMoneyRowsDegrade(t *testing.T) {
 	// ①凭据缺席（binanceLive=nil）→零行让位不显缺（venue 未接入语义）。
 	svcNil := coreService{pool: pool}
 	o := &dashboardv1.OverviewResponse{}
-	svcNil.binanceMoneyRows(ctx, o)
+	svcNil.binanceMoneyRows(ctx, o, nil)
 	if len(o.Money) != 0 {
 		t.Fatalf("未接入应零行: %+v", o.Money)
 	}
@@ -131,11 +132,55 @@ func TestBinanceMoneyRowsDegrade(t *testing.T) {
 		return nil, errors.New("sign reject -2015")
 	}}
 	o2 := &dashboardv1.OverviewResponse{}
-	svcBad.binanceMoneyRows(ctx, o2)
+	svcBad.binanceMoneyRows(ctx, o2, nil)
 	if len(o2.Money) != 1 || o2.Money[0].GetNote() == "" {
 		t.Fatalf("读败应一「读件缺」行: %+v", o2.Money)
 	}
 	if _, err := navBy(o2); err == nil || !strings.Contains(err.Error(), "现货/读件缺") {
 		t.Fatalf("读件缺腿应照挡 NAV: %v", err)
+	}
+}
+
+// O-99980 硬验收锚：scope=excluded（业主 2026-12-10「暂时不参与」）——
+// 归属腿（含负值污染样本 BTC=-0.0687154467 实证形）不得进 NavTotal；
+// 行仍显式列 excluded 非静默消失。真实 capscope.Load 吃迁移种子
+// （binance:main=excluded/pending_decision）。
+func TestBinanceMoneyRowsExcludedScope(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	// 负归属腿布景：全额 0.05 BTC < 应付 0.10 →旧径 owner=-0.05 负腿。
+	if _, err := pool.Exec(ctx, `INSERT INTO fin_partner_payable
+		(venue,ccy,kind,amount,ref,occurred_at)
+		VALUES('binance','BTC','settle',0.10,'wd-excl-anchor',now())`); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := capscope.Load(ctx, pool)
+	if err != nil {
+		t.Fatal("scope 册载败:", err)
+	}
+	sc, ok := idx.Resolve("binance:main")
+	if !ok || sc.Lifecycle != "excluded" {
+		t.Fatalf("种子 scope 应 excluded: %+v ok=%v", sc, ok)
+	}
+	svc := coreService{pool: pool, binanceLive: func(context.Context) (map[string]float64, error) {
+		return map[string]float64{"BTC": 0.05}, nil
+	}}
+	o := &dashboardv1.OverviewResponse{}
+	svc.binanceMoneyRows(ctx, o, idx)
+	if o.NavTotal != 0 {
+		t.Fatalf("excluded scope 归属腿不得进 NavTotal（负腿污染实证形）: %v", o.NavTotal)
+	}
+	if len(o.Money) != 1 {
+		t.Fatalf("excluded 行应显式列示非静默消失: %+v", o.Money)
+	}
+	if !strings.Contains(o.Money[0].GetNote(), "excluded") {
+		t.Fatalf("行 note 应标 excluded: %+v", o.Money[0])
+	}
+	// navBy 闸同律：Note 非空行不入 by 币簿记。
+	if _, err := navBy(o); err == nil {
+		t.Fatalf("excluded-only 面 navBy 应无计入腿可产: %v", err)
 	}
 }
