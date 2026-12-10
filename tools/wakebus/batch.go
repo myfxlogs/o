@@ -18,10 +18,11 @@ import (
 )
 
 const (
-	unitCognition = "o-cognition-dispatch.service"
-	unitResearch  = "o-research-dispatch.service"
-	unitWorker    = "o-worker-dispatch.service"
-	unitLandq     = "o-land-queue.service"
+	unitCognition   = "o-cognition-dispatch.service"
+	unitResearch    = "o-research-dispatch.service"
+	unitWorker      = "o-worker-dispatch.service"
+	unitLandq       = "o-land-queue.service"
+	unitCtoDispatch = "o-cto-dispatch.service"
 )
 
 var (
@@ -209,7 +210,14 @@ func processBatch(ctx context.Context, pool *pgxpool.Pool, st *batchState, kickF
 		if r.id > maxNew {
 			maxNew = r.id
 		}
-		for _, u := range routeRow(r.event, r.note) {
+		ru := routeRow(r.event, r.note)
+		// O-99770：凡路由事件顺带踹 CTO 监督拍——cto_supervisor 自判
+		// 触发面/空闲/冷却/预算（钦定形态：总线只踹不判，判定收口
+		// 单一判定件，防扫描器散踹 tmux）。无触发=空拍幂等无害。
+		if len(ru) > 0 {
+			units[unitCtoDispatch] = true
+		}
+		for _, u := range ru {
 			units[u] = true
 		}
 	}

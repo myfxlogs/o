@@ -1,0 +1,9 @@
+[Unit]
+Description=o-cto-dispatch CTO supervisor/goal re-arm 判定拍（O-99770——wakebus踹+timer兜底双径驱动cto_supervisor.sh）
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/o-research/bin/cto_supervisor.sh
+TimeoutStartSec=60s
+NoNewPrivileges=true

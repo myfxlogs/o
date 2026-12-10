@@ -53,11 +53,19 @@ echo "SEND|$*" >> "$COS_SCAN_SEND_LOG"
 exit 0
 EOF
 chmod +x "$T/psql_stub.sh" "$T/send_stub.sh"
+cat > "$T/cto_kick_stub.sh" <<'EOF'
+#!/bin/bash
+echo "CTOKICK|$*" >> "$COS_SCAN_CTO_KICK_LOG"
+EOF
+chmod +x "$T/cto_kick_stub.sh"
 
+# O-99610：COS_SCAN_TRIAGE 缺省指空——deployed 全未列→CTO面（真 CSV 不入桩）
+# O-99770：COS_SCAN_CTO_KICK=CTO supervisor 踹桩——断言扫描拍尾踹判定件
 export COS_SCAN_DB="$T/t.db" COS_SCAN_STATE_DIR="$T/state" \
   COS_SCAN_SEND="$T/send_stub.sh" COS_SCAN_PSQL="$T/psql_stub.sh" \
   COS_SCAN_SEND_LOG="$T/send.log" COS_SCAN_NOW=$NOW COS_SCAN_COOLDOWN=0 \
-  COS_SCAN_TRIAGE="$T/no_triage.csv"   # O-99610：缺省指空——deployed 全未列→CTO面（真 CSV 不入桩）
+  COS_SCAN_TRIAGE="$T/no_triage.csv" \
+  COS_SCAN_CTO_KICK="$T/cto_kick_stub.sh" COS_SCAN_CTO_KICK_LOG="$T/ctokick.log"
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCAN="$HERE/cos_scan.sh"   # 仓内正本径——reconcile 覆 bin 后同件
 
@@ -83,6 +91,8 @@ badenv=$(grep '^SENDENV|' "$COS_SCAN_SEND_LOG" | grep -vc 'SEAT=machine|TMUX=uns
 grep -q 'landpipe deploy=fail' "$COS_SCAN_SEND_LOG" && ok "landpipe-fail fired" || bad "landpipe-fail 缺"
 grep -q 'O-T006\|O-T007' "$COS_SCAN_SEND_LOG" && bad "静默件误报" || ok "未超时/终态静默"
 [ -f "$COS_SCAN_STATE_DIR/state.tsv" ] && ok "state.tsv 落账" || bad "state 未落"
+# O-99770：state 有已报键→拍尾踹 CTO supervisor 判定件
+grep -q '^CTOKICK|' "$T/ctokick.log" 2>/dev/null && ok "已报键在→踹 o-cto-dispatch" || bad "踹件缺席"
 
 # ── 案2：dedup——同态重跑零新投递 ──────────────────────────────
 bash "$SCAN" >/dev/null 2>&1

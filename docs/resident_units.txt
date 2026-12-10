@@ -61,6 +61,7 @@ o-ops-relay-urgent|oci单元|1min|dev(models)|RSI急件摆渡拍壳——→scri
 o-overwatch|oci单元|6h|dev(models)|外监工哨拍壳——→tools/overwatch监账扫+飞书活卡原刷（部署前工具未落=静默退）
 o-pipewatchdog|oci单元|1min|dev(models)|pipewatch运行面reconcile拍壳——→scripts/pipewatch_reconcile.sh runtime/unit/gen/show/stale五面收敛（O-70160，旧黑箱pipeup/watchdog退役）
 o-opstool-reconcile|oci单元|1min|dev(models)|总工办脚本族运行面reconcile拍壳——→scripts/opstool_reconcile.sh tools/opstool正本单向覆/opt/o-research/bin+黑箱改覆回（O-70950）
+o-cto-dispatch|oci单元|15min兜底+wakebus事件踹|dev(models)|CTO supervisor/goal re-arm判定拍壳——→/opt/o-research/bin/cto_supervisor.sh三触发面（intake积压/票链堵/cos_scan未决）+CTO空闲闸+同root冷却+24h预算fail-closed（O-99770）
 o-research-dispatch|oci单元|15min|dev(models)|研究机触发拍壳——→scripts/cognition/dispatch_research.sh五触发唤研究席会话
 o-unit-watch|oci单元|5min|dev(models)|建制单元本机查件拍壳——→scripts/unit_watch.sh systemctl实查差分落账
 o-vcscreen|oci单元|6h|dev(models)|venue_inst_new机筛环拍壳——→scripts/venue_screen.sh OKX ticker实测流动性/波动→处置销账+survivor费算草稿+研究席投递（工单O-70890）
