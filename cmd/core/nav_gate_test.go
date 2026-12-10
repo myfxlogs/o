@@ -41,8 +41,10 @@ func TestNavPartialLegsGate(t *testing.T) {
 	errMap := func(context.Context) (map[string]float64, error) {
 		return nil, errors.New("venue read down")
 	}
+	// O-99980：scope SSOT——MT5 腿须命中活跃册项才计 NAV；
+	// 桩件换 xmglobal:110660304（fin_capital_scope 种子 active）。
 	mt5OK := func(context.Context) ([]mt5Acct, error) {
-		return []mt5Acct{{Login: "1", Equity: 10}}, nil
+		return []mt5Acct{{Login: "110660304", Venue: "xmglobal", Equity: 10}}, nil
 	}
 	dcdOK := func(context.Context) ([]okxexec.DcdOrder, error) {
 		return nil, nil

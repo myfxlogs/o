@@ -27,14 +27,18 @@ import (
 //	  最新者（并列取小 id）；
 //	让渡=holder 各侧剩余 evidence 和仍≥amt−tol（闭环不破——同额
 //	  type75 双归冗余可释一笔不伤 settled；任一让渡方不达标则整笔
-//	  回滚不动）；落账=双边 evidence+settled 同事务重写+audit
-//	  transit_reattr 审计行（arb=locked_yield）；
+//	  回滚不动）；落账=整次仲裁单事务——全部 dirty intent 双边
+//	  evidence+settled 重写+audit transit_reattr 审计行
+//	  （arb=locked_yield）同事务成败（O-100000：autocommit 链式
+//	  半账结构性消除）；
 //	settled↔evidence 回冲=reconcileTransitSettled——settled=非凭据
 //	  残量（conservation 等）+当前 evidence 凭据和，旧 math.Max 残迹
 //	  不再保（空证据非结算事实）。
 //
 // 不预断 deadline+grace 因果窗（O-71140 已有 initiated+24h 窗且后续
 // 19 笔自愈——改窗须 fast-follow 另证）。
+// O-100000：落账整次仲裁单事务（writeTransitArbitration）+触发面
+// 补超龄 stuck（settle 两早退只免新 bill 参赛不免旧锁证归位）。
 
 // arbitrateLockedEvidence 冻结锁证仲裁尾段（settleTransitVenueEvidence
 // items 落账后调用——主循环写后全量重载防旧 ownEv 覆写新证）。
@@ -189,40 +193,11 @@ func (r *Runner) arbitrateLockedEvidence(ctx context.Context, eligibleIDs map[in
 	if len(dirty) == 0 {
 		return
 	}
-	for iid := range dirty {
-		it := &intents[idx[iid]]
-		oldEv := origEv[iid]
-		newEv := evOf[iid]
-		if idSetEq(oldEv.Src, newEv.Src) && idSetEq(oldEv.Dst, newEv.Dst) {
-			continue
-		}
-		newSrc := reconcileTransitSettled(it.srcSettled, oldEv.Src,
-			sideBillSum(newEv.Src, billByID, it.amt), billByID, it.amt)
-		newDst := reconcileTransitSettled(it.dstSettled, oldEv.Dst,
-			sideBillSum(newEv.Dst, billByID, it.amt), billByID, it.amt)
-		var last *time.Time
-		for _, id := range append(append([]int64{}, newEv.Src...), newEv.Dst...) {
-			if bb, ok := billByID[id]; ok && (last == nil || bb.ts.After(*last)) {
-				v := bb.ts
-				last = &v
-			}
-		}
-		if last == nil {
-			last = it.lastEvidenceAt
-		}
-		blob, _ := json.Marshal(newEv)
-		if _, err := r.pool.Exec(ctx, `UPDATE fin_transit_intent
-			SET src_settled=$2,dst_settled=$3,evidence=$4,last_evidence_at=$5,updated_at=now()
-			WHERE id=$1`, it.id, newSrc, newDst, blob, last); err != nil {
-			r.rej.Inc("write_err")
-			log.Printf("WARN [ledger] transit 仲裁证据写败 #%d: %v", it.id, err)
-			continue
-		}
-		r.auditTransitReattr(ctx, *it, oldEv, newEv.Src, newEv.Dst,
-			newSrc, newDst, it.state, map[string]any{"arb": "locked_yield"})
-		log.Printf("[ledger] 在途 intent #%d 锁证仲裁归位 src=%.4f dst=%.4f（%d→%d 证）",
-			it.id, newSrc, newDst, len(oldEv.Src)+len(oldEv.Dst), len(newEv.Src)+len(newEv.Dst))
-	}
+	// O-100000：整次仲裁单事务落账（transit_evidence_arbitrate_write.go）
+	// ——holder 释放/owner 收证/settled 回冲/transit_reattr 审计行同事务
+	// 成败，autocommit 链式半账（holder 已释 owner 未收/有账无审计）
+	// 结构性消除。
+	r.writeTransitArbitration(ctx, intents, idx, evOf, origEv, dirty, billByID)
 }
 
 // rightfulTransitOwner rightful-owner 判据：bill.ts 落 intent 证据窗
