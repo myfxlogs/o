@@ -250,6 +250,30 @@ func (r *Runner) settleTransitVenueEvidence(ctx context.Context, intents []trans
 	// ── 阶段三：冻结锁证仲裁（O-99997）——starved eligible 的 rightful
 	// bill 被 closed intent 冻结锁死时，按 rightful-owner 判据让渡归位
 	// +双边 evidence/settled 同事务重写+审计行；不预断因果窗。
+	// 超龄 stuck 同判：72h 界只管新 bill 参赛，不管旧锁证归位——
+	// rightful-owner 窗按 bill.ts↔initiated_at 判定与当前龄无关，
+	// 部署晚于界外 #35/#41 类存量仍可被让渡救回闭环。
+	for i := range intents {
+		it := &intents[i]
+		if eligibleIDs[it.id] || it.state != "stuck" {
+			continue
+		}
+		srcT, _, _, _, _ := transitEvidenceTypes(*it)
+		if srcT == "" {
+			continue // op 外 intent 空证据=设计内非饿死
+		}
+		var ev transitEvidenceSet
+		if len(it.evidence) > 0 {
+			_ = json.Unmarshal(it.evidence, &ev)
+		}
+		if len(ev.Src)+len(ev.Dst) > 0 {
+			continue
+		}
+		if it.amt-it.srcSettled > tol || it.amt-it.dstSettled > tol {
+			starved = true
+			break
+		}
+	}
 	if starved {
 		r.arbitrateLockedEvidence(ctx, eligibleIDs, billByID, tol)
 	}
