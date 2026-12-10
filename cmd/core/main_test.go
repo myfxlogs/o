@@ -68,7 +68,7 @@ func TestOverviewFundScopeVenueCard(t *testing.T) {
 			return map[string]float64{"USDT": 2057.37, "DOGE": 295.0, "ETH": 0.0013}, nil
 		},
 		mt5Live: func(context.Context) ([]mt5Acct, error) {
-			return []mt5Acct{{Login: "3001157", Equity: 3247.41, Balance: 3200, Venue: "exness"}}, nil
+			return []mt5Acct{{Login: "110660304", Equity: 3247.41, Balance: 3200, Venue: "xmglobal"}}, nil
 		}}
 	o, err := svc.Overview(ctx, nil)
 	if err != nil {
@@ -100,10 +100,12 @@ func TestOverviewFundScopeVenueCard(t *testing.T) {
 	if !earnDog {
 		t.Fatalf("停泊溯源币未回集: %+v", sec["okx/Earn"])
 	}
-	// O-70760 三层归位：venue=域 cfd、section=券商 Exness、label=户 login。
-	if len(sec["cfd/Exness"]) != 1 || sec["cfd/Exness"][0].Label != "户 3001157" ||
-		sec["cfd/Exness"][0].Usd != 3247.41 {
-		t.Fatalf("MT5 户行（域/券商/户三层）: %+v", sec["cfd/Exness"])
+	// O-70760 三层归位：venue=域 cfd、section=券商 XM、label=户 login。
+	// O-99980：scope SSOT——exness:3001157=retired 不计 NAV，活跃 CFD
+	// 桩件换 xmglobal:110660304（active o_capital——同额语义不变）。
+	if len(sec["cfd/XM"]) != 1 || sec["cfd/XM"][0].Label != "户 110660304" ||
+		sec["cfd/XM"][0].Usd != 3247.41 {
+		t.Fatalf("MT5 户行（域/券商/户三层）: %+v", sec["cfd/XM"])
 	}
 	for _, m := range o.Money {
 		if m.Ccy == "AVAX" || m.Ccy == "COMP" {
@@ -399,4 +401,55 @@ func TestMain(m *testing.M) {
 		},
 		NoTrigger: []string{"ops_event", "ops_event_act"}, // act=工单#53449 直写禁闸触发器——种子还原 INSERT 须同旁路
 	})
+}
+
+// O-99980 验收锚：Exness 案例——fin_account 行虽被迁移对齐 closed，
+// scope=retired 是资本判据：mt5Live 仍回 exness:3001157 活读行时
+// equity 不进 NavTotal、行显式列 excluded·retired（验收①：NAV 不计
+// 入+错标由 scope_audit_beat 升——探针 SQL 面已覆）。
+func TestOverviewExnessRetiredExcluded(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.Pool(t)
+	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM md_account_events WHERE channel IN ('account','earn_parking')"); err != nil {
+		t.Fatal(err)
+	}
+	openEthLeg(t, ctx, pool)
+	if _, err := pool.Exec(ctx, `INSERT INTO md_account_events(ts,channel,ccy,data)
+		VALUES(now(),'account','USDT',$1)`,
+		[]byte(`{"details":[{"ccy":"USDT","eqUsd":"2100"},{"ccy":"ETH","eqUsd":"23.6"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	svc := coreService{pool: pool,
+		fundingLive: func(context.Context) (map[string]float64, error) {
+			return map[string]float64{"USDT": 0.2}, nil
+		},
+		earnLive: func(context.Context) (map[string]float64, error) {
+			return map[string]float64{"USDT": 2057.37}, nil
+		},
+		mt5Live: func(context.Context) ([]mt5Acct, error) {
+			return []mt5Acct{{Login: "3001157", Equity: 999.99, Balance: 900, Venue: "exness"}}, nil
+		}}
+	o, err := svc.Overview(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// crypto 腿=2100+23.6+0.2+2057.37=4181.17；exness 999.99 不计。
+	if o.NavTotal < 4181.16 || o.NavTotal > 4181.18 {
+		t.Fatalf("retired scope equity 不得进 NavTotal: %v", o.NavTotal)
+	}
+	var exRow *dashboardv1.MoneyRow
+	for _, m := range o.Money {
+		if m.Venue == "cfd" && m.Section == "Exness" {
+			exRow = m
+		}
+	}
+	if exRow == nil {
+		t.Fatalf("retired 户行应显式列示非静默消失: %+v", o.Money)
+	}
+	if !strings.Contains(exRow.Note, "excluded") || !strings.Contains(exRow.Note, "retired") {
+		t.Fatalf("行 note 应标 excluded·retired scope 裁定: %+v", exRow)
+	}
 }
