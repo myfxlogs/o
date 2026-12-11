@@ -57,7 +57,9 @@ var kindSpec = map[string]struct {
 // 机读诊断不解析回读：方向/金额由生产侧 AlertPlain 显式载荷直给，本
 // 函数只兜底未带显式载荷的调用形）。
 func plainLedgerDiff(payload string) string {
-	return "账上记的钱和交易所实际显示对不上——金额与初步定性机器在查，初步看不像钱丢了，不用动。"
+	// O-100017：本 kind 仅三闸过后才渡海（外部移动嫌疑∨>$50 请示档）——
+	// 兜底句不预设「不用动」，行动性由生产侧 plain 显式载荷承载。
+	return "账上记的钱和交易所实际显示对不上——金额与初步定性机器在查，初步看不像钱丢了，请关注定性进展。"
 }
 
 // plainDDLineBlind 硬线失明「发生」段人话——why 稳定短语族映射白话
@@ -146,7 +148,9 @@ func HumanTextPlain(kind, msg, plain string) (text string, actable bool) {
 	}
 	act := "无需操作"
 	if spec.actable {
-		act = "请关注——可能需要条件配合（出资/凭据/权限）"
+		// O-100017：禁无条件「配合」措辞——actable=需业主关注，具体动作
+		// 由生产侧 plain/正文指引承载（出资/凭据/权限仅在真需要时明示）。
+		act = "请关注——按正文指引处置（需出资/凭据/权限时会明示）"
 	}
 	return fmt.Sprintf("%s\n发生：%s\n定性：%s\n要你做：%s（%s）",
 		spec.title, occurred, spec.relation, act, kind), spec.actable

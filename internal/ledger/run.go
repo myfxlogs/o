@@ -85,7 +85,7 @@ func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
 	return &Runner{pool: pool, cfg: cfg,
 		rej: rejects.New("ledger", "diff_alert", "diff_noise_floor", "diff_same_value", "missing_param", "bal_missing", "write_err",
 			"recon_probe_failed", "postmortem_anomaly", "diag_task_err",
-			"transit_suppressed", "transit_uncovered", "fee_dust"),
+			"transit_suppressed", "transit_uncovered", "fee_dust", "diff_inflight"),
 		settleGrace: settleGraceDef, settleCap: settleCapDef,
 		reconSweepIvlD: manualReconIvl}
 }
