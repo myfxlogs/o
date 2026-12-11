@@ -177,7 +177,7 @@ fin_perf_nav_strike	fin
 fin_perf_nav_input	fin
 fin_perf_nav_flow	fin
 fin_perf_nav_attribution	fin
-# O-100015 资产处置章法三分册机读家（fin_0400——人工册+派生/有效两view）。
+# O-100015 资产处置章法三分册机读家（fin_0401——人工册+派生/有效两view）。
 fin_asset_book	fin
 # O-100007 T1 一周数据面（md_1122）——PG-md 正本无 fin 镜像（研究消费
 # 直读 PG-md；md_klines bridge-reverse 先例不涉——分钟级新表独立域）。

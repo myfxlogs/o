@@ -1,5 +1,5 @@
 -- depends_on: fin_0393_perf_nav_ledger.sql, fin_0009_execution.sql
--- fin_0400_asset_book.sql —— O-100015 资产处置章法机制面(a)：三分册机读家。
+-- fin_0401_asset_book.sql —— O-100015 资产处置章法机制面(a)：三分册机读家。
 -- 法源=D-0050 资产处置章法v1（业主令2026-12-11，ops_event#104538）+
 -- CTO路由三裁（册家=fin表非config；策略册派生优先于登记；处置册=默认兜底）。
 --
