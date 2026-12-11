@@ -100,10 +100,13 @@ func Gen(ctx context.Context, pool *pgxpool.Pool, period string, b Bounds, annua
 		// 全史实现盈亏万级但策略域净额分位级,全在业主现货腿。周/月报
 		// 拆 strategy_net(策略损益族 kinds)vs spot_leg_net(现货腿毛额)
 		// ——盈利宣告先看成分,spot 腿收益≠策略收益,假叙述不再靠撞）。
+		// O-71190：strategy_net 改吃 fin_pnl_net 正向归因策略桶单源
+		// （fin_0300 钦定——减法式 kind 全集直抄会把无归因/对冲/金库
+		// 损益改名策略收益；桶内 venue<>'sim'∧USDT/USD∧六kind 判别
+		// 已含，本面只补窗界）。
 		var stratNet, spotNet float64
-		q(`SELECT COALESCE(sum(amount),0) FROM fin_cashflow WHERE venue<>'sim'
-			AND kind IN ('trade_pnl','funding_settle','fee')
-			AND occurred_at>=$1 AND occurred_at<$2 AND ccy IN ('USDT','USD') `, &stratNet, b.Start, b.End)
+		q(`SELECT COALESCE(sum(amount),0) FROM fin_pnl_net
+			WHERE occurred_at>=$1 AND occurred_at<$2 `, &stratNet, b.Start, b.End)
 		q(`SELECT COALESCE(sum(c.amount),0) FROM fin_cashflow c
 			JOIN fin_position p ON p.id=c.position_ref
 			WHERE c.kind IN ('spot_buy','spot_sell') AND p.closed_at>=$1 AND p.closed_at<$2

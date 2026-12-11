@@ -69,12 +69,23 @@ func (c coreService) perfnavStrikeBeat(ctx context.Context) {
 	perfnavBeat.mu.Unlock()
 
 	if officialDue {
-		c.perfnavWriteStrike(ctx, navDate, now, false)
-		// official 成功则当日 shadow 让位（official→shadow 覆写
-		// 被态机禁——写了也只会败，白费 venue 读面）。
-		if row, err := perfnav.GetStrike(ctx, c.pool, navDate); err == nil &&
-			row != nil && row.State == perfnav.StrikeOfficial {
-			return
+		// O-100022 前置闸：②负残闭合双证据未达=official 挂起
+		// （不写 strike 行不烧 venue 读面）+升件；闭合后下一
+		// 15min 重试拍自动放行。shadow 不受闸（窗内非 officialDue
+		// 拍位照常节流跑）。
+		gate := c.perfnavArtifactGateCheck(ctx)
+		if !gate.closed {
+			c.perfnavArtifactGateEsc(ctx, navDate, gate)
+			log.Printf("INFO: perfnav official 前置闸挂起 nav=%s open_keys=%d cos_final=%v err=%v",
+				nd, len(gate.openKeys), gate.cosFinal, gate.err)
+		} else {
+			c.perfnavWriteStrike(ctx, navDate, now, false)
+			// official 成功则当日 shadow 让位（official→shadow 覆写
+			// 被态机禁——写了也只会败，白费 venue 读面）。
+			if row, err := perfnav.GetStrike(ctx, c.pool, navDate); err == nil &&
+				row != nil && row.State == perfnav.StrikeOfficial {
+				return
+			}
 		}
 	}
 	if shadowDue {
