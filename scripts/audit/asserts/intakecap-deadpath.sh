@@ -1,8 +1,8 @@
 #!/bin/bash
 # intakecap-deadpath.sh —— 审计RED②（2026-12-09 饥饿感知域）：
 # ProbeIntakeCap WIP帽背压双洞死径：
-# ①宿主拍点不在——o-core 容器无 git 无 /opt/o（工单#68720 实证,探针
-#   宿主闸每拍静默让位零测量）,而 constarvebeat 同病器官有壳本件零壳；
+# ①宿主拍点不在/假在——o-core 容器无 git 无 /opt/o（工单#68720 实证,探针
+#   宿主闸每拍静默让位零测量）,补壳后 FIN_PG_DSN 仍是 shell 局部值不进 Go beat；
 # ②消费面不在——头注钦定「dispatch_worker.sh 件A闸读 freeze/resume」
 #   该件随 fe7615467 除编已删,全仓 intake_freeze 零消费点。
 # 产线实证：freeze/resume 各仅 2026-12-05 火一次后归零,三辅数 scope
@@ -26,9 +26,15 @@ if ! grep -rl 'ProbeIntakeCap' tools/ scripts/ 2>/dev/null | grep -v 'scripts/au
     echo "RED洞①: ProbeIntakeCap 宿主拍点缺席——o-core 容器宿主闸静默让位(tools/scripts 零引用,constarvebeat 同病有壳本件零壳)"
     fail=1
 fi
-# 洞②消费面:intake_freeze 读点在产者侧(hunger探针/lifecycle接线)外须存在
-if ! grep -rl 'intake_freeze' internal/ cmd/ tools/ scripts/ 2>/dev/null | grep -v 'internal/portfolio/hunger/' | grep -v 'internal/portfolio/lifecycle/' | grep -v 'scripts/audit/asserts/' | grep -q .; then
-    echo "RED洞②: intake_freeze 消费面缺席——头注钦定 dispatch_worker.sh 闸读该件已删,信号写了没人读=死端"
+# 洞①b 拍壳环境:land_queue 派生 DSN 必须显式进 Go beat 环境——shell 局部 DSN 不继承
+if ! grep -q 'FIN_PG_DSN="\$DSN" timeout 600 go run ./tools/intakecapbeat' scripts/land_queue.sh 2>/dev/null; then
+    echo "RED洞①b: intakecapbeat 环境接线缺席——land_queue 局部 DSN 不进 Go 子进程,拍壳每拍 FIN_PG_DSN 缺 fail-closed"
+    fail=1
+fi
+# 洞②消费面:现行两路直派正径均须过同一 freeze 闸——CTO手工派票+机器P1直派
+if ! grep -q 'intake_freeze_gate' tools/opstool/ticket_dispatch.sh 2>/dev/null \
+    || ! grep -q 'intake_frozen' scripts/esc_auto_file.py 2>/dev/null; then
+    echo "RED洞②: intake_freeze 消费面缺席/半残——ticket_dispatch 或 esc_auto_file 直派径未过闸,信号写了没人读=死端"
     fail=1
 fi
 [ "$fail" = 0 ] && echo "OK: intakecap 拍点+消费面双在"

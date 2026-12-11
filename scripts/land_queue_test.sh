@@ -553,6 +553,27 @@ else
   bad "go自足败 probe=[$(cat "$T/go.probe" 2>/dev/null)]"
 fi
 
+# ═══ hunger拍壳 FIN_PG_DSN 接线（升件#97591 复证）：O_LAND_DSN 派生值须进 Go beat 环境 ═══
+echo "== beat DSN 接线 =="
+new_case
+for beat in constarvebeat desklifebeat intakecapbeat disposalbeat; do
+	mkdir -p "$T/o/tools/$beat"
+	printf 'package main\nfunc main(){}\n' > "$T/o/tools/$beat/main.go"
+done
+cat > "$T/bin/go" <<EOF
+#!/usr/bin/env bash
+printf '%s|%s\n' "\${FIN_PG_DSN:-<empty>}" "\$*" >> "$T/go-calls.log"
+exit 0
+EOF
+chmod +x "$T/bin/go"
+: > "$T/go-calls.log"
+run_lq FIN_PG_DSN=
+for beat in constarvebeat desklifebeat intakecapbeat disposalbeat; do
+	grep -q "^stub|run ./tools/$beat\$" "$T/go-calls.log" \
+		&& ok "${beat}继承O_LAND_DSN有效值" || bad "${beat}环境缺DSN: $(cat "$T/go-calls.log" 2>/dev/null)"
+done
+rm -f "$T/bin/go"
+
 # ═══ 滞留支可见化（业主令2026-11-21断链根修）：缺戳/缺复审支→landq_starved升件 ═══
 echo "== 滞留升件 =="
 new_case
