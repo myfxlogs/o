@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"o/internal/ledger/disposal"
 	"o/internal/platform/config"
 	"o/internal/platform/cryptoutil"
 	"o/internal/trading/okxexec"
@@ -29,6 +30,8 @@ func main() {
 	src := flag.String("src", "1", "资金源 1=trading 2=funding")
 	toCcy := flag.String("to", "USDT", "兑入主流币")
 	dry := flag.Bool("dry", true, "默认干跑——-dry=false 真扫（mutating 二次确认）")
+	ruling := flag.String("ruling", "", "O-100015 超阈值裁决行=ops_event裁决id（strategic/strategy册永拒不受裁决豁免）")
+	usdEach := flag.Float64("usd", 10, "O-100015 每币USD估——easy-convert 币额<$10 venue硬顶，缺省10=保守上界")
 	flag.Parse()
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, os.Getenv("DB_DSN"))
@@ -50,8 +53,26 @@ func main() {
 		return
 	}
 	var total float64
+	gate := disposal.New(pool)
 	for i := 0; i < len(ccys); i += 5 {
 		chunk := ccys[i:min(i+5, len(ccys))]
+		// O-100015 闸：逐币过册别+阈值——拒币剔出本批（fail-closed
+		// 语义=拒不静默放行；整批全拒则跳批）。strategic/strategy
+		// 册永拒，ambiguous>$1 拒，brief 档放行（简报义务=beat 面）。
+		var okCcy []string
+		for _, c := range chunk {
+			if _, err := gate.Authorize(ctx, disposal.Req{
+				Venue: "okx", Asset: c, USDEst: *usdEach, RulingRef: *ruling,
+			}); err != nil {
+				fmt.Fprintf(os.Stderr, "闸拒 %s: %v\n", c, err)
+				continue
+			}
+			okCcy = append(okCcy, c)
+		}
+		if len(okCcy) == 0 {
+			continue
+		}
+		chunk = okCcy
 
 		body, _ := json.Marshal(map[string]any{"fromCcy": chunk, "toCcy": *toCcy, "source": *src})
 		raw, err := cli.Post(ctx, "/api/v5/trade/easy-convert", body)

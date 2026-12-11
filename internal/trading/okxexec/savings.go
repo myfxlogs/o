@@ -168,3 +168,57 @@ func fmtAmt(amt float64) string {
 	s = strings.TrimRight(s, "0")
 	return strings.TrimSuffix(s, ".")
 }
+
+// LendingRow /finance/savings/lending-history 结算行——借出小时证据单元。
+// 语义锚=O-99995 FIX.md M1-M5 实证模型：amt=该借出小时已借出额 L（不含
+// pending、不含本行息），earnings=该小时利息（8 位展示值，结算 ts 入
+// pending、下一整点才入 L——故出现在两行之后的 amt 里），rate=小时年化，
+// ts=结算时刻 ms（≈整点后 0.3-10.7min，描述刚结束借出小时 [H,H+1h)）。
+// 金额保 string 原样——下游 Rat 解析防 float 精度损。
+type LendingRow struct {
+	Ccy      string
+	Amt      string
+	Earnings string
+	Rate     string
+	TsMs     int64
+}
+
+// LendingHistory Simple Earn 借出结算史（近一月留存）。ccy 空=全币；
+// after/before=ts ms 分页（after=更早 before=更新，0=不限）；limit≤100
+// 默认 100。行序按 venue 原样返回——消费侧自排序防方言假设。
+func (c *Client) LendingHistory(ctx context.Context, ccy string, afterMs, beforeMs int64, limit int) ([]LendingRow, error) {
+	q := ""
+	if ccy != "" {
+		q += "ccy=" + ccy + "&"
+	}
+	if afterMs > 0 {
+		q += "after=" + strconv.FormatInt(afterMs, 10) + "&"
+	}
+	if beforeMs > 0 {
+		q += "before=" + strconv.FormatInt(beforeMs, 10) + "&"
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	q += "limit=" + strconv.Itoa(limit)
+	raw, err := c.Get(ctx, "/api/v5/finance/savings/lending-history?"+q)
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		Ccy      string `json:"ccy"`
+		Amt      string `json:"amt"`
+		Earnings string `json:"earnings"`
+		Rate     string `json:"rate"`
+		Ts       string `json:"ts"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, fmt.Errorf("lending-history parse: %w", err)
+	}
+	out := make([]LendingRow, 0, len(rows))
+	for _, r := range rows {
+		ts, _ := strconv.ParseInt(r.Ts, 10, 64)
+		out = append(out, LendingRow{Ccy: r.Ccy, Amt: r.Amt, Earnings: r.Earnings, Rate: r.Rate, TsMs: ts})
+	}
+	return out, nil
+}

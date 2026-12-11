@@ -179,6 +179,68 @@ func GetBaseline(ctx context.Context, pool *pgxpool.Pool, baselineID string) (*B
 	return b, nil
 }
 
+// verifyOfficialBasis official strike 写前核验（O-99995 CTO 裁定
+// +O-100003 B3）——baseline 实核+units 对账，非 official 态直通：
+//
+//	· baseline_id 必须在册且 status=official（official 不得引
+//	  shadow——caller 谎报 status 也写不进）；
+//	· units_outstanding == baseline.units_outstanding + Σ生效
+//	  flow.units_delta 事务内对账，不等=拒（份额台账断裂=错 NAV）。
+//
+// 生效流机读定义：flow.nav_date ∈ (baseline.nav_date,
+// strike.nav_date]——baseline.units 是其 nav_date 当日 strike 的
+// 期初份额，nav_date≤baseline 日的流已含在基准内（或属基准日
+// 自身 strike 语义）不得重复计；strike 日当日流计入当日 units
+// （ApplyFlowUnits 序贯语义一致）。nd=归一化 nav_date 串。
+func verifyOfficialBasis(ctx context.Context, tx pgx.Tx, req StrikeRequest,
+	a *StrikeAssembly, nd string) error {
+	if a.State != StrikeOfficial {
+		return nil
+	}
+	var st string
+	var bNavDate time.Time
+	var bUnits any
+	err := tx.QueryRow(ctx,
+		`SELECT status, nav_date, units_outstanding
+		 FROM fin_perf_nav_baseline WHERE baseline_id=$1`,
+		req.BaselineID).Scan(&st, &bNavDate, &bUnits)
+	if err != nil {
+		return fmt.Errorf("perfnav: official baseline %q 不在册: %w",
+			req.BaselineID, err)
+	}
+	if st != string(BaselineOfficial) {
+		return fmt.Errorf("perfnav: official strike 引用非 official baseline %q status=%s",
+			req.BaselineID, st)
+	}
+	// Σ生效 flow.units_delta——NUMERIC 求和精确，text 出参
+	// ParseRat 回环（float 永不入径）。
+	var flowSum string
+	err = tx.QueryRow(ctx,
+		`SELECT COALESCE(SUM(units_delta),0)::text
+		 FROM fin_perf_nav_flow
+		 WHERE nav_date > $1::date AND nav_date <= $2::date`,
+		bNavDate.Format("2006-01-02"), nd).Scan(&flowSum)
+	if err != nil {
+		return fmt.Errorf("perfnav: units recon flow sum: %w", err)
+	}
+	bUnitsR, err := numRat(bUnits)
+	if err != nil {
+		return fmt.Errorf("perfnav: units recon baseline units: %w", err)
+	}
+	flowR, err := numRat(flowSum)
+	if err != nil {
+		return fmt.Errorf("perfnav: units recon flow units: %w", err)
+	}
+	want := new(big.Rat).Add(bUnitsR, flowR)
+	got := RatOrNil(a.UnitsOutstanding)
+	diff := new(big.Rat).Sub(got, want)
+	if new(big.Rat).Abs(diff).Cmp(unitsReconTol) > 0 {
+		return fmt.Errorf("perfnav: units 对账失败 nav_date=%s baseline=%s units=%s want=%s（baseline.units+Σ生效flow）",
+			nd, req.BaselineID, got.FloatString(8), want.FloatString(8))
+	}
+	return nil
+}
+
 // LatestOfficialBaseline 当前 official 基准=最新 official 行
 // （created_at DESC——append-only 序即版本序；nil=尚无 official）。
 func LatestOfficialBaseline(ctx context.Context, pool *pgxpool.Pool) (*BaselineRow, error) {

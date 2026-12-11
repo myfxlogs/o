@@ -240,8 +240,15 @@ func (i *Ingester) projectBill(ctx context.Context, q qer, b Bill, srcID int64, 
 		// phantom diff 源）。衍生品行 covered=balChg 零残差不产行；
 		// 划转双腿排外——funding↔trading 对腿由 /asset/bills
 		// acctTransferPair 对家腿覆盖（O-70690），勿双源同簿。
-		if rem := b.BalChg - covered; !spotLike &&
-			b.SubType != subTransferIn && b.SubType != subTransferOut &&
+		// O-100003 增补①：!spotLike 闸拆除——SPOT/MARGIN 域 subType∉{1,2}
+		// 的 bill（type27 convert sub318/319 实证首案）曾落入静默黑洞：
+		// spotLike 早退只收 1/2 子型，其余子型到本行被 !spotLike 整体
+		// 阻断=永久投影缺席（kids=0 实证）。能走到本行的 spotLike 行
+		// 必然 subType∉{1,2}（上方已早退），放行=unmapped_bill 待归因
+		// 记账非静默丢账；type1 sub11/12 划转排外维持（对家腿在
+		// /asset/bills acctTransferPair 双边已簿——单侧抑制正确，
+		// O-100003 增补① type1 定谳）。
+		if rem := b.BalChg - covered; b.SubType != subTransferIn && b.SubType != subTransferOut &&
 			(rem > 1e-9 || rem < -1e-9) {
 			if err := i.post(ctx, q, "unmapped_bill", rem, b, ccy, srcID, occurred); err != nil {
 				return n, err
