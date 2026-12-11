@@ -53,6 +53,10 @@ internal/guard -> internal/platform/events
 internal/guard -> internal/platform/escpost
 internal/ledger -> internal/platform/events
 internal/ledger -> internal/platform/escpost
+# O-100015 资产处置章法：disposal 册别+阈值闸（assetbook 同域册件）+
+# 简报观测走 escpost 唯一 Go 写径（funding→escpost O-52774 先例同形）。
+internal/ledger/disposal -> internal/platform/escpost
+internal/ledger/disposal -> internal/ledger/assetbook
 internal/ledger/holding -> internal/platform/events
 internal/portfolio/lifecycle -> internal/platform/events
 internal/research/funding -> internal/platform/events

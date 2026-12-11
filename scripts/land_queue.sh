@@ -221,6 +221,14 @@ if [ -n "$GIT_COMMON" ] && [ -d "$GIT_COMMON" ]; then
 	done
 fi
 
+# O-100015 资产处置章法简报拍——type27/28 convert 日扫归册聚合，
+# ≥$1 落 ops_event 观测行（scope=disposal_brief:date 幂等自闸，
+# 无处置日零行）；壳未落地前 file 闸静默；壳败=say 记不阻主径。
+if [ -f "$REPO/tools/disposalbeat/main.go" ]; then
+	( cd "$REPO" && timeout 600 go run ./tools/disposalbeat ) >/dev/null 2>&1 \
+		|| say "disposalbeat 跑败——处置简报拍本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
+fi
+
 recent_fail() { # $1=tip全sha → rc0=24h内有「落地败」行（同尖冷却）
 	[ -n "$DSN" ] || return 1
 	q "SELECT 1 FROM ops_event WHERE seat='落地件' AND event='落地'
