@@ -76,6 +76,7 @@ func main() {
 	c := okxws.NewCollector(pool, cfg)
 	c.AttachRestGet(cli.PublicGet) // 工单#13065③:日K史面回填读件（公开零凭据）
 	c.FullSub = true               // 桥面=全量订阅（不受 SG 瘦身口径）
+	c.T1Surface = true             // O-100021：T1 写面宿主标记——本件=OCI T1 唯一写域（md_1122 表在册侧）
 	c.AlertKind = "bridge_stale"   // 面死告警 kind 覆写（T-0137 设计钉）
 	c.ExpandSymbols = uni.Symbols
 	c.AttachCTV(ctvFeed(cli))                             // T-0139 depth5 USD 额换算（instruments SWAP ctVal 实读）

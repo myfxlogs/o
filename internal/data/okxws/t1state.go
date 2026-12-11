@@ -50,6 +50,39 @@ func (c *Collector) t1Cohort(ctx context.Context) (map[string]string, error) {
 	return set, nil
 }
 
+// t1WriteGate T1 写面双判闸（O-100021——宿位标记∧表存在实证，缺一面闲
+// 不虚构）。旧闸「restGet!=nil 即 T1 面」=假前提实证：cmd/core SG 瘦件
+// attachLocalWritePred 注 restGet（#13065③日K史面）后 T1 订阅/回填双臂
+// 误上 SG 库——cohort 册 app_config 镜像在册非空→订 candle1m/5m+回填，
+// SG 无 md_1122 表→insertBatch 42P01 批毒连丢 ticks/funding（2026-12-11
+// 02:11-02:15Z 实证）。restGet 保留为回填读件前提（非面归属判据）。
+func (c *Collector) t1WriteGate(ctx context.Context) bool {
+	if !c.T1Surface || c.restGet == nil || c.pool == nil {
+		return false
+	}
+	return c.t1TablesReady(ctx)
+}
+
+// t1TablesReady md_1122 四表存在实证（60s 缓存——to_regclass 与 INSERT
+// 同 search_path 解析同径；读败=fail-closed 判未备不炸臂）。四表=
+// T1 独占写面全集（md_funding 共享老表不入判——缺它是部署面异病）。
+func (c *Collector) t1TablesReady(ctx context.Context) bool {
+	c.t1Mu.Lock()
+	defer c.t1Mu.Unlock()
+	if c.t1TablesOK != nil && time.Since(c.t1TablesAt) < time.Minute {
+		return *c.t1TablesOK
+	}
+	ok := false
+	if err := c.pool.QueryRow(ctx, `SELECT to_regclass('md_klines_1m') IS NOT NULL
+		AND to_regclass('md_klines_5m') IS NOT NULL
+		AND to_regclass('md_t1_backfill') IS NOT NULL
+		AND to_regclass('md_oi_hist') IS NOT NULL`).Scan(&ok); err != nil {
+		ok = false
+	}
+	c.t1TablesOK, c.t1TablesAt = &ok, time.Now()
+	return ok
+}
+
 // t1State 回填游标行（md_t1_backfill——bar 词表见迁移注）。
 type t1State struct {
 	cursorMs    *int64
