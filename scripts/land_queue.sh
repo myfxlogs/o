@@ -31,6 +31,12 @@
 set -uo pipefail
 
 REPO="${O_LAND_REPO:-/opt/o}"
+# O-100016 桩测缝：票台账/席位工具径可注（缺省生产真件）——
+# chain_continue/rework-sign/stall-probe 三面同缝，桩测零触真账。
+TDB_LQ="${O_LAND_TDB:-/opt/o-research/share/tickets.db}"
+SEAT_TICKET="${O_LAND_SEAT_TICKET:-/opt/o-research/bin/seat_ticket.sh}"
+TICKET_DONE="${O_LAND_TICKET_DONE:-/opt/o-research/bin/ticket_done.sh}"
+SEAT_SEND="${O_LAND_SEAT_SEND:-/opt/o-research/bin/seat_send.sh}"
 ENVF="${REPORT_ENV_FILE:-/opt/o-research/env}"
 DSN="${O_LAND_DSN:-${FIN_PG_DSN:-$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"')}}"
 PSQL="${O_LAND_PSQL:-psql}"
@@ -232,7 +238,7 @@ if [ -n "$GIT_COMMON" ] && [ -d "$GIT_COMMON" ]; then
 							_cl=$(q "SELECT substring(note from 'lane=(direct|train)') FROM ops_event
 								WHERE ticket='$tk' AND event='施工收口' ORDER BY id DESC LIMIT 1" | head -1)
 							_lane="${_cl:-direct}"
-							if SEAT_NAME=machine bash /opt/o-research/bin/ticket_done.sh "$tk" "$sha" "$_lane" >/dev/null 2>&1; then
+							if SEAT_NAME=machine bash "$TICKET_DONE" "$tk" "$sha" "$_lane" >/dev/null 2>&1; then
 								cc=1; ccn="chain_continue sha=$sha branch=$br lane=$_lane done=1——机器自接续链（O-100016相2）"
 							else
 								ccn="chain_continue 半成 sha=$sha push=1 done=0 ticket_done败——回落踹席径"
@@ -256,7 +262,7 @@ if [ -n "$GIT_COMMON" ] && [ -d "$GIT_COMMON" ]; then
 					[ -n "$DSN" ] && "$PSQL" "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
 						VALUES('自我','处置','${tk:-}','$(sqlq "$note")')" >/dev/null 2>&1 # tolerate: 账写败下拍重踹
 					if [ -n "$seat" ] && [ "$seat" != "LANDQ" ]; then
-						bash /opt/o-research/bin/seat_send.sh "$seat" \
+						bash "$SEAT_SEND" "$seat" \
 							"[机器踹]绿戳孤儿 sha=${sha:0:9} 支=${br:-?} 票=${tk:-?}——戳落${age_min}m未推/未收口，续链:推支+ticket_done(O-100016相1)" >/dev/null 2>&1 \
 							|| say "stamp_orphan 踹 $seat 败（seat_send rc非零——下拍重踹）" # tolerate: 踹败不阻拍
 					else
@@ -285,12 +291,11 @@ fi
 # ——building 越权必拒；取径=SEAT_NAME=assignee 走 Dev|Dev2 正席
 # +绑定闸（assignee==SEAT 恰过）正规武装，note 明载 machine 代签
 # agency 不冒名——席位字段=票主权威，行为字段=机器执行。
-TDB_LQ="${O_LAND_TDB:-/opt/o-research/share/tickets.db}"
 if command -v sqlite3 >/dev/null 2>&1 && [ -f "$TDB_LQ" ]; then
 	sqlite3 "$TDB_LQ" "SELECT ticket,assignee FROM tickets WHERE state='rejected' AND assignee<>''" 2>/dev/null \
 	| while IFS='|' read -r tk asg; do
 		[ -n "$tk" ] && [ -n "$asg" ] || continue
-		SEAT_NAME="$asg" bash /opt/o-research/bin/seat_ticket.sh "$tk" building \
+		SEAT_NAME="$asg" bash "$SEAT_TICKET" "$tk" building \
 			"auto-rework-sign O-100016② machine代签——驳回回流即签building（票态=真实占有）" >/dev/null 2>&1 \
 			&& say "rework-sign $tk rejected→building（assignee=$asg 保留）" \
 			|| say "rework-sign $tk 败（asg=$asg 矩阵/绑定拒或工具败——下拍重试，③老化兜底）"
