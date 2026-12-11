@@ -35,8 +35,10 @@ grep -q 'chainV.Verify' internal/portfolio/lifecycle/hunger.go \
 # ④ LIVE 段——DSN 在且函数已落地才验（迁移未发窗=跳过不炸）。
 DSN=${OPS_CHAIN_DSN:-${FIN_PG_DSN:-}}
 if [ -n "$DSN" ] && command -v psql >/dev/null 2>&1; then
+	# O-100014③：pronamespace 限 public——pg_proc catalog 全 schema
+	# 可见，t_* 测试 schema 同名函数混入=假阳（同型普查修）。
 	fn=$(timeout 15 psql "$DSN" -Atc \
-		"SELECT count(*) FROM pg_proc WHERE proname='ops_chain_verify'" 2>/dev/null || true) # tolerate: 函数在册探测——连不上/超时=按未落地跳过（LIVE 段条件径非吞败）
+		"SELECT count(*) FROM pg_proc WHERE proname='ops_chain_verify' AND pronamespace='public'::regnamespace" 2>/dev/null || true) # tolerate: 函数在册探测——连不上/超时=按未落地跳过（LIVE 段条件径非吞败）
 	if [ "${fn:-0}" -ge 1 ] 2>/dev/null; then
 		broken=$(timeout 30 psql "$DSN" -Atc "SELECT count(*) FROM ops_chain_verify()" 2>/dev/null || echo ERR)
 		if [ "$broken" = "0" ]; then

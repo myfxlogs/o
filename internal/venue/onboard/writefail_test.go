@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"o/internal/platform/pgguard"
 	"o/internal/platform/rejects"
 	"o/internal/platform/testutil"
 )
@@ -41,6 +42,9 @@ func TestOpsEventWriteDeniedWarns(t *testing.T) {
 		pool.Exec(context.Background(), `DROP ROLE IF EXISTS `+role) //nolint:errcheck
 	})
 
+	if err := pgguard.CheckTestDSN(os.Getenv("O_TEST_PG_DSN")); err != nil { // O-100014②
+		t.Fatal(err)
+	}
 	cfg, err := pgxpool.ParseConfig(os.Getenv("O_TEST_PG_DSN"))
 	if err != nil {
 		t.Fatal(err)
