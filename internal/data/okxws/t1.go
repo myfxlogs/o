@@ -82,24 +82,36 @@ func t1SplitKey(key string) (inst, bar string) {
 
 // t1BackfillLoop T1 回填主循环：cohort 在→每轮全序列各进一页（自 paced
 // 限速）；cohort 缺席→60s 重试。done 序列转尾愈（klineStep 内分派）。
+// O-100021 双判闸：T1Surface 宿主标记缺席=臂不启（SG 瘦件结构性归零）；
+// 表存在实证未备=臂闲长拍重试（60s——迁移在途/部署错位窗自复不装死）。
 func (c *Collector) t1BackfillLoop(ctx context.Context) {
+	if !c.T1Surface {
+		log.Printf("[okxws] t1 回填臂停（T1Surface 未置——非 T1 宿主装配，O-100021 宿位闸）")
+		return
+	}
 	if c.restGet == nil {
 		log.Printf("[okxws] t1 回填臂停（restGet 未注——装配层 AttachRestGet 缺）")
 		return
 	}
 	for ctx.Err() == nil {
-		cohort, err := c.t1Cohort(ctx)
-		if err != nil {
-			log.Printf("[okxws] t1 cohort 读败（本轮让位）: %v", err)
-		} else if len(cohort) == 0 {
-			log.Printf("[okxws] t1 cohort 空集（md.t0.cohort 未产——臂闲）")
+		pause := t1SweepPause
+		if !c.t1TablesReady(ctx) {
+			pause = t1IdleEvery
+			log.Printf("[okxws] t1 回填臂让位（md_1122 表面未在册——宿主非 T1 写域）")
 		} else {
-			c.t1Sweep(ctx, cohort)
+			cohort, err := c.t1Cohort(ctx)
+			if err != nil {
+				log.Printf("[okxws] t1 cohort 读败（本轮让位）: %v", err)
+			} else if len(cohort) == 0 {
+				log.Printf("[okxws] t1 cohort 空集（md.t0.cohort 未产——臂闲）")
+			} else {
+				c.t1Sweep(ctx, cohort)
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(t1SweepPause): // sched-exempt-ok 扫间歇（自 paced 回填臂非事件源）
+		case <-time.After(pause): // sched-exempt-ok 扫间歇（自 paced 回填臂非事件源）
 		}
 	}
 }
