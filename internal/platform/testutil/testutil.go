@@ -124,6 +124,10 @@ func ensureShardDB(ctx context.Context, base *pgx.ConnConfig, dbname string) boo
 	return true
 }
 
+// checkTestDSN O-100014② 测试PG目标硬隔离——实现在 pgguard
+// （自建池共用件环引隔离），本包三入口薄委托。
+func checkTestDSN(dsn string) error { return pgguard.CheckTestDSN(dsn) }
+
 // Pool 接 O_TEST_PG_DSN 独立测试实例+包级 schema 隔离；
 // 未设 DSN=Skip（CI 5434/本机覆写端口同一口径）。
 func Pool(t *testing.T) *pgxpool.Pool {
@@ -131,6 +135,9 @@ func Pool(t *testing.T) *pgxpool.Pool {
 	dsn := os.Getenv("O_TEST_PG_DSN")
 	if dsn == "" {
 		t.Skip("O_TEST_PG_DSN 未设——独立测试实例缺席，skip（不打生产实例）")
+	}
+	if err := checkTestDSN(dsn); err != nil {
+		t.Fatal(err)
 	}
 	// 包级共享 schema 径（工单#26108）：caller 目录已 ShareMain 注册=
 	// 每测新池+定向清表（跳随机 schema+全链迁移+DROP CASCADE 税）；
@@ -151,6 +158,9 @@ func PoolIsolated(t *testing.T) *pgxpool.Pool {
 	dsn := os.Getenv("O_TEST_PG_DSN")
 	if dsn == "" {
 		t.Skip("O_TEST_PG_DSN 未设——独立测试实例缺席，skip（不打生产实例）")
+	}
+	if err := checkTestDSN(dsn); err != nil {
+		t.Fatal(err)
 	}
 	return poolIsolated(t, dsn, callerFileDir(1))
 }

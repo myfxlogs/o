@@ -268,4 +268,10 @@ type Attribution struct {
 	Funding              *big.Rat
 	UnattributedResidual *big.Rat
 	OwnerIntervention    *big.Rat
+	// ScopeTransfer 资本形态迁移归因分量（O-100003 增补②——核销/
+	// 回收类 bill：nondeployable 托管尘→deployable USDT 等 scope
+	// 内迁移是存量重分类非 machine edge；单列剔除与
+	// owner_intervention 同型，计入 known 分量解释 wealth_pnl
+	// 但下游业绩/edge 口径排除）。
+	ScopeTransfer *big.Rat
 }

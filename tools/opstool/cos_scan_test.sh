@@ -461,5 +461,50 @@ bash "$SCAN" >/dev/null 2>&1
 grep -q 'O-W011' "$COS_SCAN_SEND_LOG" && ok "席空后排队票超阈emit" || bad "席空后仍不报"
 export COS_SCAN_STATE_DIR="$T/state"
 
+# ── 案15：O-100013 裁④——CTO延期转移在案的building票消费裁决不产超时件 ──
+rm -rf "$T/stateD"; export COS_SCAN_STATE_DIR="$T/stateD"; : > "$COS_SCAN_SEND_LOG"
+sqlite3 "$COS_SCAN_DB" "DELETE FROM tickets; DELETE FROM transitions;" 2>/dev/null
+mkdef(){ # $1=ticket $2=defseat $3=defnote $4=defage_s
+  sqlite3 "$COS_SCAN_DB" "INSERT INTO tickets(ticket,state,prio,assignee) VALUES('$1','building',1,'Dev2');
+INSERT INTO transitions(ticket,state,seat,note,ts) VALUES('$1','building','Dev2','施工中',$(jul $((NOW-11600))));
+INSERT INTO transitions(ticket,state,seat,note,ts) VALUES('$1','building','$2','$3',$(jul $((NOW-$4))));"; }
+mkdef O-D001 CTO '负载守恒裁③显式延期——公池空无件可分流;解禁条件=票闭或挂账卡死实证' 10800
+mkdef O-D002 CTO '负载守恒裁③延期——解禁时点=2020-01-01T00:00:00Z 已过' 10800
+mkdef O-D003 CTO '负载守恒裁③延期——解禁时点=2099-01-01T00:00:00Z 未至' 10800
+mkdef O-D004 CTO '负载守恒裁③延期——公池无件' 90000
+mkdef O-D005 Dev2 '施工中——非裁决席不误抑' 10800
+bash "$SCAN" >/dev/null 2>&1
+! grep -q 'O-D001' "$COS_SCAN_SEND_LOG" && ok "延期裁在案(prose条件<24h)不重报" || bad "O-D001误报"
+! grep -q 'O-D003' "$COS_SCAN_SEND_LOG" && ok "解禁时点未来ISO压至时点" || bad "O-D003误报"
+grep -q 'O-D002' "$COS_SCAN_SEND_LOG" && ok "解禁时点已过照报(真阳性不削)" || bad "O-D002漏报"
+grep -q 'O-D004' "$COS_SCAN_SEND_LOG" && ok "延期裁龄>24h陈旧复报" || bad "O-D004漏报"
+grep -q 'O-D005' "$COS_SCAN_SEND_LOG" && ok "非裁决席note不误抑" || bad "O-D005误抑"
+
+# ── 案16：O-100013 裁①——deployed票裁决在案出签名(cosreq消费) ──
+rm -rf "$T/stateE"; export COS_SCAN_STATE_DIR="$T/stateE"; : > "$COS_SCAN_SEND_LOG"
+sqlite3 "$COS_SCAN_DB" "DELETE FROM tickets; DELETE FROM transitions;" 2>/dev/null
+insw O-E001 deployed '' $((NOW-3600))
+insw O-E002 deployed '' $((NOW-3600))
+insw O-E003 deployed '' $((NOW-3600))
+printf 'ticket,cls,reason\nO-E001,cos_required,x\nO-E002,cos_required,x\nO-E003,cos_required,x\n' > "$T/triage_e.csv"
+export COS_SCAN_TRIAGE="$T/triage_e.csv"
+cat > "$T/psql_stub.sh" <<EOF
+#!/bin/bash
+cat >/dev/null
+printf '%s\n' "ADJUD|O-E001|$((NOW-1800))
+ADJUD|O-E003|$((NOW-7200))
+ESC|0|-|-|-|-|0
+TRANSIT|0|0
+DEPLOYFAIL|0|0
+LANDFAIL|0|0
+INTAKE|0|0|0|0|0|0|0|0|0|0"
+EOF
+chmod +x "$T/psql_stub.sh"
+bash "$SCAN" >/dev/null 2>&1
+grep -q 'cos_required 终检 2 票' "$COS_SCAN_SEND_LOG" && ok "裁决在案票出cosreq签名(E001抑/E003裁早于部署不抑→cn=2)" || bad "cosreq裁决消费失效"
+grep -q 'track_only=1' "$COS_SCAN_SEND_LOG" && ok "被抑票归track_only计数面" || bad "track_only计数缺"
+export COS_SCAN_TRIAGE="$T/no_triage.csv"
+export COS_SCAN_STATE_DIR="$T/state"
+
 echo "== cos_scan_test: $PASS ok / $FAIL fail =="
 [ "$FAIL" = 0 ]

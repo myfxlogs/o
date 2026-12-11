@@ -236,3 +236,40 @@ func TestIngestSpotNativeLegs(t *testing.T) {
 		t.Fatalf("原生币腿 position_ref 应 NULL（币量不混报价币结算域）: %v", *posRef)
 	}
 }
+
+// O-100003 增补①锚：type27 asset/convert 账单（instType=SPOT subType
+// 318/319）曾落 !spotLike 闸静默黑洞（kids=0 实证 2026-12-10 BTC/DOGE
+// convert 四行）——拆闸后残差守恒落 unmapped_bill；type1 sub11/12
+// 划转腿单侧抑制维持（对家腿 /asset/bills acctTransferPair 双边已簿）。
+func TestProjectBillSpotConvertNoBlackhole(t *testing.T) {
+	ctx, pool := setup(t)
+	nowMs := time.Now().Add(-time.Minute).UnixMilli()
+	bills := []Bill{
+		{BillID: "cv-out", Type: "27", SubType: "319", InstID: "BTC-USDT",
+			InstType: "SPOT", Ccy: "BTC", TsMs: nowMs, BalChg: -0.00076249, Raw: []byte(`{}`)},
+		{BillID: "cv-in", Type: "27", SubType: "318", InstID: "BTC-USDT",
+			InstType: "SPOT", Ccy: "USDT", TsMs: nowMs + 1, BalChg: 36.165989154475, Raw: []byte(`{}`)},
+		{BillID: "cv-doge", Type: "27", SubType: "319", InstID: "DOGE-USDT",
+			InstType: "SPOT", Ccy: "DOGE", TsMs: nowMs + 2, BalChg: -295.40629477, Raw: []byte(`{}`)},
+		{BillID: "xf-in", Type: "1", SubType: "11", InstType: "",
+			Ccy: "BTC", TsMs: nowMs + 3, BalChg: 0.00076249, Raw: []byte(`{}`)},
+		{BillID: "xf-out", Type: "1", SubType: "12", InstType: "",
+			Ccy: "USDT", TsMs: nowMs + 4, BalChg: -44.60425623, Raw: []byte(`{}`)},
+	}
+	ing := NewIngester(pool, fakeSrc{pages: map[string][]Bill{"": bills}})
+	// convert 三腿→unmapped_bill；划转两腿→显式排除零行。
+	if n, err := ing.Ingest(ctx); err != nil || n != 3 {
+		t.Fatalf("应记 3 行（convert 三腿 unmapped；划转排除）got=%d err=%v", n, err)
+	}
+	var cnt int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM fin_cashflow c JOIN fin_venue_bill b ON c.source_ref=b.id
+		 WHERE b.bill_id IN ('cv-out','cv-in','cv-doge') AND c.kind='unmapped_bill'`).Scan(&cnt); err != nil || cnt != 3 {
+		t.Fatalf("convert 三腿应落 unmapped_bill cnt=%d err=%v", cnt, err)
+	}
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM fin_cashflow c JOIN fin_venue_bill b ON c.source_ref=b.id
+		 WHERE b.bill_id IN ('xf-in','xf-out')`).Scan(&cnt); err != nil || cnt != 0 {
+		t.Fatalf("划转腿应零投影（对家腿已簿）cnt=%d err=%v", cnt, err)
+	}
+}

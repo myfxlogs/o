@@ -105,10 +105,13 @@ while IFS= read -r line; do
 	esac
 	for d in $sides; do
 		if [ "$d" = fin ]; then
+			# O-100014③：pg_trigger catalog 全 schema 可见——t_* 测试
+			# schema 同名触发器混入=假阳；relnamespace 限 public 同
+			# check_bridge_registry 口径。
 			hit=$(timeout 20 ssh -o BatchMode=yes -o ConnectTimeout=8 "$SG_HOST" \
-				"docker exec o-postgres psql -U o -d o -tc \"SELECT 1 FROM pg_trigger WHERE tgname='$tg'\"" 2>/dev/null | tr -d ' ')
+				"docker exec o-postgres psql -U o -d o -tc \"SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE t.tgname='$tg' AND c.relnamespace='public'::regnamespace LIMIT 1\"" 2>/dev/null | tr -d ' ')
 		else
-			hit=$(md_q "SELECT 1 FROM pg_trigger WHERE tgname='$tg'")
+			hit=$(md_q "SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE t.tgname='$tg' AND c.relnamespace='public'::regnamespace LIMIT 1")
 		fi
 		if [ "$hit" != "1" ]; then
 			echo "WARN: 触发器缺席 $d/$tg（$tbl——定义在册 pg_trigger 无——DROP+CREATE 吞零件同族坑）" >&2

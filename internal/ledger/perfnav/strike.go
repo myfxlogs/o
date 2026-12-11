@@ -128,6 +128,10 @@ func Assemble(req StrikeRequest) (*StrikeAssembly, error) {
 	// qty 绑定 proven recon（earn_gate.go——strike.go 过行闸
 	// 棘轮拆出）。intraday shadow 豁免。
 	earnReconGates(a, req.StrikeTS, req.Intraday)
+	// ── 完备性闸⑧：net_group aggregate/component 一致性
+	// （O-100003 B4——同组 scope 一致/aggregate 唯一+active/
+	// qty 恒等式/非 active 不静默计 0，违例=MissingLeg 拒）。
+	a.MissingLegs = append(a.MissingLegs, netGroupGate(req.Legs)...)
 	rejected := len(a.MissingLegs) > 0
 	// 输入快照哈希无条件落（含 rejected——replay 幂等判据须覆盖
 	// 全输入面：腿+幻影+应计+baseline+枚举基+intraday+strike 级

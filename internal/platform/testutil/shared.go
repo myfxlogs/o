@@ -143,6 +143,9 @@ func (s *sharedPkg) run(m *testing.M, spec ShareSpec) int {
 // 业务池 AfterConnect 落本 schema——同 testutil.Pool 形）。
 func (s *sharedPkg) setup(dsn string, spec ShareSpec) error {
 	ctx := context.Background()
+	if err := checkTestDSN(dsn); err != nil { // O-100014② prod 禁作测试目标
+		return err
+	}
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return fmt.Errorf("dsn parse: %w", err)
