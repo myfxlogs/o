@@ -1,5 +1,5 @@
 -- depends_on: fin_0393_perf_nav_ledger.sql
--- fin_0396_perf_nav_attribution_scope_transfer.sql —— O-100003
+-- fin_0399_perf_nav_attribution_scope_transfer.sql —— O-100003
 --   增补②：归因面补 scope_transfer 分量列。
 --
 --   病灶（CTO 18:15Z spec增补②+18:32Z 双裁）：+63.12 USDT 尘埃

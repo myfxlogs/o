@@ -1,4 +1,4 @@
--- fin_0395_perf_nav_input_guard.sql —— O-100003 B5②：
+-- fin_0398_perf_nav_input_guard.sql —— O-100003 B5②：
 --   fin_perf_nav_input 明细防改写库层闸。
 --
 --   病灶：strike/input 是「声明输入快照+落账明细」对——input 行

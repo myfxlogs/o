@@ -83,7 +83,7 @@ func scopeDeployableStr(b bool) string {
 //	  手改/陈旧 assembly=拒）；
 //	B5② input 防改写——fin_perf_nav_input DELETE/INSERT 走
 //	  GUC perfnav.input_write 放行，裸 SQL 改删被 schema
-//	  触发器拒（fin_0395）；
+//	  触发器拒（fin_0398）；
 //	B3  units 对账——official 时事务内核
 //	  units_outstanding == baseline.units + Σ生效 flow.units_delta
 //	  （生效=flow.nav_date ∈ (baseline.nav_date, strike.nav_date]），
