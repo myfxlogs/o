@@ -10,8 +10,6 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -114,55 +112,6 @@ func diffBriefText(depo, wdr float64, legs, ccy string) string {
 	return fmt.Sprintf("%s；72h簿记构成: %s", external, legs)
 }
 
-// noiseFloor 滞回参（O-53413——常数钉：窗 72h/边 1.2/史行上限 50。
-// 窗与 dedupWindow 独立——滞回消费销案后史行，去重只管未销）。
-const (
-	noiseFloorWindow  = 72 * time.Hour
-	noiseFloorMargin  = 1.2
-	noiseFloorMaxRows = 50
-)
-
-var noiseFloorAmtRx = regexp.MustCompile(`账实差 \$([0-9]+(?:\.[0-9]+)?)`)
-
-// noiseFloorSuppress 噪声滞回判：同 scope trailing 窗升件史行机读幅度
-// 峰值成带——本次 diffUSD ≤ 带峰×滞回边=true（压火）。**双侧噪声顶
-// （tol×10）界**（产线实证洞：史行含 $43837 幻腿风暴峰/$512 rebase
-// 差——裸峰值成带会把 $52k 以下一切真差压死=visibility 灾难）：额超
-// 顶的史行不带入带（大额史=真事件非噪声源），本次额超顶恒照火（大额
-// 差=真信号无可压）。读败/零史行/全解析败=false（fail-open——压火闸
-// 失灵方向=多报非漏报）。
-func (r *Runner) noiseFloorSuppress(ctx context.Context, scope string, diffUSD, tol float64) bool {
-	ceiling := tol * 10
-	if diffUSD > ceiling {
-		return false // 大额差恒照火——滞回是噪声底机制非信号阻尼
-	}
-	rows, err := r.pool.Query(ctx, `SELECT note FROM ops_event
-		WHERE esc_class='对账' AND esc_scope=$1 AND ts > now() - $2::interval
-		ORDER BY id DESC LIMIT $3`, scope,
-		fmt.Sprintf("%d seconds", int64(noiseFloorWindow/time.Second)), noiseFloorMaxRows)
-	if err != nil {
-		log.Printf("WARN [ledger] 噪声滞回史行读败 %s——fail-open 照火: %v", scope, err)
-		return false
-	}
-	defer rows.Close()
-	var peak float64
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			continue
-		}
-		if m := noiseFloorAmtRx.FindStringSubmatch(n); len(m) == 2 {
-			if v, perr := strconv.ParseFloat(m[1], 64); perr == nil && v <= ceiling && v > peak {
-				peak = v
-			}
-		}
-	}
-	if peak <= 0 {
-		return false // 零史行/零解析/史皆大额——无带可滞
-	}
-	return diffUSD <= peak*noiseFloorMargin
-}
-
 // alertLedgerDiff 账实差告警+升件双写（工单O-34997 双载荷落地点：
 // payload=机读诊断原文只喂唤知分诊径/指纹；plain=业主面人话摘要——
 // 黑话词 venue读/账本净/容差/豁免/簿记构成/recon_adjust/spot_* 永不出
@@ -187,6 +136,19 @@ func (r *Runner) alertLedgerDiff(ctx context.Context, acct, venue, ccy string,
 	if r.feeDustDowngrade(ctx, acct, venue, ccy, diffUSD, tol, exempt, dout) {
 		return
 	}
+	// O-100017 在修册消费+owner 面三闸（告警失忆根修——DOGE 295.4/$13.89
+	// 实证：差裁定判词在案+修票在飞，告警链零消费照发业主）：在册=抑制
+	// 告警整链（册行即记录，票结/超时 expires_at 自动复火）；不在册走
+	// 三闸判渡海——未知原因已由 inflightHit 覆盖，实质性/可行动见
+	// ownerAlertGate（阈值=D-0050 章法同套数字单点立法）。
+	inflightTicket, inflight := r.inflightHit(ctx, venue, ccy, diffUSD)
+	external := r.diffExternal24h(ctx, acct, ccy)
+	goOwner, gateWhy := ownerAlertGate(diffUSD, inflightTicket, inflight, external)
+	if inflight {
+		r.rej.Inc("diff_inflight")
+		log.Printf("[ledger] 对账差在修册抑制 %s/%s diff=$%.2f——%s", venue, ccy, diffUSD, gateWhy)
+		return
+	}
 	r.rej.Inc("diff_alert")
 	// 业主令 2026-11-10：告警载初诊（出入金标识+簿记构成——
 	// 「只报发现不答钱从哪来」病灶，见 diff_brief.go）。
@@ -202,9 +164,23 @@ func (r *Runner) alertLedgerDiff(ctx context.Context, acct, venue, ccy string,
 	ccyU := strings.ToUpper(ccy)
 	scope := fmt.Sprintf("ledger_diff_%s_%s", venue, ccy)
 	var plain, head, tail string
+	// O-100017 owner 三闸 actionable 文案：渡海仅在 goOwner=true（外部移动
+	// 嫌疑∨>$50 请示档）——plain 尾句按行动性分档，机器定性域「不用动」
+	// 只落不渡海分支（AlertPlain 不发时 plain 不出面）。
+	actionNote := func() string {
+		if external {
+			return "近24h账上有出入金记录——请核对是否为你发起的外部移动。"
+		}
+		return "差额超大额阈值——请关注机器定性进展。"
+	}
 	if dout == nil {
-		// 本位键——文案逐字节守恒（spec 硬闸）。
-		plain = fmt.Sprintf("账上记的钱比交易所实际显示%s $%.2f。初步判断：大概率是已知的计量口径不同，机器定性中——钱没丢，不用动。", dir, diffUSD)
+		// 本位键——文案逐字节守恒（spec 硬闸；goOwner 尾句为新增可行动分档）。
+		plain = fmt.Sprintf("账上记的钱比交易所实际显示%s $%.2f。初步判断：大概率是已知的计量口径不同，机器定性中——钱没丢。", dir, diffUSD)
+		if goOwner {
+			plain += actionNote()
+		} else {
+			plain += "不用动。"
+		}
 		head = fmt.Sprintf("账实差 $%.2f（容差 $%.2f +已定性豁免 $%.2f；venue读 %.4f vs 账本净 %.4f）→ %s",
 			diffUSD, tol, exempt, eq, net, brief)
 		tail = fmt.Sprintf("账实差 $%.2f（容差 $%.2f+已定性豁免 $%.2f；venue 现读 %.4f vs 账本净 %.4f）→ %s——定性归唤知会话（runbook 对账档:tools/reconview 自助面→豁免行/根修）",
@@ -220,6 +196,9 @@ func (r *Runner) alertLedgerDiff(ctx context.Context, acct, venue, ccy string,
 		}
 		plain = fmt.Sprintf("账上记的 %s 比交易所实际显示%s %s 个%s。原因机器在查；交易所里的余额以交易所显示为准。",
 			ccyU, dir, qtyFmt(dout.qty), pxNote)
+		if goOwner {
+			plain += actionNote()
+		}
 		var diffDesc string
 		if dout.priced {
 			diffDesc = fmt.Sprintf("%s %s ≈$%.2f", qtyFmt(dout.qty), ccyU, dout.usd)
@@ -231,7 +210,13 @@ func (r *Runner) alertLedgerDiff(ctx context.Context, acct, venue, ccy string,
 		tail = fmt.Sprintf("账实差 %s（容差 $%.2f+已定性豁免 $%.2f；venue 现读 %s %s vs 账本净 %s %s）→ %s——定性归唤知会话（runbook 对账档:tools/reconview 自助面→豁免行/根修）",
 			diffDesc, tol, exempt, qtyFmt(eq), ccyU, qtyFmt(net), ccyU, brief)
 	}
-	r.al.AlertPlain(ctx, "ledger_diff_alert", head, plain)
+	// O-100017 三闸消费：goOwner=false 不渡海（机读升件链照走——唤知
+	// 会话分诊后确需业主面时由会话径补发，不静默吞真差）。
+	if goOwner {
+		r.al.AlertPlain(ctx, "ledger_diff_alert", head, plain)
+	} else {
+		log.Printf("[ledger] 对账差不渡海 %s/%s diff=$%.2f——%s（升件链照走）", venue, ccy, diffUSD, gateWhy)
+	}
 	// 机读进水口：账实差=对账类升件（原径仅 Feishu 人推——
 	// 「探针只上 UI 不落 ops_event=病灶」同病）。dedup=未销才抑：
 	// 同窗内有未销升件不暴,销案后差仍在/新差=新事证重升。

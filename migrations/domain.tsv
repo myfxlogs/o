@@ -186,3 +186,4 @@ md_klines_5m	md
 md_oi_hist	md
 md_t1_backfill	md
 md_t1_gap	md
+fin_inflight_fix	fin
