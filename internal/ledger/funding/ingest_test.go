@@ -273,3 +273,49 @@ func TestProjectBillSpotConvertNoBlackhole(t *testing.T) {
 		t.Fatalf("划转腿应零投影（对家腿已簿）cnt=%d err=%v", cnt, err)
 	}
 }
+
+// O-100024 锚：convert 型（type27/28）unmapped_bill 残差腿显式归
+// okx:trading（/account/bills 物理户——convert 所得 USDT+标的出同户
+// 自闭环，对家方向无需推断）；非 convert 未映射型维持触发器
+// okx:legacy 归户（对家方向不可推断隔离区语义不动）。
+func TestProjectBillConvertUnmappedAccountTrading(t *testing.T) {
+	ctx, pool := setup(t)
+	nowMs := time.Now().Add(-time.Minute).UnixMilli()
+	bills := []Bill{
+		{BillID: "cv2-in", Type: "27", SubType: "318", InstID: "DOGE-USDT",
+			InstType: "SPOT", Ccy: "USDT", TsMs: nowMs, BalChg: 50.28141767809939, Raw: []byte(`{}`)},
+		{BillID: "cv2-out", Type: "27", SubType: "319", InstID: "DOGE-USDT",
+			InstType: "SPOT", Ccy: "DOGE", TsMs: nowMs + 1, BalChg: -295.40629477, Raw: []byte(`{}`)},
+		{BillID: "ot-misc", Type: "12", SubType: "200", InstID: "",
+			InstType: "", Ccy: "USDT", TsMs: nowMs + 2, BalChg: -100, Raw: []byte(`{}`)},
+	}
+	ing := NewIngester(pool, fakeSrc{pages: map[string][]Bill{"": bills}})
+	if n, err := ing.Ingest(ctx); err != nil || n != 3 {
+		t.Fatalf("应记 3 行 unmapped_bill got=%d err=%v", n, err)
+	}
+	var acct string
+	if err := pool.QueryRow(ctx, `SELECT c.account_id FROM fin_cashflow c
+		JOIN fin_venue_bill b ON c.source_ref=b.id
+		WHERE b.bill_id='cv2-in' AND c.kind='unmapped_bill'`).Scan(&acct); err != nil {
+		t.Fatal(err)
+	}
+	if acct != "okx:trading" {
+		t.Fatalf("convert USDT 腿应归 okx:trading got=%s", acct)
+	}
+	if err := pool.QueryRow(ctx, `SELECT c.account_id FROM fin_cashflow c
+		JOIN fin_venue_bill b ON c.source_ref=b.id
+		WHERE b.bill_id='cv2-out' AND c.kind='unmapped_bill'`).Scan(&acct); err != nil {
+		t.Fatal(err)
+	}
+	if acct != "okx:trading" {
+		t.Fatalf("convert 标的出腿应归 okx:trading got=%s", acct)
+	}
+	if err := pool.QueryRow(ctx, `SELECT c.account_id FROM fin_cashflow c
+		JOIN fin_venue_bill b ON c.source_ref=b.id
+		WHERE b.bill_id='ot-misc' AND c.kind='unmapped_bill'`).Scan(&acct); err != nil {
+		t.Fatal(err)
+	}
+	if acct != "okx:legacy" {
+		t.Fatalf("非 convert 未映射型应维持 okx:legacy got=%s", acct)
+	}
+}
