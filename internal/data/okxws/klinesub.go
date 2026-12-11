@@ -147,10 +147,13 @@ func (c *Collector) klineSync(ctx context.Context, conn *websocket.Conn, sub, t1
 
 // t1Sync cohort×{candle1m,candle5m} 重订（O-100007——键 inst|bar；
 // cohort 册读败=本轮 T1 面让位不连坐 1D 面；cohort 出集=退订）。
-// restGet 缺席=SG cmd/core 径——T1=PG-md collector 专属面（md 域单链
-// 表无 fin 双生——SG 订了也无处写，故订阅面同闸归零防 write_err）。
+// O-100021 双判闸=t1WriteGate（T1Surface 宿主标记∧md_1122 表存在实证
+// ∧restGet 在册——旧闸 restGet!=nil 即 T1 面=假前提实证：SG 瘦件
+// attachLocalWritePred 注 restGet 后 cohort 镜像非空→误订写无表库，
+// 42P01 批毒连丢 ticks/funding；闸假=本轮让位不退订已订——表存在
+// 实证为瞬态读败时订阅面不抖）。
 func (c *Collector) t1Sync(ctx context.Context, conn *websocket.Conn, t1sub map[string]bool) {
-	if c.restGet == nil {
+	if !c.t1WriteGate(ctx) {
 		return
 	}
 	cohort, err := c.t1Cohort(ctx)

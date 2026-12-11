@@ -175,6 +175,52 @@ if [ -f "$REPO/tools/intakecapbeat/main.go" ]; then
 		|| say "intakecapbeat 跑败——WIP帽背压拍本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
 fi
 
+# O-100016 相1 最小快补——绿戳孤儿扫（止血件，相2根治归机器席）：
+# check-green 戳落 >O_STAMP_ORPHAN_MIN(缺省20)分 而 支未推∨收口行缺
+# →踹醒原施工席。实证锚=2026-12-11 两尸：O-100015 绿后45min/O-100017
+# 绿后32min 交接未发生（completed≠handed-off——verify善终但无人接力）。
+# 交接判据双要件：sha∈远端支（git branch -r --contains）∧ ops_event
+# 收口族行命中 sha；master 祖先戳=部署/验证面跳过（非施工交接语义）。
+# 踹次去重=同 sha 2h 窗（ops_event 处置行自载账）。
+STAMP_ORPHAN_MIN="${O_STAMP_ORPHAN_MIN:-20}"
+GIT_COMMON="$(git -C "$REPO" rev-parse --git-common-dir 2>/dev/null)" # tolerate: git 败=空跳过
+if [ -n "$GIT_COMMON" ] && [ -d "$GIT_COMMON" ]; then
+	for sf in "$GIT_COMMON"/check-green-????????????????????????????????????????; do
+		[ -e "$sf" ] || continue
+		sha="${sf##*check-green-}"
+		age_min=$(( ( $(date +%s) - $(stat -c %Y "$sf" 2>/dev/null || echo 0) ) / 60 ))
+		[ "$age_min" -lt "$STAMP_ORPHAN_MIN" ] && continue
+		[ "$age_min" -gt 1440 ] && continue # >24h 归停滞老化升件③面不重复踹
+		git -C "$REPO" merge-base --is-ancestor "$sha" origin/master 2>/dev/null && continue # tolerate: 非commit/查败=继续判
+		pushed=0; closed=0; br=""; tk=""; seat=""
+		_rbr=$(git -C "$REPO" branch -r --contains "$sha" 2>/dev/null) # tolerate: git 败=空保守踹
+		[ -n "$_rbr" ] && pushed=1
+		closed=$(q "SELECT count(*) FROM ops_event WHERE note ~ '$sha'
+			AND event IN ('施工收口','完工回执','候审回执','复审过','落地')")
+		[ "${closed:-0}" != "0" ] && closed=1 || closed=0
+		if [ "$pushed" = 0 ] || [ "$closed" = 0 ]; then
+			br=$(git -C "$REPO" branch --contains "$sha" 2>/dev/null | head -1 | tr -d ' *+') # tolerate: 无支=空
+			tk=$(printf '%s' "$br" | grep -oE 'O-[0-9]+' | head -1)
+			[ -n "$tk" ] && [ -n "$DSN" ] && seat=$(q "SELECT seat FROM ops_headless WHERE ticket='$tk' LIMIT 1" | head -1)
+			kicked=$(q "SELECT count(*) FROM ops_event WHERE seat='自我' AND event='处置'
+				AND note ~ 'stamp_orphan' AND note ~ '$sha'
+				AND ts>now()-interval '2 hours'")
+			if [ "${kicked:-0}" = "0" ]; then
+				note="stamp_orphan sha=$sha age=${age_min}m pushed=$pushed closed=$closed branch=${br:-?} ticket=${tk:-?}——绿戳落而交接未发生，踹醒原施工席续链（O-100016相1）"
+				[ -n "$DSN" ] && "$PSQL" "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
+					VALUES('自我','处置','${tk:-}','$(sqlq "$note")')" >/dev/null 2>&1 # tolerate: 账写败下拍重踹
+				if [ -n "$seat" ] && [ "$seat" != "LANDQ" ]; then
+					bash /opt/o-research/bin/seat_send.sh "$seat" \
+						"[机器踹]绿戳孤儿 sha=${sha:0:9} 支=${br:-?} 票=${tk:-?}——戳落${age_min}m未推/未收口，续链:推支+ticket_done(O-100016相1)" >/dev/null 2>&1 \
+						|| say "stamp_orphan 踹 $seat 败（seat_send rc非零——下拍重踹）" # tolerate: 踹败不阻拍
+				else
+					say "stamp_orphan sha=$sha 孤儿在案（seat=${seat:-未解}）——账行已落候人工/老化升件接力"
+				fi
+			fi
+		fi
+	done
+fi
+
 # O-100015 资产处置章法简报拍——type27/28 convert 日扫归册聚合，
 # ≥$1 落 ops_event 观测行（scope=disposal_brief:date 幂等自闸，
 # 无处置日零行）；壳未落地前 file 闸静默；壳败=say 记不阻主径。
