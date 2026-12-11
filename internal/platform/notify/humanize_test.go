@@ -99,6 +99,28 @@ func TestHumanTextLedgerDiffPlain(t *testing.T) {
 	}
 }
 
+// O-100017：要你做段行动性诚实——actable 禁无条件「配合」措辞，
+// 不可行动=「无需操作」零配合字样（DOGE 告警失忆案③病灶锚）。
+func TestHumanTextActionWordingHonest(t *testing.T) {
+	txt, actable := HumanText("ledger_diff_alert", "diag")
+	if !actable {
+		t.Fatal("ledger_diff_alert 应 actable")
+	}
+	if strings.Contains(txt, "可能需要条件配合") {
+		t.Fatalf("actable 段残留无条件配合措辞: %q", txt)
+	}
+	if !strings.Contains(txt, "请关注") {
+		t.Fatalf("actable 段缺关注指引: %q", txt)
+	}
+	txt, actable = HumanText("rollback_failed", "diag")
+	if actable {
+		t.Fatal("rollback_failed 应非 actable")
+	}
+	if !strings.Contains(txt, "无需操作") || strings.Contains(txt, "配合") {
+		t.Fatalf("不可行动段措辞违例: %q", txt)
+	}
+}
+
 // payload 感知 plain：臂名/席名/失明因分档进人话句（桩测回归锚——
 // armwatch/researcher/guard 三处断言同契：主语名不丢、机读原文不出）。
 func TestHumanTextPayloadAwarePlains(t *testing.T) {
