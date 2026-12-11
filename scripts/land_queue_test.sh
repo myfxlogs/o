@@ -239,11 +239,25 @@ stamp() { # $1=repo $2=sha [$3=age文字] —— 盖/陈绿戳
   local gd; gd=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)
   touch ${3:+-d "$3"} "$gd/check-green-$2"
 }
+# ── O-100016 席位工具桩——chain_continue/rework-sign 面隔离真账 ──
+# 工具名须生成期烘入（quoted heredoc 内 $_t 运行期恒空→全写 .log 同件覆写）
+for _t in seat_ticket ticket_done seat_send; do
+cat > "$T/bin/$_t.sh" <<STUBEOF
+#!/usr/bin/env bash
+echo "$_t seat=\${SEAT_NAME:-?} \$*" >> "\${STUB_DIR:-/tmp}/$_t.log"
+exit 0
+STUBEOF
+chmod +x "$T/bin/$_t.sh"
+done
+
 run_lq() { # 余参=桩应答覆写（T_AUTHOR_SEAT/T_REVIEW_OK/T_REVIEW_SEAT/T_FAILROW/STUB_CHECK_FAIL/T_ASEAT_ROWS/T_BRANCH/T_TIP9）
   env PATH="$T/bin:$PATH" O_LAND_REPO="$T/o" O_LAND_DSN=stub \
     O_LAND_PSQL="$T/bin/psql" O_LAND_CHECK_ALL="bash $T/stub_check.sh" \
     O_LAND_BOOTSTRAP=true O_LAND_PUSH="git push" O_LAND_WT="$T/wt" \
     O_LAND_LOCK="$T/lq.lock" PSQL_LOG="$T/psql.log" T_ASEAT_STATE="$T/aseat.state" \
+    O_LAND_TDB="$T/no-tickets.db" STUB_DIR="$T" \
+    O_LAND_SEAT_TICKET="$T/bin/seat_ticket.sh" O_LAND_TICKET_DONE="$T/bin/ticket_done.sh" \
+    O_LAND_SEAT_SEND="$T/bin/seat_send.sh" \
     T_LANE="${T_LANE:-train}" "$@" \
     bash "$LQ" >"${LQ_OUT:-/dev/null}" 2>&1
 }
@@ -1285,5 +1299,51 @@ TIP=$(tip_of "$T/o" fix/9901-collision); stamp "$T/o" "$TIP"
 LQ_OUT="$T/lq.out" run_lq T_REVIEW_OK=0 T_LANDED_DLV_9901="9999999999|[施工收口:O-9901] @ sha=$TIP lane=train——邻号未落地票"
 grep -q '落地拒 支=fix/9901-collision' "$T/psql.log" && ok "案⑨邻号票号不撞词边界照拒" || bad "案⑨O-99010误中O-9901——词边界失守"
 
+
+# ═══ O-100016②返工即签：tickets.db rejected+assignee→seat_ticket building ═══
+new_case
+FX="$T/tickets_fix.db"
+sqlite3 "$FX" "CREATE TABLE tickets(ticket TEXT PRIMARY KEY,title TEXT,spec TEXT,prio INTEGER DEFAULT 2,state TEXT NOT NULL DEFAULT 'dispatched',created_ts REAL DEFAULT (julianday('now')),assignee TEXT);
+CREATE TABLE transitions(id INTEGER PRIMARY KEY AUTOINCREMENT,ticket TEXT NOT NULL,state TEXT NOT NULL,seat TEXT NOT NULL,sha TEXT DEFAULT '',note TEXT DEFAULT '',ts REAL DEFAULT (julianday('now')));
+INSERT INTO tickets(ticket,state,assignee) VALUES('O-99996','rejected','Dev2');
+INSERT INTO transitions(ticket,state,seat,ts) VALUES('O-99996','rejected','Land',julianday('now')-0.01);"
+: > "$T/seat_ticket.log"
+LQ_OUT="$T/lq-a.out" run_lq O_LAND_TDB="$FX"
+grep -q 'seat=Dev2 O-99996 building' "$T/seat_ticket.log" 	&& ok "O-100016② rejected→building 代签（assignee正席SEAT_NAME）" || bad "O-100016② 代签未发/席位错"
+
+# ═══ O-100016③停滞老化：末次转移超阈→ops_esc ticket_stall 升件 ═══
+new_case
+FX2="$T/tickets_stall.db"
+sqlite3 "$FX2" "CREATE TABLE tickets(ticket TEXT PRIMARY KEY,title TEXT,spec TEXT,prio INTEGER DEFAULT 2,state TEXT NOT NULL DEFAULT 'dispatched',created_ts REAL DEFAULT (julianday('now')),assignee TEXT);
+CREATE TABLE transitions(id INTEGER PRIMARY KEY AUTOINCREMENT,ticket TEXT NOT NULL,state TEXT NOT NULL,seat TEXT NOT NULL,sha TEXT DEFAULT '',note TEXT DEFAULT '',ts REAL DEFAULT (julianday('now')));
+INSERT INTO tickets(ticket,state,assignee) VALUES('O-99995','dispatched','Dev2');
+INSERT INTO transitions(ticket,state,seat,ts) VALUES('O-99995','dispatched','machine',julianday('now')-0.2);"
+rm -f "$T/psql.log"
+run_lq O_LAND_TDB="$FX2"
+grep -q 'ops_esc' "$T/psql.log" && grep -q 'ticket_stall/O-99995' "$T/psql.log" 	&& ok "O-100016③ 停滞老化 esc 升件（scope=ticket_stall/O-99995）" || bad "O-100016③ 老化探针未升件"
+
+# ═══ O-100016相2 chain_continue：未推支+陈绿戳→机器自接 push+ticket_done ═══
+new_case
+(cd "$T/o" && git checkout -qb fix/O-99997-chain 	&& echo cc > cc.txt && git add -A && git commit -qm "wip O-99997" 	&& git checkout -q master)
+TIP=$(tip_of "$T/o" fix/O-99997-chain); stamp "$T/o" "$TIP" "40 minutes ago"
+: > "$T/ticket_done.log"; rm -f "$T/psql.log"
+run_lq
+grep -q 'chain_continue' "$T/psql.log" 	&& ok "O-100016相2 chain_continue 处置行落账" || bad "O-100016相2 cc 处置行缺"
+grep -q 'seat=machine O-99997' "$T/ticket_done.log" && grep -q 'direct' "$T/ticket_done.log" 	&& ok "O-100016相2 ticket_done 机器签（lane=direct 缺省解析）" || bad "O-100016相2 ticket_done 未发/参数错"
+
+# ═══ O-100016相2 活件让位：支尖≠戳sha→cc=2 跳过不踹不推 ═══
+new_case
+(cd "$T/o" && git checkout -qb fix/O-99998-chain 	&& echo cc1 > cc1.txt && git add -A && git commit -qm "wip O-99998" 	&& TIP1=$(git rev-parse HEAD) 	&& echo cc2 > cc2.txt && git add -A && git commit -qm "wip O-99998 二动" 	&& git checkout -q master)
+TIP=$(tip_of "$T/o" fix/O-99998-chain)
+# 戳盖在首 commit（陈戳=支尖已移——活件形）
+STAMP_SHA=$(cd "$T/o" && git rev-parse fix/O-99998-chain~1)
+stamp "$T/o" "$STAMP_SHA" "40 minutes ago"
+: > "$T/ticket_done.log"; : > "$T/seat_send.log"; rm -f "$T/psql.log"
+LQ_OUT="$T/lq.out" run_lq
+grep -q '支尖在动' "$T/lq.out" \
+	&& ok "O-100016相2 活件让位 say 载支尖在动" || { bad "O-100016相2 陈戳未让位"; tail -15 "$T/lq.out"; }
+! grep -q 'O-99998' "$T/ticket_done.log" && ! grep -q 'O-99998' "$T/seat_send.log" 	&& ok "O-100016相2 活件零 ticket_done 零踹席" || bad "O-100016相2 活件误动作"
+
 echo "== 汇总: PASS=$PASS FAIL=$FAILN =="
+
 [ "$FAILN" -eq 0 ]

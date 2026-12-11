@@ -133,6 +133,7 @@ lp_cleanup() {
 	fi
 	git -C "$REPO" worktree prune >/dev/null 2>&1 || true # tolerate: prune 败=注册表残留下拍再清
 	rmdir "$WTBASE/$TICKET" 2>/dev/null || true # tolerate: 非空=logs等留存不强删
+	lp_verify_state clear # O-100016⑤在飞态清——一切终态（die/正常退）verify 证伪不留陈行
 }
 die() { # $1=步名 $2=因由——终态物化三件套（result+ops_event+stderr）后退
 	local step="$1" why="$2"
@@ -197,6 +198,39 @@ sqlq() { printf '%s' "$1" | sed "s/'/''/g"; }
 q() { [ -n "$DSN" ] || return 0; "$PSQL" "$DSN" -qAt -c "$1" 2>/dev/null; }
 bre_esc() { printf '%s' "$1" | sed 's/[][\\.*^$()+?{}|]/\\&/g'; }
 
+# ── O-100016④⑤ verify 段三问余件——在飞态可见+败回流必答 ──────────
+# ⑤pipe 在飞态：ops_headless 'LPVERIFY' 行=verify 段在飞证据（pipe 面
+# 与 LPDIG alive 同构）——段首写 'verify <票> <支尖12>'，verify ok/一切
+# die 经 lp_cleanup 归 clear（DELETE——在飞证伪不留陈行）。resync 段
+# 复验属 push 步辖不入本面（push 段自有 ops_row 分步行）。
+lp_verify_state() { # $1=state|'clear'
+	[ -n "$DSN" ] || return 0
+	if [ "$1" = "clear" ]; then
+		"$PSQL" "$DSN" -qAt -c "DELETE FROM ops_headless WHERE ticket='LPVERIFY'" >/dev/null 2>&1 # tolerate: 清败=陈行下拍覆写
+	else
+		"$PSQL" "$DSN" -qAt -c "INSERT INTO ops_headless(ticket,seat,state,last_activity)
+			VALUES('LPVERIFY','落地件','$(sqlq "$1")',now())
+			ON CONFLICT (ticket) DO UPDATE SET seat=EXCLUDED.seat,state=EXCLUDED.state,last_activity=now(),updated_at=now()" >/dev/null 2>&1 # tolerate: 写败=pipe 面缺席不阻 verify
+	fi
+}
+# ④回流必答——verify 败三问机器答：①超时阈=O_LP_VERIFY_TIMEOUT_S
+# (缺省3600s，lp_run_check_all 内 timeout 包)；②谁接盘=lp_digest 定时
+# 拍自动重试(attempt≤O_LP_DIGEST_ATTEMPTS=3，票态闸负闸在案)；③是否自动
+# 回流驳回=否——verify 败非复审 verdict，票态不自动改，踹原施工席裁决
+# （码红=返工径/超时=环境查因径；席未解落 say 候人工）。
+lp_verify_kick() { # $1=败因短述
+	local seat
+	seat=$(sqlite3 "$TDB" "SELECT assignee FROM tickets WHERE ticket='$TICKET'" 2>/dev/null | head -1)
+	[ -n "$seat" ] || seat=$(q "SELECT seat FROM ops_headless WHERE ticket='$TICKET' LIMIT 1" | head -1)
+	if [ -n "$seat" ]; then
+		bash /opt/o-research/bin/seat_send.sh "$seat" \
+			"[landpipe] $TICKET verify 败——$1。接盘=digest下拍重试(attempt≤3)；判词=码红返工/超时查环境，自行裁决勿改票态" >/dev/null 2>&1 \
+			&& say "verify-kick→$seat 已投" || say "verify-kick→$seat 投败（digest 账行兜底）" # tolerate: 踹败不阻 die
+	else
+		say "verify-kick 席位未解（$TICKET assignee/headless 双空）——die 账行已落候人工"
+	fi
+}
+
 # ── O-100002 票态负闸件——tickets.db 权威态/轮次序（spec 验收①②③⑥）──
 # 消化链原只认正面要件（收口行+复审过祖先+绿戳+支尖绑定）；负面要件
 # （rejected/返工/非待审）必须同拍核——O-99995 aff59baa 实证：CTO
@@ -245,16 +279,24 @@ lp_deploy_gate() { # <tid> <ctx> rc0=deploy步放行 rc1=负闸拒/态不可读
 #   取末跑日志 LP_CA_LOG（rerun 分件不覆写——证据链不断）。
 LP_CA_LOG=""
 lp_run_check_all() { # $1=日志基名（check_all/check_all.resync）
-	local base="$1" attempt=0 max="${O_LP_VERIFY_RERUN:-2}" log
+	local base="$1" attempt=0 max="${O_LP_VERIFY_RERUN:-2}" log rc
+	# O-100016④verify三问①超时阈机读：check_all 无内建超时——挂死
+	# verify 窗=全链最脆环无界等。O_LP_VERIFY_TIMEOUT_S 缺省3600s
+	# （全谱 uncached 实测25-40min 上界外加裕量；缓存热跑远快于此）。
+	# rc=124=timeout 命中——日志补标记行供上层分诊（超时≠码红：
+	# 机死可重试径与判词红分流，终判行缺席时本就走重跑段）。
 	while :; do
 		attempt=$((attempt+1))
 		if [ "$attempt" -eq 1 ]; then log="$LOGDIR/$base.log"; else log="$LOGDIR/$base.log.rerun$attempt"; fi
 		LP_CA_LOG="$log"
-		( cd "$WT" && bash -c "$CHECK_ALL" ) >"$log" 2>&1 && return 0
+		( cd "$WT" && timeout "${O_LP_VERIFY_TIMEOUT_S:-3600}" bash -c "$CHECK_ALL" ) >"$log" 2>&1
+		rc=$?
+		[ "$rc" -eq 0 ] && return 0
+		[ "$rc" -eq 124 ] && printf 'lp_verify_timeout=1 limit=%ss\n' "${O_LP_VERIFY_TIMEOUT_S:-3600}" >> "$log" # tolerate: 标记写败=rc 语义仍在
 		# 终判行在=check_all 自身判完——机械死与码红分流只认判词不认 rc
 		grep -qE '✅ \[check-all\]|❌ \[check-all\]' "$log" 2>/dev/null && return 1
 		[ "$attempt" -le "$max" ] || { say "❌ check_all 连死${attempt}跑无判词——真死非瞬死让位人工（上限重跑$max）log=$log"; return 1; }
-		say "⚠️ check_all 进程亡无判词（第${attempt}跑）——自动重跑第$((attempt+1))跑（上限$max）log=$log"
+		say "⚠️ check_all 进程亡无判词（第${attempt}跑 rc=$rc）——自动重跑第$((attempt+1))跑（上限$max）log=$log"
 		sleep "${O_LP_VERIFY_RERUN_SLEEP:-5}"
 	done
 }
@@ -644,16 +686,22 @@ _sage=999999999
 if [ -f "$STAMP" ]; then
 	_sage=$(( $(date +%s) - $(stat -c %Y "$STAMP" 2>/dev/null || echo 0) )) # tolerate: stat 败=0→age 巨大判陈
 fi
+# O-100016⑤verify 在飞态上 pipe 面——段首立 LPVERIFY 证行
+lp_verify_state "verify $TICKET ${BR:-?}"
 if [ "$_sage" -gt "$STAMP_FRESH_S" ]; then
 	[ -n "$GD" ] && rm -f "$STAMP" 2>/dev/null || true # tolerate: 删败=check_all 戳域锁内复用旧戳下拍重估
 	# O-70550③验证死自愈——进程亡无判词自动重跑（上限2），真红判词直通
 	lp_run_check_all check_all \
-		|| { CFL=$(grep -E 'FAIL|✗|❌' "$LP_CA_LOG" 2>/dev/null | tail -3 | paste -sd'|' -); die verify "check_all 红/死尽（wt=$WT M=${M:0:12}）log=$LP_CA_LOG fail=${CFL:-?}——闸不过不落地"; }
+		|| { CFL=$(grep -E 'FAIL|✗|❌' "$LP_CA_LOG" 2>/dev/null | tail -3 | paste -sd'|' -)
+		     VW="check_all 红/死尽"; grep -q 'lp_verify_timeout=1' "$LP_CA_LOG" 2>/dev/null && VW="check_all 超时(${O_LP_VERIFY_TIMEOUT_S:-3600}s 杀——机死非码红)"
+		     lp_verify_kick "$VW log=$LP_CA_LOG fail=${CFL:-?}" # O-100016④回流必答
+		     die verify "$VW（wt=$WT M=${M:0:12}）log=$LP_CA_LOG fail=${CFL:-?}——闸不过不落地"; }
 fi
 [ -n "$GD" ] && [ -f "$STAMP" ] \
-	|| die verify "裸戳缺席 $STAMP——check-green-<全sha> 精确路径判据（禁 glob：.mode 中途件不算戳）"
+	|| { lp_verify_kick "裸戳缺席——check_all 绿而戳不落=戳径断"; die verify "裸戳缺席 $STAMP——check-green-<全sha> 精确路径判据（禁 glob：.mode 中途件不算戳）"; }
 res_line verify ok "stamp=check-green-${M:0:12}… age=${_sage}s"
 ops_row "step=verify state=ok stamp=M=${M:0:12}"
+lp_verify_state clear # O-100016⑤verify 善终——在飞证伪（die 径由 lp_cleanup 同清）
 
 # ── 5 复审要件（O-70260 祖先语义——尖本体或祖先证成 sha 在案；
 #    M 之祖先集含原尖，复审钉原尖经 merge-base 证成存活）──────────
