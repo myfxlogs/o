@@ -59,6 +59,11 @@ mk_ticket O-90009 reviewing   # ff合——merge sha∈origin/master，verdict �
 mk_ticket O-90010 reviewing   # verdict merge sha 不在 master 祖先链→拒签
 mk_ticket O-90011 reviewing   # verdict 陈于建轮界→round_fresh 拒签
 mk_ticket O-90012 reviewing   # note内嵌票号≠ticket列——ticket列权威应签O-90012
+# O-90013/14 O-100014① reviewing 入场轮次界面：verdict 分陈/新——
+# O-100007 实证死锁：返工票回 reviewing 后旧轮 verdict 仍过 bound
+# （bound 只到上轮 building）把 reviewing 翻回 landed→deployed
+mk_ticket O-90013 reviewing; tr O-90013 reviewing $((E_BUILD+3000)) # reviewing 入场晚于 verdict=陈
+mk_ticket O-90014 reviewing; tr O-90014 reviewing $((E_BUILD+500))  # reviewing 入场早于 verdict=新
 
 # ── stub sg：args 分诊 docker ps；stdin SQL 分诊收口/落地 ──
 cat > "$T/bin/sg" <<SH
@@ -74,7 +79,9 @@ case "\$sql" in
     printf 'O-90009|%s|landpipe O-90009 verdict=landed merge=%s deploy=ok\n' "$E_NEW" "\$ffsha"
     printf 'O-90010|%s|landpipe O-90010 verdict=landed merge=%s deploy=ok\n' "$E_NEW" "\$forged"
     printf 'O-90011|%s|landpipe O-90011 verdict=landed merge=%s deploy=ok\n' "$E_OLD" "\$ffsha"
-    printf 'O-90012|%s|landpipe O-77777 verdict=landed merge=%s deploy=ok\n' "$E_NEW" "\$ffsha";;
+    printf 'O-90012|%s|landpipe O-77777 verdict=landed merge=%s deploy=ok\n' "$E_NEW" "\$ffsha"
+    printf 'O-90013|%s|landpipe O-90013 verdict=landed merge=%s deploy=ok\n' "$E_NEW" "\$ffsha"
+    printf 'O-90014|%s|landpipe O-90014 verdict=landed merge=%s deploy=ok\n' "$E_NEW" "\$ffsha";;
   *施工收口*)
     printf 'O-90001|%s\nO-90002|%s\nO-90003|%s\nO-90008|%s\n' \
       "$E_OLD" "$E_NEW" "$E_NEW" "$E_NEW";;
@@ -137,6 +144,10 @@ hasnt "O-90010 landed" && ok "verdict merge sha非master祖先拒签——拓扑
 hasnt "O-90011 landed" && ok "verdict陈于建轮界拒签——round_fresh同律" || bad "O-90011 陈verdict误签"
 has  "O-90012 landed" && ok "ticket列权威签——note内嵌他票号不误归" || bad "O-90012 ticket列权威失效"
 hasnt "O-77777 landed" && ok "note内嵌票号不产生幽灵签——substring失明根修" || bad "O-77777 幽灵票误签"
+
+# O-100014① reviewing 入场轮次界（O-100007 实证病灶根修）
+hasnt "O-90013 landed" && ok "verdict陈于reviewing入场拒签——旧轮证据翻 reviewing 实证根修" || bad "O-90013 陈verdict误签"
+has  "O-90014 landed" && ok "verdict新于reviewing入场仍签——landpipe 正常径不误杀" || bad "O-90014 新verdict误拒"
 
 echo "── PASS=$PASS FAIL=$FAIL ──"
 [ "$FAIL" = 0 ]

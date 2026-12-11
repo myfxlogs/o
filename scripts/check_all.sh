@@ -226,6 +226,7 @@ fi
   fi
   step "tolerate-report"; bash scripts/check_tolerate_report.sh      || fail "容错必报 lint 红"
   step "ops-chain";   bash scripts/check_ops_chain.sh                || fail "ops 账链闸红"
+  step "testdb-isolation"; bash scripts/check_testdb_isolation.sh    || fail "测试PG隔离对拍闸红（O-100014②）"
   step "resident-units"; bash scripts/check_resident_units.sh        || fail "常驻件登记对拍闸红"
   step "unit-execbit"; bash scripts/check_unit_execbit.sh              || fail "ExecStart 执行位对拍闸红（O-100012②）"
   step "ops-writepath"; bash scripts/check_ops_event_writepath.sh   || fail "升件写径白名单闸红"

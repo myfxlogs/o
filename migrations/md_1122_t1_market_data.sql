@@ -105,7 +105,8 @@ DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['md_klines_1m','md_klines_5m','md_oi_hist'] LOOP
     IF NOT EXISTS (SELECT 1 FROM timescaledb_information.jobs
-                   WHERE hypertable_name = t AND proc_name = 'policy_compression') THEN
+                   WHERE hypertable_name = t AND hypertable_schema = current_schema()
+                     AND proc_name = 'policy_compression') THEN
       PERFORM add_compression_policy(t, INTERVAL '48 hours');
     END IF;
   END LOOP;
@@ -123,7 +124,8 @@ BEGIN
     ('md_oi_hist',   interval '1 year')
   ) AS v(t, d) LOOP
     IF NOT EXISTS (SELECT 1 FROM timescaledb_information.jobs
-                   WHERE hypertable_name = r.t AND proc_name = 'policy_retention') THEN
+                   WHERE hypertable_name = r.t AND hypertable_schema = current_schema()
+                     AND proc_name = 'policy_retention') THEN
       PERFORM add_retention_policy(r.t, r.d);
     END IF;
   END LOOP;
