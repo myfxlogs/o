@@ -353,6 +353,18 @@ lp_digest() {
 	) z ORDER BY cid ASC /* lp:digest:cand */" 2>"$LOGDIR/digest-scan.err")
 	[ ! -s "$LOGDIR/digest-scan.err" ] || say "⚠️ digest 候选查询 stderr 非空——查 $LOGDIR/digest-scan.err（空集或为语法/库面异常）"
 	stg_mark digest_scan ok "cand=$(printf '%s\n' "$cand" | grep -c .)" # O-71070：候选扫描段界
+	# digest prio加权（业主令#20261211f②——P0件）：纯FIFO致P0合法化件
+	# 排routine后（O-100023候O-71190实证）——候选集按prio ASC,cid ASC
+	# 重序：prio读tickets.db剥P前缀归一（野值谱1/2/P1/P2/0/P3混杂），
+	# 空/非数堕99=最低；同prio内保持cid FIFO原序。串行单链设计不变——
+	# 变的是谁先上链非并发度。
+	cand=$(printf '%s\n' "$cand" | while IFS='|' read -r _pt _pb _ps _pl _pe _pc; do
+		[ -n "$_pt" ] || continue
+		_pp=$(sqlite3 "$TDB" "SELECT prio FROM tickets WHERE ticket='$_pt'" 2>/dev/null | tr -d 'Pp' | head -1)
+		case "$_pp" in ''|*[!0-9]*) _pp=99;; esac
+		case "$_pc" in ''|*[!0-9]*) _pc=0;; esac
+		printf '%03d|%010d|%s\n' "$_pp" "$_pc" "$_pt|$_pb|$_ps|$_pl|$_pe|$_pc"
+	done | sort -t'|' -k1,1 -k2,2 | cut -d'|' -f3-)
 	local spawned=0 skipped=0 now_s tid br bsha lane ets cid
 	now_s=$(date +%s)
 	while IFS='|' read -r tid br bsha lane ets cid; do
