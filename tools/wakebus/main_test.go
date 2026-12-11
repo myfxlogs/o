@@ -191,11 +191,12 @@ func TestSweepLoopFires(t *testing.T) {
 	}
 }
 
-// TestReworkRejectRoutesWorker —— 工单#53862 验收钉：处置行
-// 「工单#N 打回复修——复审拒 sha=...」落库后 kick 必含
-// o-worker-dispatch.service（返修路由）；对照=普通处置行无打回词面
-// 零踹（洪泛界——「打回复修|复审拒」稀发专用词）。
-func TestReworkRejectRoutesWorker(t *testing.T) {
+// TestReworkRejectRoutesCto —— 工单#53862 验收钉（O-100009 改判：
+// worker/cognition dispatch 除编后返修路由归 CTO supervisor）：
+// 处置行「工单#N 打回复修——复审拒 sha=...」落库后 kick 必含
+// o-cto-dispatch.service；对照=普通处置行无打回词面零踹
+// （洪泛界——「打回复修|复审拒」稀发专用词）。
+func TestReworkRejectRoutesCto(t *testing.T) {
 	ctx := context.Background()
 	pool := testutil.Pool(t)
 	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
@@ -219,11 +220,11 @@ func TestReworkRejectRoutesWorker(t *testing.T) {
 	if err := processBatch(ctx, pool, st, kick.fn); err != nil {
 		t.Fatalf("batch: %v", err)
 	}
-	if kick.count("o-worker-dispatch.service") != 1 {
-		t.Fatalf("打回行应踹 worker 一次 got=%v（行 id=%d）", kick.unit, id)
+	if kick.count("o-cto-dispatch.service") != 1 {
+		t.Fatalf("打回行应踹 cto 一次 got=%v（行 id=%d）", kick.unit, id)
 	}
-	if kick.count("o-cognition-dispatch.service") != 0 {
-		t.Fatalf("打回行禁踹 cognition——唤知已裁毕非其下一拍 got=%v", kick.unit)
+	if kick.count("o-worker-dispatch.service") != 0 || kick.count("o-cognition-dispatch.service") != 0 {
+		t.Fatalf("打回行禁踹已除编死单元 got=%v", kick.unit)
 	}
 	// 对照——普通处置行（升件销判词无打回词面）零踹。
 	wm1 := maxEventID(t, ctx, pool) + 1

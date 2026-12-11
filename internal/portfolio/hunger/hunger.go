@@ -161,66 +161,6 @@ func (s *Sensor) stepGateCheck(ctx context.Context, rep *Report) (StepResult, er
 	return StepResult{Step: "放行线检校", Note: note}, nil
 }
 
-// stepTemplateRevival ②休眠模板族再评估：休眠族窗口内有 verdict='proposed'
-// 评估=机会活着族睡着——带证据直启（DM 全权：模板族启停）；零证据=如实
-// 记不启。每次启落 ops_event 参数调整行（旧值/新值/证据锚）。
-func (s *Sensor) stepTemplateRevival(ctx context.Context, rep *Report) (StepResult, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id,template,venue,enabled,state
-		FROM fin_opp_template WHERE enabled=false OR state<>'enabled'`)
-	if err != nil {
-		return StepResult{Step: "休眠模板族再评估"}, err
-	}
-	type dormant struct {
-		id              int64
-		template, venue string
-		enabled         bool
-		state           string
-	}
-	var all []dormant
-	for rows.Next() {
-		var d dormant
-		if err := rows.Scan(&d.id, &d.template, &d.venue, &d.enabled, &d.state); err != nil {
-			rows.Close()
-			return StepResult{Step: "休眠模板族再评估"}, err
-		}
-		all = append(all, d)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return StepResult{Step: "休眠模板族再评估"}, err
-	}
-	res := StepResult{Step: "休眠模板族再评估", Note: fmt.Sprintf("休眠族%d个", len(all))}
-	for _, d := range all {
-		var n int
-		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM fin_opp_eval
-			WHERE template=$1 AND verdict='proposed' AND ts>=now()-make_interval(days=>$2)`,
-			d.template, rep.WindowDays).Scan(&n); err != nil {
-			return res, fmt.Errorf("复活证据读败 template=%s: %w", d.template, err)
-		}
-		if n == 0 {
-			continue // 零证据不启——机会没醒族继续睡（证据行如实记）
-		}
-		old := fmt.Sprintf("enabled=%v/state=%s", d.enabled, d.state)
-		if _, err := s.pool.Exec(ctx,
-			`UPDATE fin_opp_template SET enabled=true,state='enabled' WHERE id=$1`, d.id); err != nil {
-			return res, fmt.Errorf("族启败 template=%s: %w", d.template, err)
-		}
-		if _, err := s.pool.Exec(ctx,
-			`INSERT INTO ops_event(seat,event,ticket,note) VALUES($1,$2,$3,$4)`,
-			hungerSeat, "参数调整", hungerTicket,
-			fmt.Sprintf("target=fin_opp_template key=%s@%s 旧=%s 新=enabled=true/state=enabled 证据=proposed_eval×%d@窗%d天",
-				d.template, d.venue, old, n, rep.WindowDays)); err != nil {
-			return res, err
-		}
-		res.Acted = true
-		res.Note += fmt.Sprintf(" 启:%s@%s(证据×%d)", d.template, d.venue, n)
-	}
-	if !res.Acted {
-		res.Note += " 零复活证据不启"
-	}
-	return res, nil
-}
-
 // stepLiveCandidates ③低产 live 重组候选（advisory——候选列如实录行，
 // 重组动作经 lifecycle 退役闸判据径非本环直改）。
 func (s *Sensor) stepLiveCandidates(ctx context.Context, rep *Report) (StepResult, error) {

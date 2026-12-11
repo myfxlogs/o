@@ -751,5 +751,33 @@ OUT=$(O_LP_TDB_OVERRIDE="$T/nonexistent.db" run_lp "$LP_TICKET" "$SHA"); RC=$?
 [ "$RC" != 0 ] && res | grep -q 'verdict=failed step=ticketgate' && ok "tickets.db 缺席手动径负闸死" || { bad "db缺席手动径放行"; echo "$OUT"; res; }
 [ ! -s "$T/push.log" ] && ok "db缺席案零推送" || bad "db缺席案有推送"
 
+# ══ 案G O-100012① deploy步白名单——push/簿记后票态翻 landed（簿记转录
+#    先于闸读竞态输家=O-100010 f843e4c4 实证）：landed=已合待署正是
+#    deploy 步存在意义，专用闸 lp_deploy_gate 必须直通不自锁。══
+LP_TICKET=O-90082; BR=fix/90082-deplanded; SHA=$(mk_branch "$BR" w82.txt branch82)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_CA_MODE=stamp; LP_PUSH_MODE=real
+LP_TDB_FLIP_PUSH="$T/tickets.db"; LP_TDB_FLIP_STATE=landed
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"
+OUT=$(LP_DEPLOY_CLEAN=1 run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" = 0 ] && res | grep -q 'verdict=landed.*deploy=clean-skip' \
+	&& ok "push后landed→deploy步直通 rc0(竞态输家不自锁)" || { bad "landed态deploy被拦"; echo "$OUT"; res; }
+[ -s "$T/deploy.log" ] && grep -q "DEPLOY " "$T/deploy.log" && ok "landed案 deploy 实参唤起在案" || { bad "landed案 deploy 未唤起"; cat "$T/deploy.log"; }
+res | grep -q 'step=deploy state=clean-skip' && ok "landed案 deploy 分步行在案" || bad "landed案 deploy 分步行缺"
+LP_TDB_FLIP_PUSH=""
+
+# ══ 案H O-100012① deploy步白名单负侧——push/簿记后票态翻 building
+#    （返工负态）：专用闸仍须 abort 不外溢（rejected 案E 在案，本案
+#    锚 dispatched/accepted/building 返工族同拒）。══
+LP_TICKET=O-90083; BR=fix/90083-depwip; SHA=$(mk_branch "$BR" w83.txt branch83)
+LP_BIND="$BR|$SHA|direct"; LP_REVIEW="$SHA"; LP_CA_MODE=stamp; LP_PUSH_MODE=real
+LP_TDB_FLIP_PUSH="$T/tickets.db"; LP_TDB_FLIP_STATE=building
+: > "$T/inserts.log"; : > "$T/push.log"; : > "$T/deploy.log"
+OUT=$(run_lp "$LP_TICKET" "$SHA"); RC=$?
+[ "$RC" = 2 ] && res | grep -q 'verdict=landed.*deploy=fail' && res | grep -q 'step=deploy state=fail.*票态负闸' \
+	&& ok "push后building→deploy步负闸abort rc2(返工族仍拦)" || { bad "building态deploy误放"; echo "$OUT"; res; }
+[ ! -s "$T/deploy.log" ] && ok "building案 deploy 零唤起(不外溢)" || { bad "building案仍部署"; cat "$T/deploy.log"; }
+grep -qE "PUSH [0-9a-f]+:master" "$T/push.log" && ok "building案 push 已成(负闸止于deploy)" || bad "building案 push 缺"
+LP_TDB_FLIP_PUSH=""
+
 echo "════ landpipe_test: $PASS ok / $FAILN fail ════"
 [ "$FAILN" = 0 ]

@@ -127,8 +127,12 @@ fi
 _v=$(sqlite3 "$DB" "SELECT state FROM tickets WHERE ticket='$T'" 2>/dev/null)
 if [ "$_v" != "$S" ]; then echo "✗签字未落账(tickets态=$_v≠$S——库锁/写败)——拒报成功"; exit 1; fi
 # ══ 完工即递单(方案2——签名事件驱动):closed落→施工席队列自动呈下一单
-if [ "$S" = closed ]; then
+#   O-100004 编制§16律二:ticket_done 正径以 O_ST_SKIP_NEXT=1 让位——
+#   递单钩由 ticket_done 显式调用(败留可观测错误);本内建钩保留给
+#   machine 推签/手工 seat_ticket closed 等旁路,输出落 NLOG 可观测
+#   (旧径 >/dev/null 2>&1 全静默——败无迹可查)。
+if [ "$S" = closed ] && [ -z "${O_ST_SKIP_NEXT:-}" ]; then
   _cs=$(sqlite3 "$DB" "SELECT COALESCE(assignee,'') FROM tickets WHERE ticket='$T'" 2>/dev/null)
-  [ -n "$_cs" ] && bash "$NEXT" "$_cs" >/dev/null 2>&1 &
+  [ -n "$_cs" ] && bash "$NEXT" "$_cs" >>"${O_ST_NEXTLOG:-/tmp/ticket_next.log}" 2>&1 &
 fi
 echo "seat_ticket $T→$S 签字落"

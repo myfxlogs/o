@@ -18,9 +18,7 @@ import (
 )
 
 const (
-	unitCognition   = "o-cognition-dispatch.service"
 	unitResearch    = "o-research-dispatch.service"
-	unitWorker      = "o-worker-dispatch.service"
 	unitLandq       = "o-land-queue.service"
 	unitCtoDispatch = "o-cto-dispatch.service"
 )
@@ -55,25 +53,27 @@ func routeRow(event, note string) []string {
 			strings.HasPrefix(note, "研究席:") || strings.HasPrefix(note, "研究席：") {
 			return []string{unitResearch}
 		}
-		return []string{unitWorker, unitCognition}
+		// O-100009 死路由清偿：唤知/施工 dispatch 除编（fe7615467）后
+		// 原 worker+cognition 双踹全成死信——工单面归 CTO supervisor
+		// （票链堵/积压判据在件自闸，踹侧只保活路由）。
+		return []string{unitCtoDispatch}
 	case "完工回执", "候审回执":
-		return []string{unitCognition}
+		return []string{unitCtoDispatch}
 	case "复审过":
 		return []string{unitLandq}
 	case "升件":
-		return []string{unitCognition}
+		return []string{unitCtoDispatch}
 	default:
 		switch {
 		case strings.Contains(note, "完工回执") || strings.Contains(note, "完工推支候审") ||
 			strings.Contains(note, "候审回执"):
-			return []string{unitCognition}
+			return []string{unitCtoDispatch}
 		case reviewSHA.MatchString(note):
 			return []string{unitLandq}
 		case reworkSHA.MatchString(note):
-			// 复审打回=作者席返修信号（工单#N 打回复修/复审拒 sha= 词面）
-			// ——路由 worker 非 cognition：唤知已裁毕（打回即裁定），
-			// 施工机返修是下一拍活（O-53862 实证缺此径票回桌零唤起）。
-			return []string{unitWorker}
+			// 复审打回=返修信号——原路由 worker 已除编，归 CTO
+			// supervisor（票链堵判据在件；返修执行归票管线席自理）。
+			return []string{unitCtoDispatch}
 		}
 		return nil
 	}

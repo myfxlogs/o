@@ -73,6 +73,10 @@
 #     =待消化放行，其余态/不可读 fail-closed；digest 扫描期+轮次序
 #     （收口后 rejected 无新一轮恢复链）双闸；bind 后/push 前/
 #     deploy 前三处权威态复核——不可逆外溢步前负闸 abort。
+#     O-100012① deploy 步复核改走 lp_deploy_gate 专用白名单
+#     （closed|reviewing|landed|deployed）——landed=已合待署正是
+#     deploy 步存在意义，簿记转录先于闸读的竞态输家不再自锁
+#     （O-100010 f843e4c4 实证）；bind/push 前闸语义不动。
 #
 # 边界：本件=会话道（lane=direct 显式声明）专属机械链——lane=train
 # 归 land_queue 列车、lane 未声明 fail-closed 拒；复审过要件沿用
@@ -214,6 +218,22 @@ lp_state_gate() { # <tid> <ctx> rc0=待消化放行 rc1=负闸拒/态不可读
 	[ -n "$st" ] || { say "❌ $2 票台账无 $1 行——态不可知 fail-closed"; return 1; }
 	case "$st" in closed|reviewing) return 0;; esac
 	say "❌ $2 票态=$st 非待消化（closed/reviewing 外全拒——rejected/返工/已落地负闸）"
+	return 1
+}
+# deploy 步专用闸（O-100012①——O-100010 f843e4c4 实证自锁：merge 已在
+# master 而 deploy 步被负闸拦——簿记转录 tickets.db state=landed 先于
+# deploy 闸读，landed=已合待署正是 deploy 步存在的意义，拿它当拒部署
+# 理由=deploy 步永远无法在输家竞态下执行）。白名单=closed|reviewing|
+# landed|deployed（消化/簿记/已署正态全放）；dispatched|accepted|
+# building=返工负态、rejected|dropped=裁定负态、态不可读=fail-closed
+# 照拒。bind/push 前闸仍走 lp_state_gate（closed|reviewing——防消化
+# 本意不动，spec 禁区①）。
+lp_deploy_gate() { # <tid> <ctx> rc0=deploy步放行 rc1=负闸拒/态不可读
+	local st
+	st=$(lp_ticket_state "$1") || { say "❌ $2 票态不可读（$TDB）——fail-closed"; return 1; }
+	[ -n "$st" ] || { say "❌ $2 票台账无 $1 行——态不可知 fail-closed"; return 1; }
+	case "$st" in closed|reviewing|landed|deployed) return 0;; esac
+	say "❌ $2 票态=$st 非 deploy 步白名单（closed/reviewing/landed/deployed 外全拒——返工/裁定负态）"
 	return 1
 }
 
@@ -774,7 +794,9 @@ else
 	# O-100002③ deploy 前权威票态复核——push/簿记后窗口内票态可再转负
 	# （rejected/返工）：外溢步前必复核，负闸 abort 不 deploy（已合
 	# master 码面留待人工裁决——rejected 码不外溢）。
-	if lp_state_gate "$TICKET" "deploy前票态复核"; then
+	# O-100012① deploy 步走专用闸 lp_deploy_gate——landed=已合待署
+	# 是本步正态（簿记转录先于闸读的竞态输家不再自锁）。
+	if lp_deploy_gate "$TICKET" "deploy前票态复核"; then
 		git -C "$REPO" fetch origin master -q 2>/dev/null || true # tolerate: fetch 败=沿用旧 ref（push 径已对拍过）
 		DEP_SHA=$(git -C "$REPO" rev-parse origin/master 2>/dev/null || echo "$M") # tolerate: rev-parse 败=M 兜底（本拍刚推上者必是祖先面内）
 		# deploy_verify 假绿根修（O-70370⑪）：DEP_STATE 显式变量追踪——

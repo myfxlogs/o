@@ -15,11 +15,12 @@
 // 归派发器自闸唯一真源——总线复制=双写漂移面，多踹一发幂等无害）：
 //
 //	工单 ^求知[:：]|^研究席[:：] → o-research-dispatch.service
-//	工单 其余                  → o-worker-dispatch.service + o-cognition-dispatch.service
-//	完工回执|候审回执|异event行note携回执词面 → o-cognition-dispatch.service
+//	工单 其余                  → o-cto-dispatch.service（O-100009：
+//	                            唤知/施工 dispatch 除编后死信路由清偿，
+//	                            原 worker+cognition 面归 CTO supervisor）
+//	完工回执|候审回执|异event行note携回执词面 → o-cto-dispatch.service
 //	复审过|note「复审过 sha=」  → o-land-queue.service
-//	升件                      → o-cognition-dispatch.service（非crit判据阈归
-//	                            dispatch.sh 内部——踹侧对齐扩面）
+//	升件                      → o-cto-dispatch.service
 //
 // 防抖=6s 攒批窗（feed_push 聚合窗同例）+NOTIFY 同事务合流；单飞闸=
 // 派发器自带（本件不造第二把锁）。水位=内存态+seen 补扫集（O-34618：

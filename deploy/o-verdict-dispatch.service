@@ -1,0 +1,7 @@
+[Unit]
+Description=o-verdict-dispatch 裁定机触发拍（工单O-100009——fin_econ_lesson pending 阈驱动唤裁定席会话）
+
+[Service]
+Type=oneshot
+ExecStart=/opt/o/scripts/cognition/dispatch_verdict.sh
+NoNewPrivileges=true

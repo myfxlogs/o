@@ -16,7 +16,10 @@
 //	  数量异动告警——售出/增持被静默时显形；异动基线=本臂上拍
 //	  量表快照（ops_event 量表行 JSON——self_state/dcd_live 指纹
 //	  同例零新表）；
-//	③ 告警径=ops_event 升件（escpost 唯一 Go 写径——票抑/去重/
+//	③ 持仓面对账（O-100010④）：venue /account/positions signed
+//	  合约量 vs 账本 O 在持 exec 腿+册外仓册——币量向量不含衍生品
+//	  敞口，本臂补 SWAP 持仓盲区（裸仓/错配仓结构性隐身面）；
+//	④ 告警径=ops_event 升件（escpost 唯一 Go 写径——票抑/去重/
 //	  经济闸全继承），valence 由差额量级承载于 note 机读段。
 //
 // 判据边界（如实登记）：mtm 盯市偏移不入量域（USD 口径件——qty
@@ -153,10 +156,21 @@ func (r *Runner) scan(ctx context.Context) error {
 		r.rej.Inc("ledger_read")
 		return fmt.Errorf("成本回放读败: %w", err)
 	}
+	vpos, vmeta, err := r.venuePosQty(ctx)
+	if err != nil {
+		r.rej.Inc("venue_read")
+		return fmt.Errorf("持仓快照读败: %w", err)
+	}
+	lpos, err := r.ledgerPosQty(ctx)
+	if err != nil {
+		r.rej.Inc("ledger_read")
+		return fmt.Errorf("持仓账本读败: %w", err)
+	}
 	p := r.params()
 	prev := r.prevSnapshot(ctx) // 须在 snapshot 写前取——本拍行未落时最新行=上拍
 	r.diffEsc(ctx, vqty, lqty, qex, uex, px, p)
 	r.moveEsc(ctx, vqty, cost, px, p, prev)
+	r.posEsc(ctx, vpos, vmeta, lpos)
 	return r.snapshot(ctx, vqty)
 }
 

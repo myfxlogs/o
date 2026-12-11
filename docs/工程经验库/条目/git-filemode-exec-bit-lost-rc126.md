@@ -8,7 +8,7 @@ keywords: ["exec bit", "100644", "100755", "rc126", "权限拒", "git ls-files -
 scope: [git文件mode, .sh脚本, systemd/cron调度面]
 summary: .sh 入库丢执行位（git 记 100644）→调度面直调 rc=126 静默拒跑；入库核 mode+调度走 bash <script> 免位依赖；rc126=权限拒与 rc127=找不到分治。
 first_seen: 2026-11-08
-last_verified: 2026-11-08
+last_verified: 2026-12-10
 skills: []
 evidence_refs:
   - type: doc
@@ -28,12 +28,26 @@ dm_autoapprove.sh git 记 100644 缺执行位——调度面直调 rc=126 机批
 - .sh 入库必保 100755——`chmod +x` 后 `git ls-files -s` 核 mode（应见 100755）
 - 调度面直调脚本前 `test -x` 或走 `bash <script>` 免位依赖
 - 排障分治：rc=126=权限拒（查 file mode），rc=127=找不到（查路径）
+- **systemd ExecStart 直执变体**（O-100012②，2026-12-10）：
+  dispatch_verdict.sh 入仓 100644→o-verdict-dispatch.service
+  203/EXEC deployed-but-dark（deploy=ok 但机器从未能跑，CTO 本机
+  chmod 救急仓内未修=部署树重置即复发）。ExecStart 首词直执
+  目标不走 bash 前缀时执行位是硬前提——`git update-index
+  --chmod=+x` 修仓内 mode。**机械闸已立**：
+  `scripts/check_unit_execbit.sh`（check_all unit-execbit 步）
+  对拍 deploy/**/*.service 全部 ExecStart 首词——解析进仓者
+  git mode 必须 100755，解释器前缀/仓外径免判——本条目
+  falsifies_when 的「入库闸拦截」对 systemd ExecStart 子集已成真。
 
 ## 证据
 
 - check: staging 原档 ops_event#3566/#3632 实案
 - result: git 记 100644→直调 rc126
 - ref: 待归纳 staging 原文（本条目转正件）
+- O-100012②：o-verdict-dispatch.service ExecStart 直执
+  dispatch_verdict.sh（仓内 100644）→systemd 203/EXEC；
+  修法=update-index --chmod=+x+check_unit_execbit.sh 对拍闸
+  （6 案桩测+真仓 7 目标全绿）
 
 ## 反证条件
 

@@ -3,6 +3,7 @@ package okxws
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"sort"
 	"time"
@@ -61,6 +62,7 @@ func (c *Collector) writer(ctx context.Context) {
 // funding 有窗口消费者仍追加+30d 保留期）。
 func (c *Collector) insertBatch(ctx context.Context, rows []rowItem) error {
 	b := &pgx.Batch{}
+	landed := map[string]int64{} // O-100007：T1 回填臂 hist 行按序列预统——批成才入真账（prepare 败=整批弃不计）
 	n := 0
 	for _, it := range rows {
 		switch {
@@ -91,6 +93,21 @@ func (c *Collector) insertBatch(ctx context.Context, rows []rowItem) error {
 			n++
 		case it.kline != nil: // 工单#13065：md_klines upsert——形成中帧同键覆写至收线
 			r := it.kline
+			if r.bar == "1m" || r.bar == "5m" { // O-100007：T1 超表路由（无 bar 列——表名即周期）
+				b.Queue(fmt.Sprintf(`INSERT INTO %s(inst_id,ts,o,h,l,c,vol,vol_ccy,confirm) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+					ON CONFLICT (venue,inst_id,ts) DO UPDATE SET o=EXCLUDED.o,h=EXCLUDED.h,l=EXCLUDED.l,
+					c=EXCLUDED.c,vol=EXCLUDED.vol,vol_ccy=EXCLUDED.vol_ccy,confirm=EXCLUDED.confirm,recv_ts=now()`,
+					t1Table(r.bar)),
+					r.instID, r.ts, r.o, r.h, r.l, r.c, r.vol, r.volCcy, r.confirm)
+				if r.hist {
+					landed[t1SeriesKey(r.instID, r.bar)]++
+				}
+				n++
+				break
+			}
+			if r.bar != "1D" {
+				break // 未知 bar=不入库（防域污染——词表外静默丢）
+			}
 			b.Queue(`INSERT INTO md_klines(inst_id,bar,ts,o,h,l,c,vol,vol_ccy,confirm) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 				ON CONFLICT (venue,inst_id,bar,ts) DO UPDATE SET o=EXCLUDED.o,h=EXCLUDED.h,l=EXCLUDED.l,
 				c=EXCLUDED.c,vol=EXCLUDED.vol,vol_ccy=EXCLUDED.vol_ccy,confirm=EXCLUDED.confirm,recv_ts=now()`,
@@ -147,6 +164,11 @@ func (c *Collector) insertBatch(ctx context.Context, rows []rowItem) error {
 	}
 	br := c.pool.SendBatch(ctx, b)
 	err := br.Close()
+	if err == nil {
+		for k, v := range landed {
+			c.t1LandedAdd(k, v)
+		}
+	}
 	return err
 }
 

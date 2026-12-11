@@ -4,6 +4,7 @@ package guard
 import (
 	"context"
 	"math"
+	"strings"
 
 	"o/internal/mt5"
 	"o/internal/platform/legset"
@@ -26,12 +27,27 @@ func (l leg) closeWant() (float64, bool) {
 		return l.sz, true // T-0145：mt5 手数量纲——sz=下单手数=平仓手数同方言
 	}
 	if l.qtyBase > 0 {
-		return l.qtyBase, true
+		return l.baseQtyNet(l.qtyBase), true
 	}
 	if l.szUnit == "base" {
-		return l.sz, true
+		return l.baseQtyNet(l.sz), true
 	}
 	return 0, false
+}
+
+// baseQtyNet 基币计费现货腿的实收量净额化（O-100010——venue 对级 fee
+// 币异构实证：OKB/SATS-USDT=USDT 计费实收=qtyBase 全额；BTC/ETH/CORE/
+// VVV-USDT=基币计费实收=qtyBase+fee（fee 负=扣）——毛量当平仓量=超卖
+// fee 额挪用共享池。feeCcy==inst 基币段（'-' 前段）才生效；合约腿
+// （SWAP/datedFUT）结算币非基币、quote 计费腿 feeCcy≠基币段=零扰动）。
+func (l leg) baseQtyNet(q float64) float64 {
+	if legset.IsContractInst(l.inst) || l.feeCcy == "" {
+		return q
+	}
+	if base, _, ok := strings.Cut(l.inst, "-"); ok && l.feeCcy == base {
+		return q + l.fee
+	}
+	return q
 }
 
 // VenueSizer 平仓量 venue 现读面（cmd 装配注入——guard 不识 venue 方言）。
