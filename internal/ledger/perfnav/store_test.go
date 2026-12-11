@@ -59,23 +59,34 @@ func TestWriteStrikeRoundtrip(t *testing.T) {
 		}(),
 	}
 	seedBaseline(t, pool)
-	a, err := Assemble(StrikeRequest{
+	// O-100003 B3：official units 对账——写 +500 subscription 流
+	// （nav_date∈(baseline 2026-01-01, strike 2026-12-11]），
+	// units=baseline 10000+flow 500=10500——夹Tem具与台账语义
+	// 一致而非绕过对账。
+	flowF := FlowRecord{
+		FlowTS: nd.Add(-24 * time.Hour), NavDate: nd.Add(-24 * time.Hour),
+		FlowType: FlowSubscription, AmountUSD: RatMust("500"),
+		DedupeKey: "sub-roundtrip-500", EvidenceRef: "test-flow#1",
+	}
+	flowP, err := PriceFlow(RatMust("10000"), RatMust("10000"), flowF)
+	if err != nil {
+		t.Fatalf("PriceFlow: %v", err)
+	}
+	if err := WriteFlow(ctx, pool, flowF, flowP); err != nil {
+		t.Fatalf("WriteFlow: %v", err)
+	}
+	req := StrikeRequest{
 		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
 		EnumerationBasis: EnumVenueDirect,
 		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
 		Legs: legs, UnitsOutstanding: RatMust("10500"),
 		DeployedCapitalUSD: RatMust("8000"),
-	})
+	}
+	a, err := Assemble(req)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
-	if err := WriteStrike(ctx, pool, StrikeRequest{
-		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
-		EnumerationBasis: EnumVenueDirect,
-		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
-		Legs: legs, UnitsOutstanding: RatMust("10500"),
-		DeployedCapitalUSD: RatMust("8000"),
-	}, a); err != nil {
+	if err := WriteStrike(ctx, pool, req, a); err != nil {
 		t.Fatalf("WriteStrike: %v", err)
 	}
 
@@ -133,13 +144,9 @@ func TestWriteStrikeRoundtrip(t *testing.T) {
 			exCounted, exScope)
 	}
 
-	// 幂等重写：同 nav_date 再写不双行
-	if err := WriteStrike(ctx, pool, StrikeRequest{
-		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
-		EnumerationBasis: EnumVenueDirect,
-		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
-		Legs: legs, UnitsOutstanding: RatMust("10500"),
-	}, a); err != nil {
+	// 幂等重写：同 nav_date 再写不双行（B5 装配绑定——req 必须与
+	// assembly 同源，复用同一 req 全字段）
+	if err := WriteStrike(ctx, pool, req, a); err != nil {
 		t.Fatalf("WriteStrike rewrite: %v", err)
 	}
 	var nStrike int
@@ -157,22 +164,18 @@ func TestWriteStrikeRejectedNulls(t *testing.T) {
 	ctx := context.Background()
 	nd := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
 
-	a, err := Assemble(StrikeRequest{
+	req := StrikeRequest{
 		NavDate: nd, StrikeTS: nd, UnitsOutstanding: RatMust("100"),
 		EnumerationBasis: EnumVenueDirect,
 		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
 		Legs:    []InputLeg{storeLeg()},
 		Missing: []MissingLeg{{Venue: "xm", Asset: "USD", ScopeState: ScopeActive, Reason: "read_fail"}},
-	})
+	}
+	a, err := Assemble(req)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
-	if err := WriteStrike(ctx, pool, StrikeRequest{
-		NavDate: nd, StrikeTS: nd, UnitsOutstanding: RatMust("100"),
-		EnumerationBasis: EnumVenueDirect,
-		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
-		Legs: []InputLeg{storeLeg()},
-	}, a); err != nil {
+	if err := WriteStrike(ctx, pool, req, a); err != nil {
 		t.Fatalf("WriteStrike: %v", err)
 	}
 	got, err := GetStrike(ctx, pool, nd)
@@ -591,7 +594,7 @@ func TestWriteStrikeDCDLegKey(t *testing.T) {
 		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
 		EnumerationBasis: EnumVenueDirect,
 		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
-		Legs: legs, UnitsOutstanding: RatMust("1350"),
+		Legs: legs, UnitsOutstanding: RatMust("10000"), // B3 对账=baseline.units+Σflow(无流)=10000
 	}
 	a, err := Assemble(req)
 	if err != nil {
@@ -665,7 +668,7 @@ func TestWriteInputEarnRecon(t *testing.T) {
 		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
 		EnumerationBasis: EnumVenueDirect,
 		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
-		Legs: []InputLeg{earnLeg}, UnitsOutstanding: RatMust("295.40612570"),
+		Legs: []InputLeg{earnLeg}, UnitsOutstanding: RatMust("10000"), // B3 对账=baseline.units(无流)
 	}
 	a, err := Assemble(req)
 	if err != nil {
@@ -932,11 +935,14 @@ func TestSchemaAppendOnlyGuards(t *testing.T) {
 		t.Fatalf("restatement 带链应过: %v", err)
 	}
 
-	// 案d：flow UPDATE/DELETE 直拒（历史流永久留痕）
+	// 案d：flow UPDATE/DELETE 直拒（历史流永久留痕）——nav_date
+	// 取 baseline.nav_date 当日（O-100003 B3 生效窗 (baseline,
+	// strike] 之外——不污染本测试案e official strike 的 units
+	// 对账，append-only 闸验收与 recon 语义解耦）。
 	if _, err := pool.Exec(ctx, `INSERT INTO fin_perf_nav_flow
 		(flow_ts, nav_date, flow_type, amount_usd, units_delta,
 		 pre_flow_nav_per_unit, nav_per_unit_used, dedupe_key)
-		VALUES ('2026-12-11 01:00+00','2026-12-11','subscription',
+		VALUES ('2026-01-01 01:00+00','2026-01-01','subscription',
 		 100,100,1,1,'a2-guard-flow-1')`); err != nil {
 		t.Fatalf("flow seed: %v", err)
 	}
@@ -983,5 +989,191 @@ func TestSchemaAppendOnlyGuards(t *testing.T) {
 	if _, err := pool.Exec(ctx,
 		`DELETE FROM fin_perf_nav_strike WHERE nav_date='2026-12-21'`); err != nil {
 		t.Fatalf("shadow strike DELETE 应放行: %v", err)
+	}
+}
+
+// TestWriteStrikeUnitsRecon O-100003 B3——official strike 事务内
+// units 对账：units_outstanding == baseline.units + Σ生效
+// flow.units_delta（生效窗 flow.nav_date ∈ (baseline.nav_date,
+// strike.nav_date]）。不等=拒写；窗界外流不计。
+func TestWriteStrikeUnitsRecon(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	seedBaseline(t, pool) // units=10000 @nav_date=2026-01-01
+
+	mkFlow := func(key, navDate string, unitsDelta string) {
+		f := FlowRecord{
+			FlowTS: mustTime(navDate + "T06:00:00Z"), NavDate: mustTime(navDate + "T00:00:00Z"),
+			FlowType: FlowSubscription, AmountUSD: RatMust(unitsDelta),
+			DedupeKey: key, EvidenceRef: "recon-test",
+		}
+		p, err := PriceFlow(RatMust("10000"), RatMust("10000"), f)
+		if err != nil {
+			t.Fatalf("PriceFlow %s: %v", key, err)
+		}
+		if err := WriteFlow(ctx, pool, f, p); err != nil {
+			t.Fatalf("WriteFlow %s: %v", key, err)
+		}
+	}
+	mkStrike := func(nd time.Time, units string) StrikeRequest {
+		return StrikeRequest{
+			NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
+			EnumerationBasis: EnumVenueDirect,
+			BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+			Legs: []InputLeg{storeLeg()}, UnitsOutstanding: RatMust(units),
+		}
+	}
+
+	// 案a0：窗内流 +300（nav_date=2026-12-21 ∈ (01-01, strike]）——
+	// 先落负例再落正例（同 nav_date official 后异 hash 重写须
+	// restrike_evidence，会先撞态机闸而非对账闸——负例须用
+	// 未占用 nav_date）。
+	mkFlow("recon-sub-300", "2026-12-21", "300")
+	ndB := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	reqB := mkStrike(ndB, "10299") // want=10300，少计 1
+	aB, err := Assemble(reqB)
+	if err != nil {
+		t.Fatalf("Assemble B: %v", err)
+	}
+	if err := WriteStrike(ctx, pool, reqB, aB); err == nil {
+		t.Fatal("units≠baseline+Σflow 应拒")
+	} else if !bytes.Contains([]byte(err.Error()), []byte("units 对账失败")) {
+		t.Fatalf("拒因非 units 对账: %v", err)
+	}
+
+	// 案a：同窗 units=10300=10000+300 放行
+	ndA := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	reqA := mkStrike(ndA, "10300")
+	aA, err := Assemble(reqA)
+	if err != nil {
+		t.Fatalf("Assemble A: %v", err)
+	}
+	if err := WriteStrike(ctx, pool, reqA, aA); err != nil {
+		t.Fatalf("units 对账一致应过: %v", err)
+	}
+
+	// 案c：strike 日当日流计入（nav_date=strike 日≤上界）——
+	// ndC=12-23 再 +200 流（nav_date=12-23）→ units=10500
+	mkFlow("recon-sub-200", "2026-12-23", "200")
+	ndC := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	reqC := mkStrike(ndC, "10500")
+	aC, err := Assemble(reqC)
+	if err != nil {
+		t.Fatalf("Assemble C: %v", err)
+	}
+	if err := WriteStrike(ctx, pool, reqC, aC); err != nil {
+		t.Fatalf("当日流计入应过: %v", err)
+	}
+
+	// 案d：baseline.nav_date 当日流不计（窗 (baseline, strike]
+	// 左开）——nav_date=2026-01-01=baseline 日 +999 流，
+	// ndD=12-24 units 仍=10500（窗内流累计）放行
+	mkFlowRaw(t, pool, "recon-sub-excluded", "2026-01-01", "999")
+	ndD := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	reqD := mkStrike(ndD, "10500")
+	aD, err := Assemble(reqD)
+	if err != nil {
+		t.Fatalf("Assemble D: %v", err)
+	}
+	if err := WriteStrike(ctx, pool, reqD, aD); err != nil {
+		t.Fatalf("baseline 日流不计应过: %v", err)
+	}
+}
+
+// mkFlowRaw 裸 SQL 流种子——units_delta 与 amount 解耦（对账
+// 只核 units_delta；subscription 语义由 WriteFlow 径管）。
+func mkFlowRaw(t *testing.T, pool *pgxpool.Pool, key, navDate, unitsDelta string) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO fin_perf_nav_flow
+		(flow_ts, nav_date, flow_type, amount_usd, units_delta,
+		 pre_flow_nav_per_unit, nav_per_unit_used, dedupe_key, evidence_ref)
+		VALUES ($1::timestamptz,$2::date,'subscription',$3::numeric,$3::numeric,1,1,$4,'recon-raw')`,
+		navDate+" 06:00+00", navDate, unitsDelta, key); err != nil {
+		t.Fatalf("flow raw %s: %v", key, err)
+	}
+}
+
+// TestWriteStrikeAssemblyBinding O-100003 B5①——WriteStrike 须核
+// a 由 req 现装配：手改/陈旧 assembly=拒（fail-closed）。
+func TestWriteStrikeAssemblyBinding(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	nd := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	seedBaseline(t, pool)
+
+	req := StrikeRequest{
+		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
+		EnumerationBasis: EnumVenueDirect,
+		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+		Legs: []InputLeg{storeLeg()}, UnitsOutstanding: RatMust("10000"),
+	}
+	a, err := Assemble(req)
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	// 手改 assembly——NavPerUnit 篡改（真 assembly 不可能产出）
+	tampered := *a
+	tampered.NavPerUnit = RatMust("9.99")
+	if err := WriteStrike(ctx, pool, req, &tampered); err == nil {
+		t.Fatal("手改 assembly 应拒")
+	} else if !bytes.Contains([]byte(err.Error()), []byte("assembly 与 req 不符")) {
+		t.Fatalf("拒因非装配绑定: %v", err)
+	}
+	// 陈旧 assembly——同 nav_date 不同 req 装配（units 变更）
+	staleReq := req
+	staleReq.UnitsOutstanding = RatMust("10001")
+	staleA, err := Assemble(staleReq)
+	if err != nil {
+		t.Fatalf("Assemble stale: %v", err)
+	}
+	if err := WriteStrike(ctx, pool, req, staleA); err == nil {
+		t.Fatal("req↔assembly 错配应拒")
+	}
+	// 对照：req+a 同源=放行
+	if err := WriteStrike(ctx, pool, req, a); err != nil {
+		t.Fatalf("同源 assembly 应过: %v", err)
+	}
+}
+
+// TestInputMutationGuard O-100003 B5②——fin_perf_nav_input 裸
+// UPDATE/DELETE/TRUNCATE 被 schema 触发器拒（写径 GUC 放行）；
+// INSERT append 面不闸（证据追加不改写）。
+func TestInputMutationGuard(t *testing.T) {
+	pool := testutil.Pool(t)
+	ctx := context.Background()
+	nd := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	seedBaseline(t, pool)
+
+	req := StrikeRequest{
+		NavDate: nd, StrikeTS: nd, ScopeVersion: "v1",
+		EnumerationBasis: EnumVenueDirect,
+		BaselineID:       "baseline:test-official", BaselineStatus: BaselineOfficial,
+		Legs: []InputLeg{storeLeg()}, UnitsOutstanding: RatMust("10000"),
+	}
+	a, err := Assemble(req)
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if err := WriteStrike(ctx, pool, req, a); err != nil {
+		t.Fatalf("WriteStrike: %v", err)
+	}
+	// 裸 UPDATE/DELETE/TRUNCATE 全拒
+	for _, sql := range []string{
+		`UPDATE fin_perf_nav_input SET price_usd=0 WHERE nav_date='2026-12-26'`,
+		`DELETE FROM fin_perf_nav_input WHERE nav_date='2026-12-26'`,
+		`TRUNCATE fin_perf_nav_input`,
+	} {
+		if _, err := pool.Exec(ctx, sql); err == nil {
+			t.Fatalf("裸 input 改写应拒: %s", sql)
+		}
+	}
+	// 行仍在（拒写未污染）
+	var n int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM fin_perf_nav_input WHERE nav_date='2026-12-26'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("input rows=%d want 1（拒写原样不动）", n)
 	}
 }

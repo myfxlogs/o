@@ -88,7 +88,7 @@ for t in "${rev_tables[@]}" "${fwd_tables[@]}"; do
 	fi
 	for g in "projector_rw|SELECT"; do
 		role="${g%%|*}"; priv="${g##*|}"
-		n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='$role' AND table_name='$t' AND privilege_type='$priv'")
+		n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='$role' AND table_name='$t' AND table_schema='public' AND privilege_type='$priv'")
 		if [ -z "$n" ]; then red "授权列对拍读空: $t $role.$priv（桥查询败 fail-closed）"; continue; fi
 		[ "$n" = "1" ] || red "授权缺: SG $role.$priv on $t（domain.tsv 桥域册有、实机无——T-0214 同型漏配）"
 	done
@@ -101,7 +101,7 @@ for t in "${rev_tables[@]}"; do
 		echo "[bridge-audit] 授权列: $t 未部署——grace 跳（部署窗）"
 		continue
 	fi
-	n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='research_rw' AND table_name='$t' AND privilege_type='SELECT'")
+	n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='research_rw' AND table_name='$t' AND table_schema='public' AND privilege_type='SELECT'")
 	if [ -z "$n" ]; then red "授权列对拍读空: $t research_rw.SELECT（桥查询败 fail-closed）"; continue; fi
 	[ "$n" = "1" ] || red "授权缺: SG research_rw.SELECT on $t（reverse 源表研究面按需读）"
 done
@@ -115,7 +115,7 @@ if [ -z "$HAS226" ]; then
 	red "法证读面列探针读空: fin_0226（桥查询败 fail-closed）"
 elif [ "$HAS226" = "1" ]; then
 	for t in fin_bot_order fin_bot_equity_snap fin_paper_fill fin_holding; do
-		n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='o_fin_ro' AND table_name='$t' AND privilege_type='SELECT'")
+		n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='o_fin_ro' AND table_name='$t' AND table_schema='public' AND privilege_type='SELECT'")
 		if [ -z "$n" ]; then red "法证读面对拍读空: $t"; continue; fi
 		[ "$n" = "1" ] || red "法证读面授权缺: SG o_fin_ro.SELECT on $t（fin_0226 在案而实机无——宣告vs物理对拍断径回潮）"
 	done
@@ -131,7 +131,7 @@ HAS229=$(sg_q "SELECT count(*) FROM schema_migrations WHERE version=229")
 if [ -z "$HAS229" ]; then
 	red "域视图读面列探针读空: fin_0229（桥查询败 fail-closed）"
 elif [ "$HAS229" = "1" ]; then
-	n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='o_fin_ro' AND table_name='fin_cashflow_domain' AND privilege_type='SELECT'")
+	n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='o_fin_ro' AND table_name='fin_cashflow_domain' AND table_schema='public' AND privilege_type='SELECT'")
 	if [ -z "$n" ]; then red "域视图读面对拍读空: fin_cashflow_domain"; else
 		[ "$n" = "1" ] || red "域视图读面授权缺: SG o_fin_ro.SELECT on fin_cashflow_domain（fin_0229 在案而实机无——劈⑤对拍面自身黑盒回潮）"
 	fi
@@ -149,7 +149,7 @@ if [ -z "$HAS252" ]; then
 	red "法证宣告面列探针读空: fin_0252（桥查询败 fail-closed）"
 elif [ "$HAS252" = "1" ]; then
 	for t in fin_report fin_pnl_net fin_park_baseline fin_known_residual fin_exec_drill fin_guard_close fin_strategy_transition; do
-		n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='o_fin_ro' AND table_name='$t' AND privilege_type='SELECT'")
+		n=$(sg_q "SELECT count(*) FROM information_schema.role_table_grants WHERE grantee='o_fin_ro' AND table_name='$t' AND table_schema='public' AND privilege_type='SELECT'")
 		if [ -z "$n" ]; then red "法证宣告面对拍读空: $t"; continue; fi
 		[ "$n" = "1" ] || red "法证宣告面授权缺: SG o_fin_ro.SELECT on $t（fin_0252 在案而实机无——grant-base-forget-view 三发回潮）"
 	done
@@ -271,7 +271,10 @@ while IFS=$'\t' read -r side tg tbl; do
 		echo "[bridge-audit] 触发器列: $side.$tbl 未部署——grace 跳（部署窗）"
 		continue
 	fi
-	n=$($qf "SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE NOT t.tgisinternal AND c.relname='$tbl' AND t.tgname='$tg'")
+	# O-100014③：relnamespace 限定 public——pg_trigger/pg_class 为集群级
+	# catalog 全 schema 可见，t_* 测试 schema 同名表/触发器混入计数=假阳
+	# （t_core_* 实证堵链）；to_regclass('public.'||tbl) 已在册同口径。
+	n=$($qf "SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE NOT t.tgisinternal AND c.relname='$tbl' AND t.tgname='$tg' AND c.relnamespace='public'::regnamespace")
 	if [ -z "$n" ]; then red "触发器列对拍读空: $side.$tbl.$tg（桥查询败 fail-closed）"; continue; fi
 	[ "$n" = "1" ] || red "触发器缺: $side 侧 $tbl.$tg（迁移册声明在、pg_trigger 实查无——T-0194 同型静默丢失）"
 done < "$TRG_LIST"

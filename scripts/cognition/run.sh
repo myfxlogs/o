@@ -260,7 +260,17 @@ $RECALL"
 	# 读败=空切片不阻主径。
 	SLICE=""
 	if [ "$COG_ROLE" = cognition ] && [ -n "$FIN_DSN" ]; then
-		SLICE=$(psql "$FIN_DSN" -qAt -c "SELECT '#'||id||' '||COALESCE(esc_class,'?')||'/'||COALESCE(esc_scope,'?')||' v'||COALESCE(valence,0)||' '||left(replace(note,E'\n',' '),200) FROM ops_esc_pending ORDER BY valence DESC, id LIMIT 3" 2>/dev/null) # tolerate: 切片读败=空注入——卡面 pending_esc 兜底不阻主径
+		# eng饥饿分流(CTO interim 2026-12-11——COS加速裁 owner_dispatch#104640侧件):
+		# esc恒非空结构致eng领办永饿(实证48h+/11件)——饥饿条件(pending>=5∧最老>24h)
+		# 成且urgent急件(valence>=80)空时,半数场次(epoch mod 2)切片改领eng;
+		# 条件自限:eng排空即自动复esc,urgent优先序不动。
+		ENG_STARVE=$(psql "$FIN_DSN" -qAt -c "SELECT count(*)>=5 AND min(ts)<now()-interval '24 hours' FROM fin_eng_lesson WHERE status='pending' AND verify_state='ai_evaluated'" 2>/dev/null)
+		ESC_CRIT=$(psql "$FIN_DSN" -qAt -c "SELECT count(*)>0 FROM ops_esc_pending WHERE valence>=80" 2>/dev/null)
+		EPOCH_MOD=$(( $(date +%s) % 2 ))
+		if [ "$ENG_STARVE" = t ] && [ "$ESC_CRIT" != t ] && [ "$EPOCH_MOD" = 0 ]; then
+			SLICE=$(psql "$FIN_DSN" -qAt -c "SELECT '#eng-'||id||' '||COALESCE(signature,'?')||' cln'||COALESCE(cluster_n,0)||' '||left(replace(COALESCE(numbers::text,'?'),E'\n',' '),200) FROM fin_eng_lesson WHERE status='pending' AND verify_state='ai_evaluated' ORDER BY id LIMIT 3" 2>/dev/null) # tolerate: 同esc切片读败径
+		fi
+		[ -n "$SLICE" ] || SLICE=$(psql "$FIN_DSN" -qAt -c "SELECT '#'||id||' '||COALESCE(esc_class,'?')||'/'||COALESCE(esc_scope,'?')||' v'||COALESCE(valence,0)||' '||left(replace(note,E'\n',' '),200) FROM ops_esc_pending ORDER BY valence DESC, id LIMIT 3" 2>/dev/null) # tolerate: 切片读败=空注入——卡面 pending_esc 兜底不阻主径
 	fi
 	[ -n "$SLICE" ] && PROMPT="$PROMPT
 

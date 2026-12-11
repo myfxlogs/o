@@ -22,6 +22,11 @@ type AttributionInput struct {
 	Fees               *big.Rat
 	Funding            *big.Rat
 	OwnerIntervention  *big.Rat // owner 手动交易盈亏——单列剔除 machine edge
+	// ScopeTransfer 资本形态迁移分量（O-100003 增补②——核销/回收
+	// 类 bill 的 scope 内迁移 USD 额：计 owner_total/managed_
+	// deployable 存量口径，禁计 performance/edge——+63.12 尘埃
+	// 回收实证：业主资本形态迁移非机器业绩，虚增=归因污染）。
+	ScopeTransfer *big.Rat
 }
 
 // AssembleAttribution 残差最后落装配。dimType/dimKey=归因维度
@@ -32,7 +37,7 @@ func AssembleAttribution(navDate time.Time, dimType AttributionDimType, dimKey s
 	known := new(big.Rat)
 	for _, c := range []*big.Rat{
 		in.PriceEffect, in.QuantityFlowEffect, in.RealizedIncome,
-		in.Fees, in.Funding, in.OwnerIntervention,
+		in.Fees, in.Funding, in.OwnerIntervention, in.ScopeTransfer,
 	} {
 		known.Add(known, RatOrNil(c))
 	}
@@ -49,5 +54,6 @@ func AssembleAttribution(navDate time.Time, dimType AttributionDimType, dimKey s
 		Funding:              new(big.Rat).Set(RatOrNil(in.Funding)),
 		UnattributedResidual: residual,
 		OwnerIntervention:    new(big.Rat).Set(RatOrNil(in.OwnerIntervention)),
+		ScopeTransfer:        new(big.Rat).Set(RatOrNil(in.ScopeTransfer)),
 	}
 }

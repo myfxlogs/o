@@ -20,6 +20,9 @@ func tpool(t *testing.T) *pgxpool.Pool {
 	if dsn == "" {
 		t.Skip("O_TEST_PG_DSN 未设——独立测试实例缺席")
 	}
+	if err := CheckTestDSN(dsn); err != nil { // O-100014② prod 禁作测试目标
+		t.Fatal(err)
+	}
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
