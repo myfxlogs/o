@@ -189,13 +189,18 @@ func (c coreService) selfStateBeat(ctx context.Context) {
 	vshopSeg, vshopBucket := c.verifyShopSeg(ctx)
 	seg["vshop"] = vshopSeg
 
+	// ⑫ 入流衰减段（O-100020——class+sig 分族周环比衰减率：
+	//   「入流曲线=智商曲线」业主可视证明；族键=esc_class@esc_scope
+	//   +lesson kind|reason 与 O-100018 簇化同源；值入帧不入纹）。
+	seg["inflow"] = c.inflowSeg(ctx)
+
 	// 纹=结构态指纹（值随浮点漂者只入帧——纹闸只随结构变重报）。
 	fp := fmt.Sprintf("%s|%s|%s|%s|%s|%s", depSha, seg["esc"], seg["tk"], seg["strat"], seg["gate"], vshopBucket)
 	if !gaugeDue(ctx, c, "self_state", fp, selfStateEvery) {
 		return
 	}
-	note := fmt.Sprintf("v=%s 自态账: 部署=%s 升件未决=%s 升件聚类=%s 升件经济=%s 工单=%s 在场认领=%s NAV=%s %s %s 验证车间=%s 会话收口=%s——冷启动账页(工单#10358 C件;明细仍自查 ops_event 真源)",
-		fp, seg["dep"], seg["esc"], seg["cluster"], seg["econ"], seg["tk"], seg["claim"], seg["nav"], seg["strat"], seg["gate"], seg["vshop"], seg["cog"])
+	note := fmt.Sprintf("v=%s 自态账: 部署=%s 升件未决=%s 升件聚类=%s 升件经济=%s 工单=%s 在场认领=%s NAV=%s %s %s 验证车间=%s 入流衰减=%s 会话收口=%s——冷启动账页(工单#10358 C件;明细仍自查 ops_event 真源)",
+		fp, seg["dep"], seg["esc"], seg["cluster"], seg["econ"], seg["tk"], seg["claim"], seg["nav"], seg["strat"], seg["gate"], seg["vshop"], seg["inflow"], seg["cog"])
 	if _, err := c.pool.Exec(ctx,
 		`INSERT INTO ops_event(seat,event,ticket,note) VALUES('探测席','量表','self_state',$1)`,
 		note); err != nil {
