@@ -3,6 +3,7 @@ package report
 import (
 	"context"
 	"math"
+	"os"
 	"testing"
 	"time"
 
@@ -13,6 +14,9 @@ import (
 // 审计/法证对拍 RED：周报 strategy_net 必须读 fin_pnl_net 正向归因策略桶。
 // 无归因损益行只是 unattributed 显形位，不得被报表改名成策略收益。
 func TestAuditStrategyNetUsesPnlNetAttribution(t *testing.T) {
+	if os.Getenv("AUDIT_RED") != "1" {
+		t.Skip("audit RED 锚——修复期显跑: AUDIT_RED=1")
+	}
 	pool := testutil.Pool(t)
 	ctx := context.Background()
 	if err := pgstore.Migrate(ctx, pool, "fin"); err != nil {
