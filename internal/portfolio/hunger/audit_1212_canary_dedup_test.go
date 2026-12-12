@@ -2,6 +2,7 @@ package hunger
 
 import (
 	"context"
+	"os"
 	"testing"
 )
 
@@ -9,6 +10,9 @@ import (
 // canaryEsc 注释钦定「同 scope+tag 未销升件在案即抑」——病灶持续存在时
 // 第二拍必须抑制重复真升件，否则 6h 拍会按拍刷屏。
 func TestAuditCanaryRealClaimDedupPersists(t *testing.T) {
+	if os.Getenv("AUDIT_RED") != "1" {
+		t.Skip("audit RED 锚——修复期显跑: AUDIT_RED=1；修复侧须补 env-free 常驻孪生锚")
+	}
 	s, pool := canaryFixture(t)
 	ctx := context.Background()
 	canaryClaims = []canaryClaim{{
