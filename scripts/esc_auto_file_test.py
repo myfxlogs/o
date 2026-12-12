@@ -22,6 +22,8 @@ def main():
     ef.seat_send = lambda seat, msg: calls["send"].append((seat, msg))
     saved = {k: getattr(ef, k) for k in ("psql", "psql_exec", "sq", "sq_exec",
                                          "ticket_states")}
+    old_intake = ef.intake_frozen
+    ef.intake_frozen = lambda: False
     try:
         # ── 案1 幂等：dedup 键/位置归一 ──
         assert ef.parse_loc_first("a/b.go:158-165+263-267;c/d.go:1") == "a/b.go"
@@ -71,6 +73,15 @@ def main():
         assert ef.file_ticket("O-70999", 9, "audit_x", hd1, "n", "k") is True
         assert calls["sign"] and calls["sign"][-1][0] == "O-70999"
 
+        # ── 案4b intake_freeze：冻结=直派零写零签并返 frozen（O-68300件A闸）──
+        sqexec_calls = []
+        ef.sq_exec = lambda sql, args=(): sqexec_calls.append((sql, args))
+        calls["sign"].clear(); calls["ops"].clear()
+        ef.intake_frozen = lambda: True
+        assert ef.file_ticket("O-70998", 10, "audit_x", hd1, "n", "k") == "frozen"
+        assert not sqexec_calls and not calls["sign"] and not calls["ops"]
+        ef.intake_frozen = lambda: False
+
         # ── 案5 超时面：closure_check GRACE_H——deployed+宽限过+源升件
         #    仍 pending→打回；宽限内→跳过 ──
         def closure_env(dep_epoch):
@@ -110,6 +121,7 @@ def main():
     finally:
         ef.PROMPTS_DIR = old_prompts
         ef.seat_ticket_sign, ef.ops_event_insert, ef.seat_send = old_sign, old_ops, old_send
+        ef.intake_frozen = old_intake
         for k, v in saved.items():
             setattr(ef, k, v)
         shutil.rmtree(tmp, ignore_errors=True)

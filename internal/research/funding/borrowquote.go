@@ -1,6 +1,7 @@
 // borrowquote.go —— margin-short 借币证据读件（O-39460；md_margin_borrow
 // 最新行→BorrowQuote + 三道闸：新鲜度/息尖峰/额度下限——全 fail-closed
-// 如实拒不虚构可借性）。
+// 如实拒不虚构可借性）。md_margin_borrow 域=fin（SG 正本），读取须走
+// Runner.AttachFin 挂接的 fin 池；研究主池（PG-md）无该表，禁跨池直读。
 package funding
 
 import (
@@ -29,7 +30,10 @@ func (r *Runner) borrowQuote(ctx context.Context, baseCcy, instID string) (Borro
 	}
 	var apr, maxLoan, px float64
 	var ts time.Time
-	err = r.pool.QueryRow(ctx, `SELECT borrow_apr, max_loan, ts FROM md_margin_borrow
+	if r.fin == nil {
+		return BorrowQuote{}, "borrow_evidence_pool_unattached"
+	}
+	err = r.fin.QueryRow(ctx, `SELECT borrow_apr, max_loan, ts FROM md_margin_borrow
 		WHERE ccy=$1 ORDER BY ts DESC LIMIT 1`, baseCcy).Scan(&apr, &maxLoan, &ts)
 	if err == pgx.ErrNoRows {
 		return BorrowQuote{}, "borrow_evidence_missing"
@@ -79,7 +83,7 @@ func (r *Runner) marginShortEval(ctx context.Context, instID string, rate float6
 			Legs:     map[string]any{"perp": "long", "spot": "short_margin"},
 			Verdict:  "rejected",
 			Reason:   why,
-			Evidence: map[string]any{"funding_rate": rate, "borrow_gate": why}}
+			Evidence: map[string]any{"funding_rate": rate, "borrow_gate": why, "reason": why}}
 	}
 	return EvaluateMarginShort(instID, rate, p, q)
 }

@@ -32,3 +32,12 @@ strategy 桶，账房面对账/归因吃全桶——两口径同源一个带 buc
 **推广**：所有「全量收→减例外」的归属口径同病（风险敞口/成本归集/
 喂料行集）；「未释/残差」桶不是归宿——成本进了残差=账面闹鬼升件
 狼来了。正向归因+显名桶+阈上升件=漏项显形三件套。
+
+**复发实例（2026-12-11 O-71190）**：本律颁后仍有消费面自抄
+kind 集——report.go 周/月报 strategy_net 直抄
+`kind IN('trade_pnl','funding_settle','fee')` 减法子集，未读
+fin_pnl_net 桶：无归因 fee（position_ref NULL）被改名策略收益
+（周报 strategy_net=822.19 vs 同窗 fin_pnl_net=59.55，
+unattributed 764.30 被吞）。正向归因律的消费面巡查不能只靠
+立法时点——凡新增损益口径消费面，grep `kind IN` 自查是否绕开
+fin_pnl_net/fin_pnl_bucket 单源。

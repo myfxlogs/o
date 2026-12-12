@@ -24,6 +24,22 @@ cat > "$T/stub_st.sh" <<EOF
 printf 'STUB|SEAT=%s|ASN=%s|ARGS=%s\n' "\${SEAT_NAME:-}" "\${ASSIGNEE:-<unset>}" "\$*" >> "$T/st_calls.log"
 EOF
 chmod +x "$T/stub_st.sh"
+cat > "$T/gate_clear.sh" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat > "$T/gate_frozen.sh" <<'EOF'
+#!/usr/bin/env bash
+echo 'intake_freeze_gate: 冻结中桩' >&2
+exit 4
+EOF
+cat > "$T/gate_fail.sh" <<'EOF'
+#!/usr/bin/env bash
+echo 'intake_freeze_gate: 读败桩' >&2
+exit 1
+EOF
+chmod +x "$T/gate_clear.sh" "$T/gate_frozen.sh" "$T/gate_fail.sh"
+export O_TD_INTAKE_GATE="$T/gate_clear.sh"
 
 echo "== ①非CTO拒签 =="
 for badseat in COS Dev Dev2 Devin Land machine; do
@@ -82,6 +98,24 @@ SEAT_NAME=CTO O_TD_DB="$DB" O_TD_ST="$T/stub_st.sh" \
   && ok "绑席重派 assignee=Dev" || bad "绑席重派 assignee 漂"
 grep -q 'ASN=Dev|ARGS=O-TD2 dispatched 派Dev——改派Dev\[CTO\]' "$T/st_calls.log" \
   && ok "绑席签 ASSIGNEE=Dev" || bad "绑席签缺"
+
+echo "== ⑦intake_freeze冻结=派票拒且零写(O-68300件A闸) =="
+: > "$T/st_calls.log"
+RC=0
+SEAT_NAME=CTO O_TD_DB="$DB" O_TD_ST="$T/stub_st.sh" O_TD_INTAKE_GATE="$T/gate_frozen.sh"   bash "$HERE/ticket_dispatch.sh" O-TD4 pool "冻结期新票" >/dev/null 2>"$T/frozen.err" || RC=$?
+[ "$RC" = 4 ] && ok "冻结 rc=4" || bad "冻结 rc=$RC 期望4"
+[ "$(sqlite3 "$DB" "SELECT COUNT(*) FROM tickets WHERE ticket='O-TD4'")" = "0" ]   && ok "冻结零立案写" || bad "冻结竟写 tickets"
+[ ! -s "$T/st_calls.log" ] && ok "冻结零签字" || bad "冻结竟调 seat_ticket"
+grep -q 'intake_freeze背压冻结' "$T/frozen.err" && ok "冻结拒因可读" || bad "冻结拒因缺: $(cat "$T/frozen.err")"
+
+echo "== ⑧闸态读败=fail-closed拒派 =="
+: > "$T/st_calls.log"
+RC=0
+SEAT_NAME=CTO O_TD_DB="$DB" O_TD_ST="$T/stub_st.sh" O_TD_INTAKE_GATE="$T/gate_fail.sh"   bash "$HERE/ticket_dispatch.sh" O-TD5 pool "闸败新票" >/dev/null 2>"$T/gatefail.err" || RC=$?
+[ "$RC" = 1 ] && ok "闸读败 rc=1" || bad "闸读败 rc=$RC 期望1"
+[ "$(sqlite3 "$DB" "SELECT COUNT(*) FROM tickets WHERE ticket='O-TD5'")" = "0" ]   && ok "闸读败零立案写" || bad "闸读败竟写 tickets"
+[ ! -s "$T/st_calls.log" ] && ok "闸读败零签字" || bad "闸读败竟调 seat_ticket"
+grep -q 'fail-closed' "$T/gatefail.err" && ok "闸读败拒因载fail-closed" || bad "闸读败拒因缺"
 
 echo "──────────────────────────"
 echo "ticket_dispatch_test: PASS=$PASS FAIL=$FAILN"

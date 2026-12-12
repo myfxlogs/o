@@ -59,7 +59,7 @@ func researchArms(ctx context.Context, errc chan<- error, pool *pgxpool.Pool,
 	// md 池供脉搏面（md_eval_beat→projector→md_eval_pulse.last_scan_ts
 	// →o-core pulseGateCheck 活性判据）。
 	evalgate.SetBeatPool(pool)
-	fr := funding.NewRunner(pool, cfg)
+	fr := funding.NewRunner(pool, cfg).AttachFin(finPool) // md_margin_borrow 域=fin——借币证据跨池正读（升件#98482）
 	fr.AttachAlerter(alerter)
 	// T-0150 起草闸读件：SPOT 目录复用 market/tickers 全量面（零新端点）。
 	fr.AttachSpotFeed(func(ctx context.Context) ([]byte, error) {

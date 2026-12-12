@@ -26,6 +26,7 @@ const (
 // Runner 枚举+评估+闸岗（双员工：探员=枚举面，验证官=评估+提案闸面）。
 type Runner struct {
 	pool  *pgxpool.Pool
+	fin   *pgxpool.Pool // SG fin 正本池（md_margin_borrow 等 fin 域证据读面；AttachFin 挂接）
 	cfg   *config.Client
 	rej   *rejects.Door
 	watch *armwatch.Watch // 臂活性看门（T-0117——四臂共用件）
@@ -53,6 +54,10 @@ func NewRunner(pool *pgxpool.Pool, cfg *config.Client) *Runner {
 		rej: rejects.New("research", "missing_params", "stale_funding", "neg_funding_infeasible",
 			"write_err", "earn_rate_degraded", "gate_kill", "no_spot_leg", "stake_yield_err")}
 }
+
+// AttachFin 挂 SG fin 正本读池（md_margin_borrow 域=fin——研究主池无该表；
+// 未挂=借币证据不可证 fail-closed，禁静默回退研究池）。
+func (r *Runner) AttachFin(pool *pgxpool.Pool) *Runner { r.fin = pool; return r }
 
 // AttachAlerter 挂业主告警通道（臂静默——T-0117 返修）。
 func (r *Runner) AttachAlerter(a *notify.Alerter) *Runner { r.watch.AttachAlerter(a); return r }

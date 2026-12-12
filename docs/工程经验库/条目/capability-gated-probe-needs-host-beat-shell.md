@@ -18,6 +18,13 @@ o-core 容器内由 `defaultConstarveHost` 能力闸**每拍静默
 ops_event 末行停在 2026-12-05，三辅数 scope 从未产出——
 WIP帽背压机制票 O-68300 上线五天来从未真正跑过。
 
+补壳存在仍不等于拍点活：2026-12-11 复证 `land_queue` 虽每拍
+调 `tools/{constarve,desklife,intakecap,disposal}beat`，但脚本内
+`DSN`/`FIN_PG_DSN` 只是 shell 局部值，Go 子进程环境为空，四壳
+全部 `FIN_PG_DSN 缺` fail-closed（o-land-queue systemd 日志实证）。
+「壳被调用」≠「壳拿到运行前提」；修复=唤起处显式
+`FIN_PG_DSN="$DSN" timeout ... go run`，并有桩测记录子进程环境。
+
 ## 根因
 
 「能力闸静默让位」与「真实拍点另置」是**两半设计**——
@@ -41,6 +48,8 @@ FIN_PG_DSN→pool→config→`hunger.New(pool,cfg).ProbeXxx`）
   无拍壳=探针不存在。
 - **验收死径的实证锚**=ops_event 该探针 scope 末行龄——
   「循环在转」≠「探针在跑」，信号面零产出即死径实锤。
+- shell 调用 Go beat 时凭据/DSN 必须显式继承或命令前缀传入；
+  父 shell 局部变量不进子进程，「脚本里有 DSN」不是子进程有 DSN。
 - 容器内嵌槽保留不删：能力闸语义=宿主具备时自激活的兜底，
   与拍壳并存不冲突（迁移沿写幂等）。
 

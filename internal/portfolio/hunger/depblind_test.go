@@ -494,6 +494,31 @@ func TestProbeDepsConfigOrphanDomain(t *testing.T) {
 	}
 }
 
+func TestProbeDepsConfigMDRegisteredReader(t *testing.T) {
+	s, pool := depFixture(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO app_config(key,value) VALUES('md.t0.cohort','{"members":[]}')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ProbeDeps(ctx); err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE event='依赖对失明' AND note LIKE '%key=config:md→∅ %'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("md 注册域误报失明: n=%d err=%v", n, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE event IN ('升件','候票','观测') AND esc_class='观测盲' AND esc_scope='config:md→∅'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("md 注册域误升件: n=%d err=%v", n, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_event
+		WHERE event='依赖对清单' AND note LIKE '%config:md→T0/T1 cohort采集面%'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("md 注册读者未入依赖对清单: n=%d err=%v", n, err)
+	}
+}
+
 // TestProbeFaceDiffNewFaceEscalation 面清单 diff 三态：首拍=基线建册零
 // 升件→新键域入册后二拍=新面行+观测盲升件（gate_domain+dep_pair 两形
 // 同新）→三拍谱稳=零新增（差集空+同窗去重双闸）；快照仅留最近两拍批。
