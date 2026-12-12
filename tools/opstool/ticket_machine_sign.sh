@@ -18,11 +18,15 @@ sgq(){ $SG "docker exec -i o-postgres psql -U o -d o -qAt" 2>/dev/null; }
 
 # round_fresh <ticket> <event_epoch> —— 事实行新鲜度判：event_epoch 必须
 # 严格晚于本票最近轮次起点转移。bound 空=无从证本轮=fail-closed 判陈。
+# O-100014①：词表纳入 reviewing——O-100007 实证死锁：返工票回
+# reviewing 后旧轮 merge/镜像证据仍过 bound（bound 只到上轮
+# building）把 reviewing 翻回 landed→deployed；凡轮起点转移行
+# （含 reviewing 入场）在册，其前事实一律判陈。
 round_fresh(){
   local tk=$1 ev=$2 bound
   case "$ev" in ''|*[!0-9]*) return 1;; esac
   bound=$(sqlite3 "$DB" "SELECT MAX((ts-2440587.5)*86400) FROM transitions
-    WHERE ticket='$tk' AND state IN ('dispatched','accepted','building','rejected')" 2>/dev/null)
+    WHERE ticket='$tk' AND state IN ('dispatched','accepted','building','rejected','reviewing')" 2>/dev/null)
   [ -n "$bound" ] || return 1
   awk -v b="$bound" -v e="$ev" 'BEGIN{exit !(e>b)}'
 }

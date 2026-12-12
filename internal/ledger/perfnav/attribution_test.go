@@ -32,6 +32,34 @@ func TestAssembleAttributionResidual(t *testing.T) {
 	}
 }
 
+// TestAssembleAttributionScopeTransfer O-100003 增补②——scope_transfer
+// 单列：计 known 分量解释 wealth_pnl（residual 不吸收）同时独立
+// 落列供 edge 口径剔除（+63.12 尘埃回收=资本形态迁移非 machine edge）。
+func TestAssembleAttributionScopeTransfer(t *testing.T) {
+	nd := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	a := AssembleAttribution(nd, AttrDimPortfolio, "", AttributionInput{
+		WealthPnL:     RatMust("63.5"),
+		ScopeTransfer: RatMust("63.12"),
+		Fees:          RatMust("-0.38"),
+	})
+	// residual = 63.5 − (63.12 − 0.38) = 0.76——回收额不进残差
+	if a.UnattributedResidual.Cmp(RatMust("0.76")) != 0 {
+		t.Fatalf("residual=%s want 0.76（scope_transfer 已解释面）",
+			RatDecimal(a.UnattributedResidual, 8))
+	}
+	if a.ScopeTransfer.Cmp(RatMust("63.12")) != 0 {
+		t.Fatalf("scope_transfer=%s want 63.12 单列",
+			RatDecimal(a.ScopeTransfer, 8))
+	}
+	// nil=未声明归零不猜
+	b := AssembleAttribution(nd, AttrDimPortfolio, "", AttributionInput{
+		WealthPnL: RatMust("1"),
+	})
+	if b.ScopeTransfer == nil || b.ScopeTransfer.Sign() != 0 {
+		t.Fatal("nil scope_transfer 应归零非 nil 泄漏")
+	}
+}
+
 // TestAssembleAttributionAllUnknown 全未解释→residual=wealth_pnl
 // 全额（诚实口径——不臆造分解）。
 func TestAssembleAttributionAllUnknown(t *testing.T) {

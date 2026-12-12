@@ -236,3 +236,86 @@ func TestIngestSpotNativeLegs(t *testing.T) {
 		t.Fatalf("原生币腿 position_ref 应 NULL（币量不混报价币结算域）: %v", *posRef)
 	}
 }
+
+// O-100003 增补①锚：type27 asset/convert 账单（instType=SPOT subType
+// 318/319）曾落 !spotLike 闸静默黑洞（kids=0 实证 2026-12-10 BTC/DOGE
+// convert 四行）——拆闸后残差守恒落 unmapped_bill；type1 sub11/12
+// 划转腿单侧抑制维持（对家腿 /asset/bills acctTransferPair 双边已簿）。
+func TestProjectBillSpotConvertNoBlackhole(t *testing.T) {
+	ctx, pool := setup(t)
+	nowMs := time.Now().Add(-time.Minute).UnixMilli()
+	bills := []Bill{
+		{BillID: "cv-out", Type: "27", SubType: "319", InstID: "BTC-USDT",
+			InstType: "SPOT", Ccy: "BTC", TsMs: nowMs, BalChg: -0.00076249, Raw: []byte(`{}`)},
+		{BillID: "cv-in", Type: "27", SubType: "318", InstID: "BTC-USDT",
+			InstType: "SPOT", Ccy: "USDT", TsMs: nowMs + 1, BalChg: 36.165989154475, Raw: []byte(`{}`)},
+		{BillID: "cv-doge", Type: "27", SubType: "319", InstID: "DOGE-USDT",
+			InstType: "SPOT", Ccy: "DOGE", TsMs: nowMs + 2, BalChg: -295.40629477, Raw: []byte(`{}`)},
+		{BillID: "xf-in", Type: "1", SubType: "11", InstType: "",
+			Ccy: "BTC", TsMs: nowMs + 3, BalChg: 0.00076249, Raw: []byte(`{}`)},
+		{BillID: "xf-out", Type: "1", SubType: "12", InstType: "",
+			Ccy: "USDT", TsMs: nowMs + 4, BalChg: -44.60425623, Raw: []byte(`{}`)},
+	}
+	ing := NewIngester(pool, fakeSrc{pages: map[string][]Bill{"": bills}})
+	// convert 三腿→unmapped_bill；划转两腿→显式排除零行。
+	if n, err := ing.Ingest(ctx); err != nil || n != 3 {
+		t.Fatalf("应记 3 行（convert 三腿 unmapped；划转排除）got=%d err=%v", n, err)
+	}
+	var cnt int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM fin_cashflow c JOIN fin_venue_bill b ON c.source_ref=b.id
+		 WHERE b.bill_id IN ('cv-out','cv-in','cv-doge') AND c.kind='unmapped_bill'`).Scan(&cnt); err != nil || cnt != 3 {
+		t.Fatalf("convert 三腿应落 unmapped_bill cnt=%d err=%v", cnt, err)
+	}
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM fin_cashflow c JOIN fin_venue_bill b ON c.source_ref=b.id
+		 WHERE b.bill_id IN ('xf-in','xf-out')`).Scan(&cnt); err != nil || cnt != 0 {
+		t.Fatalf("划转腿应零投影（对家腿已簿）cnt=%d err=%v", cnt, err)
+	}
+}
+
+// O-100024 锚：convert 型（type27/28）unmapped_bill 残差腿显式归
+// okx:trading（/account/bills 物理户——convert 所得 USDT+标的出同户
+// 自闭环，对家方向无需推断）；非 convert 未映射型维持触发器
+// okx:legacy 归户（对家方向不可推断隔离区语义不动）。
+func TestProjectBillConvertUnmappedAccountTrading(t *testing.T) {
+	ctx, pool := setup(t)
+	nowMs := time.Now().Add(-time.Minute).UnixMilli()
+	bills := []Bill{
+		{BillID: "cv2-in", Type: "27", SubType: "318", InstID: "DOGE-USDT",
+			InstType: "SPOT", Ccy: "USDT", TsMs: nowMs, BalChg: 50.28141767809939, Raw: []byte(`{}`)},
+		{BillID: "cv2-out", Type: "27", SubType: "319", InstID: "DOGE-USDT",
+			InstType: "SPOT", Ccy: "DOGE", TsMs: nowMs + 1, BalChg: -295.40629477, Raw: []byte(`{}`)},
+		{BillID: "ot-misc", Type: "12", SubType: "200", InstID: "",
+			InstType: "", Ccy: "USDT", TsMs: nowMs + 2, BalChg: -100, Raw: []byte(`{}`)},
+	}
+	ing := NewIngester(pool, fakeSrc{pages: map[string][]Bill{"": bills}})
+	if n, err := ing.Ingest(ctx); err != nil || n != 3 {
+		t.Fatalf("应记 3 行 unmapped_bill got=%d err=%v", n, err)
+	}
+	var acct string
+	if err := pool.QueryRow(ctx, `SELECT c.account_id FROM fin_cashflow c
+		JOIN fin_venue_bill b ON c.source_ref=b.id
+		WHERE b.bill_id='cv2-in' AND c.kind='unmapped_bill'`).Scan(&acct); err != nil {
+		t.Fatal(err)
+	}
+	if acct != "okx:trading" {
+		t.Fatalf("convert USDT 腿应归 okx:trading got=%s", acct)
+	}
+	if err := pool.QueryRow(ctx, `SELECT c.account_id FROM fin_cashflow c
+		JOIN fin_venue_bill b ON c.source_ref=b.id
+		WHERE b.bill_id='cv2-out' AND c.kind='unmapped_bill'`).Scan(&acct); err != nil {
+		t.Fatal(err)
+	}
+	if acct != "okx:trading" {
+		t.Fatalf("convert 标的出腿应归 okx:trading got=%s", acct)
+	}
+	if err := pool.QueryRow(ctx, `SELECT c.account_id FROM fin_cashflow c
+		JOIN fin_venue_bill b ON c.source_ref=b.id
+		WHERE b.bill_id='ot-misc' AND c.kind='unmapped_bill'`).Scan(&acct); err != nil {
+		t.Fatal(err)
+	}
+	if acct != "okx:legacy" {
+		t.Fatalf("非 convert 未映射型应维持 okx:legacy got=%s", acct)
+	}
+}

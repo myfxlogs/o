@@ -31,6 +31,12 @@
 set -uo pipefail
 
 REPO="${O_LAND_REPO:-/opt/o}"
+# O-100016 桩测缝：票台账/席位工具径可注（缺省生产真件）——
+# chain_continue/rework-sign/stall-probe 三面同缝，桩测零触真账。
+TDB_LQ="${O_LAND_TDB:-/opt/o-research/share/tickets.db}"
+SEAT_TICKET="${O_LAND_SEAT_TICKET:-/opt/o-research/bin/seat_ticket.sh}"
+TICKET_DONE="${O_LAND_TICKET_DONE:-/opt/o-research/bin/ticket_done.sh}"
+SEAT_SEND="${O_LAND_SEAT_SEND:-/opt/o-research/bin/seat_send.sh}"
 ENVF="${REPORT_ENV_FILE:-/opt/o-research/env}"
 DSN="${O_LAND_DSN:-${FIN_PG_DSN:-$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"')}}"
 PSQL="${O_LAND_PSQL:-psql}"
@@ -150,7 +156,7 @@ REMOTE_M=$(git rev-parse origin/master 2>/dev/null) # tolerate: 同上
 if [ -f "$REPO/tools/constarvebeat/main.go" ]; then
 	LASTCW=$(q "SELECT extract(epoch from now()-max(ts))::int FROM ops_event WHERE event='量表' AND ticket='construction_wip'")
 	if [ -z "$LASTCW" ] || [ "$LASTCW" -gt 19800 ]; then
-		( cd "$REPO" && timeout 600 go run ./tools/constarvebeat ) >/dev/null 2>&1 \
+		( cd "$REPO" && FIN_PG_DSN="$DSN" timeout 600 go run ./tools/constarvebeat ) >/dev/null 2>&1 \
 			|| say "constarvebeat 跑败——在制死亡判官本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
 	fi
 fi
@@ -160,7 +166,7 @@ fi
 # 集小查询+仅失明候选才起 git 祖先判，量小无感）；壳件未落地前 file
 # 闸静默；壳败=say 记不阻落地主径。
 if [ -f "$REPO/tools/desklifebeat/main.go" ]; then
-	( cd "$REPO" && timeout 600 go run ./tools/desklifebeat ) >/dev/null 2>&1 \
+	( cd "$REPO" && FIN_PG_DSN="$DSN" timeout 600 go run ./tools/desklifebeat ) >/dev/null 2>&1 \
 		|| say "desklifebeat 跑败——落地配对祖先拍本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
 fi
 # O-99940 WIP帽背压探针拍（同 constarve/desklife 宿主径）：
@@ -171,8 +177,153 @@ fi
 # 同函数真实拍点，land_queue 15min 拍距与探针设计拍距同构
 # 每拍唤。壳件未落地前 file 闸静默；壳败=say 记不阻落地主径。
 if [ -f "$REPO/tools/intakecapbeat/main.go" ]; then
-	( cd "$REPO" && timeout 600 go run ./tools/intakecapbeat ) >/dev/null 2>&1 \
+	( cd "$REPO" && FIN_PG_DSN="$DSN" timeout 600 go run ./tools/intakecapbeat ) >/dev/null 2>&1 \
 		|| say "intakecapbeat 跑败——WIP帽背压拍本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
+fi
+
+# O-100016 相1 最小快补——绿戳孤儿扫（止血件，相2根治归机器席）：
+# check-green 戳落 >O_STAMP_ORPHAN_MIN(缺省20)分 而 支未推∨收口行缺
+# →踹醒原施工席。实证锚=2026-12-11 两尸：O-100015 绿后45min/O-100017
+# 绿后32min 交接未发生（completed≠handed-off——verify善终但无人接力）。
+# 交接判据双要件：sha∈远端支（git branch -r --contains）∧ ops_event
+# 收口族行命中 sha；master 祖先戳=部署/验证面跳过（非施工交接语义）。
+# 踹次去重=同 sha 2h 窗（ops_event 处置行自载账）。
+STAMP_ORPHAN_MIN="${O_STAMP_ORPHAN_MIN:-20}"
+GIT_COMMON="$(git -C "$REPO" rev-parse --git-common-dir 2>/dev/null)" # tolerate: git 败=空跳过
+if [ -n "$GIT_COMMON" ] && [ -d "$GIT_COMMON" ]; then
+	for sf in "$GIT_COMMON"/check-green-????????????????????????????????????????; do
+		[ -e "$sf" ] || continue
+		sha="${sf##*check-green-}"
+		age_min=$(( ( $(date +%s) - $(stat -c %Y "$sf" 2>/dev/null || echo 0) ) / 60 ))
+		[ "$age_min" -lt "$STAMP_ORPHAN_MIN" ] && continue
+		[ "$age_min" -gt 1440 ] && continue # >24h 归停滞老化升件③面不重复踹
+		git -C "$REPO" merge-base --is-ancestor "$sha" origin/master 2>/dev/null && continue # tolerate: 非commit/查败=继续判
+		pushed=0; closed=0; br=""; tk=""; seat=""
+		_rbr=$(git -C "$REPO" branch -r --contains "$sha" 2>/dev/null) # tolerate: git 败=空保守踹
+		[ -n "$_rbr" ] && pushed=1
+		closed=$(q "SELECT count(*) FROM ops_event WHERE note ~ '$sha'
+			AND event IN ('施工收口','完工回执','候审回执','复审过','落地')")
+		[ "${closed:-0}" != "0" ] && closed=1 || closed=0
+		if [ "$pushed" = 0 ] || [ "$closed" = 0 ]; then
+			br=$(git -C "$REPO" branch --contains "$sha" 2>/dev/null | head -1 | tr -d ' *+') # tolerate: 无支=空
+			tk=$(printf '%s' "$br" | grep -oE 'O-[0-9]+' | head -1)
+			[ -n "$tk" ] && [ -n "$DSN" ] && seat=$(q "SELECT seat FROM ops_headless WHERE ticket='$tk' LIMIT 1" | head -1)
+			kicked=$(q "SELECT count(*) FROM ops_event WHERE seat='自我' AND event='处置'
+				AND note ~ 'stamp_orphan' AND note ~ '$sha'
+				AND ts>now()-interval '2 hours'")
+			if [ "${kicked:-0}" = "0" ]; then
+				# O-100016 相2根治——机械续链归机器席（业主令20261211c）：
+				# 绿戳孤儿机器自接=推支+ticket_done(closed签+Land自动收
+				# 复审通知)，席位止于写码+发起verify。安全闸四层：
+				# ①tk/br 双解（ticket_done 须票号支名）
+				# ②支尖=戳sha——rev-parse br==sha 才动（支尖已移=席在
+				#   返工活件，推支会携未验尖上远端=红线，跳过让位）
+				# ③lane=该票上轮收口行解析缺省 direct（train 列车道
+				#   不误标会话道）
+				# ④推支走 pre-push 形闸同径——钩拒=cc 败回落踹席径
+				#   不绕闸；半成态（push成done败）下拍自愈重试。
+				cc=0; ccn=""
+				if [ -n "$tk" ] && [ -n "$br" ]; then
+					_tipt=$(git -C "$REPO" rev-parse "$br" 2>/dev/null) # tolerate: 解败=空≠sha 跳过
+					if [ "$_tipt" != "$sha" ]; then
+						cc=2; ccn="chain_continue 跳 sha=$sha tip=${_tipt:-?}≠戳——支尖在动=活件让位（陈戳非孤儿，禁踹）"
+					else
+						_prc=0
+						if [ "$pushed" = 0 ]; then
+							_pout=$(git -C "$REPO" push origin "$br" 2>&1) || _prc=$?
+						fi
+						if [ "$_prc" != 0 ]; then
+							ccn="chain_continue 败 sha=$sha push rc=$_prc $(printf '%s' "$_pout" | tail -1)——回落踹席径"
+						elif [ "$closed" = 0 ]; then
+							_cl=$(q "SELECT substring(note from 'lane=(direct|train)') FROM ops_event
+								WHERE ticket='$tk' AND event='施工收口' ORDER BY id DESC LIMIT 1" | head -1)
+							_lane="${_cl:-direct}"
+							if SEAT_NAME=machine bash "$TICKET_DONE" "$tk" "$sha" "$_lane" >/dev/null 2>&1; then
+								cc=1; ccn="chain_continue sha=$sha branch=$br lane=$_lane done=1——机器自接续链（O-100016相2）"
+							else
+								ccn="chain_continue 半成 sha=$sha push=1 done=0 ticket_done败——回落踹席径"
+							fi
+						else
+							cc=1; ccn="chain_continue sha=$sha branch=$br pushed=1 done=已在账——补推支闭环（O-100016相2）"
+						fi
+					fi
+				else
+					ccn="chain_continue 跳 sha=$sha tk=${tk:-?} br=${br:-?} 双解不足"
+				fi
+				if [ "$cc" = 1 ]; then
+					[ -n "$DSN" ] && "$PSQL" "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
+						VALUES('自我','处置','$tk','$(sqlq "$ccn")')" >/dev/null 2>&1 # tolerate: 账写败=下拍重推幂等
+					say "chain_continue $tk cc=$ccn"
+				elif [ "$cc" = 2 ]; then
+					say "$ccn" # 活件让位——陈戳跳过不踹不账（席在返工非孤儿）
+				else
+					[ -n "$ccn" ] && say "$ccn"
+					note="stamp_orphan sha=$sha age=${age_min}m pushed=$pushed closed=$closed branch=${br:-?} ticket=${tk:-?}——绿戳落而交接未发生，踹醒原施工席续链（O-100016相1）"
+					[ -n "$DSN" ] && "$PSQL" "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note)
+						VALUES('自我','处置','${tk:-}','$(sqlq "$note")')" >/dev/null 2>&1 # tolerate: 账写败下拍重踹
+					if [ -n "$seat" ] && [ "$seat" != "LANDQ" ]; then
+						bash "$SEAT_SEND" "$seat" \
+							"[机器踹]绿戳孤儿 sha=${sha:0:9} 支=${br:-?} 票=${tk:-?}——戳落${age_min}m未推/未收口，续链:推支+ticket_done(O-100016相1)" >/dev/null 2>&1 \
+							|| say "stamp_orphan 踹 $seat 败（seat_send rc非零——下拍重踹）" # tolerate: 踹败不阻拍
+					else
+						say "stamp_orphan sha=$sha 孤儿在案（seat=${seat:-未解}）——账行已落候人工/老化升件接力"
+					fi
+				fi
+			fi
+		fi
+	done
+fi
+
+# O-100015 资产处置章法简报拍——type27/28 convert 日扫归册聚合，
+# ≥$1 落 ops_event 观测行（scope=disposal_brief:date 幂等自闸，
+# 无处置日零行）；壳未落地前 file 闸静默；壳败=say 记不阻主径。
+if [ -f "$REPO/tools/disposalbeat/main.go" ]; then
+	( cd "$REPO" && FIN_PG_DSN="$DSN" timeout 600 go run ./tools/disposalbeat ) >/dev/null 2>&1 \
+		|| say "disposalbeat 跑败——处置简报拍本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
+fi
+
+# O-100016②返工轮开工即签building——票态=真实占有硬纪律机器化：
+# tickets.db state='rejected' 即驳回回流未签——机器代签 building
+# （assignee=原施工席不动；签后若席真不动工，③老化 probe 接棒升件
+# ——②管可见性③管停滞，同机不同面）。幂等天然：签后 state 翻
+# building 不再命中；再驳回=新 rejected 转移再签（每轮各签一次）。
+# 签名径实录：seat_ticket 矩阵 machine 只签 landed/deployed/closed
+# ——building 越权必拒；取径=SEAT_NAME=assignee 走 Dev|Dev2 正席
+# +绑定闸（assignee==SEAT 恰过）正规武装，note 明载 machine 代签
+# agency 不冒名——席位字段=票主权威，行为字段=机器执行。
+if command -v sqlite3 >/dev/null 2>&1 && [ -f "$TDB_LQ" ]; then
+	sqlite3 "$TDB_LQ" "SELECT ticket,assignee FROM tickets WHERE state='rejected' AND assignee<>''" 2>/dev/null \
+	| while IFS='|' read -r tk asg; do
+		[ -n "$tk" ] && [ -n "$asg" ] || continue
+		SEAT_NAME="$asg" bash "$SEAT_TICKET" "$tk" building \
+			"auto-rework-sign O-100016② machine代签——驳回回流即签building（票态=真实占有）" >/dev/null 2>&1 \
+			&& say "rework-sign $tk rejected→building（assignee=$asg 保留）" \
+			|| say "rework-sign $tk 败（asg=$asg 矩阵/绑定拒或工具败——下拍重试，③老化兜底）"
+	done
+fi
+
+# O-100016③停滞老化自动升件——末次转移超阈无继任=老化升件：
+# 非终态{dispatched,accepted,reviewing,rejected}阈=O_TICKET_STALL_
+# MIN(缺省60m)；building=席活跃施工窗阈=O_TICKET_STALL_BUILDING_
+# MIN(缺省240m——编码期 ops_event 本无转移属正常，1h 阈必误伤)。
+# esc() 24h 同 scope 去重在库；态词表以 tickets.db transitions 为准
+# （ops_ticket_state 视图=ops_event 侧非票态机——勿混）。
+STALL_MIN="${O_TICKET_STALL_MIN:-60}"
+STALL_BMIN="${O_TICKET_STALL_BUILDING_MIN:-240}"
+if command -v sqlite3 >/dev/null 2>&1 && [ -f "$TDB_LQ" ]; then
+	sqlite3 "$TDB_LQ" "
+		SELECT tr.ticket, tr.state, t.assignee,
+		       ROUND((julianday('now')-tr.ts)*24.0,1) AS age_h
+		FROM transitions tr JOIN tickets t ON t.ticket=tr.ticket
+		WHERE tr.id=(SELECT MAX(id) FROM transitions WHERE ticket=tr.ticket)
+		  AND ((tr.state IN ('dispatched','accepted','reviewing','rejected')
+		        AND (julianday('now')-tr.ts)*24.0 > $STALL_MIN/60.0)
+		    OR (tr.state='building'
+		        AND (julianday('now')-tr.ts)*24.0 > $STALL_BMIN/60.0))" 2>/dev/null \
+	| while IFS='|' read -r tk st asg ageh; do
+		[ -n "$tk" ] || continue
+		esc "ticket_stall/${tk}" "票停/${tk}@${st}——末次转移超阈${ageh}h无继任(state=$st assignee=${asg:-?})——老化升件,O-100016③机器巡cold不押人巡"
+	done
 fi
 
 recent_fail() { # $1=tip全sha → rc0=24h内有「落地败」行（同尖冷却）

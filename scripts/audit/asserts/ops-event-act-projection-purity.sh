@@ -15,7 +15,7 @@ orphan=$(psql "$DSN" -qAtc "SELECT count(*) FROM ops_event_act a
   exit 1
 }
 gate=$(psql "$DSN" -qAtc "SELECT count(*) FROM pg_trigger
-  WHERE tgname='ops_event_act_write_gate_bi' AND tgrelid='ops_event_act'::regclass")
+  WHERE tgname='ops_event_act_write_gate_bi' AND tgrelid='public.ops_event_act'::regclass")
 [ "$gate" = "1" ] || {
   echo "RED: ops_event_act_write_gate_bi 触发器缺席——直写禁闸未落（fin_0315 未部署？）" >&2
   exit 1

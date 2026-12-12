@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"regexp"
 	"time"
 
@@ -82,6 +81,14 @@ const (
 	subTransferOut = "12" // type1 Transfer out
 	maxPages       = 5    // 单次事件拉取上限页（100/页——常规结算拍远不及）
 )
+
+// convertBillTypes convert 型 bill type 集（O-100024——type27 convert
+// sub318/319 实证首案；type28=Easy convert 236/237 已走 dust_in/out
+// 显式径本集兜未来未映射子型）。/account/bills=bill 物理户=okx:trading
+// ——convert 所得腿（USDT 入+标的出）同户自闭环，对家方向无需推断，
+// unmapped_bill 落 okx:trading 显式归户非 legacy 隔离区（账实差实证
+// USDT +50.2814176781 持续非零=convert 所得投影落 legacy 户失真）。
+var convertBillTypes = map[string]bool{"27": true, "28": true}
 
 // instTypesAll 账单拉取型谱（T-0062 根修②：SWAP+SPOT 双采——现货腿成本归集）。
 // T-0160 三返修②：instType 过滤域实证「ASSET」=51000 非法参——改无过滤
@@ -240,46 +247,29 @@ func (i *Ingester) projectBill(ctx context.Context, q qer, b Bill, srcID int64, 
 		// phantom diff 源）。衍生品行 covered=balChg 零残差不产行；
 		// 划转双腿排外——funding↔trading 对腿由 /asset/bills
 		// acctTransferPair 对家腿覆盖（O-70690），勿双源同簿。
-		if rem := b.BalChg - covered; !spotLike &&
-			b.SubType != subTransferIn && b.SubType != subTransferOut &&
+		// O-100003 增补①：!spotLike 闸拆除——SPOT/MARGIN 域 subType∉{1,2}
+		// 的 bill（type27 convert sub318/319 实证首案）曾落入静默黑洞：
+		// spotLike 早退只收 1/2 子型，其余子型到本行被 !spotLike 整体
+		// 阻断=永久投影缺席（kids=0 实证）。能走到本行的 spotLike 行
+		// 必然 subType∉{1,2}（上方已早退），放行=unmapped_bill 待归因
+		// 记账非静默丢账；type1 sub11/12 划转排外维持（对家腿在
+		// /asset/bills acctTransferPair 双边已簿——单侧抑制正确，
+		// O-100003 增补① type1 定谳）。
+		if rem := b.BalChg - covered; b.SubType != subTransferIn && b.SubType != subTransferOut &&
 			(rem > 1e-9 || rem < -1e-9) {
-			if err := i.post(ctx, q, "unmapped_bill", rem, b, ccy, srcID, occurred); err != nil {
+			// O-100024：convert 型 bill 物理户=trading——unmapped 残差腿
+			// 显式归 okx:trading（账源自带户籍非猜对家）；余型维持触发器
+			// legacy 归户（对家方向不可推断隔离区语义不动）。
+			acct := ""
+			if convertBillTypes[b.Type] {
+				acct = "okx:trading"
+			}
+			if err := i.postAcct(ctx, q, "unmapped_bill", rem, b, ccy, srcID, occurred, acct); err != nil {
 				return n, err
 			}
 			n++
 		}
 		return n, nil
-	}
-}
-
-// post 入账（kind/闭集校验在 ledger.Post——此处只装配）。position_ref=按
-// inst_id+时窗归仓（开仓≤结算时<平仓；无归仓=NULL 记账不丢）；O-34287：
-// 原生币腿 position_ref=NULL——仓结算求和域=USDT/USD 报价币，基币量混入
-// 会产单位错配（BTC 数加 USDT 数=假盈亏）。
-func (i *Ingester) post(ctx context.Context, q qer, kind string, amt float64, b Bill, ccy string, srcID int64, occurred time.Time) error {
-	var posRef *int64
-	if ccy == "USDT" || ccy == "USD" {
-		var pid int64
-		err := q.QueryRow(ctx, `SELECT id FROM fin_position
-			WHERE inst_id=$1 AND opened_at<=$2 AND (state<>'closed' OR closed_at>=$2)
-			ORDER BY id DESC LIMIT 1`, b.InstID, occurred).Scan(&pid)
-		if err == nil {
-			posRef = &pid
-		} // 归仓失败=无匹配仓（独立户流水等）——不拦入账
-	}
-	_, err := q.Exec(ctx, `INSERT INTO fin_cashflow
-		(kind,venue,ccy,amount,position_ref,source_ref,source_table,occurred_at)
-		VALUES($1,'okx',$2,$3,$4,$5,'fin_venue_bill',$6)`,
-		kind, ccy, amt, posRef, srcID, occurred)
-	return err
-}
-
-// Hook 事件驱动包装（私流余额帧触发）：失败=warn 记数不炸事件主径。
-func (i *Ingester) Hook() func(context.Context) {
-	return func(ctx context.Context) {
-		if _, err := i.Ingest(ctx); err != nil {
-			log.Printf("[funding] bills 记账拉取败（下帧重试）: %v", err)
-		}
 	}
 }
 

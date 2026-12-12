@@ -173,3 +173,67 @@ for _is in $O_POOL_SEATS; do
   audit "LB-${_is}" coexist "$_is" "-" 0 "idle_stuck_cto" "CTO" "$_idle"
   echo "$(date +%H:%M:%S) 负载失衡升件→CTO $_is(空载${_idle}m 滞留:$_stuck)"
 done
+
+# ══ O-100016③ 停滞老化升件（票机probe细胞——机器巡cold不押人巡）：
+#   票任态(rejected∈内)末次转移超阈=老化——上方面判责全走 seat_send
+#   人巡，席死/会话蒸发时催办随席灭（2026-12-11三连verify善终交接未
+#   发生实证族）。本臂不问席活否直落 ops_esc()=机器账独立存续。
+#   阈值config化：app_config ticket.stall_age_seconds=全态缺省3600s；
+#   ticket.stall_age_seconds.<state>=单态覆盖，<=0=该态豁免；
+#   读败=全缺省（探针阈值fail-open到缺省——宁多报不漏报，ops_esc
+#   去重兜底）。episode键=末次转移epoch入prefix——ops_esc()24h前缀
+#   去重天然防刷；转移翻篇=新epoch新prefix新升件；同停>24h日重报
+#   一次=chronic stall保有存在感。写径=ops_esc()唯一归一函件（非
+#   直写不触check_ops_event_writepath白名单）。分诊桶=ops_triage_
+#   event工程桶→候票——ops_cto_intake lane候选票语义正解（升件桶
+#   留业主域关键词面，本探针不占）。alive席长building同落候票=设计
+#   内信号非误报——嫌噪音调ticket.stall_age_seconds.building。
+STALL_DEF=3600
+pgsqlq() { # stdin SQL→stdout；O_NUDGE_PSQL=桩测注入口（缺省真ssh径）
+  if [ -n "${O_NUDGE_PSQL:-}" ]; then bash "$O_NUDGE_PSQL"; else
+    ssh sg "docker exec -i o-postgres psql -U o -d o -qAt" 2>/dev/null
+  fi
+}
+STALL_OVR=""
+STALL_CFG=$(printf '%s\n' "SELECT key||'='||(value#>>'{}') FROM app_config WHERE key LIKE 'ticket.stall%'" | pgsqlq)
+while IFS='=' read -r k v; do
+  case "$k" in
+    ticket.stall_age_seconds) case "$v" in ''|*[!0-9-]*) ;; *) [ "$v" -gt 0 ] && STALL_DEF=$v;; esac;;
+    ticket.stall_age_seconds.*) STALL_OVR="${STALL_OVR}${k#ticket.stall_age_seconds.}=$v
+";;
+  esac
+done <<EOF2
+$STALL_CFG
+EOF2
+stall_thr() { # $1=state→秒；override<=0=0(豁免)；无override/非数值=缺省
+  local hit=""
+  hit=$(printf '%s' "$STALL_OVR" | awk -F= -v s="$1" '$1==s{print $2;exit}')
+  case "$hit" in ''|*[!0-9-]*) echo "$STALL_DEF";; *) echo "$hit";; esac
+}
+STALL_PENDING="$CD/.stall_pending.$$"; : > "$STALL_PENDING"
+sqlite3 -separator '|' "$DB" "
+SELECT t.ticket,t.state,COALESCE(t.assignee,''),
+  (SELECT (tr.ts-2440587.5)*86400 FROM transitions tr WHERE tr.ticket=t.ticket ORDER BY tr.id DESC LIMIT 1)
+FROM tickets t WHERE t.state NOT IN ('deployed','dropped')" 2>/dev/null | \
+while IFS='|' read -r tk st asn ets; do
+  [ -n "$ets" ] || continue
+  ep=${ets%.*}; [ -n "$ep" ] || continue
+  age=$(( now - ep )); [ "$age" -lt 0 ] && continue
+  thr=$(stall_thr "$st"); [ "$thr" -gt 0 ] 2>/dev/null || continue
+  [ "$age" -ge "$thr" ] || continue
+  printf '%s|%s|%s|%s|%s|%s\n' "$tk" "$st" "$asn" "$age" "$ep" "$thr" >> "$STALL_PENDING"
+done
+if [ -s "$STALL_PENDING" ]; then
+  {
+    while IFS='|' read -r tk st asn age ep thr; do
+      # tk|id 同行回填——ops_esc返NULL(COALESCE→0)=去重窗内已报，票号不断链
+      printf "SELECT '%s'||'|'||COALESCE(ops_esc('探测席','%s','票停','%s','票停/%s@%s','state=%s assignee=%s age=%ss thr=%ss——末次转移超阈老化升件,席活否不问(O-100016③)'),0);\n" \
+        "$tk" "$tk" "$tk" "$tk" "$ep" "$st" "${asn:-公池}" "$age" "$thr"
+    done < "$STALL_PENDING"
+  } | pgsqlq | while IFS='|' read -r tk oid; do
+    [ -n "$oid" ] && [ "$oid" != "0" ] || continue
+    audit "$tk" stall "-" "-" 0 "stall_age" "ops_esc#$oid" "-"
+    echo "$(date +%H:%M:%S) 停滞老化升件 $tk→ops_esc#$oid"
+  done
+fi
+rm -f "$STALL_PENDING"

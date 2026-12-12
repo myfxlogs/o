@@ -335,8 +335,34 @@ def append_evidence(tk, st, esc_id, key):
     ops_event_insert(SEAT, "立案", tk, note)
 
 
+def intake_frozen():
+    """intake_freeze 闸态单源消费（tools/opstool/intake_freeze_gate.sh）。"""
+    gate = os.environ.get(
+        "ESC_FILE_INTAKE_GATE",
+        os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                      "..", "tools", "opstool", "intake_freeze_gate.sh")))
+    env = os.environ.copy()
+    if DSN:
+        env["O_IFG_DSN"] = DSN
+    try:
+        r = subprocess.run(["bash", gate], capture_output=True, text=True,
+                           timeout=20, env=env)
+    except Exception as e:
+        log(f"  intake_freeze闸读败({e})——fail-closed停直派")
+        return True
+    if r.returncode == 0:
+        return False
+    if r.returncode == 4:
+        return True
+    log(f"  intake_freeze闸读败(rc={r.returncode} {r.stderr.strip()[:120]})——fail-closed停直派")
+    return True
+
+
 def file_ticket(tk, esc_id, scope, p, note, key):
-    """返 True=立案链走完（或DRY）；False=撞号弃立——调用方不得记台账。"""
+    """返 True=立案链走完（或DRY）；False=撞号弃立；'frozen'=背压闸停直派。"""
+    if intake_frozen():
+        log(f"  intake_freeze背压冻结——{tk}/升件#{esc_id}直派顺延（O-68300件A闸）")
+        return "frozen"
     spec_rel, spec_abs = write_spec(tk, esc_id, scope, p, note, key)
     title = p["headline"]
     if len(title) > 60:
@@ -464,7 +490,7 @@ def closure_check():
 
 def main():
     stats = {"cand": 0, "filed": 0, "queued": 0, "dedup": 0, "corpse": 0,
-             "flag": 0, "resign": 0, "gated": ""}
+             "flag": 0, "resign": 0, "freeze_skip": 0, "gated": ""}
     led = {}  # 冻结闸下不赋值——量表 q_old_h 兜底面
     # ── 冻结闸：autonomy 关/budget 破 → 只落量表不动作 ──
     try:
@@ -543,10 +569,13 @@ def main():
                     log(f"  防洪闸：本拍立案已{stats['filed']}件——升件#{eid}顺延下拍")
                     continue
                 tk = alloc_ticket()
-                if file_ticket(tk, eid, scope, p, note, key):
+                filed_rc = file_ticket(tk, eid, scope, p, note, key)
+                if filed_rc == "frozen":
+                    stats["freeze_skip"] += 1
+                elif filed_rc:
                     led[key] = {"ticket": tk, "kind": "filed", "age_h": 0.0}
                     stats["filed"] += 1
-                # 撞号弃立=False——不记台账不计数，下拍重 alloc
+                # 撞号弃立=False/背压冻结='frozen'——不记台账不计数，下拍重 alloc
             else:
                 queue_review(eid, scope, p, note, key)
                 led[key] = {"ticket": "", "kind": "queued", "age_h": 0.0}
@@ -569,7 +598,7 @@ def main():
     q_old_s = f"{q_old:.1f}" if q_old >= 0 else "-1"
     note = (f"cand={stats['cand']} filed={stats['filed']} queued={stats['queued']} "
             f"dedup={stats['dedup']} corpse={stats['corpse']} flag={stats['flag']} "
-            f"resign={stats['resign']} q_old_h={q_old_s} "
+            f"resign={stats['resign']} freeze_skip={stats['freeze_skip']} q_old_h={q_old_s} "
             f"gated={stats['gated'] or '-'} dry={int(DRY)}")
     try:
         ops_event_insert(SEAT, "量表", "auto_file", note)

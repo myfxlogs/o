@@ -39,10 +39,26 @@ cat > "$T/seat_send.sh" <<EOF
 echo "\$1|\$2" >> "$SENDLOG"
 EOF
 chmod +x "$T/seat_send.sh"
+# psql 桩——stdin 吃 SQL：app_config 查询回 PSQL_STALL_CFG 阈值册；
+# ops_esc 批回每行「票号|PSQL_STALL_ID」（0=去重NULL同义——不落升件日志）
+cat > "$T/psql_stub.sh" <<'EOF'
+#!/bin/bash
+sql=$(cat)
+printf '%s\n' "$sql" >> "${PSQL_IN_LOG:?}"
+if printf '%s' "$sql" | grep -q 'app_config'; then
+  printf '%s\n' "${PSQL_STALL_CFG:-}"
+elif printf '%s' "$sql" | grep -q 'ops_esc'; then
+  printf '%s\n' "$sql" | grep 'ops_esc' | sed -n "s/.*SELECT '\([^']*\)'.*/\1|${PSQL_STALL_ID:-777}/p"
+fi
+EOF
+chmod +x "$T/psql_stub.sh"
+: > "$T/psql_in.log"
 
 run_watch() {
   O_NUDGE_DB="$DB" O_NUDGE_SEND="$T/seat_send.sh" O_NUDGE_CD="$CD" \
     O_NUDGE_SNAP="$SNAP" O_NUDGE_POOL="Dev Dev2" O_NUDGE_WIP_MAX=1 \
+    O_NUDGE_PSQL="$T/psql_stub.sh" PSQL_IN_LOG="$T/psql_in.log" \
+    PSQL_STALL_CFG="${PSQL_STALL_CFG:-}" PSQL_STALL_ID="${PSQL_STALL_ID:-777}" \
     bash "$HERE/ticket_nudge_watch.sh" 2>/dev/null
 }
 # sends <tk> <seat> —— 该票发往该席的次数（正文含票号锚；grep -c 零命中
@@ -185,6 +201,64 @@ rm -f "$CD"/lb_*; : > "$SENDLOG"
 run_watch
 grep "负载失衡" "$SENDLOG" | grep -q "^CTO|" && bad "空载10m误报" || ok "空载10m<30m阈零误报"
 [ ! -f "$CD/lb_Dev" ] && ok "未立 episode 档" || bad "episode 档误立"
+
+# ══ O-100016③ 停滞老化升件案（ops_esc 候票桶——机器账不押席活） ══
+PSQL_IN="$T/psql_in.log"
+
+echo "== 案⑪ rejected>1h无转移→ops_esc升件行(票停/epoch prefix) =="
+sqlite3 "$DB" "DELETE FROM tickets; DELETE FROM transitions"
+rm -f "$CD"/lb_*; : > "$SENDLOG"; : > "$PSQL_IN"
+PSQL_STALL_CFG="" PSQL_STALL_ID=777
+mk_ticket T-S1 rejected Dev 70    # 70m>3600s? 70min=4200s>3600 ✓
+run_watch
+esc_sql=$(grep 'ops_esc' "$PSQL_IN" | grep '票停' || true) # tolerate: 桩测断言面——grep零命中=合法空集非吞败
+[ -n "$esc_sql" ] && echo "$esc_sql" | grep -q "T-S1" && echo "$esc_sql" | grep -q "票停/T-S1@" \
+  && echo "$esc_sql" | grep -q "'票停','T-S1'" \
+  && ok "rejected老化→ops_esc票停行(epoch prefix+scope票号)" || bad "升件SQL缺:$(cat "$PSQL_IN" | tail -3)"
+
+echo "== 案⑫ 阈内票不升件(60s<3600s) =="
+sqlite3 "$DB" "DELETE FROM tickets WHERE ticket='T-S1'"
+: > "$PSQL_IN"
+mk_ticket T-S2 building Dev 1    # 1min=60s<3600
+run_watch
+[ "$(grep -c 'ops_esc' "$PSQL_IN" 2>/dev/null)" = "0" ] \
+  && ok "阈内零ops_esc调用" || bad "阈内误升件:$(grep ops_esc "$PSQL_IN")"
+
+echo "== 案⑬ 单态override豁免+全态阈config化 =="
+sqlite3 "$DB" "DELETE FROM tickets WHERE ticket='T-S2'"
+: > "$PSQL_IN"
+PSQL_STALL_CFG="ticket.stall_age_seconds.building=0" PSQL_STALL_ID=777
+mk_ticket T-S1 rejected Dev 70    # rejected无override→缺省3600→超阈升
+mk_ticket T-S2 building Dev 130   # building=0豁免——130m>缺省阈仍不升
+run_watch
+[ "$(grep -c 'T-S1' "$PSQL_IN" 2>/dev/null)" -ge 1 ] && ok "rejected仍升(override不波及)" || bad "override误伤rejected"
+[ "$(grep 'ops_esc' "$PSQL_IN" | grep -c 'T-S2')" = "0" ] && ok "building=0豁免生效" || bad "豁免失效"
+# 全态阈上调：rejected阈→99999s则T-S1也不升
+: > "$PSQL_IN"
+PSQL_STALL_CFG="ticket.stall_age_seconds=99999" PSQL_STALL_ID=777
+run_watch
+[ "$(grep -c 'ops_esc' "$PSQL_IN" 2>/dev/null)" = "0" ] && ok "全态阈config生效" || bad "全态阈不生效"
+PSQL_STALL_CFG=""
+
+echo "== 案⑭ ops_esc返0(去重NULL)=静默不落升件日志 =="
+: > "$PSQL_IN"
+PSQL_STALL_ID=0
+out0=$(run_watch)
+! printf '%s' "$out0" | grep -q '停滞老化升件' && ok "去重NULL零升件日志" || bad "去重仍报:$(printf '%s' "$out0" | grep 停滞)"
+[ "$(grep -c 'ops_esc' "$PSQL_IN" 2>/dev/null)" -ge 1 ] && ok "去重案ops_esc仍被调(账在函件侧)" || bad "去重案未调函件"
+PSQL_STALL_ID=777
+out1=$(run_watch)
+printf '%s' "$out1" | grep -q '停滞老化升件.*ops_esc#777' && ok "id非零落升件日志行" || bad "升件日志缺:$(printf '%s' "$out1" | tail -3)"
+
+echo "== 案⑮ 空assignee票——IFS竖线不塌空场(真O-71190病灶回归锚) =="
+sqlite3 "$DB" "DELETE FROM tickets; DELETE FROM transitions"
+: > "$PSQL_IN"
+mk_ticket T-E1 dispatched "" 70    # assignee空=公池径——tab分隔会塌场错位
+run_watch
+esc_sql=$(grep 'ops_esc' "$PSQL_IN" | grep '票停' || true) # tolerate: 桩测断言面——grep零命中=合法空集非吞败
+echo "$esc_sql" | grep -q "assignee=公池" && echo "$esc_sql" | grep -qE "age=[0-9]{3,5}s" \
+  && echo "$esc_sql" | grep -qE "票停/T-E1@[0-9]{9,}'" \
+  && ok "空assignee字段不塌+epoch/age归位" || bad "字段错位复现:$(echo "$esc_sql" | tail -2)"
 
 echo ""
 echo "PASS=$PASS FAIL=$FAILN"

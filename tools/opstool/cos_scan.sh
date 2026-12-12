@@ -62,8 +62,9 @@ fi
 
 FINDINGS_FILE="$STATE_DIR/.findings.$$"
 DEPLOYED_FILE="$STATE_DIR/.deployed.$$"
+DEPLOYED_TS_FILE="$STATE_DIR/.deployed_ts.$$"  # O-100013：deployed票×末次转移epoch——裁决消费对拍基线
 WIPB_FILE="$STATE_DIR/.wipblocked.$$"   # O-99990：WIP-blocked/排队 dispatched 计数面（只进快照不进 findings）
-: > "$FINDINGS_FILE"; : > "$DEPLOYED_FILE"; : > "$WIPB_FILE"
+: > "$FINDINGS_FILE"; : > "$DEPLOYED_FILE"; : > "$WIPB_FILE"; : > "$DEPLOYED_TS_FILE"
 
 # emit <key> <sev> <title> <detail> <sig>
 emit() {
@@ -78,11 +79,40 @@ collect_tickets() {
   sqlite3 -separator '|' "$DB" "
 SELECT t.ticket,t.state,COALESCE(t.assignee,''),COALESCE(t.prio,''),
   (SELECT (tr.ts-2440587.5)*86400 FROM transitions tr
+    WHERE tr.ticket=t.ticket ORDER BY tr.id DESC LIMIT 1),
+  (SELECT tr.seat FROM transitions tr
+    WHERE tr.ticket=t.ticket ORDER BY tr.id DESC LIMIT 1),
+  (SELECT substr(COALESCE(tr.note,''),1,400) FROM transitions tr
     WHERE tr.ticket=t.ticket ORDER BY tr.id DESC LIMIT 1)
-FROM tickets t" 2>/dev/null | while IFS='|' read -r tk st asn prio lts; do
+FROM tickets t" 2>/dev/null | while IFS='|' read -r tk st asn prio lts lstseat lstnote; do
     [ -n "$tk" ] || continue
     [ -n "$lts" ] || lts=0
     age=$(( NOW - ${lts%.*} ))
+    # O-100013 裁④：末次转移=裁决席(CTO/COS)延期/解禁/负载守恒裁→扫描
+    # 消费裁决不产超时件（O-100003 实证：带解禁时点延期裁在账仍逐拍
+    # 重报）。解禁时点可解=段内 ISO 绝对时/Nh/Nd 相对裁时点——未来压至
+    # 时点、已过照报；不可解=压 24h 帽（裁决陈旧须复审再裁，防永久静默）。
+    case "$lstseat" in CTO|COS) ;; *) lstseat="";; esac
+    if [ -n "$lstseat" ] && printf '%s' "$lstnote" | grep -qE '延期|解禁|负载守恒裁|排期裁'; then
+      _seg=$(printf '%s' "$lstnote" | grep -oE '解禁[^;；|]+' | head -1)
+      _unban=""
+      _iso=$(printf '%s' "$_seg" | grep -oE '20[0-9]{2}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2})?(\.[0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})?' | head -1)
+      [ -n "$_iso" ] && _unban=$(date -u -d "$_iso" +%s 2>/dev/null || true) # tolerate: ISO解析败=空→落Nh/24h帽分支（裁决消费保守向，不产误抑也不误放）
+      if [ -z "$_unban" ]; then
+        _nh=$(printf '%s' "$_seg" | grep -oE '[0-9]+[hd]' | head -1)
+        case "$_nh" in
+          *h) _unban=$(( ${lts%.*} + ${_nh%h}*3600 ));;
+          *d) _unban=$(( ${lts%.*} + ${_nh%d}*86400 ));;
+        esac
+      fi
+      _sup=0
+      if [ -n "$_unban" ]; then
+        [ "$_unban" -gt "$NOW" ] && _sup=1
+      else
+        [ "$age" -lt 86400 ] && _sup=1
+      fi
+      [ "$_sup" = 1 ] && continue
+    fi
     case "$st" in
       dispatched)
         # O-99990 WIP 语义对齐 ticket_nudge_watch（判据单源 ticket_wip.sh）：
@@ -122,8 +152,9 @@ FROM tickets t" 2>/dev/null | while IFS='|' read -r tk st asn prio lts; do
       rejected)   [ "$age" -ge 3600 ] && \
         emit "tk:$tk:reworkwait" P1 "票 $tk rejected 未返工" \
           "assignee=$asn 阈60m 实停$((age/60))m——驳回三件套在 note" "rejected";;
-      deployed)   [ "$age" -lt 86400 ] && [ "$age" -ge 0 ] && \
-        echo "$tk" >> "$DEPLOYED_FILE";;  # 聚合——逐票轰炸=噪音非信号
+      deployed)   [ "$age" -lt 86400 ] && [ "$age" -ge 0 ] && {
+        echo "$tk" >> "$DEPLOYED_FILE"
+        echo "$tk|${lts%.*}" >> "$DEPLOYED_TS_FILE";};;  # 聚合——逐票轰炸=噪音非信号；lts 供裁决消费对拍
     esac
   done
 }
@@ -144,6 +175,11 @@ SELECT '"'"'LANDFAIL|'"'"'||n||'"'"'|'"'"'||mx FROM
   (SELECT count(*) n, COALESCE(max(id),0) mx FROM ops_event
    WHERE event='"'"'落地'"'"' AND note ~ '"'"'deploy=fail'"'"'
      AND ts>now()-interval '"'"'24 hours'"'"') x;
+SELECT concat_ws('"'"'|'"'"','"'"'ADJUD'"'"',m[1],max(extract(epoch from e.ts))::bigint) FROM
+  ops_event e, regexp_matches(e.note,'"'"'O-[0-9]{4,}'"'"','"'"'g'"'"') AS m
+  WHERE (e.event='"'"'裁决'"'"' OR (e.seat IN ('"'"'COS'"'"','"'"'CTO'"'"')
+    AND e.note ~ '"'"'终检|裁决|裁定|验收通过'"'"'))
+    AND e.ts>now()-interval '"'"'14 days'"'"' GROUP BY m[1];
 SELECT concat_ws('"'"'|'"'"','"'"'INTAKE'"'"',untr,tri,wcos,wown,blk,prom,closed,p1,tmo,maxage_h) FROM
   (SELECT count(*) FILTER (WHERE state='"'"'open'"'"') untr,
           count(*) FILTER (WHERE state='"'"'triaged'"'"') tri,
@@ -176,6 +212,17 @@ collect_tickets   # 票面停留超阈
 # 聚合标题=「待 CTO 分类终检」——终检权属 CTO，COS 只收 cos_required
 # 子集（编制令 2026-12-09：工程终检归 CTO，资金/风险裁决仍归 COS）。
 if [ -s "$DEPLOYED_FILE" ]; then
+  # O-100013 裁①：裁决消费——deployed 票若裁决行（event='裁决'∨
+  # COS/CTO 席 note 载终检/裁决/裁定/验收通过且引票号）epoch 晚于本票
+  # deployed 转移→出签名不重报（O-99995 #103221 终检后仍重报三例实证）。
+  # 归 track_only 计数面：快照可见、不进通知清单。裁决早于部署=不消费。
+  declare -A ADJTS=() LTS=()
+  [ -f "$DEPLOYED_TS_FILE" ] && while IFS='|' read -r _t _e; do
+    [ -n "$_t" ] && LTS["$_t"]="${_e:-0}"
+  done < "$DEPLOYED_TS_FILE"
+  while IFS='|' read -r _tag _tk _ts; do
+    [ "$_tag" = "ADJUD" ] && [ -n "$_tk" ] && ADJTS["$_tk"]="${_ts:-0}"
+  done < <(collect_pg_rows | grep '^ADJUD|' || true) # tolerate: ADJUD行缺席=零裁决在案全量照报（保守向——宁可多报不吞真阳性）
   # 分类表装载：ticket→class（CSV 二列，reason 列用全角逗号不撞 -F,）
   declare -A TCLASS=()
   if [ -n "$TRIAGE_FILE" ] && [ -f "$TRIAGE_FILE" ]; then
@@ -188,6 +235,10 @@ if [ -s "$DEPLOYED_FILE" ]; then
   COSL=""; CTOL=""; TKOL=""
   while IFS= read -r tk; do
     [ -n "$tk" ] || continue
+    # 裁决消费：裁决epoch>deployed转移epoch→track_only 面不重报
+    if [ "${ADJTS[$tk]:-0}" -gt "${LTS[$tk]:-0}" ] 2>/dev/null; then
+      nk=$((nk+1)); TKOL="$TKOL $tk"; continue
+    fi
     tc="${TCLASS[$tk]:-}"
     case "$tc" in
       cos_required) cn=$((cn+1)); COSL="$COSL $tk"; ntot=$((ntot+1));;
@@ -216,8 +267,10 @@ if [ -s "$DEPLOYED_FILE" ]; then
       "清单:$clist——CTO 整理事实包后 COS 终检" "c$cn.h$dh"
   fi
 fi
+declare -A ADJTS=()   # O-100013：票→末次裁决epoch（COS/CTO终检·裁决·裁定行载票号）
 while IFS='|' read -r tag f1 f2 f3 f4 f5 f6 f7 f8 f9 f10; do
   case "$tag" in
+    ADJUD) [ -n "$f1" ] && ADJTS["$f1"]="${f2:-0}";;
     ESC)
       # valence>=80=P0 立即；>=55=P1 聚合；余=快照面不通知
       sev=""
@@ -343,7 +396,7 @@ if [ "$MODE" = "--dry-run" ]; then
     [ -n "$k" ] && printf '  [%s] %s — %s\n' "$s" "$t" "$d"
   done < "$FINDINGS_FILE"
   echo "-- 通知面: P0=$(printf '%s' "$P0MSG" | grep -c . || true) P1=$(printf '%s' "$P1LINES" | grep -c . || true) resolved=$(( $(printf '%s' "$RESOLVED0" | grep -c . || true) + $(printf '%s' "$RESOLVED1" | grep -c . || true) ))" # tolerate: 计数回退零值非失败面
-  rm -f "$FINDINGS_FILE" "$NEWSTATE" "$DEPLOYED_FILE" "$WIPB_FILE"
+  rm -f "$FINDINGS_FILE" "$NEWSTATE" "$DEPLOYED_FILE" "$DEPLOYED_TS_FILE" "$WIPB_FILE"
   exit 0
 fi
 
@@ -397,7 +450,7 @@ fi
 
 # state 落盘：新态文件=本拍 findings 全键（消亡键自然出账=resolved 已记）
 mv "$NEWSTATE" "$STATE" 2>/dev/null || true # tolerate: state写败下拍findings重建记忆
-rm -f "$FINDINGS_FILE" "$DEPLOYED_FILE" "$WIPB_FILE" "$NEWSTATE.adj"
+rm -f "$FINDINGS_FILE" "$DEPLOYED_FILE" "$DEPLOYED_TS_FILE" "$WIPB_FILE" "$NEWSTATE.adj"
 
 # O-99770：扫描拍尾踹 CTO supervisor 判定件——state 有已报键(ntf=1)即踹
 # （触发面/空闲/冷却/预算全归 cto_supervisor 自判——钦定：扫描器只踹

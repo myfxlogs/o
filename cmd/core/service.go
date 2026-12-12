@@ -60,6 +60,10 @@ type coreService struct {
 	// 注假面，禁桩真 venue 同律）。
 	dialDialect func(addr string) (dialectSession, error)
 	dialectMeta dialectMeta
+	// O-100003：perfnav strike 读件束（trading/funding/earn 逐币原值+
+	// dcd 全谱——cashBal/bal/amt venue 串直通禁 float 往返；nil=面
+	// 缺席拍件整让位）。positions/mt5 复用 posLive/mt5Live 同源缝。
+	perfnavReads *perfnavReads
 }
 
 // mdStats 采集观测源束（方法值闭包——collector/meter 单例由 main.go 装配注入）。
@@ -269,32 +273,6 @@ func mountCore(mux *http.ServeMux, svc coreService) {
 	dashboardv1connect.RegisterCoreServiceHandler(server, svc)
 	scoutv1connect.RegisterScoutServiceHandler(server, svc) // T-0300 scout 榜单 stub
 	connecthttp.Mount(mux, server)
-}
-
-// assemble 复盘域读面单例装配（T-0170：coreService 一处装配两处消费——
-// CoreService 挂载与 NAV 日拍闭包同源，live 读件不重复造）。
-func assemble(ctx context.Context, pool *pgxpool.Pool, cfg *config.Client,
-	fundingLive func(context.Context) (map[string]float64, error),
-	earnLive func(context.Context) (map[string]float64, error),
-	mt5Live func(context.Context) ([]mt5Acct, error),
-	dcdLive func(context.Context) ([]okxexec.DcdOrder, error),
-	posLive func(context.Context) ([]okxexec.Position, error),
-	binanceLive func(context.Context) (map[string]float64, error),
-	trxW *trxWiring,
-	md *mdStats, idxPx func(context.Context, string) (float64, time.Time, error)) (coreService, func(context.Context) (map[string]float64, error)) {
-	ccyIdxPx.Store(idxPx)          // O-41395 件① index 价件注入（nil→absent 桩=DB-only 现语义）
-	go valuationCcyBeat(ctx, pool) // O-41395 件②估值需求币发布器
-	if binanceLive != nil {
-		go binanceLedgerBeat(ctx, pool)
-	} // O-47514 挖矿簿记独立拍（REST 面 venue 隔离不挂 OKX 帧；nil=测试径零拍）
-	go btcDispBeat(ctx, pool, cfg, binanceLive) // O-49274 挖矿BTC比价面拍（只读+量表行——裁定前零处置腿）
-	svc := coreService{pool: pool, cfg: cfg, fundingLive: fundingLive, earnLive: earnLive, mt5Live: mt5Live,
-		dcdLive: dcdLive, posLive: posLive, binanceLive: binanceLive, trx: trxW, md: md}
-	return svc, func(ctx context.Context) (map[string]float64, error) {
-		o := &dashboardv1.OverviewResponse{}
-		svc.moneyRows(ctx, o)
-		return navBy(o) // 完备性闸+按币聚合——nav_gate.go（行棘轮拆件）
-	}
 }
 
 // mountUI 迁 ui.go（T-0269——favicon 挂接增量撑行，静态面自成件）。

@@ -4,7 +4,7 @@
 #   每拍从权威源(ops_event台账+git物理+进程物理)全新推导,state只存first-seen。
 #   僵尸三族(支删冻行/进程死冻行/销票留行)绝种;倒退态(落地拒)可表达=红色✗。
 # 票生命周期梯:待领10→施工25→收口45→复审过60→待并75→列车80→已并90→生产100;✗拒=倒退态
-import os,sys,json,subprocess,time,urllib.parse,re,datetime
+import os,sys,json,subprocess,time,urllib.parse,re,datetime,glob
 
 STATUS='/tmp/pipeline-status.txt'
 STATE='/tmp/pipewatch-state.json'
@@ -75,7 +75,54 @@ def scan():
     w['stamps']=set()
     for f in sh("ls /opt/o/.git/ 2>/dev/null").splitlines():
         if f.startswith('check-green-') and '.' not in f[12:]: w['stamps'].add(f[12:])
+    # O-100016⑤ 链条在动面——digest拍+landpipe步进物化态（/tmp/landpipe-
+    # <票>.result 每步落行非stdout——session/digest两径同件同面）
+    w['landpipe']=scan_landpipe()
+    w['digest']=scan_digest()
     return w
+
+LANDPIPE_RESULT_GLOB='/tmp/landpipe-*.result'   # 桩测可覆写根
+def scan_landpipe():
+    """/tmp/landpipe-<票>.result→{tk:{verdict,last,ts,age}}——verdict=行
+    在=终态已了；无verdict=在飞，last=末步 step=/state= 行。"""
+    out={}
+    for f in glob.glob(LANDPIPE_RESULT_GLOB):
+        try: lines=open(f,errors='ignore').read().splitlines()
+        except Exception: continue
+        if not lines: continue
+        tk=os.path.basename(f)[len('landpipe-'):-len('.result')]
+        verdict=next((l for l in reversed(lines) if l.startswith('verdict=')),'')
+        last=next((l for l in reversed(lines) if ' step=' in l and ' state=' in l),'')
+        m=re.search(r'(\d{4}-\d{2}-\d{2}T[\d:]+)',lines[-1])
+        out[tk]={'verdict':verdict,'last':last,'ts':m.group(1) if m else '',
+                 'age':time.time()-os.path.getmtime(f)}
+    return out
+
+def scan_digest():
+    """o-landpipe-digest 拍面——timer下拍+service在飞/末rc+末动作目标票。
+    本机user systemd直读（landpipe digest宿主=dev非OCI——pgrep/结果件
+    同域零ssh）。"""
+    d={}
+    try:
+        nxt=sh("systemctl --user show o-landpipe-digest.timer -p NextElapseUSecRealtime --value 2>/dev/null").strip()
+        if nxt and nxt!='n/a': d['next']=nxt
+    except Exception: pass
+    try:
+        kv={}
+        for l in sh("systemctl --user show o-landpipe-digest.service -p ActiveState,SubState,Result,ExecMainStartTimestamp --no-pager 2>/dev/null").splitlines():
+            if '=' in l:
+                k,v=l.split('=',1); kv[k]=v.strip()
+        d['active']=kv.get('ActiveState',''); d['result']=kv.get('Result','')
+        st=kv.get('ExecMainStartTimestamp','').split()
+        if len(st)>=3: d['since']=st[-2]   # "Fri 2026-12-11 11:19:09 CST"→HH:MM:SS
+    except Exception: pass
+    try:
+        j=sh("journalctl --user -u o-landpipe-digest.service -n 15 -o cat --no-pager -q 2>/dev/null")
+        for l in reversed(j.splitlines()):
+            m=re.search(r'(消化|跳)\s*(O-\d+)',l)
+            if m: d['last']=f"{m.group(2)}{'消化' if m.group(1)=='消化' else '跳过'}"; break
+    except Exception: pass
+    return d
 
 def verify_raw(d):
     """验证单元输出原文——fd/1 落文件走文件径（原语义不动）；
@@ -722,6 +769,31 @@ def render(st,w):
         out.append('── 卡在哪:')
         out.extend(t for t,_ in neg)
     out.append(throughput())
+    # ══ 落地链在动面(O-100016⑤)——digest拍行+landpipe步进+verify在飞
+    #    三件同屏：链条动不动不靠席位闲忙当代理指标（2026-12-11三度
+    #    误判实证——verify善终交接未发生时席位空载假象）。
+    dg=w.get('digest') or {}
+    if dg:
+        if dg.get('active') in ('active','activating'):
+            out.append(f"── 落地digest拍: {R}在飞{Z} 自{dg.get('since','?')} 末动={dg.get('last','-')} 下拍={dg.get('next','-')}")
+        else:
+            out.append(f"── 落地digest拍: {G}闲{Z} 末rc={dg.get('result','-') or '-'} 下拍={dg.get('next','-')}")
+    lp=w.get('landpipe') or {}
+    inflight={k:v for k,v in lp.items() if not v['verdict'] and v['age']<21600}
+    stale={k:v for k,v in lp.items() if not v['verdict'] and v['age']>=21600}
+    failed={k:v for k,v in lp.items() if v['verdict'].startswith('verdict=failed') and v['age']<86400}
+    if inflight or stale or failed:
+        out.append('── 落地在飞:')
+        for tk in sorted(inflight):
+            v=inflight[tk]
+            m=re.search(r'step=(\w+)',v['last']); st=m.group(1) if m else '?'
+            out.append(f"   🚂 {tk} — {Y}step={st}{Z} 自{v['ts'][11:19] if v['ts'] else '?'}")
+        for tk in sorted(stale):
+            out.append(f"   {R}❗ {tk} — 无verdict超6h疑似断链(verify善终交接未发生族){Z}")
+        for tk in sorted(failed):
+            v=failed[tk]
+            m=re.search(r'step=(\w+)',v['verdict']); st=m.group(1) if m else '?'
+            out.append(f"   {R}❌ {tk} — 败@{st} {v['ts'][11:19] if v['ts'] else ''}{Z}")
     # ══ 车间实态
     out.append('── 正在验证:')
     if not w['verify']: out.append('   (空)')
