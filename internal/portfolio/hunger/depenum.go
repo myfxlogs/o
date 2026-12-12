@@ -250,6 +250,7 @@ var depConfigReaders = map[string]string{
 	"bridge":   "采集基建面",
 	"calendar": "宏观日历面",
 	"cmc":      "CMC 采集面",
+	"md":       "T0/T1 cohort采集面",
 	"net":      "带宽预算",
 	"mt5":      "mt5 网关面", // 平台域键前缀（mt5.gateway_addr 等——协议平台非 venue）
 	"okx":      "okx 采集宇宙",
