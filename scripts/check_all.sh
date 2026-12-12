@@ -169,8 +169,15 @@ if ! flock -n 7 2>/dev/null; then
   echo "⏳ [check-all] 同SHA戳域等锁——前跑在途,候其绿戳(上界2400s)" >&2
   flock -w 2400 7 || fail "同SHA戳域锁等锁超时2400s——前跑在途过或锁泄漏,ps核查后重试"
 fi
-if [ -f "$STAMP" ] && [ "${CHECK_ALL_FORCE:-0}" != "1" ]; then
-  echo "✅ [check-all] 同SHA绿戳已在（前跑刚盖或残戳仍有效）——复用不重跑；强重跑 CHECK_ALL_FORCE=1" >&2
+# 戳复用先证净树（升件#99979）：测面=已提交面∪porcelain 面——
+# 脏树时旧同SHA戳不能推出当前工作树已验证；CHECK_ALL_DIRTY_OK=1
+# 也只许重跑后盖 dirty-ok 戳，不许复用净树旧戳绕过显式放行语义。
+DIRTY_NOW=$(verify_exec git status --porcelain 2>/dev/null) || fail "工作树态读败（git status --porcelain）——戳复用净树前提不可证，fail-closed"
+if [ -n "$DIRTY_NOW" ] && [ "${CHECK_ALL_DIRTY_OK:-0}" != "1" ]; then
+  fail "工作树脏（git status --porcelain 非空）——同SHA戳复用前提不成立；先 commit/stash，或 CHECK_ALL_DIRTY_OK=1 显式放行后重跑"
+fi
+if [ -f "$STAMP" ] && [ "${CHECK_ALL_FORCE:-0}" != "1" ] && [ -z "$DIRTY_NOW" ]; then
+  echo "✅ [check-all] 同SHA绿戳已在且工作树净（porcelain 为空）——复用不重跑；强重跑 CHECK_ALL_FORCE=1" >&2
   exit 0
 fi
 rm -f "$STAMP" "$STAMP.mode" "$STAMP.deferred"   # 戳域锁内毁旧戳/延后标（含 mode 痕）——中途败不留残戳；并发互抹已随锁根修

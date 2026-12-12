@@ -8,8 +8,8 @@
 #  ②回退档行为：CHECK_ALL_MACHINE_LOCK=1 + 持锁窗内嵌套跑必报
 #    「整机互斥等锁」零「锁到手」（原串行语义逐字保留实证）；
 #  ②b 缺省档行为：同持锁窗内嵌套跑（不设 env）——「整机互斥等锁」
-#    零出现且后程标记在案（fd9 等锁/戳复用/go build 任一=已越过
-#    fd6 点=缺省档不再整机串行实证）；
+#    零出现且后程标记在案（fd9 等锁/戳复用/脏树拒/go build 任一=
+#    已越过 fd6 点=缺省档不再整机串行实证）；
 #  ③负向不变量+机制纯验：持锁窗 flock -n 必败；scratch OFD 语义钉。
 # holder=时限自清形（flock -w N+sleep N 自然寿终）——禁 kill 依赖：
 # kill 子壳遗留 orphan flock/sleep 继承 fd 续持锁=锁泄漏地雷
@@ -57,7 +57,7 @@ fi
 ( cd "$HERE/.." && timeout 20 bash scripts/check_all.sh >"$T/df.log" 2>&1 ) & DF_PID=$!
 wait "$DF_PID" 2>/dev/null
 if ! grep -q '整机互斥等锁' "$T/df.log" \
-	&& grep -qE '等锁——另一跑在途|同SHA绿戳已在|同SHA戳域等锁|── go build|锁到手 key=' "$T/df.log"; then
+	&& grep -qE '等锁——另一跑在途|同SHA绿戳已在|同SHA戳域等锁|工作树脏|── go build|锁到手 key=' "$T/df.log"; then
 	ok "②b 缺省档(env 未设)持锁窗内嵌套跑零整机互斥等锁+已越 fd6 点（退役实证）"
 else
 	bad "②b 缺省档形不符:$(head -3 "$T/df.log" | tr '\n' '|')"

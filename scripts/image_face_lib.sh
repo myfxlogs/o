@@ -20,6 +20,17 @@ image_dep_clean() {
 	return 0
 }
 
+# image_face_build_input_p <repo相对路径> → rc0=构建输入硬列命中。
+# 本函数=o-core 镜像非 Go 构建输入唯一清单（升件#99974）——
+# proto/** 与 buf.yaml/buf.gen*.yaml 是 Dockerfile.core 显式 COPY+
+# buf generate 输入；新增同族输入只准改此单源，禁在调用面另抄。
+image_face_build_input_p() {
+	case "$1" in
+		go.mod|go.sum|Dockerfile*|docker-compose*|.dockerignore|proto/*|buf.yaml|buf.gen*.yaml) return 0;;
+	esac
+	return 1
+}
+
 # image_face_clean <deployed基线sha> → rc0=diff 全件证外（镜像面可跳零重启）
 image_face_clean() {
 	local base="$1" files dirs p
@@ -35,9 +46,7 @@ image_face_clean() {
 	while IFS= read -r p; do
 		[ -n "$p" ] || continue
 		p=${p##* -> } # rename 形取新名
-		case "$p" in
-			go.mod|go.sum|Dockerfile*|docker-compose*|.dockerignore) return 1;; # 构建输入硬列——碰即不证空
-		esac
+		image_face_build_input_p "$p" && return 1 # 构建输入硬列命中——碰即不证空
 		image_dep_clean "$p" "$dirs" || return 1
 	done <<< "$files"
 	return 0
