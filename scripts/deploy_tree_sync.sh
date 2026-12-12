@@ -28,7 +28,10 @@ cd "$(dirname "$0")/.."
 SG="${O_SG_HOST:-root@192.229.85.35}"
 DEST="${O_TREE_SYNC_DEST:-/opt/o/}"
 ENVF="${REPORT_ENV_FILE:-/opt/o-research/env}"
-DSN="${FIN_PG_DSN:-$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"')}"
+DSN="${FIN_PG_DSN:-}"
+if [ -z "$DSN" ]; then
+	DSN=$(grep '^FIN_PG_DSN=' "$ENVF" 2>/dev/null | cut -d= -f2- | tr -d '"' || true) # tolerate: env/键缺=DSN空——水位不可落尾段如实报，可选件不阻 rsync 本体
+fi
 RSYNC="${O_TREE_SYNC_RSYNC:-rsync}"
 BACKOFF_FILE="${O_TREE_SYNC_BACKOFF_FILE:-/tmp/o-tree-sync-lastfail}"
 OPS_ESC_SH="${O_OPS_ESC_SH:-$(pwd)/scripts/cognition/escalate.sh}"
