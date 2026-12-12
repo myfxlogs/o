@@ -37,16 +37,16 @@ ExecStart=/bin/bash /opt/o/scripts/cognition/x.sh --digest' '#!/bin/sh' 644)
 if UNIT_EXECBIT_ROOT="$d" bash "$CHK" >/dev/null 2>&1; then ok "案③bash前缀免判"; else bad "案③bash前缀误拦"; fi
 rm -rf "$d"
 
-# 案④ 仓外绝对径+PATH裸名 → 全免
+# 案④ 解释器前缀+非bin仓外径 → 免判（644 仓内件经 bash 调用亦免）
 d=$(mktemp -d /tmp/uexb-XXXXXX); mkdir -p "$d/deploy"
 cat > "$d/deploy/o-y.service" <<'EOF'
 [Service]
-ExecStart=/opt/o-research/bin/cto_supervisor.sh
 ExecStart=/usr/bin/python3 /opt/o-research/bin/pipewatch.py gen
 ExecStart=/usr/local/go/bin/go run ./tools/mechwake
-ExecStart=%h/o-research/bin/eventbus
+ExecStart=/opt/o-research/o-research
+ExecStart=/usr/bin/ssh -N tunnel@host
 EOF
-if UNIT_EXECBIT_ROOT="$d" bash "$CHK" >/dev/null 2>&1; then ok "案④仓外径全免"; else bad "案④仓外径误拦"; fi
+if UNIT_EXECBIT_ROOT="$d" bash "$CHK" >/dev/null 2>&1; then ok "案④解释器/非bin仓外径免判"; else bad "案④仓外径误拦"; fi
 rm -rf "$d"
 
 # 案⑤ ExecStart 指仓内缺席件 → 红（指空件）
@@ -59,6 +59,35 @@ rm -rf "$d"
 d=$(mkfix '[Service]
 ExecStart=-./scripts/cognition/x.sh' '#!/bin/sh' 755)
 if UNIT_EXECBIT_ROOT="$d" bash "$CHK" >/dev/null 2>&1; then ok "案⑥前缀+裸相对径放行"; else bad "案⑥误拦"; fi
+rm -rf "$d"
+
+# 案⑦ O-105827：bin 直执件反解映射源 644 → 红（cto_supervisor 同型）
+d=$(mktemp -d /tmp/uexb-XXXXXX); mkdir -p "$d/deploy" "$d/tools/opstool" "$d/scripts"
+printf '[Service]\nExecStart=/opt/o-research/bin/foo.sh\n' > "$d/deploy/o-z.service"
+printf '#!/bin/sh\n' > "$d/tools/opstool/foo.sh"; chmod 644 "$d/tools/opstool/foo.sh"
+if UNIT_EXECBIT_ROOT="$d" bash "$CHK" >/dev/null 2>&1; then bad "案⑦bin映射644未拦"; else ok "案⑦bin映射644拦"; fi
+rm -rf "$d"
+
+# 案⑧ bin 直执件反解映射源 755 → 绿
+d=$(mktemp -d /tmp/uexb-XXXXXX); mkdir -p "$d/deploy" "$d/tools/opstool" "$d/scripts"
+printf '[Service]\nExecStart=/opt/o-research/bin/foo.sh\n' > "$d/deploy/o-z.service"
+printf '#!/bin/sh\n' > "$d/tools/opstool/foo.sh"; chmod 755 "$d/tools/opstool/foo.sh"
+if UNIT_EXECBIT_ROOT="$d" bash "$CHK" >/dev/null 2>&1; then ok "案⑧bin映射755放行"; else bad "案⑧bin映射755误拦"; fi
+rm -rf "$d"
+
+# 案⑨ bin 直执件零映射未豁免 → 红（禁裸跳过）
+d=$(mktemp -d /tmp/uexb-XXXXXX); mkdir -p "$d/deploy" "$d/scripts"
+printf '[Service]\nExecStart=/opt/o-research/bin/ghost.sh\n' > "$d/deploy/o-z.service"
+if UNIT_EXECBIT_ROOT="$d" bash "$CHK" >/dev/null 2>&1; then bad "案⑨无映射未豁免未拦"; else ok "案⑨无映射未豁免拦"; fi
+rm -rf "$d"
+
+# 案⑩ bin 直执件零映射+豁免册理由非空 → 绿；理由空行 → 仍红
+d=$(mktemp -d /tmp/uexb-XXXXXX); mkdir -p "$d/deploy" "$d/scripts"
+printf '[Service]\nExecStart=/opt/o-research/bin/ghost.sh\n' > "$d/deploy/o-z.service"
+printf '%s\t%s\n' '/opt/o-research/bin/ghost.sh' '编译产物非仓内正本' > "$d/scripts/check_unit_execbit_exempt.txt"
+if UNIT_EXECBIT_ROOT="$d" bash "$CHK" >/dev/null 2>&1; then ok "案⑩豁免册在案放行"; else bad "案⑩豁免册误拦"; fi
+printf '%s\n' '/opt/o-research/bin/ghost.sh' > "$d/scripts/check_unit_execbit_exempt.txt"
+if UNIT_EXECBIT_ROOT="$d" bash "$CHK" >/dev/null 2>&1; then bad "案⑪空理由豁免放行"; else ok "案⑪空理由豁免仍拦"; fi
 rm -rf "$d"
 
 echo "check_unit_execbit_test: PASS=$PASS FAIL=$FAILN"

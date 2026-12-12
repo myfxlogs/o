@@ -1,0 +1,5 @@
+# check_unit_execbit_exempt.txt —— /opt/o-research/bin|%h/o-research/bin 仓外直执件豁免册（O-105827）
+# 格式：<ExecStart程序位字面值><空白><豁免理由>——理由域必填非空；
+# 无仓内映射且不在册=check_unit_execbit.sh 红。登记=承诺非仓内 .sh 正本
+# （编译产物/外部件），reconcile 不覆盖其 mode，执行位自管。
+%h/o-research/bin/eventbus	编译产物二进制（o-eventbus.service）——非 tools/* .sh 正本，仓外 mode 自管

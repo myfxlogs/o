@@ -54,7 +54,12 @@ PY
 actions=""
 copy_if_diff(){ # $1=src $2=dst $3=tag → rc0；变更时全局 actions 追加
 	local src="$1" dst="$2" tag="$3" tmp
-	if [ -f "$dst" ] && cmp -s "$src" "$dst"; then return 0; fi
+	if [ -f "$dst" ] && cmp -s "$src" "$dst"; then
+		# O-105827 exec位漂臂（同 opstool_reconcile）：内容同≠mode同
+		# 不归位=dst 永续坏模；exec位对拍不一致落重拷径
+		if [ -x "$src" ] && [ -x "$dst" ]; then return 0; fi
+		if [ ! -x "$src" ] && [ ! -x "$dst" ]; then return 0; fi
+	fi
 	mkdir -p "$(dirname "$dst")"
 	tmp=$(mktemp "${dst}.tmp.XXXXXX")
 	cat "$src" > "$tmp"

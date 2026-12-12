@@ -44,7 +44,13 @@ done
 actions=""
 copy_if_diff(){ # $1=src $2=dst → rc0；变更时全局 actions 追加 tag=basename
 	local src="$1" dst="$2" tmp
-	if [ -f "$dst" ] && cmp -s "$src" "$dst"; then return 0; fi
+	if [ -f "$dst" ] && cmp -s "$src" "$dst"; then
+		# O-105827 exec位漂臂：内容同≠mode同——src 644→755 同文不拷则
+		# dst 永续坏模（cto_supervisor 203/EXEC 实证）；exec位对拍不
+		# 一致落重拷径，chmod --reference 顺带归位
+		if [ -x "$src" ] && [ -x "$dst" ]; then return 0; fi
+		if [ ! -x "$src" ] && [ ! -x "$dst" ]; then return 0; fi
+	fi
 	mkdir -p "$(dirname "$dst")"
 	tmp=$(mktemp "${dst}.tmp.XXXXXX")
 	cat "$src" > "$tmp"

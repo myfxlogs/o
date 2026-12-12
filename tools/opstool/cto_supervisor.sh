@@ -239,7 +239,7 @@ if [ "$DRY" = 1 ]; then
 fi
 
 # ── 发+落账（唤起=闸内词须矩阵册——fin_0389；败=唤起败闸外词直通）─
-if SEAT_NAME=machine "$SEND" "$SESS" "$MSG" >/dev/null 2>&1; then
+if SEAT_NAME=machine bash "$SEND" "$SESS" "$MSG" >/dev/null 2>&1; then
 	$PSQL "$DSN" -qAt -c "INSERT INTO ops_event(seat,event,ticket,note) VALUES('CTO机','唤起','','unit=cto-supervisor host=$(hostname) roots=$ROOTCSV fp=$FP evid=$EVIDTOP')" >/dev/null 2>&1 \
 		&& VERDICT="sent fp=$FP roots=$ROOTCSV"
 	[ -n "$VERDICT" ] || VERDICT="send-ok但唤起行写败(投递已发,账面缺——查PSQL)"
