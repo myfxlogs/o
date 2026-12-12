@@ -4,11 +4,11 @@ id: grant-not-in-migration-silent-dead
 kind: pitfall
 risk: high
 status: verified
-keywords: [GRANT, permission denied, 迁移, roster_rw, projector_rw, 静默哑死, "|| echo 0", fin_econ_lesson, md_regime, fin_partner_payable, md_account_events, review_rw, fin_llm_usage, qtywatch, fin_0394, fin_hypothesis_recall_mark, fin_0395]
+keywords: [GRANT, permission denied, 迁移, roster_rw, projector_rw, 静默哑死, "|| echo 0", fin_econ_lesson, md_regime, fin_partner_payable, md_account_events, review_rw, fin_llm_usage, qtywatch, fin_0394, fin_hypothesis_recall_mark, fin_0395, md_margin_borrow]
 scope: [migrations, internal/projector, scripts/meta, SG/OCI 消费凭据面]
-summary: 新表迁移只 CREATE 不 GRANT——消费角色（projector_rw/roster_rw）零权，读径 error 被兜底吞成「零行/skip」静默哑死，fin_0100/fin_0102 三犯实证；fin_0284×review_rw 2026-12-01 再犯；fin_0316×roster_rw 2026-12-03 五犯（只授审计角漏实际读写角色）；fin_0394×review_rw 2026-12-10 六犯（同表异消费角色——fin_0170 授 reconview 两角漏 qtywatch 实际消费角）；fin_0395×projector_rw 2026-12-10 七犯（fin-domain 表漏桥域对账面——fin_0314 只授 o_fin_ro 漏 ghost 拍消费角，投影断流假死于进程活）
+summary: 新表迁移只 CREATE 不 GRANT——消费角色（projector_rw/roster_rw）零权，读径 error 被兜底吞成「零行/skip」静默哑死，fin_0100/fin_0102 三犯实证；fin_0284×review_rw 2026-12-01 再犯；fin_0316×roster_rw 2026-12-03 五犯（只授审计角漏实际读写角色）；fin_0394×review_rw 2026-12-10 六犯（同表异消费角色——fin_0170 授 reconview 两角漏 qtywatch 实际消费角）；fin_0395×projector_rw 2026-12-10 七犯（fin-domain 表漏桥域对账面——fin_0314 只授 o_fin_ro 漏 ghost 拍消费角，投影断流假死于进程活）；md_margin_borrow×review_rw 2026-12-12 八犯（fin_0261 建表零应用角授权——funding 研究臂跨池接对后仍 permission denied，升件#98482/fin_0405 补最小 SELECT）
 first_seen: 2026-11-03
-last_verified: 2026-12-10
+last_verified: 2026-12-12
 skills: [生产取证, 协议面取证]
 evidence_refs:
   - type: doc
@@ -23,6 +23,8 @@ evidence_refs:
     ref: qtywatch 臂 recon 链五表漏 review_rw SELECT（fin_account/fin_order_leg/fin_risk_decision/fin_known_residual/fin_transit_hold）——fin_0170 授 roster_rw/o_fin_ro=reconview 消费面，OCI o-research FIN_PG_DSN=review_rw 实消费角零权，ReconSets 读败 permission denied 自 2026-12-08 连刷两日、roster heartbeat 在案=进程活≠扫描成观测盲区（2026-12-10，fin_0394 补最小五对+scanFail writefail 自报根修）
   - type: server_fact
     ref: fin_hypothesis_recall_mark 漏 projector_rw SELECT——fin_0314 建表只授 o_fin_ro，projectGhostTables() 首步 applyHypothesisRecallMarks() permission denied 即 return，hypothesis/template upsert 永不执行：PG-md 正本 max(id)=642461 vs SG 镜像 641758 四卡断流（2026-12-10，fin_0395 补 SELECT-only；桥对账面只钉 bridge 域表=fin 域消费表在册外盲区，GRANTCOV-DYN 迁移声明全谱对拍兜回潮）
+  - type: server_fact
+    ref: md_margin_borrow 漏 review_rw SELECT——fin_0261 建表未授任何应用角色；SG 实库 has_table_privilege 对拍 review_rw/roster_rw/research_rw/o_fin_ro 全 false，FIN_PG_RO_DSN 直查 permission denied，SG 正本 115 行且 2026-12-11T23:52Z 新鲜但 OCI PG-md relation absent（2026-12-12，升件#98482，fin_0405 补 review_rw SELECT）
 ---
 
 ## 情境
@@ -63,6 +65,12 @@ evidence_refs:
   domain.tsv bridge/bridge-reverse 表，fin 域表被跨角色消费时
   对账面天然不覆盖——防线=GRANTCOV-DYN 迁移 GRANT 声明全谱
   对拍（声明在而实机无=红）+消费方拍败须 loud 留痕不静默吞。
+
+- md_margin_borrow×review_rw（2026-12-12）：同律第八犯——表归
+  fin 域且由 o-core 采集面正当写 SG，但 funding 研究臂跨池读面
+  需要 FIN_PG_DSN=review_rw；fin_0261 只建表零授权，跨池接对
+  只是把 `relation does not exist` 换成 `permission denied`。
+  跨池修法=双池接对+迁移链最小 SELECT 成对落地，缺一仍是哑。
 
 ## 根因
 
