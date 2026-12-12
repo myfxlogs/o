@@ -156,7 +156,7 @@ REMOTE_M=$(git rev-parse origin/master 2>/dev/null) # tolerate: 同上
 if [ -f "$REPO/tools/constarvebeat/main.go" ]; then
 	LASTCW=$(q "SELECT extract(epoch from now()-max(ts))::int FROM ops_event WHERE event='量表' AND ticket='construction_wip'")
 	if [ -z "$LASTCW" ] || [ "$LASTCW" -gt 19800 ]; then
-		( cd "$REPO" && timeout 600 go run ./tools/constarvebeat ) >/dev/null 2>&1 \
+		( cd "$REPO" && FIN_PG_DSN="$DSN" timeout 600 go run ./tools/constarvebeat ) >/dev/null 2>&1 \
 			|| say "constarvebeat 跑败——在制死亡判官本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
 	fi
 fi
@@ -166,7 +166,7 @@ fi
 # 集小查询+仅失明候选才起 git 祖先判，量小无感）；壳件未落地前 file
 # 闸静默；壳败=say 记不阻落地主径。
 if [ -f "$REPO/tools/desklifebeat/main.go" ]; then
-	( cd "$REPO" && timeout 600 go run ./tools/desklifebeat ) >/dev/null 2>&1 \
+	( cd "$REPO" && FIN_PG_DSN="$DSN" timeout 600 go run ./tools/desklifebeat ) >/dev/null 2>&1 \
 		|| say "desklifebeat 跑败——落地配对祖先拍本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
 fi
 # O-99940 WIP帽背压探针拍（同 constarve/desklife 宿主径）：
@@ -177,7 +177,7 @@ fi
 # 同函数真实拍点，land_queue 15min 拍距与探针设计拍距同构
 # 每拍唤。壳件未落地前 file 闸静默；壳败=say 记不阻落地主径。
 if [ -f "$REPO/tools/intakecapbeat/main.go" ]; then
-	( cd "$REPO" && timeout 600 go run ./tools/intakecapbeat ) >/dev/null 2>&1 \
+	( cd "$REPO" && FIN_PG_DSN="$DSN" timeout 600 go run ./tools/intakecapbeat ) >/dev/null 2>&1 \
 		|| say "intakecapbeat 跑败——WIP帽背压拍本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
 fi
 
@@ -278,7 +278,7 @@ fi
 # ≥$1 落 ops_event 观测行（scope=disposal_brief:date 幂等自闸，
 # 无处置日零行）；壳未落地前 file 闸静默；壳败=say 记不阻主径。
 if [ -f "$REPO/tools/disposalbeat/main.go" ]; then
-	( cd "$REPO" && timeout 600 go run ./tools/disposalbeat ) >/dev/null 2>&1 \
+	( cd "$REPO" && FIN_PG_DSN="$DSN" timeout 600 go run ./tools/disposalbeat ) >/dev/null 2>&1 \
 		|| say "disposalbeat 跑败——处置简报拍本拍缺席（下拍自愈重试）" # tolerate: 探针败=非阻断面
 fi
 
