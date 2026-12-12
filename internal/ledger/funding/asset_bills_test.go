@@ -71,16 +71,18 @@ func TestAssetBillsTypeMapping(t *testing.T) {
 		}
 	}
 	// 双腿镜像守恒：每票 funding+对家 Σ=0 且同 source_ref 配对
+	// （O-100025 验收锚收紧——「分毫不差」=精确零非容差：numeric
+	// 精确互反和恒=0，容差>0 会放跑末位舍入不对称病灶）
 	var bad int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM (
 		SELECT c.source_ref FROM fin_cashflow c
 		JOIN fin_venue_bill b ON c.source_ref=b.id
 		WHERE c.kind='acct_transfer' AND b.bill_id LIKE 'ab-%'
-		GROUP BY c.source_ref HAVING abs(sum(c.amount))>1e-9) t`).Scan(&bad); err != nil {
+		GROUP BY c.source_ref HAVING sum(c.amount)<>0) t`).Scan(&bad); err != nil {
 		t.Fatal(err)
 	}
 	if bad != 0 {
-		t.Fatalf("划转双腿应镜像守恒（Σ=0）违例票=%d", bad)
+		t.Fatalf("划转双腿应镜像守恒（Σ=0 精确）违例票=%d", bad)
 	}
 	// 排除面：type1/2 零现金行（bill 源行在）
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fin_cashflow c
